@@ -1,0 +1,3186 @@
+{
+  "api" : [
+    {
+      "answer" : {
+        "accountID" : "acc-a",
+        "aiGenerated" : false,
+        "attachments" : [
+
+        ],
+        "bcc" : [
+
+        ],
+        "bodyPlain" : "body",
+        "cc" : [
+
+        ],
+        "createdBy" : "device",
+        "from" : "me@acc-a.example",
+        "id" : "drf_dev_1",
+        "inReplyTo" : "<a1@x>",
+        "sourceThreadID" : "thr_a1",
+        "subject" : "Re: hello",
+        "to" : [
+          "peer@example.com"
+        ]
+      },
+      "name" : "draft-drf_dev_1"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-b",
+        "aiGenerated" : false,
+        "attachments" : [
+
+        ],
+        "bcc" : [
+
+        ],
+        "bodyPlain" : "body",
+        "cc" : [
+
+        ],
+        "createdBy" : "device",
+        "from" : "me@acc-b.example",
+        "id" : "drf_dev_5",
+        "sourceThreadID" : "thr_b1",
+        "subject" : "Re: hello",
+        "to" : [
+          "peer@example.com"
+        ]
+      },
+      "name" : "draft-drf_dev_5"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-a",
+        "aiGenerated" : true,
+        "attachments" : [
+
+        ],
+        "bcc" : [
+
+        ],
+        "bodyPlain" : "body",
+        "cc" : [
+
+        ],
+        "createdBy" : "local-operation-agent",
+        "from" : "me@acc-a.example",
+        "id" : "drf_ai_j1",
+        "sourceThreadID" : "thr_a2",
+        "subject" : "Re: hello",
+        "to" : [
+          "peer@example.com"
+        ]
+      },
+      "name" : "draft-drf_ai_j1"
+    },
+    {
+      "answer" : {
+        "error" : "DecodingError: DecodingError.typeMismatch: Expected value of type String. Path: id. Debug description: Expected to decode String but found a dictionary instead."
+      },
+      "name" : "draft-drf_leg_1"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: notFound(\"Draft not found.\")"
+      },
+      "name" : "draft-nope"
+    },
+    {
+      "answer" : [
+        "drf_dev_1",
+        "drf_dev_2",
+        "drf_dev_3",
+        "drf_dev_4",
+        "drf_dev_6"
+      ],
+      "name" : "drafts-drf_dev_-device-acc-a-50"
+    },
+    {
+      "answer" : [
+        "drf_dev_1",
+        "drf_dev_2"
+      ],
+      "name" : "drafts-drf_dev_-device-acc-a-2"
+    },
+    {
+      "answer" : [
+        "drf_dev_5"
+      ],
+      "name" : "drafts-drf_dev_-device-acc-b-0"
+    },
+    {
+      "answer" : [
+        "drf_web_1"
+      ],
+      "name" : "drafts-drf_-web-acc-a-50"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "drafts-drf_dev_-web-acc-a-50"
+    },
+    {
+      "answer" : {
+        "error" : "DecodingError: DecodingError.typeMismatch: Expected value of type String. Path: id. Debug description: Expected to decode String but found a dictionary instead."
+      },
+      "name" : "drafts-drf_leg_-legacy-acc-a-50"
+    },
+    {
+      "answer" : [
+        "drf_dev_1",
+        "drf_dev_2",
+        "drf_dev_3",
+        "drf_dev_4",
+        "drf_dev_6"
+      ],
+      "name" : "drafts-drf_dev_-device-acc-a-5000"
+    },
+    {
+      "answer" : [
+        "drf_dev_1 thr_a1",
+        "drf_dev_2 a6",
+        "drf_dev_5 thr_b1",
+        "drf_dev_7 c2"
+      ],
+      "name" : "replyDraftThreads-drf_dev_-device"
+    },
+    {
+      "answer" : [
+        "drf_dev_1 thr_a1",
+        "drf_dev_2 a6",
+        "drf_dev_5 thr_b1",
+        "drf_dev_7 c2"
+      ],
+      "name" : "replyDraftThreads-drf_-device"
+    },
+    {
+      "answer" : [
+        "drf_ai_j1 thr_a2"
+      ],
+      "name" : "replyDraftThreads-drf_ai_-local-operation-agent"
+    },
+    {
+      "answer" : [
+        "drf_leg_1 thr_a1",
+        "drf_leg_2 a6"
+      ],
+      "name" : "replyDraftThreads-drf_leg_-legacy"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "replyDraftThreads-drf_dev_-nobody"
+    },
+    {
+      "answer" : {
+        "draftID" : "drf_dev_1",
+        "id" : "req_1",
+        "requestedBy" : "device",
+        "requestedDraftHash" : "h-drf_dev_1",
+        "riskFlags" : [
+
+        ],
+        "riskScore" : 1,
+        "status" : "pending"
+      },
+      "name" : "sendRequest-req_1"
+    },
+    {
+      "answer" : {
+        "draftID" : "drf_dev_1",
+        "id" : "req_1",
+        "requestedBy" : "device",
+        "requestedDraftHash" : "h-drf_dev_1",
+        "riskFlags" : [
+
+        ],
+        "riskScore" : 1,
+        "status" : "pending"
+      },
+      "name" : "sendRequestInTransaction-req_1"
+    },
+    {
+      "answer" : {
+        "draftID" : "drf_dev_5",
+        "id" : "req_2",
+        "requestedBy" : "device",
+        "requestedDraftHash" : "h-drf_dev_5",
+        "riskFlags" : [
+
+        ],
+        "riskScore" : 1,
+        "status" : "approved"
+      },
+      "name" : "sendRequest-req_2"
+    },
+    {
+      "answer" : {
+        "draftID" : "drf_dev_5",
+        "id" : "req_2",
+        "requestedBy" : "device",
+        "requestedDraftHash" : "h-drf_dev_5",
+        "riskFlags" : [
+
+        ],
+        "riskScore" : 1,
+        "status" : "approved"
+      },
+      "name" : "sendRequestInTransaction-req_2"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: notFound(\"Send request not found.\")"
+      },
+      "name" : "sendRequest-nope"
+    },
+    {
+      "answer" : null,
+      "name" : "sendRequestInTransaction-nope"
+    },
+    {
+      "answer" : [
+        "req_1",
+        "req_2",
+        "req_3",
+        "req_4"
+      ],
+      "name" : "approvalQueueRequests"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-a",
+        "contentHash" : "h1",
+        "draftID" : "drf_dev_1",
+        "sourceGeneration" : 3,
+        "state" : "reserved",
+        "updatedAt" : null
+      },
+      "name" : "directSendIntent-drf_dev_1-h1"
+    },
+    {
+      "answer" : "reserved",
+      "name" : "directSendState-drf_dev_1-h1"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-a",
+        "contentHash" : "h0",
+        "draftID" : "drf_dev_1",
+        "sourceGeneration" : 3,
+        "state" : "sent",
+        "updatedAt" : null
+      },
+      "name" : "directSendIntent-drf_dev_1-h0"
+    },
+    {
+      "answer" : "sent",
+      "name" : "directSendState-drf_dev_1-h0"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-a",
+        "contentHash" : "h6",
+        "draftID" : "drf_dev_6",
+        "sourceGeneration" : null,
+        "state" : "uncertain",
+        "updatedAt" : null
+      },
+      "name" : "directSendIntent-drf_dev_6-h6"
+    },
+    {
+      "answer" : "uncertain",
+      "name" : "directSendState-drf_dev_6-h6"
+    },
+    {
+      "answer" : null,
+      "name" : "directSendIntent-drf_dev_1-nope"
+    },
+    {
+      "answer" : null,
+      "name" : "directSendState-drf_dev_1-nope"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-a",
+          "contentHash" : "h2",
+          "draftID" : "drf_dev_2",
+          "sourceGeneration" : 3,
+          "state" : "submitting",
+          "updatedAt" : 12
+        },
+        {
+          "accountID" : "acc-a",
+          "contentHash" : "h6",
+          "draftID" : "drf_dev_6",
+          "sourceGeneration" : null,
+          "state" : "uncertain",
+          "updatedAt" : 13.5
+        }
+      ],
+      "name" : "uncertainDirectSendIntents-acc-a"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-b",
+          "contentHash" : "h5",
+          "draftID" : "drf_dev_5",
+          "sourceGeneration" : 5,
+          "state" : "uncertain",
+          "updatedAt" : 14
+        }
+      ],
+      "name" : "uncertainDirectSendIntents-acc-b"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "uncertainDirectSendIntents-acc-c"
+    },
+    {
+      "answer" : "ok",
+      "name" : "requireUnchangedDirectSendSource-acc-a-3-false-false"
+    },
+    {
+      "answer" : {
+        "error" : "NodeMailModeStoreError: generationConflict"
+      },
+      "name" : "requireUnchangedDirectSendSource-acc-a-2-false-false"
+    },
+    {
+      "answer" : "ok",
+      "name" : "requireUnchangedDirectSendSource-acc-c-nil-true-false"
+    },
+    {
+      "answer" : {
+        "error" : "NodeMailModeStoreError: generationConflict"
+      },
+      "name" : "requireUnchangedDirectSendSource-acc-c-nil-false-false"
+    },
+    {
+      "answer" : "ok",
+      "name" : "requireUnchangedDirectSendSource-acc-b-5-false-true"
+    },
+    {
+      "answer" : {
+        "error" : "NodeMailModeStoreError: generationConflict"
+      },
+      "name" : "requireUnchangedDirectSendSource-acc-b-5-false-false"
+    },
+    {
+      "answer" : {
+        "error" : "NodeMailModeStoreError: generationConflict"
+      },
+      "name" : "requireUnchangedDirectSendSource-acc-a-nil-true-false"
+    },
+    {
+      "answer" : "acc-a",
+      "name" : "operationAccountID-a1-nil"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The message requires an explicit account context.\")"
+      },
+      "name" : "operationAccountID-s1-nil"
+    },
+    {
+      "answer" : "acc-b",
+      "name" : "operationAccountID-s1-acc-b"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The message does not belong to the explicit account context.\")"
+      },
+      "name" : "operationAccountID-s1-acc-c"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The message requires an explicit account context.\")"
+      },
+      "name" : "operationAccountID-b2-nil"
+    },
+    {
+      "answer" : "acc-b",
+      "name" : "operationAccountID-b3-nil"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The message does not belong to the explicit account context.\")"
+      },
+      "name" : "operationAccountID-b3-acc-a"
+    },
+    {
+      "answer" : "acc-b",
+      "name" : "operationAccountID-n1-nil"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The operation owner could not be resolved.\")"
+      },
+      "name" : "operationAccountID-n2-nil"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The operation owner could not be resolved.\")"
+      },
+      "name" : "operationAccountID-nope-nil"
+    },
+    {
+      "answer" : "acc-a",
+      "name" : "operationAccountID-x2-acc-a"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The operation account is unavailable.\")"
+      },
+      "name" : "operationAccountID-a1-acc-zz"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "auditOwnership-mail_label-lab-a"
+    },
+    {
+      "answer" : {
+        "kind" : "shared",
+        "owner" : null
+      },
+      "name" : "auditOwnership-mail_label-lab-g"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-mail_label-nope"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "auditOwnership-message_label_assignment-a1:lab-a:rule:r-a"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-message_label_assignment-b1:lab-a:rule:r-global"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "auditOwnership-message_label_assignment-b1:lab-g:rule:r-global"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "auditOwnership-message_label_assignment-a1:lab-g:rule:r-a"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-message_label_assignment-nope:lab-g:rule:r-a"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-message_label_assignment-a1:lab-g"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "auditOwnership-message-a1"
+    },
+    {
+      "answer" : {
+        "kind" : "shared",
+        "owner" : null
+      },
+      "name" : "auditOwnership-message-s1"
+    },
+    {
+      "answer" : {
+        "kind" : "shared",
+        "owner" : null
+      },
+      "name" : "auditOwnership-message-b2"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "auditOwnership-message-n1"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "auditOwnership-draft-drf_dev_1"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-draft-drf_leg_1"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-draft-nope"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "auditOwnership-send_request-req_2"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-send_request-nope"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-zz"
+      },
+      "name" : "auditOwnership-account-acc-zz"
+    },
+    {
+      "answer" : {
+        "kind" : "global",
+        "owner" : null
+      },
+      "name" : "auditOwnership-mail_search-s"
+    },
+    {
+      "answer" : {
+        "kind" : "ambiguous",
+        "owner" : null
+      },
+      "name" : "auditOwnership-smart_inbox_reclassification-job-x"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "operationOwnership-summarize-thread"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The operation account context conflicts with its referenced record.\")"
+      },
+      "name" : "operationOwnership-summarize-thread-other"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The operation owner could not be resolved.\")"
+      },
+      "name" : "operationOwnership-summarize-thread-missing"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "operationOwnership-summarize-thread-missing-migration"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "operationOwnership-translate-message"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "operationOwnership-translate-message-legacy"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "operationOwnership-summarize-legacy-thread"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "operationOwnership-rewrite-draft"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The operation owner could not be resolved.\")"
+      },
+      "name" : "operationOwnership-rewrite-draft-missing"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "operationOwnership-draft-reply-message"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "operationOwnership-ask-active-thread"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-c"
+      },
+      "name" : "operationOwnership-ask-active-legacy"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The active conversation owner could not be resolved.\")"
+      },
+      "name" : "operationOwnership-ask-active-legacy-other"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "operationOwnership-ask-active-message"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The active conversation owner could not be resolved.\")"
+      },
+      "name" : "operationOwnership-ask-active-shared-thread"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "operationOwnership-ask-active-shared-thread-b"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "operationOwnership-approved-delivery"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The operation owner could not be resolved.\")"
+      },
+      "name" : "operationOwnership-deny-missing"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "artifactRecordOwnership-summarizeThread-thr_a1"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-c"
+      },
+      "name" : "artifactRecordOwnership-summarizeThread-legacy_subject_old topic"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "artifactRecordOwnership-summarizeThread-message_a6"
+    },
+    {
+      "answer" : null,
+      "name" : "artifactRecordOwnership-summarizeThread-thr_a2"
+    },
+    {
+      "answer" : null,
+      "name" : "artifactRecordOwnership-translateMessage-s1"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "artifactRecordOwnership-translateMessage-a1"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-b"
+      },
+      "name" : "artifactRecordOwnership-rewriteDraft-drf_dev_5"
+    },
+    {
+      "answer" : null,
+      "name" : "artifactRecordOwnership-rewriteDraft-drf_leg_1"
+    },
+    {
+      "answer" : {
+        "kind" : "account",
+        "owner" : "acc-a"
+      },
+      "name" : "artifactRecordOwnership-inbox-sync-acc-a"
+    },
+    {
+      "answer" : null,
+      "name" : "artifactRecordOwnership-answerMailboxQuestion-acc-zz"
+    },
+    {
+      "answer" : null,
+      "name" : "artifactRecordOwnership-autoDraft-a1"
+    },
+    {
+      "answer" : "acc-a INBOX 1 7 s1",
+      "name" : "canonicalMailboxFlagMembership-s1-acc-a"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The canonical mailbox flag membership is unavailable or ambiguous.\")"
+      },
+      "name" : "canonicalMailboxFlagMembership-s1-acc-b"
+    },
+    {
+      "answer" : "acc-b Zeta 2 1 b1",
+      "name" : "canonicalMailboxFlagMembership-b1-acc-b"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The canonical mailbox flag membership is unavailable or ambiguous.\")"
+      },
+      "name" : "canonicalMailboxFlagMembership-x1-acc-a"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"The canonical mailbox flag membership is unavailable or ambiguous.\")"
+      },
+      "name" : "canonicalMailboxFlagMembership-nope-acc-a"
+    },
+    {
+      "answer" : 3,
+      "name" : "pendingDirectDeletionGeneration-acc-a"
+    },
+    {
+      "answer" : null,
+      "name" : "pendingDirectDeletionGeneration-acc-b"
+    },
+    {
+      "answer" : {
+        "error" : "NodeMailModeStoreError: generationConflict"
+      },
+      "name" : "pendingDirectDeletionGeneration-acc-c"
+    },
+    {
+      "answer" : null,
+      "name" : "pendingDirectDeletionGeneration-acc-d"
+    },
+    {
+      "answer" : null,
+      "name" : "pendingDirectDeletionGeneration-acc-e"
+    },
+    {
+      "answer" : true,
+      "name" : "conversationExists-thr_a1-acc-a"
+    },
+    {
+      "answer" : false,
+      "name" : "conversationExists-thr_old-acc-a"
+    },
+    {
+      "answer" : true,
+      "name" : "conversationExists-message_a6-acc-a"
+    },
+    {
+      "answer" : false,
+      "name" : "conversationExists-message_a1-acc-a"
+    },
+    {
+      "answer" : false,
+      "name" : "conversationExists-message_nope-acc-a"
+    },
+    {
+      "answer" : true,
+      "name" : "conversationExists-legacy_subject_old topic-acc-c"
+    },
+    {
+      "answer" : false,
+      "name" : "conversationExists-legacy_subject_old topic-acc-a"
+    },
+    {
+      "answer" : false,
+      "name" : "conversationExists-legacy_subject_gone-acc-c"
+    },
+    {
+      "answer" : "Plan(accountID: PlainpostCore.AccountID(rawValue: \"acc-a\"), directDeletion: PlainpostDB.LocalAccountDeletion.DirectDeletion(mailboxIDs: [\"mb-a-arc\", \"mb-a-in\", \"mb-a-sent\"], threadIDs: [\"thr_a1\", \"thr_a2\", \"thr_s\"], draftIDs: [\"drf_ai_j1\", \"drf_dev_1\", \"drf_dev_2\", \"drf_dev_3\", \"drf_dev_4\", \"drf_dev_6\", \"drf_web_1\"], sendRequestIDs: [\"req_1\", \"req_3\"], jobIDs: [], scheduleIDs: [], ruleIDs: [\"r-a\"], labelIDs: [\"lab-a\"], artifactIDs: [], auditEntryIDs: []), messageSurgeries: [PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"a1\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 1, uid: 1)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"a2\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"Sent\", uidValidity: 1, uid: 2)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"a3\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 1, uid: 3)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"a4\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 1, uid: 4)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"a5\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 1, uid: 5)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"a6\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 1, uid: 6)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"b2\", targetMemberships: [], retainedMemberships: [PlainpostDB.LocalAccountDeletion.RetainedMailboxMembership(accountID: PlainpostCore.AccountID(rawValue: \"acc-b\"), mailboxPath: \"INBOX\", uidValidity: 2, uid: 2)], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.preserveCanonical(accountID: PlainpostCore.AccountID(rawValue: \"acc-b\"), canonicalMailboxPath: \"INBOX\", detachFromThreadID: Optional(\"thr_a2\"))), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"s1\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 1, uid: 7)], retainedMemberships: [PlainpostDB.LocalAccountDeletion.RetainedMailboxMembership(accountID: PlainpostCore.AccountID(rawValue: \"acc-b\"), mailboxPath: \"INBOX\", uidValidity: 2, uid: 71), PlainpostDB.LocalAccountDeletion.RetainedMailboxMembership(accountID: PlainpostCore.AccountID(rawValue: \"acc-b\"), mailboxPath: \"inbox\", uidValidity: 2, uid: 70)], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.preserveCanonical(accountID: PlainpostCore.AccountID(rawValue: \"acc-b\"), canonicalMailboxPath: \"INBOX\", detachFromThreadID: Optional(\"thr_s\"))), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"x1\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"Archive\", uidValidity: 1, uid: 8)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.preserveCanonical(accountID: PlainpostCore.AccountID(rawValue: \"acc-c\"), canonicalMailboxPath: \"INBOX\", detachFromThreadID: nil)), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"x2\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 1, uid: 9)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.preserveCanonical(accountID: PlainpostCore.AccountID(rawValue: \"acc-b\"), canonicalMailboxPath: \"Alpha\", detachFromThreadID: nil))], smartInboxSurgeries: [], ruleRunSurgeries: [PlainpostDB.LocalAccountDeletion.RuleRunSurgery(runID: \"run-1\", parentDisposition: PlainpostDB.LocalAccountDeletion.ParentDisposition.retain, targetItemOrdinals: [0], retainedItemOrdinals: [1], itemFingerprint: \"f30bf596d4a3177a89bb1dab0adb4dccf98a174fe2b7015d8144ed9f2cd95c5a\", totalItems: 1, enqueuedItems: 1), PlainpostDB.LocalAccountDeletion.RuleRunSurgery(runID: \"run-2\", parentDisposition: PlainpostDB.LocalAccountDeletion.ParentDisposition.delete, targetItemOrdinals: [0], retainedItemOrdinals: [], itemFingerprint: \"34c242895a03416007828a6dfadb3721d5699269b57e0422523beea88e683c75\", totalItems: 0, enqueuedItems: 0), PlainpostDB.LocalAccountDeletion.RuleRunSurgery(runID: \"run-3\", parentDisposition: PlainpostDB.LocalAccountDeletion.ParentDisposition.delete, targetItemOrdinals: [0], retainedItemOrdinals: [], itemFingerprint: \"f905a4b95f44a6879455f3e40871352e0f45849c8c21ad8048ae92486c0af3b9\", totalItems: 0, enqueuedItems: 0)])",
+      "name" : "makePlan-acc-a"
+    },
+    {
+      "answer" : "Plan(accountID: PlainpostCore.AccountID(rawValue: \"acc-b\"), directDeletion: PlainpostDB.LocalAccountDeletion.DirectDeletion(mailboxIDs: [\"mb-b-a\", \"mb-b-in\", \"mb-b-lo\", \"mb-b-z\"], threadIDs: [\"thr_b1\"], draftIDs: [\"drf_dev_5\"], sendRequestIDs: [\"req_2\"], jobIDs: [], scheduleIDs: [], ruleIDs: [], labelIDs: [], artifactIDs: [], auditEntryIDs: []), messageSurgeries: [PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"b1\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"Zeta\", uidValidity: 2, uid: 1)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"b2\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 2, uid: 2)], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"b3\", targetMemberships: [], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"n1\", targetMemberships: [], retainedMemberships: [], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.deleteCanonical), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"s1\", targetMemberships: [PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"INBOX\", uidValidity: 2, uid: 71), PlainpostDB.LocalAccountDeletion.MailboxMembership(mailboxPath: \"inbox\", uidValidity: 2, uid: 70)], retainedMemberships: [PlainpostDB.LocalAccountDeletion.RetainedMailboxMembership(accountID: PlainpostCore.AccountID(rawValue: \"acc-a\"), mailboxPath: \"INBOX\", uidValidity: 1, uid: 7)], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.preserveCanonical(accountID: PlainpostCore.AccountID(rawValue: \"acc-a\"), canonicalMailboxPath: \"INBOX\", detachFromThreadID: nil)), PlainpostDB.LocalAccountDeletion.MessageSurgery(messageID: \"x2\", targetMemberships: [], retainedMemberships: [PlainpostDB.LocalAccountDeletion.RetainedMailboxMembership(accountID: PlainpostCore.AccountID(rawValue: \"acc-a\"), mailboxPath: \"INBOX\", uidValidity: 1, uid: 9)], action: PlainpostDB.LocalAccountDeletion.MessageSurgery.Action.preserveCanonical(accountID: PlainpostCore.AccountID(rawValue: \"acc-a\"), canonicalMailboxPath: \"INBOX\", detachFromThreadID: Optional(\"thr_b1\")))], smartInboxSurgeries: [], ruleRunSurgeries: [PlainpostDB.LocalAccountDeletion.RuleRunSurgery(runID: \"run-1\", parentDisposition: PlainpostDB.LocalAccountDeletion.ParentDisposition.retain, targetItemOrdinals: [1], retainedItemOrdinals: [0], itemFingerprint: \"f30bf596d4a3177a89bb1dab0adb4dccf98a174fe2b7015d8144ed9f2cd95c5a\", totalItems: 1, enqueuedItems: 1)])",
+      "name" : "makePlan-acc-b"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"A retained canonical message references a missing thread.\")"
+      },
+      "name" : "makePlan-acc-c"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"A target mailbox membership references a missing canonical message.\")"
+      },
+      "name" : "makePlan-acc-d"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"A retained canonical message references a missing thread.\")"
+      },
+      "name" : "makePlan-acc-e"
+    },
+    {
+      "answer" : "Plan(accountID: PlainpostCore.AccountID(rawValue: \"acc-zz\"), directDeletion: PlainpostDB.LocalAccountDeletion.DirectDeletion(mailboxIDs: [], threadIDs: [], draftIDs: [], sendRequestIDs: [], jobIDs: [], scheduleIDs: [], ruleIDs: [], labelIDs: [], artifactIDs: [], auditEntryIDs: []), messageSurgeries: [], smartInboxSurgeries: [], ruleRunSurgeries: [])",
+      "name" : "makePlan-acc-zz"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: notFound(\"Account not found.\")"
+      },
+      "name" : "makePlan-acc-zz-live"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_a2",
+          "a5 acc-a thr_a2",
+          "a6 acc-a thr_a1",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-followRethreads"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a1 acc-a thr_a1",
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-followRethreads-message-key"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a1 acc-a thr_a1",
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearAutoDraftsSupersededBy"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a1 acc-a thr_a1",
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearAutoDraftsSupersededBy-undated"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearAutoDraftsSupersededBy-thread"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearAutoDraftsAnsweredBy"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a1 acc-a thr_a1",
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearAutoDraftsAnsweredBy-legacy"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a1 acc-a thr_a1",
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+          "job-1 drf_dev_1"
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearSwiftRows-drafts"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a1 acc-a thr_a1",
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-a lab-gone",
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearSwiftRows-messages"
+    },
+    {
+      "answer" : {
+        "auto_drafts" : [
+          "a1 acc-a thr_a1",
+          "a2 acc-a thr_a1",
+          "a4 acc-a thr_old",
+          "a5 acc-a thr_a2",
+          "a6 acc-a message_a6",
+          "c1 acc-c legacy_subject_old topic",
+          "ghost acc-a thr_a1"
+        ],
+        "durable_job_produced_drafts" : [
+
+        ],
+        "mail_rule_label_actions" : [
+          "r-global lab-a"
+        ],
+        "thread_summaries" : [
+          "acc-a message_a5",
+          "acc-a message_a6",
+          "acc-a thr_a2",
+          "acc-a thr_old",
+          "acc-c legacy_subject_gone",
+          "acc-c legacy_subject_old topic"
+        ]
+      },
+      "name" : "followUp-clearSwiftRows-labels"
+    },
+    {
+      "answer" : {
+        "error" : "PlainpostError: validationFailed(\"Account deletion is blocked by ambiguous local ownership in drafts.\")"
+      },
+      "name" : "makePlan-acc-a-ambiguous"
+    }
+  ],
+  "requests" : [
+    {
+      "name" : "drafts-ids-4",
+      "request" : {
+        "ids" : [
+          "drf_dev_5",
+          "drf_dev_1",
+          "nope",
+          "drf_dev_1"
+        ],
+        "kind" : "Drafts"
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "id" : "drf_dev_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\",\"inReplyTo\":\"<a1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_5",
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_5\",\"accountID\":\"acc-b\",\"from\":\"me@acc-b.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_b1\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-ids-0",
+      "request" : {
+        "ids" : [
+
+        ],
+        "kind" : "Drafts"
+      },
+      "result" : {
+        "drafts" : [
+
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-answers",
+      "request" : {
+        "answers" : true,
+        "ids" : [
+          "drf_ai_j1",
+          "drf_dev_1",
+          "drf_dev_2",
+          "drf_dev_6",
+          "drf_dev_7",
+          "drf_leg_1",
+          "drf_leg_2",
+          "nope"
+        ],
+        "kind" : "Drafts"
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "answeredMessageIDs" : [
+
+            ],
+            "id" : "drf_ai_j1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_ai_j1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"local-operation-agent\",\"aiGenerated\":true,\"sourceThreadID\":\"thr_a2\"}",
+            "revision" : 0
+          },
+          {
+            "answeredMessageIDs" : [
+              "a1",
+              "a2",
+              "a3"
+            ],
+            "id" : "drf_dev_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\",\"inReplyTo\":\"<a1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "answeredMessageIDs" : [
+              "a6"
+            ],
+            "id" : "drf_dev_2",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_2\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<a6@x>\"}",
+            "revision" : 0
+          },
+          {
+            "answeredMessageIDs" : [
+
+            ],
+            "id" : "drf_dev_6",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_6\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"New\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false}",
+            "revision" : 0
+          },
+          {
+            "answeredMessageIDs" : [
+              "c2"
+            ],
+            "id" : "drf_dev_7",
+            "ownerAccountID" : "acc-c",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_7\",\"accountID\":\"acc-c\",\"from\":\"me@acc-c.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<c2@x>\"}",
+            "revision" : 0
+          },
+          {
+            "answeredMessageIDs" : [
+
+            ],
+            "id" : "drf_leg_1",
+            "ownershipKind" : "shared",
+            "payloadJSON" : "{\"id\":{\"rawValue\":\"drf_leg_1\"},\"accountID\":{\"rawValue\":\"acc-a\"},\"createdBy\":\"legacy\",\"sourceThreadID\":{\"rawValue\":\"thr_a1\"}}",
+            "revision" : 0
+          },
+          {
+            "answeredMessageIDs" : [
+
+            ],
+            "id" : "drf_leg_2",
+            "ownershipKind" : "shared",
+            "payloadJSON" : "{\"id\":{\"rawValue\":\"drf_leg_2\"},\"accountID\":{\"rawValue\":\"acc-a\"},\"createdBy\":\"legacy\",\"inReplyTo\":\"<a6@x>\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-scope-drf_dev_-device-50",
+      "request" : {
+        "kind" : "Drafts",
+        "scope" : {
+          "accountID" : "acc-a",
+          "createdBy" : "device",
+          "idPrefix" : "drf_dev_",
+          "limit" : 50
+        }
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "id" : "drf_dev_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\",\"inReplyTo\":\"<a1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_2",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_2\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<a6@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_3",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_3\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<b1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_4",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_4\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a2\",\"scheduledSendAt\":800000000}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_6",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_6\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"New\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-scope-drf_dev_-device-2",
+      "request" : {
+        "kind" : "Drafts",
+        "scope" : {
+          "accountID" : "acc-a",
+          "createdBy" : "device",
+          "idPrefix" : "drf_dev_",
+          "limit" : 2
+        }
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "id" : "drf_dev_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\",\"inReplyTo\":\"<a1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_2",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_2\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<a6@x>\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-scope-drf_-web-1000",
+      "request" : {
+        "kind" : "Drafts",
+        "scope" : {
+          "accountID" : "acc-a",
+          "createdBy" : "web",
+          "idPrefix" : "drf_",
+          "limit" : 1000
+        }
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "id" : "drf_web_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_web_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"web\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-scope-drf_leg_-legacy-50",
+      "request" : {
+        "kind" : "Drafts",
+        "scope" : {
+          "accountID" : "acc-a",
+          "createdBy" : "legacy",
+          "idPrefix" : "drf_leg_",
+          "limit" : 50
+        }
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "id" : "drf_leg_1",
+            "ownershipKind" : "shared",
+            "payloadJSON" : "{\"id\":{\"rawValue\":\"drf_leg_1\"},\"accountID\":{\"rawValue\":\"acc-a\"},\"createdBy\":\"legacy\",\"sourceThreadID\":{\"rawValue\":\"thr_a1\"}}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_leg_2",
+            "ownershipKind" : "shared",
+            "payloadJSON" : "{\"id\":{\"rawValue\":\"drf_leg_2\"},\"accountID\":{\"rawValue\":\"acc-a\"},\"createdBy\":\"legacy\",\"inReplyTo\":\"<a6@x>\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-scope-drf_x-device-1",
+      "request" : {
+        "kind" : "Drafts",
+        "scope" : {
+          "accountID" : "acc-a",
+          "createdBy" : "device",
+          "idPrefix" : "drf_x",
+          "limit" : 1
+        }
+      },
+      "result" : {
+        "drafts" : [
+
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-owned-acc-a",
+      "request" : {
+        "kind" : "Drafts",
+        "ownedBy" : "acc-a"
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "id" : "drf_ai_j1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_ai_j1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"local-operation-agent\",\"aiGenerated\":true,\"sourceThreadID\":\"thr_a2\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\",\"inReplyTo\":\"<a1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_2",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_2\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<a6@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_3",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_3\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<b1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_4",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_4\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a2\",\"scheduledSendAt\":800000000}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_6",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_6\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"New\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_web_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_web_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"web\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-owned-acc-b",
+      "request" : {
+        "kind" : "Drafts",
+        "ownedBy" : "acc-b"
+      },
+      "result" : {
+        "drafts" : [
+          {
+            "id" : "drf_dev_5",
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_5\",\"accountID\":\"acc-b\",\"from\":\"me@acc-b.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_b1\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "drafts-owned-acc-zz",
+      "request" : {
+        "kind" : "Drafts",
+        "ownedBy" : "acc-zz"
+      },
+      "result" : {
+        "drafts" : [
+
+        ],
+        "kind" : "DraftsResult"
+      }
+    },
+    {
+      "name" : "replyDraftThreads-drf_dev_-device",
+      "request" : {
+        "createdBy" : "device",
+        "idPrefix" : "drf_dev_",
+        "kind" : "ReplyDraftThreads"
+      },
+      "result" : {
+        "kind" : "ReplyDraftThreadsResult",
+        "threads" : [
+          {
+            "draftID" : "drf_dev_1",
+            "threadID" : "thr_a1"
+          },
+          {
+            "draftID" : "drf_dev_2",
+            "threadID" : "a6"
+          },
+          {
+            "draftID" : "drf_dev_5",
+            "threadID" : "thr_b1"
+          },
+          {
+            "draftID" : "drf_dev_7",
+            "threadID" : "c2"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "replyDraftThreads-drf_-device",
+      "request" : {
+        "createdBy" : "device",
+        "idPrefix" : "drf_",
+        "kind" : "ReplyDraftThreads"
+      },
+      "result" : {
+        "kind" : "ReplyDraftThreadsResult",
+        "threads" : [
+          {
+            "draftID" : "drf_dev_1",
+            "threadID" : "thr_a1"
+          },
+          {
+            "draftID" : "drf_dev_2",
+            "threadID" : "a6"
+          },
+          {
+            "draftID" : "drf_dev_5",
+            "threadID" : "thr_b1"
+          },
+          {
+            "draftID" : "drf_dev_7",
+            "threadID" : "c2"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "replyDraftThreads-drf_leg_-legacy",
+      "request" : {
+        "createdBy" : "legacy",
+        "idPrefix" : "drf_leg_",
+        "kind" : "ReplyDraftThreads"
+      },
+      "result" : {
+        "kind" : "ReplyDraftThreadsResult",
+        "threads" : [
+          {
+            "draftID" : "drf_leg_1",
+            "threadID" : "thr_a1"
+          },
+          {
+            "draftID" : "drf_leg_2",
+            "threadID" : "a6"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "replyDraftThreads-drf_-nobody",
+      "request" : {
+        "createdBy" : "nobody",
+        "idPrefix" : "drf_",
+        "kind" : "ReplyDraftThreads"
+      },
+      "result" : {
+        "kind" : "ReplyDraftThreadsResult",
+        "threads" : [
+
+        ]
+      }
+    },
+    {
+      "name" : "sendRequests-all",
+      "request" : {
+        "all" : true,
+        "kind" : "SendRequests"
+      },
+      "result" : {
+        "kind" : "SendRequestsResult",
+        "sendRequests" : [
+          {
+            "id" : "req_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_1\",\"draftID\":\"drf_dev_1\",\"requestedBy\":\"device\",\"status\":\"pending\",\"requestedDraftHash\":\"h-drf_dev_1\",\"riskScore\":1,\"riskFlags\":[]}"
+          },
+          {
+            "id" : "req_2",
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_2\",\"draftID\":\"drf_dev_5\",\"requestedBy\":\"device\",\"status\":\"approved\",\"requestedDraftHash\":\"h-drf_dev_5\",\"riskScore\":1,\"riskFlags\":[]}"
+          },
+          {
+            "id" : "req_3",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_3\",\"draftID\":\"drf_web_1\",\"requestedBy\":\"device\",\"status\":\"denied\",\"requestedDraftHash\":\"h-drf_web_1\",\"riskScore\":1,\"riskFlags\":[]}"
+          },
+          {
+            "id" : "req_4",
+            "ownerAccountID" : "acc-c",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_4\",\"draftID\":\"drf_dev_7\",\"requestedBy\":\"device\",\"status\":\"pending\",\"requestedDraftHash\":\"h-drf_dev_7\",\"riskScore\":1,\"riskFlags\":[]}"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "sendRequests-ids",
+      "request" : {
+        "ids" : [
+          "req_2",
+          "nope",
+          "req_1"
+        ],
+        "kind" : "SendRequests"
+      },
+      "result" : {
+        "kind" : "SendRequestsResult",
+        "sendRequests" : [
+          {
+            "id" : "req_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_1\",\"draftID\":\"drf_dev_1\",\"requestedBy\":\"device\",\"status\":\"pending\",\"requestedDraftHash\":\"h-drf_dev_1\",\"riskScore\":1,\"riskFlags\":[]}"
+          },
+          {
+            "id" : "req_2",
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_2\",\"draftID\":\"drf_dev_5\",\"requestedBy\":\"device\",\"status\":\"approved\",\"requestedDraftHash\":\"h-drf_dev_5\",\"riskScore\":1,\"riskFlags\":[]}"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "sendRequests-owned",
+      "request" : {
+        "kind" : "SendRequests",
+        "ownedBy" : "acc-a"
+      },
+      "result" : {
+        "kind" : "SendRequestsResult",
+        "sendRequests" : [
+          {
+            "id" : "req_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_1\",\"draftID\":\"drf_dev_1\",\"requestedBy\":\"device\",\"status\":\"pending\",\"requestedDraftHash\":\"h-drf_dev_1\",\"riskScore\":1,\"riskFlags\":[]}"
+          },
+          {
+            "id" : "req_3",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_3\",\"draftID\":\"drf_web_1\",\"requestedBy\":\"device\",\"status\":\"denied\",\"requestedDraftHash\":\"h-drf_web_1\",\"riskScore\":1,\"riskFlags\":[]}"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "directSendIntents-drf_dev_1-h1",
+      "request" : {
+        "contentHash" : "h1",
+        "draftID" : "drf_dev_1",
+        "kind" : "DirectSendIntents"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-a",
+            "contentHash" : "h1",
+            "draftID" : "drf_dev_1",
+            "sourceGeneration" : 3,
+            "state" : "reserved",
+            "updatedAt" : 11
+          }
+        ],
+        "kind" : "DirectSendIntentsResult"
+      }
+    },
+    {
+      "name" : "directSendIntents-drf_dev_6-h6",
+      "request" : {
+        "contentHash" : "h6",
+        "draftID" : "drf_dev_6",
+        "kind" : "DirectSendIntents"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-a",
+            "contentHash" : "h6",
+            "draftID" : "drf_dev_6",
+            "state" : "uncertain",
+            "updatedAt" : 13.5
+          }
+        ],
+        "kind" : "DirectSendIntentsResult"
+      }
+    },
+    {
+      "name" : "directSendIntents-drf_dev_1-nope",
+      "request" : {
+        "contentHash" : "nope",
+        "draftID" : "drf_dev_1",
+        "kind" : "DirectSendIntents"
+      },
+      "result" : {
+        "intents" : [
+
+        ],
+        "kind" : "DirectSendIntentsResult"
+      }
+    },
+    {
+      "name" : "directSendIntents-unsettled-acc-a",
+      "request" : {
+        "kind" : "DirectSendIntents",
+        "unsettledAccountID" : "acc-a"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-a",
+            "contentHash" : "h2",
+            "draftID" : "drf_dev_2",
+            "sourceGeneration" : 3,
+            "state" : "submitting",
+            "updatedAt" : 12
+          },
+          {
+            "accountID" : "acc-a",
+            "contentHash" : "h6",
+            "draftID" : "drf_dev_6",
+            "state" : "uncertain",
+            "updatedAt" : 13.5
+          }
+        ],
+        "kind" : "DirectSendIntentsResult"
+      }
+    },
+    {
+      "name" : "directSendIntents-unsettled-acc-b",
+      "request" : {
+        "kind" : "DirectSendIntents",
+        "unsettledAccountID" : "acc-b"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-b",
+            "contentHash" : "h5",
+            "draftID" : "drf_dev_5",
+            "sourceGeneration" : 5,
+            "state" : "uncertain",
+            "updatedAt" : 14
+          }
+        ],
+        "kind" : "DirectSendIntentsResult"
+      }
+    },
+    {
+      "name" : "directSendIntents-unsettled-acc-c",
+      "request" : {
+        "kind" : "DirectSendIntents",
+        "unsettledAccountID" : "acc-c"
+      },
+      "result" : {
+        "intents" : [
+
+        ],
+        "kind" : "DirectSendIntentsResult"
+      }
+    },
+    {
+      "name" : "messageOwners",
+      "request" : {
+        "conversations" : [
+          {
+            "accountID" : "acc-a",
+            "key" : "thr_a1"
+          },
+          {
+            "key" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-b",
+            "key" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-a",
+            "key" : "thr_old"
+          },
+          {
+            "key" : "b3"
+          },
+          {
+            "accountID" : "acc-c",
+            "key" : "legacy_subject_old topic"
+          },
+          {
+            "key" : "legacy_subject_old topic"
+          },
+          {
+            "accountID" : "acc-c",
+            "key" : "legacy_subject_gone"
+          },
+          {
+            "accountID" : "acc-a",
+            "key" : "message_a6"
+          },
+          {
+            "accountID" : "acc-a",
+            "key" : "message_a1"
+          },
+          {
+            "accountID" : "acc-c",
+            "key" : "thr_uid_c2"
+          },
+          {
+            "accountID" : "acc-a",
+            "key" : "thr_b1"
+          }
+        ],
+        "kind" : "MessageOwners",
+        "labelIDs" : [
+          "lab-g",
+          "lab-a",
+          "nope"
+        ],
+        "messageIDs" : [
+          "b2",
+          "a1",
+          "s1",
+          "a3",
+          "a4",
+          "a6",
+          "n1",
+          "n2",
+          "x1",
+          "y1",
+          "nope",
+          "a1"
+        ],
+        "threadIDs" : [
+          "thr_b1",
+          "thr_a1",
+          "thr_nope",
+          "thr_uid_c1"
+        ]
+      },
+      "result" : {
+        "conversations" : [
+          {
+            "accountID" : "acc-a",
+            "exists" : true,
+            "key" : "thr_a1",
+            "newestLiveMessageID" : "a2",
+            "owners" : [
+              "acc-a"
+            ]
+          },
+          {
+            "exists" : true,
+            "key" : "thr_a2",
+            "owners" : [
+              "acc-a",
+              "acc-b"
+            ]
+          },
+          {
+            "accountID" : "acc-b",
+            "exists" : true,
+            "key" : "thr_a2",
+            "newestLiveMessageID" : "b2",
+            "owners" : [
+              "acc-a",
+              "acc-b"
+            ]
+          },
+          {
+            "accountID" : "acc-a",
+            "exists" : false,
+            "key" : "thr_old",
+            "owners" : [
+
+            ]
+          },
+          {
+            "exists" : false,
+            "key" : "b3",
+            "owners" : [
+              "acc-b"
+            ]
+          },
+          {
+            "accountID" : "acc-c",
+            "exists" : true,
+            "key" : "legacy_subject_old topic",
+            "owners" : [
+              "acc-c"
+            ]
+          },
+          {
+            "exists" : false,
+            "key" : "legacy_subject_old topic",
+            "owners" : [
+              "acc-c"
+            ]
+          },
+          {
+            "accountID" : "acc-c",
+            "exists" : false,
+            "key" : "legacy_subject_gone",
+            "owners" : [
+              "acc-c"
+            ]
+          },
+          {
+            "accountID" : "acc-a",
+            "exists" : true,
+            "key" : "message_a6",
+            "owners" : [
+
+            ]
+          },
+          {
+            "accountID" : "acc-a",
+            "exists" : false,
+            "key" : "message_a1",
+            "owners" : [
+
+            ]
+          },
+          {
+            "accountID" : "acc-c",
+            "exists" : false,
+            "key" : "thr_uid_c2",
+            "newestLiveMessageID" : "c2",
+            "owners" : [
+              "acc-c"
+            ]
+          },
+          {
+            "accountID" : "acc-a",
+            "exists" : true,
+            "key" : "thr_b1",
+            "owners" : [
+              "acc-a",
+              "acc-b"
+            ]
+          }
+        ],
+        "kind" : "MessageOwnersResult",
+        "labels" : [
+          {
+            "id" : "lab-g"
+          },
+          {
+            "id" : "lab-a",
+            "scopeAccountID" : "acc-a"
+          }
+        ],
+        "messages" : [
+          {
+            "accountID" : "acc-b",
+            "id" : "b2",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "INBOX",
+                "uid" : 2,
+                "uidValidity" : 2
+              }
+            ],
+            "rfcMessageID" : "<b2@x>",
+            "sentAt" : 900,
+            "subject" : "Crossed",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 1,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a1@x>",
+            "sentAt" : 100,
+            "subject" : "Plan",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a1"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "s1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 7,
+                "uidValidity" : 1
+              },
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "INBOX",
+                "uid" : 71,
+                "uidValidity" : 2
+              },
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "inbox",
+                "uid" : 70,
+                "uidValidity" : 2
+              }
+            ],
+            "rfcMessageID" : "<s1@x>",
+            "sentAt" : 700,
+            "subject" : "Shared",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_s"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a3",
+            "isDeleted" : true,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 3,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a3@x>",
+            "sentAt" : 300,
+            "subject" : "Re: Plan",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a1"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a4",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 4,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a4@x>",
+            "subject" : "Weekly",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a6",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 6,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a6@x>",
+            "sentAt" : 600,
+            "subject" : "Lonely"
+          },
+          {
+            "id" : "n1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+
+            ],
+            "rfcMessageID" : "<n1@x>",
+            "sentAt" : 1400,
+            "subject" : "Re: Hello",
+            "threadAccountID" : "acc-b",
+            "threadID" : "thr_b1"
+          },
+          {
+            "id" : "n2",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+
+            ],
+            "rfcMessageID" : "<n2@x>",
+            "sentAt" : 1500,
+            "subject" : "Nobody"
+          },
+          {
+            "accountID" : "acc-c",
+            "id" : "x1",
+            "isDeleted" : false,
+            "mailboxPath" : "Lost",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "Archive",
+                "uid" : 8,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<x1@x>",
+            "sentAt" : 1200,
+            "subject" : "Stray"
+          },
+          {
+            "accountID" : "acc-e",
+            "id" : "y1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-c",
+                "mailboxPath" : "INBOX",
+                "uid" : 3,
+                "uidValidity" : 3
+              }
+            ],
+            "rfcMessageID" : "<y1@x>",
+            "sentAt" : 1600,
+            "subject" : "Gone",
+            "threadID" : "thr_missing"
+          }
+        ],
+        "threads" : [
+          {
+            "accountID" : "acc-b",
+            "id" : "thr_b1"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "thr_a1"
+          },
+          {
+            "accountID" : "acc-c",
+            "id" : "thr_uid_c1"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "messageOwners-empty",
+      "request" : {
+        "kind" : "MessageOwners"
+      },
+      "result" : {
+        "conversations" : [
+
+        ],
+        "kind" : "MessageOwnersResult",
+        "labels" : [
+
+        ],
+        "messages" : [
+
+        ],
+        "threads" : [
+
+        ]
+      }
+    },
+    {
+      "name" : "accountDeletionFacts-acc-a",
+      "request" : {
+        "accountID" : "acc-a",
+        "kind" : "AccountDeletionFacts"
+      },
+      "result" : {
+        "descriptorIssues" : [
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "drafts"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "send_requests"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "mail_rule_run_items"
+          }
+        ],
+        "drafts" : [
+          {
+            "id" : "drf_ai_j1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_ai_j1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"local-operation-agent\",\"aiGenerated\":true,\"sourceThreadID\":\"thr_a2\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\",\"inReplyTo\":\"<a1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_2",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_2\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<a6@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_3",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_3\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<b1@x>\"}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_4",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_4\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a2\",\"scheduledSendAt\":800000000}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_dev_6",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_6\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"New\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false}",
+            "revision" : 0
+          },
+          {
+            "id" : "drf_web_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_web_1\",\"accountID\":\"acc-a\",\"from\":\"me@acc-a.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"web\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_a1\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "AccountDeletionFactsResult",
+        "labelIDs" : [
+          "lab-a"
+        ],
+        "mailboxIDs" : [
+          "mb-a-arc",
+          "mb-a-in",
+          "mb-a-sent"
+        ],
+        "messages" : [
+          {
+            "accountID" : "acc-a",
+            "id" : "a1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 1,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a1@x>",
+            "sentAt" : 100,
+            "subject" : "Plan",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a1"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a2",
+            "isDeleted" : false,
+            "mailboxPath" : "Sent",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "Sent",
+                "uid" : 2,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a2@x>",
+            "sentAt" : 200,
+            "subject" : "Re: Plan",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a1"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a3",
+            "isDeleted" : true,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 3,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a3@x>",
+            "sentAt" : 300,
+            "subject" : "Re: Plan",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a1"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a4",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 4,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a4@x>",
+            "subject" : "Weekly",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a5",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 5,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a5@x>",
+            "sentAt" : 500,
+            "subject" : "Weekly 2",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "a6",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 6,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<a6@x>",
+            "sentAt" : 600,
+            "subject" : "Lonely"
+          },
+          {
+            "accountID" : "acc-b",
+            "id" : "b2",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "INBOX",
+                "uid" : 2,
+                "uidValidity" : 2
+              }
+            ],
+            "rfcMessageID" : "<b2@x>",
+            "sentAt" : 900,
+            "subject" : "Crossed",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "s1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 7,
+                "uidValidity" : 1
+              },
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "INBOX",
+                "uid" : 71,
+                "uidValidity" : 2
+              },
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "inbox",
+                "uid" : 70,
+                "uidValidity" : 2
+              }
+            ],
+            "rfcMessageID" : "<s1@x>",
+            "sentAt" : 700,
+            "subject" : "Shared",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_s"
+          },
+          {
+            "accountID" : "acc-c",
+            "id" : "x1",
+            "isDeleted" : false,
+            "mailboxPath" : "Lost",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "Archive",
+                "uid" : 8,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<x1@x>",
+            "sentAt" : 1200,
+            "subject" : "Stray"
+          },
+          {
+            "accountID" : "acc-b",
+            "id" : "x2",
+            "isDeleted" : false,
+            "mailboxPath" : "Alpha",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 9,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<x2@x>",
+            "sentAt" : 1300,
+            "subject" : "Re: Hello",
+            "threadAccountID" : "acc-b",
+            "threadID" : "thr_b1"
+          }
+        ],
+        "orphanMembership" : false,
+        "retainedMailboxes" : [
+          {
+            "accountID" : "acc-b",
+            "mailboxes" : [
+              {
+                "id" : "mb-b-a",
+                "path" : "Alpha"
+              },
+              {
+                "id" : "mb-b-in",
+                "path" : "INBOX"
+              },
+              {
+                "id" : "mb-b-z",
+                "path" : "Zeta"
+              },
+              {
+                "id" : "mb-b-lo",
+                "path" : "alpha"
+              }
+            ]
+          },
+          {
+            "accountID" : "acc-c",
+            "mailboxes" : [
+              {
+                "id" : "mb-c-in",
+                "path" : "INBOX"
+              }
+            ]
+          }
+        ],
+        "ruleRunItems" : [
+          {
+            "accountID" : "acc-a",
+            "actionsJSON" : "[]",
+            "jobIDsJSON" : "[]",
+            "messageID" : "a1",
+            "ordinal" : 0,
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "runID" : "run-1",
+            "state" : "completed"
+          },
+          {
+            "accountID" : "acc-b",
+            "actionsJSON" : "[]",
+            "errorMessage" : "slow",
+            "jobIDsJSON" : "[]",
+            "messageID" : "b1",
+            "ordinal" : 1,
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "runID" : "run-1",
+            "state" : "queued"
+          },
+          {
+            "accountID" : "acc-a",
+            "actionsJSON" : "[]",
+            "errorMessage" : "boom",
+            "jobIDsJSON" : "[]",
+            "messageID" : "a2",
+            "ordinal" : 0,
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "runID" : "run-2",
+            "state" : "failed"
+          },
+          {
+            "accountID" : "acc-a",
+            "actionsJSON" : "[]",
+            "jobIDsJSON" : "[]",
+            "messageID" : "a5",
+            "ordinal" : 0,
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "runID" : "run-3",
+            "state" : "completed"
+          }
+        ],
+        "sendRequests" : [
+          {
+            "id" : "req_1",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_1\",\"draftID\":\"drf_dev_1\",\"requestedBy\":\"device\",\"status\":\"pending\",\"requestedDraftHash\":\"h-drf_dev_1\",\"riskScore\":1,\"riskFlags\":[]}"
+          },
+          {
+            "id" : "req_3",
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_3\",\"draftID\":\"drf_web_1\",\"requestedBy\":\"device\",\"status\":\"denied\",\"requestedDraftHash\":\"h-drf_web_1\",\"riskScore\":1,\"riskFlags\":[]}"
+          }
+        ],
+        "threadIDs" : [
+          "thr_a1",
+          "thr_a2",
+          "thr_s"
+        ]
+      }
+    },
+    {
+      "name" : "accountDeletionFacts-acc-b",
+      "request" : {
+        "accountID" : "acc-b",
+        "kind" : "AccountDeletionFacts"
+      },
+      "result" : {
+        "descriptorIssues" : [
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "drafts"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "send_requests"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "mail_rule_run_items"
+          }
+        ],
+        "drafts" : [
+          {
+            "id" : "drf_dev_5",
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_5\",\"accountID\":\"acc-b\",\"from\":\"me@acc-b.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"sourceThreadID\":\"thr_b1\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "AccountDeletionFactsResult",
+        "labelIDs" : [
+
+        ],
+        "mailboxIDs" : [
+          "mb-b-a",
+          "mb-b-in",
+          "mb-b-lo",
+          "mb-b-z"
+        ],
+        "messages" : [
+          {
+            "accountID" : "acc-b",
+            "id" : "b1",
+            "isDeleted" : false,
+            "mailboxPath" : "Zeta",
+            "memberships" : [
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "Zeta",
+                "uid" : 1,
+                "uidValidity" : 2
+              }
+            ],
+            "rfcMessageID" : "<b1@x>",
+            "sentAt" : 800,
+            "subject" : "Hello",
+            "threadAccountID" : "acc-b",
+            "threadID" : "thr_b1"
+          },
+          {
+            "accountID" : "acc-b",
+            "id" : "b2",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "INBOX",
+                "uid" : 2,
+                "uidValidity" : 2
+              }
+            ],
+            "rfcMessageID" : "<b2@x>",
+            "sentAt" : 900,
+            "subject" : "Crossed",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_a2"
+          },
+          {
+            "accountID" : "acc-b",
+            "id" : "b3",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+
+            ],
+            "rfcMessageID" : "<b3@x>",
+            "sentAt" : 950,
+            "subject" : "Lonely B"
+          },
+          {
+            "id" : "n1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+
+            ],
+            "rfcMessageID" : "<n1@x>",
+            "sentAt" : 1400,
+            "subject" : "Re: Hello",
+            "threadAccountID" : "acc-b",
+            "threadID" : "thr_b1"
+          },
+          {
+            "accountID" : "acc-a",
+            "id" : "s1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 7,
+                "uidValidity" : 1
+              },
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "INBOX",
+                "uid" : 71,
+                "uidValidity" : 2
+              },
+              {
+                "accountID" : "acc-b",
+                "mailboxPath" : "inbox",
+                "uid" : 70,
+                "uidValidity" : 2
+              }
+            ],
+            "rfcMessageID" : "<s1@x>",
+            "sentAt" : 700,
+            "subject" : "Shared",
+            "threadAccountID" : "acc-a",
+            "threadID" : "thr_s"
+          },
+          {
+            "accountID" : "acc-b",
+            "id" : "x2",
+            "isDeleted" : false,
+            "mailboxPath" : "Alpha",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "INBOX",
+                "uid" : 9,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<x2@x>",
+            "sentAt" : 1300,
+            "subject" : "Re: Hello",
+            "threadAccountID" : "acc-b",
+            "threadID" : "thr_b1"
+          }
+        ],
+        "orphanMembership" : false,
+        "retainedMailboxes" : [
+          {
+            "accountID" : "acc-a",
+            "mailboxes" : [
+              {
+                "id" : "mb-a-arc",
+                "path" : "Archive"
+              },
+              {
+                "id" : "mb-a-in",
+                "path" : "INBOX"
+              },
+              {
+                "id" : "mb-a-sent",
+                "path" : "Sent"
+              }
+            ]
+          }
+        ],
+        "ruleRunItems" : [
+          {
+            "accountID" : "acc-a",
+            "actionsJSON" : "[]",
+            "jobIDsJSON" : "[]",
+            "messageID" : "a1",
+            "ordinal" : 0,
+            "ownerAccountID" : "acc-a",
+            "ownershipKind" : "account",
+            "runID" : "run-1",
+            "state" : "completed"
+          },
+          {
+            "accountID" : "acc-b",
+            "actionsJSON" : "[]",
+            "errorMessage" : "slow",
+            "jobIDsJSON" : "[]",
+            "messageID" : "b1",
+            "ordinal" : 1,
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "runID" : "run-1",
+            "state" : "queued"
+          }
+        ],
+        "sendRequests" : [
+          {
+            "id" : "req_2",
+            "ownerAccountID" : "acc-b",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_2\",\"draftID\":\"drf_dev_5\",\"requestedBy\":\"device\",\"status\":\"approved\",\"requestedDraftHash\":\"h-drf_dev_5\",\"riskScore\":1,\"riskFlags\":[]}"
+          }
+        ],
+        "threadIDs" : [
+          "thr_b1"
+        ]
+      }
+    },
+    {
+      "name" : "accountDeletionFacts-acc-c",
+      "request" : {
+        "accountID" : "acc-c",
+        "kind" : "AccountDeletionFacts"
+      },
+      "result" : {
+        "descriptorIssues" : [
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "drafts"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "send_requests"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "mail_rule_run_items"
+          }
+        ],
+        "drafts" : [
+          {
+            "id" : "drf_dev_7",
+            "ownerAccountID" : "acc-c",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"drf_dev_7\",\"accountID\":\"acc-c\",\"from\":\"me@acc-c.example\",\"to\":[\"peer@example.com\"],\"subject\":\"Re: hello\",\"bodyPlain\":\"body\",\"createdBy\":\"device\",\"aiGenerated\":false,\"inReplyTo\":\"<c2@x>\"}",
+            "revision" : 0
+          }
+        ],
+        "kind" : "AccountDeletionFactsResult",
+        "labelIDs" : [
+
+        ],
+        "mailboxIDs" : [
+          "mb-c-in"
+        ],
+        "messages" : [
+          {
+            "accountID" : "acc-c",
+            "id" : "c1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-c",
+                "mailboxPath" : "INBOX",
+                "uid" : 1,
+                "uidValidity" : 3
+              }
+            ],
+            "rfcMessageID" : "<c1@x>",
+            "sentAt" : 1000,
+            "subject" : "Re: Old topic",
+            "threadAccountID" : "acc-c",
+            "threadID" : "thr_uid_c1"
+          },
+          {
+            "accountID" : "acc-c",
+            "id" : "c2",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-c",
+                "mailboxPath" : "INBOX",
+                "uid" : 2,
+                "uidValidity" : 3
+              }
+            ],
+            "rfcMessageID" : "<c2@x>",
+            "sentAt" : 1100,
+            "subject" : "Old Topic ",
+            "threadID" : "thr_uid_c2"
+          },
+          {
+            "accountID" : "acc-c",
+            "id" : "x1",
+            "isDeleted" : false,
+            "mailboxPath" : "Lost",
+            "memberships" : [
+              {
+                "accountID" : "acc-a",
+                "mailboxPath" : "Archive",
+                "uid" : 8,
+                "uidValidity" : 1
+              }
+            ],
+            "rfcMessageID" : "<x1@x>",
+            "sentAt" : 1200,
+            "subject" : "Stray"
+          },
+          {
+            "accountID" : "acc-e",
+            "id" : "y1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-c",
+                "mailboxPath" : "INBOX",
+                "uid" : 3,
+                "uidValidity" : 3
+              }
+            ],
+            "rfcMessageID" : "<y1@x>",
+            "sentAt" : 1600,
+            "subject" : "Gone",
+            "threadID" : "thr_missing"
+          }
+        ],
+        "orphanMembership" : false,
+        "retainedMailboxes" : [
+          {
+            "accountID" : "acc-e",
+            "mailboxes" : [
+              {
+                "id" : "mb-e-in",
+                "path" : "INBOX"
+              }
+            ]
+          }
+        ],
+        "ruleRunItems" : [
+
+        ],
+        "sendRequests" : [
+          {
+            "id" : "req_4",
+            "ownerAccountID" : "acc-c",
+            "ownershipKind" : "account",
+            "payloadJSON" : "{\"id\":\"req_4\",\"draftID\":\"drf_dev_7\",\"requestedBy\":\"device\",\"status\":\"pending\",\"requestedDraftHash\":\"h-drf_dev_7\",\"riskScore\":1,\"riskFlags\":[]}"
+          }
+        ],
+        "threadIDs" : [
+          "thr_uid_c1"
+        ]
+      }
+    },
+    {
+      "name" : "accountDeletionFacts-acc-d",
+      "request" : {
+        "accountID" : "acc-d",
+        "kind" : "AccountDeletionFacts"
+      },
+      "result" : {
+        "descriptorIssues" : [
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "drafts"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "send_requests"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "mail_rule_run_items"
+          }
+        ],
+        "drafts" : [
+
+        ],
+        "kind" : "AccountDeletionFactsResult",
+        "labelIDs" : [
+
+        ],
+        "mailboxIDs" : [
+          "mb-d-in"
+        ],
+        "messages" : [
+
+        ],
+        "orphanMembership" : true,
+        "retainedMailboxes" : [
+
+        ],
+        "ruleRunItems" : [
+
+        ],
+        "sendRequests" : [
+
+        ],
+        "threadIDs" : [
+
+        ]
+      }
+    },
+    {
+      "name" : "accountDeletionFacts-acc-e",
+      "request" : {
+        "accountID" : "acc-e",
+        "kind" : "AccountDeletionFacts"
+      },
+      "result" : {
+        "descriptorIssues" : [
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "drafts"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "send_requests"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "mail_rule_run_items"
+          }
+        ],
+        "drafts" : [
+
+        ],
+        "kind" : "AccountDeletionFactsResult",
+        "labelIDs" : [
+
+        ],
+        "mailboxIDs" : [
+          "mb-e-in"
+        ],
+        "messages" : [
+          {
+            "accountID" : "acc-e",
+            "id" : "y1",
+            "isDeleted" : false,
+            "mailboxPath" : "INBOX",
+            "memberships" : [
+              {
+                "accountID" : "acc-c",
+                "mailboxPath" : "INBOX",
+                "uid" : 3,
+                "uidValidity" : 3
+              }
+            ],
+            "rfcMessageID" : "<y1@x>",
+            "sentAt" : 1600,
+            "subject" : "Gone",
+            "threadID" : "thr_missing"
+          }
+        ],
+        "orphanMembership" : false,
+        "retainedMailboxes" : [
+
+        ],
+        "ruleRunItems" : [
+
+        ],
+        "sendRequests" : [
+
+        ],
+        "threadIDs" : [
+
+        ]
+      }
+    },
+    {
+      "name" : "accountDeletionFacts-acc-zz",
+      "request" : {
+        "accountID" : "acc-zz",
+        "kind" : "AccountDeletionFacts"
+      },
+      "result" : {
+        "descriptorIssues" : [
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "drafts"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "send_requests"
+          },
+          {
+            "ambiguous" : false,
+            "invalid" : false,
+            "table" : "mail_rule_run_items"
+          }
+        ],
+        "drafts" : [
+
+        ],
+        "kind" : "AccountDeletionFactsResult",
+        "labelIDs" : [
+
+        ],
+        "mailboxIDs" : [
+
+        ],
+        "messages" : [
+
+        ],
+        "orphanMembership" : false,
+        "retainedMailboxes" : [
+
+        ],
+        "ruleRunItems" : [
+
+        ],
+        "sendRequests" : [
+
+        ],
+        "threadIDs" : [
+
+        ]
+      }
+    }
+  ]
+}

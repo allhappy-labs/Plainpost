@@ -1,7 +1,10 @@
 import XCTest
 import PlainpostAccountProtocol
 import PlainpostCore
+import GRDB
 import PlainpostDB
+import PlainpostNotificationAvatar
+import PlainpostTestSupport
 @testable import PlainpostUI
 
 final class MacNewMailDeliveryTests: XCTestCase {
@@ -51,6 +54,55 @@ final class MacNewMailDeliveryTests: XCTestCase {
         XCTAssertEqual(authorizationRequestCount, 0)
     }
 
+    // Issue #5: a new-mail alert shows its sender's photo in place of the app icon (a
+    // communication notification), on the Mac and in the iPhone's Direct alerts.
+    func testAnIndividualAlertNamesItsSenderWithThePhoto() async throws {
+        let fixture = try MacDeliveryFixture(messageCount: 1)
+        let center = RecordingSystemNotificationCenter(status: .authorized)
+        let photo = Data("photo".utf8)
+        let delivery = fixture.delivery(center: center, senderAvatar: {
+            NotificationSender(name: $0.name, address: $0.address, imageData: photo)
+        })
+
+        await delivery.drainNowForTesting()
+
+        let added = await center.addedNotifications
+        let notification = try XCTUnwrap(added.only)
+        XCTAssertEqual(notification.sender, NotificationSender(name: "Example Sender", address: "sender@example.com", imageData: photo))
+        let conversation = try XCTUnwrap(notification.conversationIdentifier)
+        XCTAssertTrue(conversation.hasPrefix("plainpost-thread-"))
+        XCTAssertFalse(conversation.contains(fixture.messageIDs[0].rawValue), "opaque, never a mail ID")
+    }
+
+    func testWithoutAPhotoTheAlertShowsTheSendersMonogram() async throws {
+        let fixture = try MacDeliveryFixture(messageCount: 1)
+        let center = RecordingSystemNotificationCenter(status: .authorized)
+        let delivery = MacNewMailDelivery(store: fixture.store, center: center, previewEnabled: { true }, soundsEnabled: { true },
+                                          dateProvider: { fixture.drainAt })
+
+        await delivery.drainNowForTesting()
+
+        let added = await center.addedNotifications
+        let sender = try XCTUnwrap(added.only?.sender)
+        XCTAssertEqual(sender.imageData, SenderAvatarImage.monogramPNG(SenderMonogram(sender: "sender@example.com", displayName: "Example Sender")))
+    }
+
+    func testAnAlertThatHidesItsPreviewOrSummarizesNamesNoSender() async throws {
+        let hidden = try MacDeliveryFixture(messageCount: 1)
+        let hiddenCenter = RecordingSystemNotificationCenter(status: .authorized)
+        await hidden.delivery(center: hiddenCenter, previewEnabled: false).drainNowForTesting()
+        let hiddenAdded = await hiddenCenter.addedNotifications
+        XCTAssertEqual(hiddenAdded.only?.title, "New message")
+        XCTAssertNil(hiddenAdded.only?.sender, "no sender shown, so no photo")
+        XCTAssertNil(hiddenAdded.only?.conversationIdentifier)
+
+        let summary = try MacDeliveryFixture(messageCount: 6)
+        let summaryCenter = RecordingSystemNotificationCenter(status: .authorized)
+        await summary.delivery(center: summaryCenter).drainNowForTesting()
+        let summaryAdded = await summaryCenter.addedNotifications
+        XCTAssertNil(summaryAdded.only?.sender, "a summary has many senders")
+    }
+
     func testMessageAlreadyReadIsSuppressedWithoutAdding() async throws {
         let fixture = try MacDeliveryFixture(messageCount: 1)
         _ = try fixture.store.markSeen(fixture.messageIDs[0], seen: true, actor: Actor(
@@ -70,6 +122,67 @@ final class MacNewMailDeliveryTests: XCTestCase {
         let fixture = try MacDeliveryFixture(messageCount: 1)
         let token = NotificationOpaqueIdentities.messageToken(for: fixture.messageIDs[0].rawValue)
         let center = RecordingSystemNotificationCenter(status: .authorized, delivered: [token])
+        let delivery = fixture.delivery(center: center)
+
+        await delivery.drainNowForTesting()
+
+        let addAttemptCount = await center.addAttemptCount
+        XCTAssertEqual(addAttemptCount, 0)
+        XCTAssertEqual(try fixture.deliveryRecord().state, .suppressed)
+    }
+
+    // From an iPhone screenshot: with its Node accounts in fallback (direct sync), the phone
+    // alerted for mail the Sync Node had already pushed 15 minutes earlier. Mail synced
+    // directly isn't linked to the Node's message, so no token could match. An account the
+    // Node pushes this device's alerts for gets none of its own, in any mode.
+    func testAnAccountTheSyncNodePushesForGetsNoAlertOfItsOwn() async throws {
+        let fixture = try MacDeliveryFixture(messageCount: 1)
+        let center = RecordingSystemNotificationCenter(status: .authorized)
+        let delivery = fixture.delivery(center: center, pushedAccounts: [fixture.account.id])
+
+        await delivery.drainNowForTesting()
+
+        let addAttemptCount = await center.addAttemptCount
+        XCTAssertEqual(addAttemptCount, 0)
+        XCTAssertEqual(try fixture.deliveryRecord().state, .suppressed)
+    }
+
+    func testAnAccountTheSyncNodeDoesNotPushForStillAlerts() async throws {
+        let fixture = try MacDeliveryFixture(messageCount: 1)
+        let center = RecordingSystemNotificationCenter(status: .authorized)
+        let delivery = fixture.delivery(center: center, pushedAccounts: [AccountID("acc-other")])
+
+        await delivery.drainNowForTesting()
+
+        let addAttemptCount = await center.addAttemptCount
+        XCTAssertEqual(addAttemptCount, 1)
+    }
+
+    // A Sync Node push names the Node's message ID. The alert for the same
+    // mirrored message carries that same token, so a device that gets both
+    // (the iPhone: its NSE and its own delivery) can show one.
+    func testMirroredMessageAlertCarriesTheTokenItsNodePushWould() async throws {
+        let fixture = try MacDeliveryFixture(messageCount: 1)
+        try fixture.linkToNode(fixture.messageIDs[0], nodeMessageID: "node-message-1")
+        let center = RecordingSystemNotificationCenter(status: .authorized)
+        let delivery = fixture.delivery(center: center)
+
+        await delivery.drainNowForTesting()
+
+        let added = await center.addedNotifications
+        let notification = try XCTUnwrap(added.only)
+        XCTAssertEqual(notification.userInfo["plainpost.deepLinkToken"],
+                       NotificationOpaqueIdentities.messageToken(for: "node-message-1"))
+        XCTAssertEqual(notification.userInfo["plainpost.openToken"],
+                       NotificationOpaqueIdentities.messageToken(for: fixture.messageIDs[0].rawValue),
+                       "a tap still opens through the local token")
+    }
+
+    func testMirroredMessageWhoseNodePushAlreadyAlertedIsSuppressed() async throws {
+        let fixture = try MacDeliveryFixture(messageCount: 1)
+        try fixture.linkToNode(fixture.messageIDs[0], nodeMessageID: "node-message-1")
+        let center = RecordingSystemNotificationCenter(
+            status: .authorized, delivered: [NotificationOpaqueIdentities.messageToken(for: "node-message-1")])
         let delivery = fixture.delivery(center: center)
 
         await delivery.drainNowForTesting()
@@ -110,27 +223,6 @@ final class MacNewMailDeliveryTests: XCTestCase {
             XCTAssertEqual(authorizationRequestCount, 0)
             XCTAssertEqual(try fixture.deliveryRecord().state, .suppressed)
         }
-    }
-
-    func testDisabledPreferenceSuppressesWithoutConsultingSystemAuthorization() async throws {
-        let fixture = try MacDeliveryFixture(messageCount: 1)
-        let center = RecordingSystemNotificationCenter(status: .authorized)
-        let delivery = MacNewMailDelivery(
-            store: fixture.store,
-            center: center,
-            newMailEnabled: { false },
-            previewEnabled: { true },
-            soundsEnabled: { true },
-            dateProvider: { fixture.drainAt }
-        )
-
-        await delivery.drainNowForTesting()
-
-        let authorizationStatusCheckCount = await center.authorizationStatusCheckCount
-        let addAttemptCount = await center.addAttemptCount
-        XCTAssertEqual(authorizationStatusCheckCount, 0)
-        XCTAssertEqual(addAttemptCount, 0)
-        XCTAssertEqual(try fixture.deliveryRecord().state, .suppressed)
     }
 
     func testTransientAddFailureRetriesThenSubmits() async throws {
@@ -230,7 +322,6 @@ final class MacNewMailDeliveryTests: XCTestCase {
         let second = MacNewMailDelivery(
             store: secondStore,
             center: center,
-            newMailEnabled: { true },
             previewEnabled: { true },
             soundsEnabled: { true },
             dateProvider: { fixture.drainAt }
@@ -245,10 +336,9 @@ final class MacNewMailDeliveryTests: XCTestCase {
         XCTAssertEqual(try fixture.deliveryRecord().state, .submitted)
     }
 
-    func testStartedDeliveryWakesAtTwoSecondAggregationDeadlineWithoutAnotherStoreSignal() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mac-delivery-wake-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+    func testStartedDeliveryWakesAtTheGroupingDeadlineWithoutAnotherStoreSignal() async throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-mac-delivery-wake")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = Account(
@@ -291,7 +381,6 @@ final class MacNewMailDeliveryTests: XCTestCase {
         let delivery = MacNewMailDelivery(
             store: store,
             center: center,
-            newMailEnabled: { true },
             previewEnabled: { true },
             soundsEnabled: { true }
         )
@@ -317,8 +406,7 @@ private final class MacDeliveryFixture: @unchecked Sendable {
     let deliveryID: String
 
     init(messageCount: Int) throws {
-        url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mac-delivery-\(UUID().uuidString).sqlite")
+        url = SQLiteTestFiles.databaseURL("plainpost-mac-delivery")
         store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         account = Account(
@@ -367,22 +455,38 @@ private final class MacDeliveryFixture: @unchecked Sendable {
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: url)
+        FileManager.default.removeSQLiteDatabase(at: url)
         try? FileManager.default.removeItem(at: store.auditLogURL)
     }
 
     func delivery(
         center: RecordingSystemNotificationCenter,
-        now: @escaping @Sendable () -> Date? = { nil }
+        now: @escaping @Sendable () -> Date? = { nil },
+        pushedAccounts: Set<AccountID> = [],
+        previewEnabled: Bool = true,
+        senderAvatar: @escaping @Sendable (NotificationSender) -> NotificationSender = { $0 }
     ) -> MacNewMailDelivery {
         MacNewMailDelivery(
             store: store,
             center: center,
-            newMailEnabled: { true },
-            previewEnabled: { true },
+            previewEnabled: { previewEnabled },
             soundsEnabled: { true },
-            dateProvider: { now() ?? self.drainAt }
+            dateProvider: { now() ?? self.drainAt },
+            pushedAccounts: { pushedAccounts },
+            senderAvatar: senderAvatar
         )
+    }
+
+    func linkToNode(_ messageID: MessageID, nodeMessageID: String) throws {
+        try store.databasePool.write { database in
+            try database.execute(
+                sql: """
+                    INSERT INTO node_mirror_message_links (account_id, node_message_id, message_id, hydration_state)
+                    VALUES (?, ?, ?, 'complete')
+                    """,
+                arguments: [account.id.rawValue, nodeMessageID, messageID.rawValue]
+            )
+        }
     }
 
     func deliveryRecord() throws -> MacNewMailDeliveryRecord {

@@ -1,0 +1,86 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The signed local agent request (agent-actions slice 7; README, \"Agent grants\"): an outside agent's PerformAction is signed with its grant's P-256 key over the Plainpost.CoreAgentRequest.v1 transcript. Each case gives the request as the agent sends it without its signature member (input.request), its signature's sequence and issuedAt, and the test private key (the SHA-256 of 'plainpost core-api-v1 agent grant vector key', unpadded base64url); expect is the request's canonical JSON (RFC 8785) without signature, that body's SHA-256, the transcript (each field a four-byte big-endian length and its bytes: the domain, the two-byte version 1, the grant ID's 16 bytes, the eight-byte sequence, the kind, the body's SHA-256, issuedAt), the public key (SEC1 uncompressed), a signature (r ‖ s) that must verify over SHA-256 of the transcript, and the same key's signature over the transcript with the Node's agent domain (Plainpost.NodeAgentRequest.v1) in place of the first field, which must not. Readers: core/agentgrants TestVectorCoreAgentRequests (which also checks that signature is RFC 6979's); PlainpostCLITests CoreAgentRequestVectorTests (the CLI's signer, AgentRequestSigning).",
+  "source": "spec",
+  "cases": [
+    {
+      "doc": "A mark_read under a grant: the canonical body (members sorted, no whitespace), its SHA-256, the transcript and a signature that verifies.",
+      "expect": {
+        "bodySHA256": "y3AjPNrdF_5zI1UUYEksDE31QpEDhC1S7FQOKfKrsQs",
+        "canonicalBody": "{\"action\":{\"kind\":\"mail.mark_read\",\"messageIDs\":[\"m1\"]},\"actor\":{\"origin\":\"agent\",\"surface\":\"mcp\"},\"context\":{\"attended\":true,\"tainted\":false},\"grantID\":\"13d72948-17a8-51a7-bc6d-8898957ba049\",\"idempotencyKey\":\"5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69\",\"kind\":\"PerformAction\"}",
+        "nodeDomainSignature": "BmItJ2Wm26ZLRLflgOVO3ocruWyVHmkJgtfsmheW4N6LzRUDoSguUybJ8GmLM8PM2zUtl2kjYsJzwwit93gddQ",
+        "publicKey": "BJODLBL567OX-_r50Crfs-ZDbmEaZpFsahEX3o6_Eq6qhF0tJax6QHS8-99xbGEJoD8xMpJ_kZB332E83jho1bg",
+        "signature": "yHd3w819eNkaOlnzm4d3v2Rc5_8pr5aZDoaHf58bCeeAGtoRPYUKyEeHZWcHXCNlPsJMY4g4MyKJVp3yy9oAdQ",
+        "transcript": "AAAAHVBsYWlucG9zdC5Db3JlQWdlbnRSZXF1ZXN0LnYxAAAAAgABAAAAEBPXKUgXqFGnvG2ImJV7oEkAAAAIAAAAAAAAAAEAAAANUGVyZm9ybUFjdGlvbgAAACDLcCM82t0X_nMjVRRgSSwMTfVCkQOELVLsVA4p8quxCwAAABQyMDI2LTExLTIxVDEwOjAwOjAwWg"
+      },
+      "id": "transcript-mark-read",
+      "input": {
+        "issuedAt": "2026-11-21T10:00:00Z",
+        "privateKey": "FbRl6jAfZbxbQ4kvcPieik6i0p_SbTzxqCBmi6L1HIA",
+        "request": {
+          "action": {
+            "kind": "mail.mark_read",
+            "messageIDs": [
+              "m1"
+            ]
+          },
+          "actor": {
+            "origin": "agent",
+            "surface": "mcp"
+          },
+          "context": {
+            "attended": true,
+            "tainted": false
+          },
+          "grantID": "13d72948-17a8-51a7-bc6d-8898957ba049",
+          "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+          "kind": "PerformAction"
+        },
+        "sequence": 1
+      }
+    },
+    {
+      "doc": "Strings keep only JSON's required escapes (a quote, a backslash, \\n, \\t, \\u0001 in lowercase hex) and everything else as UTF-8 (é, ✓, U+2028, an emoji), an empty array stays, integers are plain digits, and the largest sequence is eight bytes.",
+      "expect": {
+        "bodySHA256": "JGd8NHKwpFvBL4CSPZvIkt8q4yY-ny4n6dAKYRRVCXo",
+        "canonicalBody": "{\"action\":{\"destination\":\"Archive/2026 \\\"Q4\\\"\",\"kind\":\"mail.move\",\"messageIDs\":[\"m1\",\"m2\"]},\"actor\":{\"origin\":\"agent\",\"runID\":\"run-1\",\"surface\":\"mcp\"},\"context\":{\"attended\":false,\"scopeMessageIDs\":[],\"tainted\":true},\"grantID\":\"13d72948-17a8-51a7-bc6d-8898957ba049\",\"idempotencyKey\":\"6a1d3b7f-9c2e-4d4f-8b80-2f3e4d5c6b7a\",\"kind\":\"PerformAction\",\"undoTitle\":\"Moved \\\"2\\\" \\\\ é ✓   😀\\n\\t\\u0001\",\"undoWindowMs\":600000}",
+        "nodeDomainSignature": "6TSs-05Fq1XuiS60ll3FkQXPZN2a4uHKg4lhHUcE_SrUj6P0l5_pBumvzBjJ-0woy4wLdIpQYtkrbdh8qa8hCg",
+        "publicKey": "BJODLBL567OX-_r50Crfs-ZDbmEaZpFsahEX3o6_Eq6qhF0tJax6QHS8-99xbGEJoD8xMpJ_kZB332E83jho1bg",
+        "signature": "5wg8Axen2AoGu9SCumZL2Yx0u1gYwlBrWppte35lEeORVkgZZKxcyWY-PkEI12I2FS0v5Bnk1pe3tXmvLFPPbQ",
+        "transcript": "AAAAHVBsYWlucG9zdC5Db3JlQWdlbnRSZXF1ZXN0LnYxAAAAAgABAAAAEBPXKUgXqFGnvG2ImJV7oEkAAAAIAB________8AAAANUGVyZm9ybUFjdGlvbgAAACAkZ3w0crCkW8EvgJI9m8iS3yrjJj6fLifp0AphFFUJegAAABQyMDI2LTExLTIxVDEwOjA0OjU5Wg"
+      },
+      "id": "transcript-escapes-and-integers",
+      "input": {
+        "issuedAt": "2026-11-21T10:04:59Z",
+        "privateKey": "FbRl6jAfZbxbQ4kvcPieik6i0p_SbTzxqCBmi6L1HIA",
+        "request": {
+          "action": {
+            "destination": "Archive/2026 \"Q4\"",
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1",
+              "m2"
+            ]
+          },
+          "actor": {
+            "origin": "agent",
+            "runID": "run-1",
+            "surface": "mcp"
+          },
+          "context": {
+            "attended": false,
+            "scopeMessageIDs": [],
+            "tainted": true
+          },
+          "grantID": "13d72948-17a8-51a7-bc6d-8898957ba049",
+          "idempotencyKey": "6a1d3b7f-9c2e-4d4f-8b80-2f3e4d5c6b7a",
+          "kind": "PerformAction",
+          "undoTitle": "Moved \"2\" \\ é ✓   😀\n\t\u0001",
+          "undoWindowMs": 600000
+        },
+        "sequence": 9007199254740991
+      }
+    }
+  ]
+}

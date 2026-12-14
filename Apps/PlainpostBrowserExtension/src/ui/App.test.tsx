@@ -200,6 +200,38 @@ describe('popup connection and list states', () => {
     expect(retryConnection).toHaveBeenCalledOnce();
   });
 
+  it('shows the pairing code with a copy button when the extension is not approved yet (#81)', async () => {
+    const pairing = { code: 'plainpost-browser-client:eyJhZ2VudEtleSI6IkJBQkMifQ', fingerprint: 'A1B2 C3D4' };
+    const unreadList = vi.fn()
+      .mockRejectedValueOnce(new PlainpostAPIError('PERMISSION_DENIED', 'Not approved: paste the code.', pairing))
+      .mockResolvedValue({ messages: [], lastSuccessfulSyncAt: null });
+    const controller = new PopupController(fakeClient({ unreadList }));
+    await controller.open();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<App controller={controller} />);
+
+    expect(screen.getByRole('heading', { name: 'Approve this extension in Plainpost' })).toBeVisible();
+    expect(screen.getByText(/Settings › Privacy › Connected clients/)).toBeVisible();
+    expect(screen.getByLabelText('Pairing code')).toHaveTextContent(pairing.code);
+    expect(screen.getByText('Key fingerprint A1B2 C3D4')).toBeVisible();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Copy pairing code' }));
+    expect(writeText).toHaveBeenCalledWith(pairing.code);
+    expect(screen.getByRole('status')).toHaveTextContent('Pairing code copied.');
+
+    await userEvent.click(screen.getByRole('button', { name: "I've approved it" }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent("You're caught up"));
+  });
+
+  it('keeps the plain unavailable state for a refusal without a pairing code', async () => {
+    const controller = new PopupController(fakeClient({
+      unreadList: vi.fn().mockRejectedValue(new PlainpostAPIError('PERMISSION_DENIED', 'Not allowed.')),
+    }));
+    await controller.open();
+    expect(controller.state.kind).toBe('unavailable');
+  });
+
   it('fails closed with the exact version-mismatch copy', async () => {
     const controller = new PopupController(fakeClient({
       unreadList: vi.fn().mockRejectedValue(

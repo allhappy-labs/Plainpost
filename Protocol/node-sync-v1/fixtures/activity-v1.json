@@ -1,0 +1,198 @@
+{
+  "kind": "node-sync-v1.vectors",
+  "schemaVersion": 1,
+  "description": "activity.v1 (team-foundations design 2.7, TF-13): one append-only activity log entry, never content. input.json is an entry's exact bytes; expect error none (the reader takes it and writes the same bytes back) or invalid (refused). Readers: protocol/activity TestVectorActivity (Go, read by the Node's internal/node/activity and the core's log, TF-14) and core/ffi TestVectorActivityThroughTheCoreAPI (every entry decodes as core-api-v1's activityEntry and encodes back to the same bytes).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "entry-encode-device-human",
+      "doc": "A person archives a message from their device: principal device with its person, origin human, surface ui.",
+      "input": {
+        "json": "{\"action\":\"mail.archive\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\",\"surface\":\"ui\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"operationID\":\"mutation-0006\",\"result\":\"applied\",\"seq\":\"1\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "entry-encode-grant-agent",
+      "doc": "An outside agent acting under a grant: principal agent with its grant, its issuing device as principalID, origin agent with its run.",
+      "input": {
+        "json": "{\"action\":\"mail.flag\",\"actor\":{\"grantID\":\"55555555-5555-4555-8555-555555555555\",\"origin\":\"agent\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"agent\",\"principalID\":\"22222222-2222-4222-8222-222222222222\",\"runID\":\"run-0001\",\"surface\":\"mcp\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"operationID\":\"mutation-0102\",\"result\":\"applied\",\"seq\":\"2\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "entry-node-rule-names-creator",
+      "doc": "A rule the Node ran writes principal node and names the person who created the rule.",
+      "input": {
+        "json": "{\"action\":\"mail.move\",\"actor\":{\"origin\":\"rule\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"node\",\"principalID\":\"33333333-3333-4333-8333-333333333333\",\"surface\":\"rule\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"3\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "entry-node-schedule-names-creator",
+      "doc": "A scheduled send the Node fired: principal node, origin schedule, the person who scheduled it.",
+      "input": {
+        "json": "{\"action\":\"draft.send\",\"actor\":{\"origin\":\"schedule\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"node\",\"principalID\":\"33333333-3333-4333-8333-333333333333\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"uncertain\",\"seq\":\"4\",\"target\":{\"id\":\"draft-001\",\"kind\":\"draft\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "entry-device-in-app-agent",
+      "doc": "Ask Mail acting through the device key: principal device, origin agent with its run.",
+      "input": {
+        "json": "{\"action\":\"mail.trash\",\"actor\":{\"origin\":\"agent\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\",\"runID\":\"run-0002\",\"surface\":\"agent_chat\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"operationID\":\"mutation-0103\",\"result\":\"conflicted\",\"seq\":\"5\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "action-and-target-kind-unknown-kept",
+      "doc": "action and target.kind are tokens: a reader keeps ones it has no name for.",
+      "input": {
+        "json": "{\"action\":\"calendar.add_event\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"rejected\",\"seq\":\"6\",\"target\":{\"conversationKey\":\"ck_0001\",\"id\":\"event-001\",\"kind\":\"calendar_event\"}}"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "operator-without-person",
+      "doc": "The operator acts for no person.",
+      "input": {
+        "json": "{\"action\":\"tenant.erase\",\"actor\":{\"origin\":\"human\",\"principal\":\"operator\",\"principalID\":\"33333333-3333-4333-8333-333333333333\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"7\",\"target\":{\"id\":\"33333333-3333-4333-8333-333333333333\",\"kind\":\"tenant\"}}"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "no-content-members-rejected",
+      "doc": "An entry never holds content: a subject member is refused, not ignored.",
+      "input": {
+        "json": "{\"action\":\"mail.archive\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"8\",\"subject\":\"Quarterly plan\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "no-content-target-members-rejected",
+      "doc": "Nor does its target: an address member is refused.",
+      "input": {
+        "json": "{\"action\":\"mail.archive\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"8\",\"target\":{\"address\":\"ada@example.test\",\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "node-principal-without-person-rejected",
+      "doc": "A Node-run rule or job always names the person who created it.",
+      "input": {
+        "json": "{\"action\":\"mail.move\",\"actor\":{\"origin\":\"rule\",\"principal\":\"node\",\"principalID\":\"33333333-3333-4333-8333-333333333333\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"9\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "agent-principal-human-origin-rejected",
+      "doc": "A grant's actions are always origin agent.",
+      "input": {
+        "json": "{\"action\":\"mail.flag\",\"actor\":{\"grantID\":\"55555555-5555-4555-8555-555555555555\",\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"agent\",\"principalID\":\"22222222-2222-4222-8222-222222222222\",\"runID\":\"run-0001\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"10\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "agent-principal-without-grant-rejected",
+      "doc": "Principal agent names its grant.",
+      "input": {
+        "json": "{\"action\":\"mail.flag\",\"actor\":{\"origin\":\"agent\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"agent\",\"principalID\":\"22222222-2222-4222-8222-222222222222\",\"runID\":\"run-0001\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"11\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "device-principal-with-grant-rejected",
+      "doc": "Only an agent principal carries a grant.",
+      "input": {
+        "json": "{\"action\":\"mail.flag\",\"actor\":{\"grantID\":\"55555555-5555-4555-8555-555555555555\",\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"12\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "device-principal-schedule-rejected",
+      "doc": "Origin schedule is the Node's own.",
+      "input": {
+        "json": "{\"action\":\"mail.flag\",\"actor\":{\"origin\":\"schedule\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"13\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "agent-origin-without-run-rejected",
+      "doc": "An agent's action belongs to a run.",
+      "input": {
+        "json": "{\"action\":\"mail.flag\",\"actor\":{\"origin\":\"agent\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"14\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "unknown-result-rejected",
+      "doc": "result is closed: applied, rejected, conflicted or uncertain.",
+      "input": {
+        "json": "{\"action\":\"mail.archive\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"pending\",\"seq\":\"8\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "unknown-principal-rejected",
+      "doc": "principal is closed.",
+      "input": {
+        "json": "{\"action\":\"mail.archive\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"robot\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"8\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "zero-seq-rejected",
+      "doc": "seq starts at 1.",
+      "input": {
+        "json": "{\"action\":\"mail.archive\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"0\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "noncanonical-order-rejected",
+      "doc": "Entries are canonical JSON: members in lexicographic order, no whitespace.",
+      "input": {
+        "json": "{\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\",\"principal\":\"device\",\"principalID\":\"22222222-2222-4222-8222-222222222222\"},\"action\":\"mail.archive\",\"at\":\"2026-11-20T12:00:00Z\",\"kind\":\"activity.v1\",\"result\":\"applied\",\"seq\":\"8\",\"target\":{\"id\":\"message-001\",\"kind\":\"message\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    }
+  ]
+}

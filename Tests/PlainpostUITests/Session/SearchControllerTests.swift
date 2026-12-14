@@ -7,14 +7,11 @@ final class SearchControllerTests: XCTestCase {
     private func make(canAskMail: Bool = true, asked: ((String) -> Void)? = nil)
         -> (SearchController, MailboxController) {
         let mailbox = MailboxController(
-            destination: .smartInbox, mode: InboxDisplayMode.focusedList.rawValue, selectedMessageID: nil,
-            navigation: MailboxWorkspaceNavigationState(initialContext: .smartInboxOverview)
+            destination: .smartInbox, selectedMessageID: nil,
+            navigation: MailboxWorkspaceNavigationState(initialContext: .mailbox(destination: .smartInbox))
         )
         let controller = SearchController(
             search: .designTips(),
-            rebuild: MailSearchIndexRebuildController(
-                indexState: { .unavailable }, rebuild: {}, allowsRebuild: true, announce: { _ in }
-            ),
             mailbox: mailbox,
             accounts: { [] }, askMail: { asked?($0) }, canAskMail: { canAskMail }, afterOpen: { _ in }
         )

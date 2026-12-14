@@ -52,4 +52,31 @@ final class MailStoreChangeMonitorTests: XCTestCase {
         XCTAssertEqual(monitor.accountRevision, 1)
         XCTAssertEqual(monitor.operationRevision, 1)
     }
+
+    /// A running job's progress moves only its own revision (the approvals and the status line follow
+    /// `operationRevision`, which doesn't move), at once and then at most once a second, the last step always.
+    @MainActor
+    func testAJobsProgressMovesOnlyItsOwnRevisionAtMostOnceASecond() async throws {
+        let center = NotificationCenter()
+        let monitor = MailStoreChangeMonitor(notificationCenter: center, observeDistributedNotifications: false)
+        let start = ContinuousClock.now
+
+        for _ in 0..<20 {
+            post(.jobProgress, to: center)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await waitUntil { monitor.jobProgressRevision >= 1 }
+        if ContinuousClock.now - start < .milliseconds(900) {
+            XCTAssertEqual(monitor.jobProgressRevision, 1, "the first step at once, the rest wait out the second")
+        }
+        // The trailing one: the last step is never dropped.
+        try await waitUntil { monitor.jobProgressRevision == 2 }
+        let trailingAt = ContinuousClock.now - start
+        XCTAssertGreaterThanOrEqual(trailingAt, .milliseconds(950))
+        try await Task.sleep(for: .milliseconds(1_200))
+        XCTAssertEqual(monitor.jobProgressRevision, 2, "nothing more without a new step")
+        XCTAssertEqual(monitor.operationRevision, 0, "the approvals don't read again on a step")
+        XCTAssertEqual(monitor.mailboxRevision, 0)
+        XCTAssertEqual(monitor.accountRevision, 0)
+    }
 }

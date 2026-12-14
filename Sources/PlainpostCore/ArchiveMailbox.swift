@@ -12,8 +12,9 @@ import Foundation
 ///    Mail is how Gmail archives over IMAP: it removes the Inbox label;
 /// 3. a mailbox named `Archive` (any case) at the top level or under INBOX;
 /// 4. elsewhere, a `\All` mailbox when nothing above exists.
-/// Without any of these the account has no Archive, and Archive refuses
-/// before any command that changes mail.
+/// Without any of these, `resolve` creates a top-level `Archive` once (never on
+/// Gmail, which has All Mail). When the server refuses, the account has no
+/// Archive, and Archive refuses before any command that changes mail.
 public enum ArchiveMailbox {
     public static let noArchiveMessage = "This account has no Archive folder, so the message wasn't archived."
 
@@ -21,8 +22,13 @@ public enum ArchiveMailbox {
     /// Archive was resolved. Requesting it means "this account's Archive".
     public static let defaultName = "Archive"
 
-    /// The account's Archive among its listed mailboxes. Nil when it has none.
-    public static func path(in mailboxes: [Mailbox]) -> String? {
+    /// The folder `resolve` creates for an account that has no Archive.
+    public static let createdName = "Archive"
+
+    /// The account's Archive among its listed mailboxes. Nil when it has none. A
+    /// mailbox that can't be selected is never the Archive, as on the Node.
+    public static func path(in listed: [Mailbox]) -> String? {
+        let mailboxes = listed.filter(\.isSelectable)
         if let marked = mailboxes.first(where: { isSpecialUse($0.specialUse, "\\Archive") }) {
             return marked.path
         }
@@ -67,18 +73,6 @@ public enum ArchiveMailbox {
             return true
         }
         return destination.caseInsensitiveCompare(requested) == .orderedSame
-    }
-
-    /// The destination for an archive on `client`: from the cached folder
-    /// list, else from the server's LIST (the cached list may predate the
-    /// folder). Throws `validationFailed(noArchiveMessage)` when the account
-    /// has no Archive, before any UID command.
-    public static func resolve(
-        requested: String?, client: IMAPClientProtocol, cachedMailboxes: [Mailbox]
-    ) async throws -> String {
-        if let destination = destination(requested: requested, in: cachedMailboxes) { return destination }
-        if let destination = destination(requested: requested, in: try await client.listMailboxes()) { return destination }
-        throw PlainpostError.validationFailed(noArchiveMessage)
     }
 
     /// Whether this mailbox is the account's Archive. With the account's folder

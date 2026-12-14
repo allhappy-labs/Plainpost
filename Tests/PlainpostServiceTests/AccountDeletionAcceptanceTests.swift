@@ -1,3 +1,4 @@
+import PlainpostTestSupport
 import XCTest
 import SQLite3
 import PlainpostAccounts
@@ -202,16 +203,12 @@ final class AccountDeletionAcceptanceTests: XCTestCase {
                 AccountSetupService(
                     store: store,
                     credentials: assembly.vault,
-                    imapClientFactory: { _, _ in
-                        transports.recordIMAPConstruction()
-                        fatalError("Account deletion must not construct an IMAP transport.")
-                    },
                     smtpClientFactory: { _, _ in
                         transports.recordSMTPConstruction()
                         fatalError("Account deletion must not construct an SMTP transport.")
                     }
                 )
-            }
+            }, nodeMailWriter: store
         )
     }
 
@@ -229,6 +226,7 @@ final class AccountDeletionAcceptanceTests: XCTestCase {
         guard sqlite3_open(url.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: url.path)
         defer { sqlite3_close(database) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://plainpost.app/protocol/node-sync-v1/node-sync-mail-mode.schema.json",
   "title": "Plainpost closed node-sync-v1 mail-mode wire object",
-  "$comment": "Additive sibling of node-sync.schema.json; existing families are unchanged. x-plainpost-maxUtf8Bytes and x-plainpost-maxCanonicalBytes are byte ceilings (see validate-max-utf8-bytes.cjs); maxLength remains conservative compatibility protection. Ordering, uniqueness and cross-field rules that JSON Schema cannot express are listed in mail-mode.md and pinned by fixtures/mail-mode-v1.json.",
+  "$comment": "Additive sibling of node-sync.schema.json; existing families are unchanged. x-plainpost-maxUtf8Bytes and x-plainpost-maxCanonicalBytes are byte ceilings (see validate-max-utf8-bytes.cjs); maxLength remains conservative compatibility protection. Ordering, uniqueness and cross-field rules that JSON Schema cannot express are listed in mail-mode.md and pinned by fixtures/mail-mode-v1.json (and fixtures/mailbox-page-request-v1.json for the mailbox-page request, which only the Go codecs read).",
   "x-plainpost-maxCanonicalBytes": 1048576,
   "oneOf": [
     { "$ref": "#/$defs/mailCapabilities" }, { "$ref": "#/$defs/mailAccountsResult" },
@@ -10,7 +10,10 @@
     { "$ref": "#/$defs/providerImportResult" }, { "$ref": "#/$defs/providerRemoveRequest" },
     { "$ref": "#/$defs/providerRemoveResult" }, { "$ref": "#/$defs/accountSnapshotRequest" },
     { "$ref": "#/$defs/mirrorCoordinatesRequest" }, { "$ref": "#/$defs/mirrorCoordinatesResult" },
-    { "$ref": "#/$defs/mailDeltaPage" }
+    { "$ref": "#/$defs/mailDeltaPage" }, { "$ref": "#/$defs/googleProviderCapabilities" },
+    { "$ref": "#/$defs/googleAuthorizeRequest" }, { "$ref": "#/$defs/gmailPasswordImportRequest" },
+    { "$ref": "#/$defs/microsoftProviderCapabilities" }, { "$ref": "#/$defs/microsoftAuthorizeRequest" },
+    { "$ref": "#/$defs/mailboxPageRequest" }, { "$ref": "#/$defs/viewPageRequest" }
   ],
   "$defs": {
     "identifier": { "type": "string", "minLength": 1, "maxLength": 512, "x-plainpost-maxUtf8Bytes": 512, "pattern": "^[^\\u0000]*$" },
@@ -23,8 +26,13 @@
     "providerIdentity": { "type": "string", "minLength": 3, "maxLength": 320, "x-plainpost-maxUtf8Bytes": 320, "pattern": "^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@[a-z0-9.-]+$" },
     "providerKind": { "enum": ["gmail", "generic"] },
     "mailAccountState": { "enum": ["ready", "degraded", "authentication_required"] },
+    "mailAccountReason": { "$comment": "Forward-compatible: a reader that doesn't know a reason reads it as unknown and keeps the account (mail-mode.md, /v1/mail/accounts).", "x-plainpost-forwardCompatible": true, "enum": ["provider_dns", "provider_unreachable", "provider_timeout", "provider_tls", "provider_protocol", "provider_authentication", "provider_rate_limited", "provider_unavailable", "node_misconfigured", "credential_subject_left"] },
     "mailPrimaryState": { "enum": ["available", "unavailable", "none"] },
+    "gmailAppPassword": { "type": "string", "minLength": 16, "maxLength": 64, "x-plainpost-maxUtf8Bytes": 64, "pattern": "^(?: *[a-z]){16} *$" },
     "credentialSecret": { "type": "string", "minLength": 1, "maxLength": 16384, "x-plainpost-maxUtf8Bytes": 16384, "pattern": "^[^\\r\\n\\u0000]+$" },
+    "authorizationCode": { "type": "string", "minLength": 1, "maxLength": 4096, "x-plainpost-maxUtf8Bytes": 4096, "pattern": "^[^\\r\\n\\u0000]+$" },
+    "pkceCodeVerifier": { "type": "string", "minLength": 43, "maxLength": 128, "x-plainpost-maxUtf8Bytes": 128, "pattern": "^[A-Za-z0-9._~-]+$" },
+    "loopbackRedirectURI": { "type": "string", "minLength": 1, "maxLength": 2048, "x-plainpost-maxUtf8Bytes": 2048, "pattern": "^http://(?:127\\.0\\.0\\.1|\\[::1\\]):(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/[A-Za-z0-9._~/-]*$" },
     "username": { "type": "string", "minLength": 1, "maxLength": 512, "x-plainpost-maxUtf8Bytes": 512, "pattern": "^[^\\r\\n\\u0000]+$" },
     "host": { "type": "string", "minLength": 1, "maxLength": 253, "x-plainpost-maxUtf8Bytes": 253, "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$" },
     "port": { "type": "string", "minLength": 1, "maxLength": 5, "x-plainpost-maxUtf8Bytes": 5, "pattern": "^(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$" },
@@ -34,8 +42,8 @@
     "flag": { "enum": ["answered", "deleted", "draft", "flagged", "seen"] },
     "change": {
       "oneOf": [
-        { "type": "object", "additionalProperties": false, "required": ["kind", "logicalMailboxID", "messageID", "threadID"], "properties": { "kind": { "const": "upsert" }, "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }, "messageID": { "$ref": "#/$defs/identifier" }, "threadID": { "$ref": "#/$defs/identifier" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind", "logicalMailboxID", "messageID", "threadID"], "properties": { "kind": { "const": "membership_removed" }, "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }, "messageID": { "type": "null" }, "threadID": { "type": "null" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "logicalMailboxID", "messageID", "threadID"], "properties": { "flagsOnly": { "const": true }, "hasCalendarPart": { "const": true }, "kind": { "const": "upsert" }, "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }, "messageID": { "$ref": "#/$defs/identifier" }, "threadID": { "$ref": "#/$defs/identifier" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "logicalMailboxID", "messageID", "threadID"], "properties": { "kind": { "const": "membership_removed" }, "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }, "messageID": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/identifier" }] }, "threadID": { "type": "null" } } },
         { "type": "object", "additionalProperties": false, "required": ["kind", "logicalMailboxID", "messageID", "threadID"], "properties": { "kind": { "const": "tombstoned" }, "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }, "messageID": { "$ref": "#/$defs/identifier" }, "threadID": { "type": "null" } } },
         { "type": "object", "additionalProperties": false, "required": ["kind", "logicalMailboxID", "messageID", "threadID"], "properties": { "kind": { "enum": ["epoch_reset", "baseline_complete"] }, "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }, "messageID": { "type": "null" }, "threadID": { "type": "null" } } }
       ]
@@ -58,6 +66,7 @@
         "primary": { "type": "boolean" },
         "providerIdentity": { "$ref": "#/$defs/providerIdentity" },
         "providerKind": { "$ref": "#/$defs/providerKind" },
+        "reason": { "$ref": "#/$defs/mailAccountReason" },
         "state": { "$ref": "#/$defs/mailAccountState" }
       }
     },
@@ -103,6 +112,7 @@
         "googleImport": { "type": "boolean" },
         "imapImport": { "type": "boolean" },
         "kind": { "const": "node-sync.mail-capabilities.v1" },
+        "mailboxLimit": { "type": "integer", "minimum": 1, "maximum": 200 },
         "mirrorCoordinates": { "type": "boolean" },
         "multiAccount": { "type": "boolean" },
         "version": { "const": "1" }
@@ -113,7 +123,9 @@
       "properties": {
         "accounts": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/mailAccount" } },
         "kind": { "const": "node-sync.mail-accounts-result.v1" },
-        "primaryState": { "$ref": "#/$defs/mailPrimaryState" }
+        "primaryState": { "$ref": "#/$defs/mailPrimaryState" },
+        "removed": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/logicalMailboxID" } },
+        "unavailable": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/logicalMailboxID" } }
       }
     },
     "googleTokenImportRequest": {
@@ -123,6 +135,55 @@
         "kind": { "const": "node-sync.google-token-import-request.v1" },
         "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" },
         "refreshToken": { "$ref": "#/$defs/credentialSecret" }
+      }
+    },
+    "googleProviderCapabilities": {
+      "type": "object", "additionalProperties": false, "required": ["googleAuthorize", "kind"],
+      "properties": {
+        "googleAuthorize": { "type": "boolean" },
+        "kind": { "const": "node-sync.google-provider-capabilities.v1" }
+      }
+    },
+    "googleAuthorizeRequest": {
+      "type": "object", "additionalProperties": false, "required": ["authorizationCode", "codeVerifier", "expectedProviderIdentity", "kind", "logicalMailboxID", "redirectURI"],
+      "properties": {
+        "authorizationCode": { "$ref": "#/$defs/authorizationCode" },
+        "codeVerifier": { "$ref": "#/$defs/pkceCodeVerifier" },
+        "expectedProviderIdentity": { "$ref": "#/$defs/providerIdentity" },
+        "kind": { "const": "node-sync.google-authorize-request.v1" },
+        "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" },
+        "redirectURI": { "$ref": "#/$defs/loopbackRedirectURI" }
+      }
+    },
+    "microsoftRedirectURI": { "type": "string", "maxLength": 2048, "x-plainpost-maxUtf8Bytes": 2048, "pattern": "^(?:http://127\\.0\\.0\\.1:(?:102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/oauth/mail/microsoft|msauth\\.[a-z][a-z0-9+.-]{0,120}://auth)$" },
+    "microsoftProviderCapabilities": {
+      "type": "object", "additionalProperties": false, "required": ["authorize", "kind", "scopes"],
+      "properties": {
+        "authorize": { "type": "boolean" },
+        "clientID": { "type": "string", "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$" },
+        "kind": { "const": "node-sync.microsoft-provider-capabilities.v1" },
+        "scopes": { "type": "array", "items": { "enum": ["https://graph.microsoft.com/Mail.Send", "https://graph.microsoft.com/User.Read", "https://outlook.office.com/IMAP.AccessAsUser.All", "https://outlook.office.com/SMTP.Send", "offline_access"] } }
+      }
+    },
+    "microsoftAuthorizeRequest": {
+      "type": "object", "additionalProperties": false, "required": ["authorizationCode", "codeVerifier", "expectedProviderIdentity", "kind", "logicalMailboxID", "redirectURI"],
+      "properties": {
+        "authorizationCode": { "$ref": "#/$defs/authorizationCode" },
+        "codeVerifier": { "$ref": "#/$defs/pkceCodeVerifier" },
+        "expectedProviderIdentity": { "$ref": "#/$defs/providerIdentity" },
+        "kind": { "const": "node-sync.microsoft-authorize-request.v1" },
+        "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" },
+        "redirectURI": { "$ref": "#/$defs/microsoftRedirectURI" }
+      }
+    },
+    "gmailPasswordImportRequest": {
+      "type": "object", "additionalProperties": false, "required": ["expectedProviderIdentity", "kind", "logicalMailboxID", "password", "roles"],
+      "properties": {
+        "expectedProviderIdentity": { "$ref": "#/$defs/providerIdentity" },
+        "kind": { "const": "node-sync.gmail-password-import-request.v1" },
+        "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" },
+        "password": { "$ref": "#/$defs/gmailAppPassword" },
+        "roles": { "$ref": "#/$defs/mailboxRolePaths" }
       }
     },
     "imapProviderImportRequest": {
@@ -173,6 +234,48 @@
         "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }
       }
     },
+    "mailboxPageCursor": { "type": "string", "minLength": 1, "maxLength": 4096, "x-plainpost-maxUtf8Bytes": 4096, "pattern": "^[^\\u0000]*$" },
+    "mailboxPageTimestamp": { "$comment": "RFC 3339 UTC to the second, as a message's receivedAt; the codecs also refuse a date the calendar does not have and the year 0000 (mail-mode.md).", "type": "string", "minLength": 20, "maxLength": 20, "x-plainpost-maxUtf8Bytes": 20, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "mailboxPageBoundary": {
+      "type": "object", "additionalProperties": false, "required": ["messageID", "receivedAt"],
+      "properties": {
+        "messageID": { "$ref": "#/$defs/identifier" },
+        "receivedAt": { "$ref": "#/$defs/mailboxPageTimestamp" }
+      }
+    },
+    "mailboxPageRequest": {
+      "$comment": "after and before are each optional and never both present (mail-mode.md).",
+      "type": "object", "additionalProperties": false, "required": ["kind", "limit", "logicalMailboxID", "mailboxPath"],
+      "properties": {
+        "after": { "$ref": "#/$defs/mailboxPageCursor" },
+        "before": { "$ref": "#/$defs/mailboxPageBoundary" },
+        "kind": { "const": "node-sync.mailbox-page-request.v1" },
+        "limit": { "$ref": "#/$defs/pageLimit" },
+        "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" },
+        "mailboxPath": { "$ref": "#/$defs/mailboxPath" }
+      }
+    },
+    "viewPageFilter": {
+      "$comment": "Which of the account's messages a view page lists (mail-mode.md, \"View pages\"). flagged: a message with an active membership flagged. unseen: one with an active membership in mailboxPath (INBOX in any case names the account's Inbox) that is neither seen nor deleted. thread: one whose Message-ID, In-Reply-To or a References entry, trimmed, without enclosing angle brackets and lowercased, is one of roots. mailboxPath is present exactly for unseen, roots exactly for thread (sorted ascending, unique, each normalized so).",
+      "type": "object", "additionalProperties": false, "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["flagged", "thread", "unseen"] },
+        "mailboxPath": { "$ref": "#/$defs/mailboxPath" },
+        "roots": { "type": "array", "minItems": 1, "maxItems": 256, "items": { "$ref": "#/$defs/messageReference" } }
+      }
+    },
+    "viewPageRequest": {
+      "$comment": "after and before are each optional and never both present (mail-mode.md, \"View pages\").",
+      "type": "object", "additionalProperties": false, "required": ["filter", "kind", "limit", "logicalMailboxID"],
+      "properties": {
+        "after": { "$ref": "#/$defs/mailboxPageCursor" },
+        "before": { "$ref": "#/$defs/mailboxPageBoundary" },
+        "filter": { "$ref": "#/$defs/viewPageFilter" },
+        "kind": { "const": "node-sync.view-page-request.v1" },
+        "limit": { "$ref": "#/$defs/pageLimit" },
+        "logicalMailboxID": { "$ref": "#/$defs/logicalMailboxID" }
+      }
+    },
     "mirrorCoordinatesRequest": {
       "type": "object", "additionalProperties": false, "required": ["kind", "messageIDs"],
       "properties": {
@@ -193,7 +296,9 @@
         "changes": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/change" } },
         "kind": { "const": "node-sync.mail-delta-page.v1" },
         "nextCursor": { "$ref": "#/$defs/cursor" },
+        "resetAccounts": { "type": "array", "minItems": 1, "maxItems": 200, "uniqueItems": true, "items": { "$ref": "#/$defs/logicalMailboxID" }, "$comment": "Only for a client whose Plainpost-Features names delta_account_reset.v1 (issue #84, NA-1), and only when non-empty: the accounts whose own scope changed since the cursor (one that joined, one whose folders or incarnation changed). The page leaves out their changes; the device snapshots each of them again on its own while its cursor goes on for the rest. Sorted by logical mailbox bytes; none of them is waiting." },
         "revision": { "$ref": "#/$defs/positiveDecimal" },
+        "trustHeadChanged": { "const": true },
         "waitingAccounts": { "type": "array", "maxItems": 200, "uniqueItems": true, "items": { "$ref": "#/$defs/logicalMailboxID" } }
       }
     }

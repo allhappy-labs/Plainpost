@@ -1,3 +1,5 @@
+import Foundation
+
 public enum SmartInboxBatchCategory: String, Equatable, Sendable {
     case personal
     case notification
@@ -20,15 +22,17 @@ public enum SmartInboxBatchCategory: String, Equatable, Sendable {
     }
 
     func matches(_ message: MessageSummary) -> Bool {
+        matches(smartCategory: message.smartCategory, isSeen: message.isSeen)
+    }
+
+    /// Whether a message of `smartCategory`, read or not, is in this batch: the category's unread messages, or every
+    /// read one for `seen`.
+    public func matches(smartCategory: SmartCategory, isSeen: Bool) -> Bool {
         switch self {
-        case .personal:
-            return message.smartCategory == .personal && !message.isSeen
-        case .notification:
-            return message.smartCategory == .notification && !message.isSeen
-        case .newsletter:
-            return message.smartCategory == .newsletter && !message.isSeen
-        case .seen:
-            return message.isSeen
+        case .personal: smartCategory == .personal && !isSeen
+        case .notification: smartCategory == .notification && !isSeen
+        case .newsletter: smartCategory == .newsletter && !isSeen
+        case .seen: isSeen
         }
     }
 }
@@ -90,11 +94,9 @@ public struct SmartInboxBatchResult: Equatable, Sendable {
 
 public final class SmartInboxBatchService<Store: MessageRepository & MessageMetadataRepository> {
     private let store: Store
-    private let imapClient: IMAPClientProtocol?
 
-    public init(store: Store, imapClient: IMAPClientProtocol? = nil) {
+    public init(store: Store) {
         self.store = store
-        self.imapClient = imapClient
     }
 
     public func run(_ request: SmartInboxBatchRequest, actor: Actor) async throws -> SmartInboxBatchResult {
@@ -104,23 +106,13 @@ public final class SmartInboxBatchService<Store: MessageRepository & MessageMeta
 
         switch request.action {
         case .archiveRead:
-            let matching = store.messages
+            let matching = store.messagesWithoutBodies // headers only: the batch acts by id
                 .filter { request.category.matches($0) }
                 .sorted { $0.id.rawValue < $1.id.rawValue }
 
-            // The account's own Archive (Gmail: All Mail); none refuses before any change.
-            var archiveMailbox = request.archiveMailbox
-            if let imapClient, matching.contains(where: { request.messageUIDs[$0.id] != nil }) {
-                archiveMailbox = try await ArchiveMailbox.resolve(
-                    requested: request.archiveMailbox, client: imapClient,
-                    cachedMailboxes: (store as? MailboxRepository)?.mailboxes ?? []
-                )
-            }
+            let archiveMailbox = request.archiveMailbox
             var affected: [MessageID] = []
             for message in matching {
-                if let uid = request.messageUIDs[message.id], let imapClient {
-                    _ = try await imapClient.move(uid: uid, to: archiveMailbox)
-                }
                 let updated = try store.markSeen(message.id, seen: true, actor: actor)
                 affected.append(updated.id)
             }

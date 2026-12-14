@@ -1,0 +1,202 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The sync-state requests through pp_core_call / pp_core_submit (Spec A phase 5, P5-r5): SyncPreferences and SyncStatus on a fresh core: roles, refusals and the shape of an empty answer. The rows over stored state are pinned by core/store/sqlite's query-fixture-sync-state (Swift's capture). Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "sync-preferences-call",
+      "doc": "P5-r5: SyncPreferences is a read call. An account without a sync_preferences row answers no preferences (Swift applies its defaults) and no mailbox modes.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SyncPreferences",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SyncPreferencesResult",
+          "mailboxes": []
+        }
+      }
+    },
+    {
+      "id": "sync-preferences-submit",
+      "doc": "A submitted SyncPreferences answers the same.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SyncPreferences",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SyncPreferencesResult",
+          "mailboxes": []
+        }
+      }
+    },
+    {
+      "id": "sync-preferences-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SyncPreferences",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "sync-preferences-account-too-long",
+      "doc": "An accountID over 1024 characters is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SyncPreferences",
+            "accountID": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "sync-status-call",
+      "doc": "P5-r5: SyncStatus is a read call, one entry per requested account in request order, a repeated one again; an account without rows answers no mailboxes and no times.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SyncStatus",
+            "accountIDs": [
+              "acc-b",
+              "acc-a",
+              "acc-b"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SyncStatusResult",
+          "accounts": [
+            {
+              "accountID": "acc-b",
+              "mailboxes": []
+            },
+            {
+              "accountID": "acc-a",
+              "mailboxes": []
+            },
+            {
+              "accountID": "acc-b",
+              "mailboxes": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sync-status-no-accounts",
+      "doc": "No accounts answer none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SyncStatus",
+            "accountIDs": []
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SyncStatusResult",
+          "accounts": []
+        }
+      }
+    },
+    {
+      "id": "sync-status-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SyncStatus",
+            "accountIDs": [
+              "acc"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "sync-status-account-too-long",
+      "doc": "An account ID over 1024 characters is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SyncStatus",
+            "accountIDs": [
+              "acc",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

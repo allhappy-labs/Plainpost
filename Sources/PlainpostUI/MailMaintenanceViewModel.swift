@@ -97,6 +97,9 @@ public final class MailMaintenanceViewModel: ObservableObject {
     /// with the activity poll while Troubleshooting is open.
     @Published public private(set) var lastSuccessfulSyncAt: Date?
     private let lastSuccessfulSync: () -> Date?
+    private let nodeSync: MailMaintenanceNodeSync?
+    /// The Node mirror's last pass that didn't fail, as `nodeSync` last read it.
+    private var nodeLastSyncAt: Date?
 
     let accountSetup: AccountSetupViewModel
     let syncCoordinator: MailSyncCoordinator
@@ -120,8 +123,10 @@ public final class MailMaintenanceViewModel: ObservableObject {
         didCompleteSuccessfully: @escaping () async -> Void = {},
         lowPowerModeActive: @escaping () -> Bool = { false },
         lowPowerModeChanges: AnyPublisher<Bool, Never>? = nil,
-        lastSuccessfulSync: @escaping () -> Date? = { nil }
+        lastSuccessfulSync: @escaping () -> Date? = { nil },
+        nodeSync: MailMaintenanceNodeSync? = nil
     ) {
+        self.nodeSync = nodeSync
         self.accountSetup = accountSetup
         self.syncCoordinator = syncCoordinator
         self.smartInboxActivity = smartInboxActivity
@@ -155,7 +160,7 @@ public final class MailMaintenanceViewModel: ObservableObject {
     }
 
     public var syncButtonTitle: String {
-        isSyncing ? "Syncing…" : "Sync now"
+        isSyncing ? "Syncing…" : "Sync Now"
     }
 
     public var rerunButtonTitle: String {
@@ -163,13 +168,13 @@ public final class MailMaintenanceViewModel: ObservableObject {
     }
 
     public var providerDisplayName: String {
-        switch selectedProviderID() {
+        let providerID = selectedProviderID()
+        if let vendor = AIProviderSelection.remoteVendor(providerID) { return vendor.displayName }
+        switch providerID {
         case "foundation":
             return "Apple Foundation Models"
         case "ollama":
             return "Ollama Local"
-        case OpenRouterConfiguration.providerID:
-            return OpenRouterConfiguration.displayName
         default:
             return "selected model"
         }
@@ -193,8 +198,15 @@ public final class MailMaintenanceViewModel: ObservableObject {
     }
 
     public func refreshLastSync() {
-        let latest = lastSuccessfulSync()
+        let latest = [lastSuccessfulSync(), nodeLastSyncAt].compactMap { $0 }.max()
         if latest != lastSuccessfulSyncAt { lastSuccessfulSyncAt = latest }
+        guard let nodeSync else { return }
+        Task { [weak self] in
+            let node = await nodeSync.lastSucceededAt()
+            guard let self, node != self.nodeLastSyncAt else { return }
+            self.nodeLastSyncAt = node
+            self.refreshLastSync()
+        }
     }
 
     /// The current Smart Inbox sort progress, when a job is actively reporting one.
@@ -206,22 +218,32 @@ public final class MailMaintenanceViewModel: ObservableObject {
 
     public func syncNow() async {
         await syncCoordinator.run { [self] in
-            guard accountSetup.account != nil else {
-                return .failure(message: "Connect an account before syncing.")
+            // Accounts that sync through the Sync Node catch up through its mirror: Sync now
+            // asks it for a pass and waits for it, alongside the selected Direct account's sync.
+            // A Sync Node account never goes through the Direct sync (it would finish at once,
+            // with nothing).
+            let nodeSync = nodeSync
+            let node = Task { @MainActor in await nodeSync?.run() }
+            var directFailed: Bool?
+            if let account = accountSetup.account, nodeSync?.syncsThroughNode(account.id) != true {
+                await accountSetup.syncInbox()
+                directFailed = accountSetup.lastSyncError != nil
             }
-
-            await accountSetup.syncInbox()
+            let nodeSynced = await node.value
             refreshLastSync()
-
-            if accountSetup.lastSyncError == nil {
+            switch (directFailed, nodeSynced) {
+            case (nil, nil):
+                return .failure(message: "Connect an account before syncing.")
+            case (true?, _):
+                return .failure(message: "Inbox sync failed. Check your account settings and try again.")
+            case (_, false?):
+                return .failure(message: "Couldn't reach \(NodeWording.current.yourName). Check your connection and try again.")
+            default:
                 smartInboxActivity.refresh()
                 await didCompleteSuccessfully()
                 successRevision &+= 1
                 return .success(message: "Inbox sync finished.")
             }
-            return .failure(
-                message: "Inbox sync failed. Check your account settings and try again."
-            )
         }
     }
 
@@ -263,5 +285,27 @@ public final class MailMaintenanceViewModel: ObservableObject {
             selectedProviderID: { "foundation" },
             rerun: { _, _, _ in "Up to date" }
         )
+    }
+}
+
+/// Sync now and Last sync for accounts that sync through the Sync Node (the iPhone's in-app
+/// mirror, or the Mac's service mirror).
+public struct MailMaintenanceNodeSync {
+    /// Asks the mirror for a pass and waits for it: nil when no account syncs through the
+    /// Node, else whether the pass reached the Node.
+    let run: @MainActor () async -> Bool?
+    /// When the mirror's last pass that didn't fail ended.
+    let lastSucceededAt: @MainActor () async -> Date?
+    /// Whether the account syncs through the Node now (not in fallback): its Sync now is the
+    /// mirror's pass, never a Direct sync.
+    let syncsThroughNode: @MainActor (AccountID) -> Bool
+
+    public init(
+        run: @escaping @MainActor () async -> Bool?, lastSucceededAt: @escaping @MainActor () async -> Date?,
+        syncsThroughNode: @escaping @MainActor (AccountID) -> Bool = { _ in false }
+    ) {
+        self.run = run
+        self.lastSucceededAt = lastSucceededAt
+        self.syncsThroughNode = syncsThroughNode
     }
 }

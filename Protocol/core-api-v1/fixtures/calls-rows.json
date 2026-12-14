@@ -1,0 +1,979 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The Rows requests through pp_core_call / pp_core_submit (Spec A phase 5, P5-r1): Messages, MessagesQuery, Threads, Memberships, AttachmentBytes, InlineImageParts, SeenIntents, MessageCounts, NotificationMessages and MessageArrivals on a fresh core: roles, transports and refusals (a filter's or pick's members). The SQL over stored mail is pinned by core/store/sqlite's query-fixture-rows (Swift's capture). Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "messages-call",
+      "doc": "P5-r1: Messages is a read call; an id the store doesn't have is left out.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Messages",
+            "ids": [
+              "m1",
+              "m2"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-submit",
+      "doc": "A submitted Messages answers the same, in a CallResult event.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Messages",
+            "ids": []
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Messages",
+            "ids": [
+              "m1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "messages-query-all",
+      "doc": "MessagesQuery with a all filter reads the members that kind names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "all"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-account",
+      "doc": "MessagesQuery with a account filter reads the members that kind names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "account",
+              "accountID": "acc"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-thread",
+      "doc": "MessagesQuery with a thread filter reads the members that kind names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "thread",
+              "threadID": "thr_1"
+            },
+            "order": "oldestFirst",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-thread-account",
+      "doc": "MessagesQuery with a thread filter reads the members that kind names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "thread",
+              "threadID": "thr_1",
+              "accountID": "acc"
+            },
+            "order": "oldestFirst",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-mailbox",
+      "doc": "MessagesQuery with a mailbox filter reads the members that kind names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "mailbox",
+              "path": "INBOX"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-mailbox-account",
+      "doc": "MessagesQuery with a mailbox filter reads the members that kind names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "mailbox",
+              "path": "INBOX",
+              "accountID": "acc"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-rfc-message-id",
+      "doc": "MessagesQuery with a rfcMessageID filter reads the members that kind names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "rfcMessageID",
+              "accountID": "acc",
+              "rfcMessageID": "<m1@x>"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-limit",
+      "doc": "limit bounds the rows.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "all"
+            },
+            "order": "oldestFirst",
+            "limit": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-limit-zero",
+      "doc": "limit is at least 1 (absent reads every row).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "all"
+            },
+            "order": "id",
+            "limit": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "messages-query-missing-member",
+      "doc": "An account filter needs accountID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "account"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "messages-query-extra-member",
+      "doc": "A filter refuses a member its kind doesn't read.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "all",
+              "path": "INBOX"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "messages-query-rfc-without-account",
+      "doc": "An rfcMessageID filter needs the account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "rfcMessageID",
+              "rfcMessageID": "<m1@x>"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "threads-call",
+      "doc": "Threads reads every thread row.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Threads"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ThreadsResult",
+          "threads": []
+        }
+      }
+    },
+    {
+      "id": "memberships-copies",
+      "doc": "Memberships pick copies reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "copies",
+            "messageID": "m1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-first",
+      "doc": "Memberships pick first reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "first",
+            "messageID": "m1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-action",
+      "doc": "Memberships pick action reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "action",
+            "messageID": "m1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-action-shown",
+      "doc": "Memberships pick action reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "action",
+            "messageID": "m1",
+            "mailboxPath": "inbox",
+            "uid": 4
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-account",
+      "doc": "Memberships pick account reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "account",
+            "messageID": "m1",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-exact",
+      "doc": "Memberships pick exact reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "exact",
+            "messageID": "m1",
+            "accountID": "acc",
+            "mailboxPath": "INBOX",
+            "uidValidity": 1,
+            "uid": 4
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-inbox",
+      "doc": "Memberships pick inbox reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "inbox",
+            "messageID": "m1",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-duplicates",
+      "doc": "Memberships pick duplicates reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "duplicates",
+            "messageID": "m1",
+            "accountID": "acc",
+            "mailboxPath": "INBOX",
+            "uidValidity": 1,
+            "uid": 4
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-mailbox",
+      "doc": "Memberships pick mailbox reads the members that pick names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "mailbox",
+            "accountID": "acc",
+            "mailboxPath": "INBOX",
+            "uidValidity": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MembershipsResult",
+          "memberships": []
+        }
+      }
+    },
+    {
+      "id": "memberships-exact-without-uid",
+      "doc": "pick exact needs the whole key.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "exact",
+            "messageID": "m1",
+            "accountID": "acc",
+            "mailboxPath": "INBOX",
+            "uidValidity": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "memberships-action-uid-without-path",
+      "doc": "pick action reads uid only with mailboxPath.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "action",
+            "messageID": "m1",
+            "uid": 4
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "memberships-mailbox-with-message",
+      "doc": "pick mailbox reads no messageID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "mailbox",
+            "messageID": "m1",
+            "accountID": "acc",
+            "mailboxPath": "INBOX",
+            "uidValidity": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "memberships-copies-without-message",
+      "doc": "pick copies needs messageID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Memberships",
+            "pick": "copies"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "attachment-bytes-no-part",
+      "doc": "AttachmentBytes answers without bytes when the message has no such part.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AttachmentBytes",
+            "messageID": "m1",
+            "partPath": "2",
+            "offset": 0,
+            "length": 1024
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AttachmentBytesResult"
+        }
+      }
+    },
+    {
+      "id": "attachment-bytes-empty-length",
+      "doc": "length is at least 1.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AttachmentBytes",
+            "messageID": "m1",
+            "partPath": "2",
+            "offset": 0,
+            "length": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "attachment-bytes-reader-submit",
+      "doc": "A reader submits it too once its file exists; before, store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AttachmentBytes",
+            "messageID": "m1",
+            "partPath": "2",
+            "offset": 0,
+            "length": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "inline-image-parts",
+      "doc": "InlineImageParts reads a message's small image parts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "InlineImageParts",
+            "messageID": "m1",
+            "maximumBytes": 5242880
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "InlineImagePartsResult",
+          "parts": []
+        }
+      }
+    },
+    {
+      "id": "seen-intents",
+      "doc": "SeenIntents leaves out a message without one.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SeenIntents",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SeenIntentsResult",
+          "intents": []
+        }
+      }
+    },
+    {
+      "id": "message-counts",
+      "doc": "MessageCounts answers the store's live messages and each account's, in request order.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessageCounts",
+            "accountIDs": [
+              "acc-b",
+              "acc-a"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessageCountsResult",
+          "active": 0,
+          "accounts": [
+            {
+              "accountID": "acc-b",
+              "active": 0
+            },
+            {
+              "accountID": "acc-a",
+              "active": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "notification-messages",
+      "doc": "NotificationMessages is a keyset page of live ids.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NotificationMessages",
+            "accounts": {
+              "all": false,
+              "ids": [
+                "acc"
+              ]
+            },
+            "after": "m0",
+            "limit": 256
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NotificationMessagesResult",
+          "messageIDs": []
+        }
+      }
+    },
+    {
+      "id": "notification-messages-over-a-page",
+      "doc": "A page holds at most 256 ids.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NotificationMessages",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "limit": 257
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "message-arrivals",
+      "doc": "MessageArrivals leaves out a message the store doesn't have.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessageArrivals",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessageArrivalsResult",
+          "arrivals": []
+        }
+      }
+    }
+  ]
+}

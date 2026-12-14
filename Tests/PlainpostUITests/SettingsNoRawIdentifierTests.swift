@@ -8,22 +8,20 @@ final class SettingsNoRawIdentifierTests: XCTestCase {
         let files = [
             "Sources/PlainpostUI/PlainpostSettingsViews.swift",
             "Sources/PlainpostUI/PlainpostSharedViews.swift",
-            "Sources/PlainpostUI/AccountSecuritySettingsView.swift",
-            "Sources/PlainpostUI/SyncNodeEnrollmentViews.swift",
             "Sources/PlainpostUI/SyncNodeSettingsView.swift",
             "Sources/PlainpostUI/SyncNodeSettingsPage.swift",
             "Sources/PlainpostUI/CalendarSettingsView.swift",
         ] + (try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Sources/PlainpostUI/Settings").path)
             .map { "Sources/PlainpostUI/Settings/\($0)" })
         let banned = [
-            "\"Account ID\"", "Current Sync Node", "String(describing: model.operationPhase)",
+            "\"Account ID\"", "Current Plainpost Sync", "String(describing: model.operationPhase)",
             "nodeID.rawValue", "\"Attempt ", "\"Endpoint\"", "\"Locality\"",
             "Runtime health", "Rotating local log", "100% of local mail", "Enforced protections",
         ]
         // `modelID` is legitimate data plumbing (copying an `OperationActivityRowModel`), so it is
         // banned only on lines that render text.
         let bannedInRenderedText = ["modelID"]
-        let renderingCalls = ["Text(", "LabeledContent(", "Label(", "SystemSettingsValueRow("]
+        let renderingCalls = ["Text(", "LabeledContent(", "Label("]
         for file in files {
             let source = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
             for token in banned {

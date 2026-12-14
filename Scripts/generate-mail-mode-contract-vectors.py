@@ -17,11 +17,28 @@ the fixture cannot silently disagree with the schema.
 Wires are raw-base64url bytes so invalid UTF-8 is representable. Every accept
 vector is canonical: both codecs must decode it and re-encode identical bytes.
 
+`expect` is the strict codec's answer, which the Node and the Swift codec share
+for every family. A vector may also carry `reader`: the answer of the app's
+forward-compatible reader of the Node's read-only answers (READER_FAMILIES).
+That reader sets aside a member whose name it doesn't know and reads an account
+state or reason it doesn't know as unknown, so a newer Node that grows these families
+doesn't break an older app. Everything else, including non-canonical bytes and
+a null for a known optional member, it still rejects. Without `reader`, the
+reader's answer is `expect`.
+
+The families in GO_ONLY_FAMILIES (the mailbox-page and view-page requests) are
+each written to a fixture of their own (fixtures/mailbox-page-request-v1.json,
+fixtures/view-page-request-v1.json), in the same shape: only the Go core calls
+those routes, so the Node's and the core's Go codecs read them and the Swift
+codec, which never sends them, does not. Their shared definitions are probed
+again there rather than once across the files.
+
 Usage: generate-mail-mode-contract-vectors.py [--check]
 """
 
 import base64
 import copy
+import datetime
 import json
 import pathlib
 import re
@@ -44,6 +61,32 @@ def logical(byte_values):
 
 LOGICAL_A = logical([7] * 32)
 LOGICAL_B = logical([8] * 32)
+# Accounts the catalog names without describing: removed from the Node, and held but not describable.
+# Accounts a delta page names to snapshot again (resetAccounts, issue #84).
+LOGICAL_RESET = logical([13] * 32)
+LOGICAL_RESET_2 = logical([14] * 32)
+LOGICAL_REMOVED = [logical([9] * 32), logical([10] * 32)]
+LOGICAL_UNAVAILABLE = [logical([11] * 32), logical([12] * 32)]
+
+# The Node's read-only answers the app reads forward-compatibly (see the module
+# docstring). Requests stay strict on both sides.
+READER_FAMILIES = {"mailCapabilities", "mailAccountsResult", "providerImportResult", "googleProviderCapabilities"}
+
+
+def reader_expectation(name, family, expect):
+    """The forward-compatible reader's answer when it differs from the strict one."""
+    # A delta page is read strictly, except that a change of an unknown kind is left out (issue #22).
+    if expect == "reject" and family == "mailDeltaPage" and name.startswith("mailDeltaPage.reader."):
+        return "accept"
+    if expect != "reject" or family not in READER_FAMILIES:
+        return None
+    if name == family + ".unknownField" or name.startswith(family + ".reader."):
+        return "accept"
+    # Any account state or reason string is read; one it doesn't know reads as unknown.
+    if family == "mailAccountsResult" and re.fullmatch(r"mailAccountsResult\.accounts\.\d+\.(state|reason)\.enum\.reject\.\w+", name):
+        return "accept"
+    return None
+
 
 FAMILIES = {
     "mailCapabilities": "node-sync.mail-capabilities.v1",
@@ -57,7 +100,38 @@ FAMILIES = {
     "mirrorCoordinatesRequest": "node-sync.mirror-coordinates-request.v1",
     "mirrorCoordinatesResult": "node-sync.mirror-coordinates-result.v1",
     "mailDeltaPage": "node-sync.mail-delta-page.v1",
+    "googleProviderCapabilities": "node-sync.google-provider-capabilities.v1",
+    "googleAuthorizeRequest": "node-sync.google-authorize-request.v1",
+    "gmailPasswordImportRequest": "node-sync.gmail-password-import-request.v1",
+    "microsoftProviderCapabilities": "node-sync.microsoft-provider-capabilities.v1",
+    "microsoftAuthorizeRequest": "node-sync.microsoft-authorize-request.v1",
+    "mailboxPageRequest": "node-sync.mailbox-page-request.v1",
+    "viewPageRequest": "node-sync.view-page-request.v1",
 }
+
+# Families only the Go core sends (see the module docstring), each with its fixture and description.
+GO_ONLY_FAMILIES = {
+    "mailboxPageRequest": (
+        ROOT / "fixtures" / "mailbox-page-request-v1.json",
+        "The mailbox-page request (POST /v1/mail/mailbox-page), generated with mail-mode-v1.json. Only the Go core "
+        "sends it: read by internal/node/clientapi TestMailModeContractVectors and core/nodeclient/wire/mailmode "
+        "TestVectorMailModeContract.",
+    ),
+    "viewPageRequest": (
+        ROOT / "fixtures" / "view-page-request-v1.json",
+        "The view-page request (POST /v1/mail/view-page), generated with mail-mode-v1.json. Only the Go core "
+        "sends it: read by internal/node/clientapi TestMailModeContractVectors and core/nodeclient/wire/mailmode "
+        "TestVectorMailModeContract.",
+    ),
+}
+
+PKCE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+LOOPBACK_REDIRECT = "http://127.0.0.1:49152/oauth/google"
+MICROSOFT_REDIRECT = "http://127.0.0.1:49152/oauth/mail/microsoft"
+MICROSOFT_SCOPES = [  # sorted, as the apps and the Node compare it exactly
+    "https://graph.microsoft.com/Mail.Send", "https://graph.microsoft.com/User.Read",
+    "https://outlook.office.com/IMAP.AccessAsUser.All", "https://outlook.office.com/SMTP.Send", "offline_access",
+]
 
 SEEDS = {
     "mailCapabilities": {
@@ -76,10 +150,11 @@ SEEDS = {
                     {"authorityEpoch": "3", "displayName": "Inbox", "logicalMailboxID": LOGICAL_A, "mailboxHandle": "handle-inbox", "role": "inbox"},
                 ],
                 "logicalMailboxID": LOGICAL_A, "primary": True, "providerIdentity": "ada@example.test",
-                "providerKind": "gmail", "state": "ready",
+                "providerKind": "gmail", "reason": "provider_authentication", "state": "authentication_required",
             },
         ],
         "kind": FAMILIES["mailAccountsResult"], "primaryState": "available",
+        "removed": list(LOGICAL_REMOVED), "unavailable": list(LOGICAL_UNAVAILABLE),
     },
     "googleTokenImportRequest": {
         "expectedProviderIdentity": "ada@example.test", "kind": FAMILIES["googleTokenImportRequest"],
@@ -124,6 +199,34 @@ SEEDS = {
             {"kind": "upsert", "logicalMailboxID": LOGICAL_A, "messageID": "gm2.message-002", "threadID": "gm2.thread-002"},
         ],
         "kind": FAMILIES["mailDeltaPage"], "nextCursor": "opaque-tail-001", "revision": "7", "waitingAccounts": [LOGICAL_B],
+    },
+    "googleProviderCapabilities": {"googleAuthorize": True, "kind": FAMILIES["googleProviderCapabilities"]},
+    "googleAuthorizeRequest": {
+        "authorizationCode": "4/0Adeu5BW-authorization-code", "codeVerifier": PKCE_VERIFIER,
+        "expectedProviderIdentity": "ada@example.test", "kind": FAMILIES["googleAuthorizeRequest"],
+        "logicalMailboxID": LOGICAL_A, "redirectURI": LOOPBACK_REDIRECT,
+    },
+    "gmailPasswordImportRequest": {
+        "expectedProviderIdentity": "me@gmail.com", "kind": FAMILIES["gmailPasswordImportRequest"],
+        "logicalMailboxID": LOGICAL_A, "password": "abcdabcdabcdabcd",
+        "roles": {"drafts": "[Gmail]/Drafts", "inbox": "INBOX", "sent": "[Gmail]/Sent Mail", "trash": "[Gmail]/Trash"},
+    },
+    "microsoftProviderCapabilities": {
+        "authorize": True, "clientID": "5b0e8c1a-1f4e-4c9e-9a59-0d3f1f6a7b21", "kind": FAMILIES["microsoftProviderCapabilities"], "scopes": MICROSOFT_SCOPES,
+    },
+    "microsoftAuthorizeRequest": {
+        "authorizationCode": "M.C501_authorization-code", "codeVerifier": PKCE_VERIFIER,
+        "expectedProviderIdentity": "ada@example.test", "kind": FAMILIES["microsoftAuthorizeRequest"],
+        "logicalMailboxID": LOGICAL_A, "redirectURI": MICROSOFT_REDIRECT,
+    },
+    "mailboxPageRequest": {
+        "before": {"messageID": "message-0042", "receivedAt": "2026-09-14T12:00:00Z"},
+        "kind": FAMILIES["mailboxPageRequest"], "limit": 50, "logicalMailboxID": LOGICAL_A, "mailboxPath": "Archive/2019",
+    },
+    "viewPageRequest": {
+        "before": {"messageID": "message-0042", "receivedAt": "2026-09-14T12:00:00Z"},
+        "filter": {"kind": "thread", "roots": ["1234.5678@example.test", "thread-0042@example.test"]},
+        "kind": FAMILIES["viewPageRequest"], "limit": 50, "logicalMailboxID": LOGICAL_A,
     },
 }
 
@@ -199,8 +302,37 @@ def utf8(text):
     return text.encode("utf-8")
 
 
+def calendar_timestamp(text):
+    """An RFC 3339 UTC second the calendar has, after year 0000 (the codecs' validTimestamp)."""
+    if text[:4] == "0000":
+        return False
+    try:
+        datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return True
+
+
 def strictly_sorted(keys):
     return all(keys[i - 1] < keys[i] for i in range(1, len(keys)))
+
+
+def normalized_view_root(value):
+    """A Message-ID as a thread filter names it (the codecs' NormalizedViewRoot): trimmed of ASCII spaces and tabs,
+    without every enclosing pair of angle brackets, ASCII lowercased."""
+    root = value.strip(" \t")
+    while len(root) >= 2 and root[0] == "<" and root[-1] == ">":
+        root = root[1:-1].strip(" \t")
+    return "".join(c.lower() if "A" <= c <= "Z" else c for c in root)
+
+
+def view_filter_ok(view_filter):
+    """mailboxPath exactly for unseen, roots exactly for thread: sorted by UTF-8 bytes, unique, each normalized."""
+    kind = view_filter["kind"]
+    if ("mailboxPath" in view_filter) != (kind == "unseen") or ("roots" in view_filter) != (kind == "thread"):
+        return False
+    roots = view_filter.get("roots", [])
+    return strictly_sorted([utf8(r) for r in roots]) and all(normalized_view_root(r) == r for r in roots)
 
 
 def codec_rules(family, doc):
@@ -220,6 +352,16 @@ def codec_rules(family, doc):
             return False
         if state == "none" and accounts:
             return False
+        # removed and unavailable: each sorted by logical mailbox bytes, and no logical mailbox named twice
+        # anywhere in the catalog.
+        named = [a["logicalMailboxID"] for a in accounts]
+        for member in ("removed", "unavailable"):
+            listed = doc.get(member, [])
+            if not strictly_sorted([base64.urlsafe_b64decode(v + "=") for v in listed]):
+                return False
+            named += listed
+        if len(set(named)) != len(named):
+            return False
         return all(own_assignments(a["assignments"], a["logicalMailboxID"]) for a in accounts)
     if family == "providerImportResult":
         return own_assignments(doc["assignments"], doc["logicalMailboxID"])
@@ -227,12 +369,28 @@ def codec_rules(family, doc):
         waiting = [base64.urlsafe_b64decode(w + "=") for w in doc["waitingAccounts"]]
         if not strictly_sorted(waiting):
             return False
-        return all(c["logicalMailboxID"] not in doc["waitingAccounts"] for c in doc["changes"])
-    if family == "imapProviderImportRequest":
+        # resetAccounts (issue #84): sorted, none waiting, and none contributes a change.
+        reset = doc.get("resetAccounts", [])
+        if not strictly_sorted([base64.urlsafe_b64decode(r + "=") for r in reset]):
+            return False
+        if any(r in doc["waitingAccounts"] for r in reset):
+            return False
+        return all(c["logicalMailboxID"] not in doc["waitingAccounts"] and c["logicalMailboxID"] not in reset for c in doc["changes"])
+    if family == "microsoftProviderCapabilities":
+        # authorize comes with its client and only then; the scopes are one exact list.
+        return doc["authorize"] == ("clientID" in doc) and doc["scopes"] == MICROSOFT_SCOPES
+    if family in ("imapProviderImportRequest", "gmailPasswordImportRequest"):
         paths = [utf8(v) for v in doc["roles"].values()]
         return len(set(paths)) == len(paths)
     if family == "mirrorCoordinatesRequest":
         return strictly_sorted([utf8(v) for v in doc["messageIDs"]])
+    if family in ("mailboxPageRequest", "viewPageRequest"):
+        # A continuation already carries its position: after and before never come together.
+        if "after" in doc and "before" in doc:
+            return False
+        if family == "viewPageRequest" and not view_filter_ok(doc["filter"]):
+            return False
+        return "before" not in doc or calendar_timestamp(doc["before"]["receivedAt"])
     if family == "mirrorCoordinatesResult":
         records = doc["records"]
         if not strictly_sorted([utf8(r["messageID"]) for r in records]):
@@ -275,7 +433,12 @@ class Vectors:
             if not accepts(family, json.loads(raw)):
                 raise ValueError("accept vector is invalid: " + name)
         self.names.add(name)
-        self.items.append({"name": name, "family": family, "expect": expect, "reason": reason, "wire": b64url(raw)})
+        item = {"name": name, "family": family, "expect": expect}
+        reader = reader_expectation(name, family, expect)
+        if reader is not None:
+            item["reader"] = reader
+        item.update({"reason": reason, "wire": b64url(raw)})
+        self.items.append(item)
 
 
 def get_path(doc, path):
@@ -344,12 +507,20 @@ def bounded_string(def_name, length, unit):
         return unit * (length - len(suffix)) + suffix
     if def_name == "host":
         return "h" + unit * (length - 1)
+    if def_name == "loopbackRedirectURI":
+        prefix = "http://127.0.0.1:49152/"
+        return prefix + unit * (length - len(prefix))
+    if def_name == "microsoftRedirectURI":
+        return "msauth." + unit.lower() * (length - len("msauth.://auth")) + "://auth"
+    if def_name == "gmailAppPassword":
+        return "abcd" * 4 + " " * (length - 16)
     return unit * length
 
 
 # String definitions whose byte bound is also probed with two-byte scalars.
-MULTIBYTE_OK = {"identifier", "messageReference", "credentialSecret", "username", "mailboxPath"}
-NUL_REJECT = {"identifier", "messageReference", "cursor", "displayName", "credentialSecret", "username", "mailboxPath"}
+MULTIBYTE_OK = {"identifier", "messageReference", "credentialSecret", "username", "mailboxPath", "authorizationCode"}
+NUL_REJECT = {"identifier", "messageReference", "cursor", "displayName", "credentialSecret", "username", "mailboxPath",
+              "authorizationCode", "pkceCodeVerifier", "loopbackRedirectURI"}
 
 
 def field_cases(vectors, family, seed, path, prop, once):
@@ -473,10 +644,16 @@ def bounded_items(name, items, path, seed, count):
         return [{"memberships": [], "messageID": "m%03d" % i, "rfcMessageID": None} for i in range(count)]
     if key == "messageIDs":
         return ["m%03d" % i for i in range(count)]
+    if key == "roots":
+        return ["r%03d@example.test" % i for i in range(count)]
     if key == "changes":
         return [{"kind": "upsert", "logicalMailboxID": LOGICAL_A, "messageID": "m%03d" % i, "threadID": "t%03d" % i} for i in range(count)]
     if key == "waitingAccounts":
         return [logical([(i >> 8) & 255, i & 255] + [2] * 30) for i in range(count)]
+    if key == "resetAccounts":
+        return [logical([(i >> 8) & 255, i & 255] + [5] * 30) for i in range(count)]
+    if key in ("removed", "unavailable"):
+        return [logical([(i >> 8) & 255, i & 255] + [3 if key == "removed" else 4] * 30) for i in range(count)]
     if key == "flags":
         values = items["enum"]
         return (values * 2)[:count] if count > len(values) else values[:count]
@@ -535,7 +712,8 @@ def special_cases(vectors):
     add("providerImportResult.providerIdentity.syntax.upperCase", "providerImportResult", mutated(SEEDS["providerImportResult"], ["providerIdentity"], "Grace@example.test"), "reject", "identity is lower-case")
 
     # Credentials: CR, LF and NUL are rejected; invalid UTF-8 never decodes.
-    for family, field in [("googleTokenImportRequest", "refreshToken"), ("imapProviderImportRequest", "password"), ("imapProviderImportRequest", "username")]:
+    for family, field in [("googleTokenImportRequest", "refreshToken"), ("imapProviderImportRequest", "password"), ("imapProviderImportRequest", "username"),
+                          ("googleAuthorizeRequest", "authorizationCode")]:
         seed = SEEDS[family]
         for char, tag in [("\r", "carriageReturn"), ("\n", "lineFeed"), ("\u0000", "nul"), ("\r\n", "crlf")]:
             add("%s.%s.control.%s" % (family, field, tag), family, mutated(seed, [field], "secret" + char + "value"), "reject", "credential text excludes CR, LF and NUL")
@@ -572,6 +750,10 @@ def special_cases(vectors):
     for value, tag in [("2", "two"), ("0", "zero"), ("", "empty"), ("1.0", "fraction"), ("v1", "prefixed")]:
         add("mailCapabilities.version.reject." + tag, "mailCapabilities", mutated(seed, ["version"], value), "reject", "only version 1 decodes")
     add("mailCapabilities.allFalse", "mailCapabilities", {**seed, "googleImport": False, "imapImport": False, "mirrorCoordinates": False, "multiAccount": False}, "accept", "every capability may be absent")
+    add("mailCapabilities.mailboxLimit", "mailCapabilities", {**seed, "mailboxLimit": 10}, "accept", "a Node with a mailbox cap names it")
+    add("mailCapabilities.mailboxLimit.max", "mailCapabilities", {**seed, "mailboxLimit": 200}, "accept", "the cap is at most the account listing bound")
+    for value, tag in [(0, "zero"), (201, "overListingBound"), (-1, "negative"), ("10", "string")]:
+        add("mailCapabilities.mailboxLimit.reject." + tag, "mailCapabilities", {**seed, "mailboxLimit": value}, "reject", "a cap is 1 to 200; no cap is omitted")
 
     # Account catalogs.
     seed = SEEDS["mailAccountsResult"]
@@ -606,6 +788,18 @@ def special_cases(vectors):
     doc["accounts"][1]["assignments"][1]["logicalMailboxID"] = LOGICAL_B
     add("mailAccountsResult.assignments.otherLogicalMailbox", "mailAccountsResult", doc, "reject", "assignments belong to their own account")
     add("mailAccountsResult.assignments.authorityEpoch.zero", "mailAccountsResult", mutated(seed, ["accounts", 1, "assignments", 1, "authorityEpoch"], "0"), "reject", "authority epoch is positive")
+    # Accounts the catalog names without describing.
+    bare = copy.deepcopy(seed)
+    del bare["removed"], bare["unavailable"]
+    add("mailAccountsResult.bare", "mailAccountsResult", bare, "accept", "a Node that names no removed or unavailable account, and one that predates them")
+    for member in ("removed", "unavailable"):
+        add("mailAccountsResult.%s.unsorted" % member, "mailAccountsResult", mutated(seed, [member], list(reversed(seed[member]))), "reject", "sorted by logical mailbox bytes")
+        add("mailAccountsResult.%s.duplicate" % member, "mailAccountsResult", mutated(seed, [member], [seed[member][0]] * 2), "reject", "each logical mailbox once")
+        add("mailAccountsResult.%s.listedAccount" % member, "mailAccountsResult", mutated(seed, [member], [LOGICAL_A]), "reject", "a described account is neither removed nor unavailable")
+    add("mailAccountsResult.removed.alsoUnavailable", "mailAccountsResult", mutated(seed, ["removed"], [LOGICAL_UNAVAILABLE[0]]), "reject", "a removed account is not held")
+    doc = copy.deepcopy(seed)
+    doc["accounts"], doc["primaryState"] = [], "none"
+    add("mailAccountsResult.accounts.emptyWithRemoved", "mailAccountsResult", doc, "accept", "the last account was removed, and others are held but not describable")
     doc = copy.deepcopy(SEEDS["providerImportResult"])
     doc["assignments"][0]["logicalMailboxID"] = LOGICAL_A
     add("providerImportResult.assignments.otherLogicalMailbox", "providerImportResult", doc, "reject", "assignments belong to the imported account")
@@ -626,6 +820,55 @@ def special_cases(vectors):
     add("mailDeltaPage.changes.kind.unknown", "mailDeltaPage", mutated(seed, ["changes", 0, "kind"], "moved"), "reject", "closed change kind")
     add("mailDeltaPage.changes.tombstoneWithThread", "mailDeltaPage", mutated(seed, ["changes", 1, "threadID"], "gm2.thread-001"), "reject", "a tombstone carries no thread")
     add("mailDeltaPage.changes.baselineWithMessage", "mailDeltaPage", mutated(seed, ["changes", 0, "messageID"], "gm2.message-003"), "reject", "metadata-only changes carry no message")
+    # hasCalendarPart: only on an upsert, only as true, only for a client that asked (calendarFlags); the seed is
+    # an older Node's page, or one for a client that didn't ask, with no member at all.
+    calendar = mutated(seed, ["changes", 2, "hasCalendarPart"], True)
+    add("mailDeltaPage.changes.upsert.hasCalendarPart", "mailDeltaPage", calendar, "accept", "an upsert whose message has a calendar part (an inline or attached text/calendar leaf)")
+    add("mailDeltaPage.changes.upsert.hasCalendarPart.false", "mailDeltaPage", mutated(seed, ["changes", 2, "hasCalendarPart"], False), "reject", "hasCalendarPart is omitted, never false")
+    add("mailDeltaPage.changes.upsert.hasCalendarPart.null", "mailDeltaPage", mutated(seed, ["changes", 2, "hasCalendarPart"], None), "reject", "hasCalendarPart is omitted, never null")
+    add("mailDeltaPage.changes.upsert.hasCalendarPart.string", "mailDeltaPage", mutated(seed, ["changes", 2, "hasCalendarPart"], "true"), "reject", "hasCalendarPart is the boolean true")
+    add("mailDeltaPage.changes.tombstone.hasCalendarPart", "mailDeltaPage", mutated(seed, ["changes", 1, "hasCalendarPart"], True), "reject", "only an upsert carries hasCalendarPart")
+    add("mailDeltaPage.changes.baseline.hasCalendarPart", "mailDeltaPage", mutated(seed, ["changes", 0, "hasCalendarPart"], True), "reject", "only an upsert carries hasCalendarPart")
+    text = canon(calendar)
+    add("mailDeltaPage.changes.upsert.hasCalendarPart.keyOrder", "mailDeltaPage", text.replace('{"hasCalendarPart":true,"kind":"upsert",', '{"kind":"upsert","hasCalendarPart":true,', 1), "reject", "hasCalendarPart sorts first in its change", check=False)
+
+    # A removal names the message that left the mailbox (issue #55), so a device re-coordinates that one message;
+    # null is a removal the Node could not name, which a device answers by auditing the account.
+    removal = mutated(mutated(seed, ["changes", 0, "kind"], "membership_removed"), ["changes", 0, "messageID"], "gm2.message-003")
+    add("mailDeltaPage.changes.removal.namesMessage", "mailDeltaPage", removal, "accept", "a removal names the message that left the mailbox")
+    add("mailDeltaPage.changes.removal.withThread", "mailDeltaPage", mutated(removal, ["changes", 0, "threadID"], "gm2.thread-003"), "reject", "a removal carries no thread")
+    add("mailDeltaPage.changes.removal.emptyMessage", "mailDeltaPage", mutated(removal, ["changes", 0, "messageID"], ""), "reject", "a named message is an identifier")
+    add("mailDeltaPage.changes.epochResetWithMessage", "mailDeltaPage", mutated(mutated(seed, ["changes", 0, "kind"], "epoch_reset"), ["changes", 0, "messageID"], "gm2.message-003"), "reject", "only a removal among the metadata changes names a message")
+    # flagsOnly: an upsert that changed nothing but flags or labels (issue #55), so a device reads the message's
+    # coordinates and not the message. Only on an upsert, only as true.
+    flags = mutated(seed, ["changes", 2, "flagsOnly"], True)
+    add("mailDeltaPage.changes.upsert.flagsOnly", "mailDeltaPage", flags, "accept", "an upsert that changed only flags or labels")
+    add("mailDeltaPage.changes.upsert.flagsOnly.withCalendarPart", "mailDeltaPage", mutated(flags, ["changes", 2, "hasCalendarPart"], True), "accept", "a flag change of a message that has a calendar part")
+    add("mailDeltaPage.changes.upsert.flagsOnly.false", "mailDeltaPage", mutated(seed, ["changes", 2, "flagsOnly"], False), "reject", "flagsOnly is omitted, never false")
+    add("mailDeltaPage.changes.upsert.flagsOnly.null", "mailDeltaPage", mutated(seed, ["changes", 2, "flagsOnly"], None), "reject", "flagsOnly is omitted, never null")
+    add("mailDeltaPage.changes.tombstone.flagsOnly", "mailDeltaPage", mutated(seed, ["changes", 1, "flagsOnly"], True), "reject", "only an upsert carries flagsOnly")
+    add("mailDeltaPage.changes.removal.flagsOnly", "mailDeltaPage", mutated(removal, ["changes", 0, "flagsOnly"], True), "reject", "only an upsert carries flagsOnly")
+    text = canon(flags)
+    add("mailDeltaPage.changes.upsert.flagsOnly.keyOrder", "mailDeltaPage", text.replace('{"flagsOnly":true,"kind":"upsert",', '{"kind":"upsert","flagsOnly":true,', 1), "reject", "flagsOnly sorts first in its change", check=False)
+    # resetAccounts (issue #84, NA-1): only for a client that names delta_account_reset.v1, and only when non-empty.
+    # The seed leaves it out, as every page to any other client does.
+    reset = mutated(seed, ["resetAccounts"], [LOGICAL_RESET])
+    add("mailDeltaPage.resetAccounts.one", "mailDeltaPage", reset, "accept", "an account whose own scope changed: its changes are left out and the device snapshots it again")
+    add("mailDeltaPage.resetAccounts.withoutChanges", "mailDeltaPage", mutated(reset, ["changes"], []), "accept", "a page that only names an account to snapshot again")
+    add("mailDeltaPage.resetAccounts.sorted", "mailDeltaPage", mutated(seed, ["resetAccounts"], [LOGICAL_RESET, LOGICAL_RESET_2]), "accept", "reset accounts sort by logical mailbox bytes")
+    add("mailDeltaPage.resetAccounts.unsorted", "mailDeltaPage", mutated(seed, ["resetAccounts"], [LOGICAL_RESET_2, LOGICAL_RESET]), "reject", "reset accounts sort by logical mailbox bytes")
+    add("mailDeltaPage.resetAccounts.duplicate", "mailDeltaPage", mutated(seed, ["resetAccounts"], [LOGICAL_RESET, LOGICAL_RESET]), "reject", "a reset account is listed once")
+    add("mailDeltaPage.resetAccounts.empty", "mailDeltaPage", mutated(seed, ["resetAccounts"], []), "reject", "resetAccounts is omitted, never empty")
+    add("mailDeltaPage.resetAccounts.null", "mailDeltaPage", mutated(seed, ["resetAccounts"], None), "reject", "resetAccounts is omitted, never null")
+    add("mailDeltaPage.resetAccounts.type.object", "mailDeltaPage", mutated(seed, ["resetAccounts"], {}), "reject", "resetAccounts is an array")
+    add("mailDeltaPage.resetAccounts.invalidLogical", "mailDeltaPage", mutated(seed, ["resetAccounts"], ["AAAA"]), "reject", "a reset account is a logical mailbox")
+    add("mailDeltaPage.resetAccounts.maxItems.atBound", "mailDeltaPage", mutated(mutated(seed, ["changes"], []), ["resetAccounts"], bounded_items("resetAccounts", None, ["resetAccounts"], seed, 200)), "accept", "array bound 200 items resetAccounts")
+    add("mailDeltaPage.resetAccounts.maxItems.overBound", "mailDeltaPage", mutated(mutated(seed, ["changes"], []), ["resetAccounts"], bounded_items("resetAccounts", None, ["resetAccounts"], seed, 201)), "reject", "array bound 200 items resetAccounts")
+    add("mailDeltaPage.resetAccounts.isWaiting", "mailDeltaPage", mutated(seed, ["resetAccounts"], [LOGICAL_B]), "reject", "a waiting account is not reset")
+    add("mailDeltaPage.changes.namesResetAccount", "mailDeltaPage", mutated(seed, ["resetAccounts"], [LOGICAL_A]), "reject", "a reset account contributes no change")
+    text = canon(reset)
+    swapped = text.replace('"nextCursor":"opaque-tail-001","resetAccounts":["' + LOGICAL_RESET + '"]', '"resetAccounts":["' + LOGICAL_RESET + '"],"nextCursor":"opaque-tail-001"', 1)
+    add("mailDeltaPage.resetAccounts.keyOrder", "mailDeltaPage", swapped, "reject", "resetAccounts sorts between nextCursor and revision", check=False)
 
     # Account snapshot cursors.
     seed = SEEDS["accountSnapshotRequest"]
@@ -681,6 +924,63 @@ def special_cases(vectors):
     add("mirrorCoordinatesResult.mailboxPath.literalCharacters", "mirrorCoordinatesResult", doc, "accept", "slash, <, >, & and non-ASCII stay literal")
     add("mirrorCoordinatesResult.rfcMessageID.empty", "mirrorCoordinatesResult", mutated(seed, ["records", 1, "rfcMessageID"], ""), "reject", "RFC Message-ID is null or nonempty")
 
+    # Google authorization: an RFC 8252 loopback redirect and an RFC 7636 verifier.
+    seed = SEEDS["googleAuthorizeRequest"]
+    for value, expect, tag in [
+        ("http://127.0.0.1:1024/", "accept", "lowestPort"), ("http://[::1]:65535/oauth/google", "accept", "ipv6Loopback"),
+        ("http://127.0.0.1:8080/a/b-c_d.e~f", "accept", "unreservedPath"), ("http://127.0.0.1:53682/oauth/mail/google", "accept", "appMailPath"), ("http://127.0.0.1:1023/", "reject", "privilegedPort"),
+        ("http://127.0.0.1:65536/", "reject", "overMaxPort"), ("http://127.0.0.1:08080/", "reject", "leadingZeroPort"),
+        ("http://127.0.0.1/", "reject", "missingPort"), ("http://127.0.0.1:8080", "reject", "missingPath"),
+        ("https://127.0.0.1:8080/", "reject", "https"), ("http://localhost:8080/", "reject", "localhost"),
+        ("http://127.0.0.2:8080/", "reject", "otherLoopbackAddress"), ("http://[::2]:8080/", "reject", "otherIPv6"),
+        ("http://user@127.0.0.1:8080/", "reject", "userinfo"), ("http://127.0.0.1:8080/?code=x", "reject", "query"),
+        ("http://127.0.0.1:8080/#x", "reject", "fragment"), ("http://127.0.0.1:8080/a%2Fb", "reject", "percentEscape"),
+        ("HTTP://127.0.0.1:8080/", "reject", "upperCaseScheme"), ("http://example.test:8080/", "reject", "remoteHost"),
+    ]:
+        add("googleAuthorizeRequest.redirectURI.syntax." + tag, "googleAuthorizeRequest", mutated(seed, ["redirectURI"], value), expect, "redirect URI is an http loopback URI on port 1024...65535 with an unreserved path")
+    for value, expect, tag in [("x" * 42, "reject", "under43"), ("x" * 43, "accept", "minimum43"), ("a+b" + "x" * 41, "reject", "plus"),
+                               ("a/b" + "x" * 41, "reject", "slash"), ("a=b" + "x" * 41, "reject", "equals"), ("-._~" + "x" * 39, "accept", "unreservedPunctuation")]:
+        add("googleAuthorizeRequest.codeVerifier.syntax." + tag, "googleAuthorizeRequest", mutated(seed, ["codeVerifier"], value), expect, "code verifier is 43...128 unreserved characters")
+
+    # Microsoft authorization: exactly the Mac's loopback path and the iPhone's msauth.<bundle id>://auth.
+    seed = SEEDS["microsoftAuthorizeRequest"]
+    for value, expect, tag in [
+        ("http://127.0.0.1:1024/oauth/mail/microsoft", "accept", "lowestPort"), ("http://127.0.0.1:65535/oauth/mail/microsoft", "accept", "highestPort"),
+        ("msauth.com.marynavdovenko.plainpost.ios://auth", "accept", "msauthScheme"), ("msauth.dev.plain-post+x://auth", "accept", "msauthSchemePunctuation"),
+        ("msauth." + "a" * 121 + "://auth", "accept", "msauthSchemeLongest"), ("msauth." + "a" * 122 + "://auth", "reject", "msauthSchemeTooLong"),
+        ("http://127.0.0.1:1023/oauth/mail/microsoft", "reject", "privilegedPort"),
+        ("http://127.0.0.1:65536/oauth/mail/microsoft", "reject", "overMaxPort"), ("http://127.0.0.1:08080/oauth/mail/microsoft", "reject", "leadingZeroPort"),
+        ("http://[::1]:53682/oauth/mail/microsoft", "reject", "ipv6"), ("http://localhost:53682/oauth/mail/microsoft", "reject", "localhost"),
+        ("http://127.0.0.1:53682/oauth/mail/google", "reject", "googlePath"), ("http://127.0.0.1:53682/oauth/mail/microsoft/", "reject", "trailingSlash"),
+        ("http://127.0.0.1:53682/oauth/mail/microsoft?x=1", "reject", "query"), ("https://127.0.0.1:53682/oauth/mail/microsoft", "reject", "https"),
+        ("dev.plainpost-oauth+x:/oauth/microsoft", "reject", "oldCustomScheme"), ("msauth.com.example.app:/oauth/microsoft", "reject", "msauthOldPath"),
+        ("msauth.://auth", "reject", "msauthNoBundle"), ("msauth.Com.example://auth", "reject", "msauthUpperCase"), ("MSAUTH.com.example://auth", "reject", "msauthUpperPrefix"),
+        ("msauth.1app://auth", "reject", "msauthDigitFirst"), ("msauth.com_example://auth", "reject", "msauthUnderscore"),
+        ("msauth.com.example://auth/", "reject", "msauthTrailingSlash"), ("msauth.com.example://auth?x=1", "reject", "msauthQuery"),
+        ("msauth.com.example://Auth", "reject", "msauthHostCase"), ("msauth.com.example:/auth", "reject", "msauthSingleSlash"),
+        ("com.example.app://auth", "reject", "noMsauthPrefix"), ("plainpost:/oauth/google", "reject", "customSchemeGooglePath"),
+    ]:
+        add("microsoftAuthorizeRequest.redirectURI.syntax." + tag, "microsoftAuthorizeRequest", mutated(seed, ["redirectURI"], value), expect, "the Mac's loopback path or the iPhone's msauth.<bundle id>://auth, nothing else")
+    seed = SEEDS["microsoftProviderCapabilities"]
+    off = {key: value for key, value in seed.items() if key != "clientID"}
+    add("microsoftProviderCapabilities.off", "microsoftProviderCapabilities", dict(off, authorize=False), "accept", "a Node without its own client")
+    add("microsoftProviderCapabilities.offWithClient", "microsoftProviderCapabilities", dict(seed, authorize=False), "reject", "off names no client")
+    add("microsoftProviderCapabilities.onWithoutClient", "microsoftProviderCapabilities", off, "reject", "on names its client")
+    add("microsoftProviderCapabilities.scopesReordered", "microsoftProviderCapabilities", dict(seed, scopes=list(reversed(MICROSOFT_SCOPES))), "reject", "the scopes are one exact list")
+
+    # Gmail app passwords: 16 lower-case letters, spaces anywhere (Google shows four groups of four).
+    seed = SEEDS["gmailPasswordImportRequest"]
+    for value, expect, tag in [
+        ("abcd abcd abcd abcd", "accept", "groupsOfFour"), (" abcdabcdabcdabcd ", "accept", "outerSpaces"), ("a b c d e f g h i j k l m n o p", "accept", "spacedLetters"),
+        ("abcdabcdabcdabc", "reject", "fifteenLetters"), ("abcdabcdabcdabcda", "reject", "seventeenLetters"), ("ABCDABCDABCDABCD", "reject", "upperCase"),
+        ("abcdabcdabcdabc1", "reject", "digit"), ("abcd-abcd-abcd-abcd", "reject", "hyphen"), ("abcd\tabcdabcdabcd", "reject", "tab"),
+        ("abcdabcdabcdabc\u00e9", "reject", "nonASCII"), ("                ", "reject", "onlySpaces"),
+    ]:
+        add("gmailPasswordImportRequest.password.syntax." + tag, "gmailPasswordImportRequest", mutated(seed, ["password"], value), expect, "an app password is 16 lower-case letters, optionally separated by spaces")
+    doc = mutated(seed, ["roles", "archive"], "[Gmail]/All Mail")
+    add("gmailPasswordImportRequest.roles.archive", "gmailPasswordImportRequest", doc, "accept", "an archive path may name All Mail")
+    add("gmailPasswordImportRequest.roles.duplicate.sent", "gmailPasswordImportRequest", mutated(seed, ["roles", "sent"], "INBOX"), "reject", "each role names a distinct mailbox path")
+
     # Whole-document syntax on one family.
     seed = canon(SEEDS["providerRemoveResult"])
     for wire, tag, reason in [
@@ -696,6 +996,171 @@ def special_cases(vectors):
     add("providerRemoveResult.syntax.caseAliasKey", "providerRemoveResult", seed.replace('"state"', '"State"'), "reject", "keys are case-sensitive", check=False)
 
 
+def mailbox_page_cases(vectors):
+    """The mailbox-page request's own rules: after or before or neither, never both; before is a calendar second."""
+    add = vectors.add
+    seed = SEEDS["mailboxPageRequest"]
+    family = "mailboxPageRequest"
+    first = copy.deepcopy(seed)
+    del first["before"]
+    add(family + ".first", family, first, "accept", "neither bound: the folder's newest page")
+    after = dict(first, after="opaque/+=cursor")
+    add(family + ".after.only", family, after, "accept", "a continuation carries its own position")
+    add(family + ".after.withBefore", family, dict(seed, after="opaque/+=cursor"), "reject", "after and before never come together")
+    add(family + ".after.empty", family, dict(first, after=""), "reject", "an absent continuation is omitted, never empty")
+    add(family + ".after.null", family, dict(first, after=None), "reject", "an absent continuation is omitted, never null")
+    add(family + ".after.nul", family, dict(first, after="a\u0000b"), "reject", "NUL in the continuation")
+    add(family + ".after.maxBytes.atBound", family, dict(first, after="x" * 4096), "accept", "4096 UTF-8 byte bound")
+    add(family + ".after.maxBytes.overBound", family, dict(first, after="x" * 4097), "reject", "4096 UTF-8 byte bound")
+    add(family + ".after.type.number", family, dict(first, after=7), "reject", "string type")
+    for value, expect, tag in [
+        ("2024-02-29T23:59:59Z", "accept", "leapDay"), ("0001-01-01T00:00:00Z", "accept", "firstYear"),
+        ("2026-02-29T12:00:00Z", "reject", "notALeapYear"), ("2026-04-31T12:00:00Z", "reject", "dayPastTheMonth"),
+        ("2026-13-01T12:00:00Z", "reject", "month13"), ("2026-00-10T12:00:00Z", "reject", "month0"),
+        ("2026-09-14T24:00:00Z", "reject", "hour24"), ("2026-09-14T12:60:00Z", "reject", "minute60"),
+        ("2026-09-14T23:59:60Z", "reject", "leapSecond"), ("0000-01-01T00:00:00Z", "reject", "yearZero"),
+        ("2026-09-14T12:00:00+00:00", "reject", "offset"), ("2026-09-14T12:00:00.000Z", "reject", "fraction"),
+        ("2026-09-14t12:00:00z", "reject", "lowerCase"), ("2026-09-14 12:00:00Z", "reject", "space"),
+    ]:
+        add(family + ".before.receivedAt.syntax." + tag, family, mutated(seed, ["before", "receivedAt"], value), expect,
+            "receivedAt is an RFC 3339 UTC second the calendar has")
+    add(family + ".mailboxPath.unicode", family, mutated(seed, ["mailboxPath"], "Archiv/R\u00fcckblick"), "accept",
+        "a provider mailbox name is any UTF-8 text without NUL")
+
+
+def view_page_cases(vectors):
+    """The view-page request's own rules: the mailbox page's bounds, and a filter whose members follow its kind (a
+    mailbox path exactly for unseen, roots exactly for thread: sorted, unique, each already normalized)."""
+    add = vectors.add
+    family = "viewPageRequest"
+    seed = SEEDS[family]
+    first = copy.deepcopy(seed)
+    del first["before"]
+    add(family + ".first", family, first, "accept", "neither bound: the view's newest page")
+    after = dict(first, after="opaque/+=cursor")
+    add(family + ".after.only", family, after, "accept", "a continuation carries its own position")
+    add(family + ".after.withBefore", family, dict(seed, after="opaque/+=cursor"), "reject", "after and before never come together")
+    add(family + ".after.empty", family, dict(first, after=""), "reject", "an absent continuation is omitted, never empty")
+    add(family + ".after.null", family, dict(first, after=None), "reject", "an absent continuation is omitted, never null")
+    add(family + ".after.nul", family, dict(first, after="a\u0000b"), "reject", "NUL in the continuation")
+    add(family + ".after.maxBytes.atBound", family, dict(first, after="x" * 4096), "accept", "4096 UTF-8 byte bound")
+    add(family + ".after.maxBytes.overBound", family, dict(first, after="x" * 4097), "reject", "4096 UTF-8 byte bound")
+    for value, expect, tag in [
+        ("2024-02-29T23:59:59Z", "accept", "leapDay"), ("2026-02-29T12:00:00Z", "reject", "notALeapYear"),
+        ("2026-09-14T23:59:60Z", "reject", "leapSecond"), ("0000-01-01T00:00:00Z", "reject", "yearZero"),
+        ("2026-09-14T12:00:00+00:00", "reject", "offset"), ("2026-09-14T12:00:00.000Z", "reject", "fraction"),
+    ]:
+        add(family + ".before.receivedAt.syntax." + tag, family, mutated(seed, ["before", "receivedAt"], value), expect,
+            "receivedAt is an RFC 3339 UTC second the calendar has")
+
+    def with_filter(view_filter):
+        return mutated(seed, ["filter"], view_filter)
+
+    roots = seed["filter"]["roots"]
+    add(family + ".filter.flagged", family, with_filter({"kind": "flagged"}), "accept", "flagged names nothing else")
+    add(family + ".filter.flagged.mailboxPath", family, with_filter({"kind": "flagged", "mailboxPath": "INBOX"}), "reject",
+        "a mailbox path only for unseen")
+    add(family + ".filter.flagged.roots", family, with_filter({"kind": "flagged", "roots": roots}), "reject", "roots only for thread")
+    add(family + ".filter.unseen", family, with_filter({"kind": "unseen", "mailboxPath": "INBOX"}), "accept",
+        "unseen names its mailbox")
+    add(family + ".filter.unseen.unicode", family, with_filter({"kind": "unseen", "mailboxPath": "Archiv/R\u00fcckblick"}), "accept",
+        "a provider mailbox name is any UTF-8 text without NUL")
+    add(family + ".filter.unseen.mailboxPath.missing", family, with_filter({"kind": "unseen"}), "reject", "unseen needs its mailbox")
+    add(family + ".filter.unseen.mailboxPath.empty", family, with_filter({"kind": "unseen", "mailboxPath": ""}), "reject",
+        "empty mailbox path")
+    add(family + ".filter.unseen.mailboxPath.nul", family, with_filter({"kind": "unseen", "mailboxPath": "a\u0000b"}), "reject",
+        "NUL in the mailbox path")
+    add(family + ".filter.unseen.mailboxPath.null", family, with_filter({"kind": "unseen", "mailboxPath": None}), "reject",
+        "the mailbox path is never null")
+    add(family + ".filter.unseen.mailboxPath.maxBytes.atBound", family, with_filter({"kind": "unseen", "mailboxPath": "x" * 512}),
+        "accept", "512 UTF-8 byte bound")
+    add(family + ".filter.unseen.mailboxPath.maxBytes.overBound", family, with_filter({"kind": "unseen", "mailboxPath": "x" * 513}),
+        "reject", "512 UTF-8 byte bound")
+    add(family + ".filter.unseen.roots", family, with_filter({"kind": "unseen", "mailboxPath": "INBOX", "roots": roots}), "reject",
+        "roots only for thread")
+    add(family + ".filter.thread.mailboxPath", family, with_filter({"kind": "thread", "mailboxPath": "INBOX", "roots": roots}),
+        "reject", "a mailbox path only for unseen")
+    add(family + ".filter.thread.roots.empty", family, with_filter({"kind": "thread", "roots": []}), "reject", "at least one root")
+    add(family + ".filter.thread.roots.one", family, with_filter({"kind": "thread", "roots": ["a@b.test"]}), "accept", "one root")
+    for value, expect, tag, reason in [
+        (["b@x.test", "a@x.test"], "reject", "unsorted", "roots sort by UTF-8 bytes"),
+        (["a@x.test", "a@x.test"], "reject", "duplicate", "roots are unique"),
+        (["<a@x.test>"], "reject", "brackets", "a root comes without its enclosing angle brackets"),
+        (["<<a@x.test>>"], "reject", "doubleBrackets", "a root comes without any enclosing pair of angle brackets"),
+        (["A@x.test"], "reject", "upperCase", "a root is ASCII lowercased"),
+        ([" a@x.test"], "reject", "leadingSpace", "a root is trimmed"),
+        (["a@x.test\t"], "reject", "trailingTab", "a root is trimmed"),
+        ([" "], "reject", "blank", "a blank root normalizes to nothing"),
+        (["<>"], "reject", "emptyBrackets", "empty brackets normalize to nothing"),
+        (["<a@x.test"], "accept", "openBracketOnly", "only an enclosing pair is stripped"),
+        (["a@x.test>"], "accept", "closeBracketOnly", "only an enclosing pair is stripped"),
+        (["a b@x.test"], "accept", "innerSpace", "only the ends are trimmed"),
+        (["\u00c9t\u00e9@x.test"], "accept", "nonASCIIUpperCase", "only ASCII letters are lowercased"),
+        (["<a@x.test", "a@x.test"], "accept", "bytesOrder", "< sorts before letters by UTF-8 bytes"),
+        (["a@x.test", "\u00e9@x.test"], "accept", "multiByteOrder", "a multi-byte root sorts after ASCII by UTF-8 bytes"),
+    ]:
+        add(family + ".filter.thread.roots." + tag, family, with_filter({"kind": "thread", "roots": value}), expect, reason)
+    for value, expect, tag in [
+        ("x" * 998, "accept", "maxBytes.ascii.atBound"), ("x" * 999, "reject", "maxBytes.ascii.overBound"),
+        ("\u00e9" * 499, "accept", "maxBytes.twoByte.atBound"), ("\u00e9" * 499 + "x", "reject", "maxBytes.twoByte.overBound"),
+        ("a\u0000b", "reject", "nul"), (7, "reject", "type.number"),
+    ]:
+        add(family + ".filter.thread.roots.item." + tag, family, with_filter({"kind": "thread", "roots": ["a@x.test", value]}), expect,
+            "a root is a message reference of 1...998 UTF-8 bytes without NUL")
+    add(family + ".filter.thread.roots.null", family, with_filter({"kind": "thread", "roots": None}), "reject", "roots are never null")
+
+def reader_cases(vectors):
+    """Members a newer Node may add to its read-only answers: the strict codec rejects
+    them, the app's reader sets them aside. `.reader.` names mark the reader accepting."""
+    add = vectors.add
+    seed = SEEDS["mailAccountsResult"]
+    doc = copy.deepcopy(seed)
+    doc["accounts"][0]["syncDetail"] = {"code": "first_sync", "progress": "40"}
+    add("mailAccountsResult.reader.accountUnknownField", "mailAccountsResult", doc, "reject", "a member a newer Node adds to an account")
+    doc = copy.deepcopy(seed)
+    assigned = next(account for account in doc["accounts"] if account["assignments"])
+    assigned["assignments"][0]["unreadCount"] = "3"
+    add("mailAccountsResult.reader.assignmentUnknownField", "mailAccountsResult", doc, "reject", "a member a newer Node adds to a mailbox")
+    doc = copy.deepcopy(seed)
+    doc["accounts"][0]["lastError"] = None
+    add("mailAccountsResult.reader.unknownNullField", "mailAccountsResult", doc, "reject", "a nullable member a newer Node adds")
+    doc = copy.deepcopy(seed)
+    doc["accounts"][0]["state"] = "importing"
+    doc["accounts"][0]["stateDetail"] = "provider_rate_limited"
+    add("mailAccountsResult.reader.unknownStateWithDetail", "mailAccountsResult", doc, "reject", "a state and detail a newer Node adds")
+    for family in ["mailCapabilities", "googleProviderCapabilities", "providerImportResult"]:
+        doc = copy.deepcopy(SEEDS[family])
+        doc["zz"] = {"nested": [1, None, "x"]}
+        add(family + ".reader.unknownObjectField", family, doc, "reject", "a structured member a newer Node adds")
+    # A delta change of a kind a newer Node adds: the strict codec rejects the page, the reader leaves the change out.
+    seed = SEEDS["mailDeltaPage"]
+    known = copy.deepcopy(seed["changes"][0])
+    doc = copy.deepcopy(seed)
+    doc["changes"] = [known, {"kind": "assignment_changed", "logicalMailboxID": LOGICAL_A, "assignee": "u1"}]
+    add("mailDeltaPage.reader.unknownChangeKind", "mailDeltaPage", doc, "reject", "a change kind a newer Node adds, beside one this reader knows")
+    doc = copy.deepcopy(seed)
+    doc["changes"] = [{"kind": "comment_added", "comment": {"id": "c1", "words": 12}}]
+    add("mailDeltaPage.reader.onlyUnknownChangeKinds", "mailDeltaPage", doc, "reject", "a page of nothing but kinds this reader does not know still moves the cursor")
+    # Still rejected by the reader: a known kind out of shape, a member the page does not have, a change without a kind.
+    doc = copy.deepcopy(seed)
+    doc["changes"] = [dict(known, extra=True), {"kind": "assignment_changed"}]
+    add("mailDeltaPage.readerRejects.knownKindUnknownMember", "mailDeltaPage", doc, "reject", "an unknown kind does not excuse a known one out of shape")
+    doc = copy.deepcopy(seed)
+    doc["changes"] = [{"kind": "assignment_changed"}]
+    doc["zz"] = True
+    add("mailDeltaPage.readerRejects.unknownPageMember", "mailDeltaPage", doc, "reject", "the page itself is read strictly")
+    doc = copy.deepcopy(seed)
+    doc["changes"] = [{"logicalMailboxID": LOGICAL_A}]
+    add("mailDeltaPage.readerRejects.changeWithoutKind", "mailDeltaPage", doc, "reject", "a change names its kind")
+    doc = copy.deepcopy(seed)
+    doc["changes"] = [{"kind": "Not A Kind"}]
+    add("mailDeltaPage.readerRejects.kindOutOfPattern", "mailDeltaPage", doc, "reject", "a kind is a lower-case name")
+    # Still rejected by the reader: unknown members don't excuse non-canonical bytes.
+    text = canon(dict(SEEDS["mailCapabilities"], unexpected=True))
+    add("mailCapabilities.readerRejects.unknownFieldWhitespace", "mailCapabilities", text.replace(":", ": ", 1), "reject",
+        "insignificant whitespace is not canonical, even beside an unknown member", check=False)
+
+
 def self_check():
     """Guard the decimal patterns against the integer ranges they encode."""
     port = DEFS["port"]
@@ -709,35 +1174,48 @@ def self_check():
     for number in probes:
         if valid(str(number), uint32) != (1 <= number <= 4294967295):
             raise ValueError("uint32 pattern disagrees at %d" % number)
+    redirect = DEFS["loopbackRedirectURI"]
+    for number in list(range(0, 1200)) + list(range(9990, 10010)) + list(range(59990, 60010)) + list(range(64990, 65540)) + [99999]:
+        if valid("http://127.0.0.1:%d/" % number, redirect) != (1024 <= number <= 65535):
+            raise ValueError("loopback redirect port pattern disagrees at %d" % number)
+
+
+def render(families, vectors, description=None):
+    fixture = {"kind": "node-sync-v1.mail-mode-vectors", "schemaVersion": 1}
+    if description:
+        fixture["description"] = description
+    fixture.update({"families": families, "vectors": vectors.items})
+    return json.dumps(fixture, indent=2, ensure_ascii=False) + "\n"
 
 
 def main():
     self_check()
-    vectors = Vectors()
     if set(SEEDS) != set(FAMILIES) or set(FAMILIES) != {ref_name(v) for v in SCHEMA["oneOf"]}:
         raise ValueError("families, seeds and schema oneOf differ")
+    shared = Vectors()
+    go_only = {family: Vectors() for family in GO_ONLY_FAMILIES}
     for family in FAMILIES:
         if DEFS[family]["properties"]["kind"]["const"] != FAMILIES[family]:
             raise ValueError("kind constant differs for " + family)
-        family_cases(vectors, family, SEEDS[family])
-    special_cases(vectors)
-    fixture = {
-        "kind": "node-sync-v1.mail-mode-vectors",
-        "schemaVersion": 1,
-        "families": FAMILIES,
-        "vectors": vectors.items,
-    }
-    rendered = json.dumps(fixture, indent=2, ensure_ascii=False) + "\n"
+        family_cases(go_only.get(family, shared), family, SEEDS[family])
+    special_cases(shared)
+    reader_cases(shared)
+    mailbox_page_cases(go_only["mailboxPageRequest"])
+    view_page_cases(go_only["viewPageRequest"])
+    outputs = [(FIXTURE_PATH, render({k: v for k, v in FAMILIES.items() if k not in GO_ONLY_FAMILIES}, shared), shared)]
+    for family, (path, description) in GO_ONLY_FAMILIES.items():
+        outputs.append((path, render({family: FAMILIES[family]}, go_only[family], description), go_only[family]))
     if "--check" in sys.argv:
-        if not FIXTURE_PATH.exists() or FIXTURE_PATH.read_text() != rendered:
-            print("node-sync-v1 mail-mode contract vectors are stale; run Scripts/generate-mail-mode-contract-vectors.py", file=sys.stderr)
-            return 1
-        print("node-sync-v1 mail-mode contract vectors are current: %d vectors" % len(vectors.items))
+        for path, rendered, vectors in outputs:
+            if not path.exists() or path.read_text() != rendered:
+                print("node-sync-v1 mail-mode contract vectors are stale (%s); run Scripts/generate-mail-mode-contract-vectors.py" % path.name, file=sys.stderr)
+                return 1
+        print("node-sync-v1 mail-mode contract vectors are current: %s" % ", ".join("%s %d" % (path.name, len(v.items)) for path, _, v in outputs))
         return 0
-    FIXTURE_PATH.write_text(rendered)
-    print("wrote %d vectors" % len(vectors.items))
+    for path, rendered, vectors in outputs:
+        path.write_text(rendered)
+        print("wrote %d vectors to %s" % (len(vectors.items), path.name))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,0 +1,33 @@
+FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build
+
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . ./
+ARG TARGETOS
+ARG TARGETARCH
+ARG SOURCE_REVISION
+ARG SOURCE_DATE_EPOCH
+ENV SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH
+RUN test -n "$SOURCE_REVISION" && test -n "$SOURCE_DATE_EPOCH" && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -buildvcs=false -trimpath -ldflags='-s -w -buildid=' -o /out/plainpost-node-canary ./cmd/plainpost-node-canary
+
+FROM gcr.io/distroless/base-debian12:nonroot@sha256:63f52bd27b6aa6555f5d56500b70d7bb0afe51c654905be88a2c1cf967a77b1a AS runtime-assets
+
+FROM scratch AS runtime-rootfs
+COPY --from=runtime-assets --chmod=0444 /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+FROM scratch
+ARG SOURCE_REVISION
+ARG SOURCE_DATE_EPOCH
+ARG SOURCE_CREATED
+LABEL org.opencontainers.image.revision=$SOURCE_REVISION \
+      org.opencontainers.image.source="github.com/allhappy-labs/Plainpost" \
+      org.opencontainers.image.created=$SOURCE_CREATED
+
+COPY --from=runtime-rootfs / /
+COPY --from=build --chown=65532:65532 --chmod=0755 /out/plainpost-node-canary /plainpost-node-canary
+# The canary writes only to its state volume (mounted at run time), so the
+# image runs with a read-only root file system.
+USER 65532:65532
+EXPOSE 9464
+ENTRYPOINT ["/plainpost-node-canary"]

@@ -1,0 +1,1945 @@
+{
+  "kind": "smart-inbox-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Block: BlockRuleFactory's rules, which rules are blocks, twin blocks from two devices, and BlockRuleIndex lookups. Captured from Swift; read by Tests/PlainpostCoreTests/SmartInboxRulesVectorTests.swift, and by Services/PlainpostGo/core/policy/triage (MakeBlockRule, IsBlockRule, SameBlockRuleIDs, BlockIndex).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "block-sender-rule",
+      "doc": "Blocking a sender: Move to Junk and Suppress Notification, address lowercased.",
+      "input": {
+        "op": "rule",
+        "target": {
+          "kind": "sender",
+          "value": "  Bob@X.com "
+        },
+        "scope": {
+          "kind": "allAccounts"
+        }
+      },
+      "expect": {
+        "rule": {
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "isEnabled": true,
+          "labelIDs": [],
+          "name": "Blocked: bob@x.com",
+          "scope": {
+            "kind": "allAccounts"
+          }
+        }
+      }
+    },
+    {
+      "id": "block-sender-rule-unwraps-display-name",
+      "doc": "A sender with a display name stores the address inside it (EmailAddress.normalized, as Mute does), so the rule can match.",
+      "input": {
+        "op": "rule",
+        "target": {
+          "kind": "sender",
+          "value": "Bob <Bob@X.com>"
+        },
+        "scope": {
+          "kind": "allAccounts"
+        }
+      },
+      "expect": {
+        "rule": {
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "isEnabled": true,
+          "labelIDs": [],
+          "name": "Blocked: bob@x.com",
+          "scope": {
+            "kind": "allAccounts"
+          }
+        }
+      }
+    },
+    {
+      "id": "block-domain-rule",
+      "doc": "Blocking a domain strips leading @ signs.",
+      "input": {
+        "op": "rule",
+        "target": {
+          "kind": "domain",
+          "value": "@X.com"
+        },
+        "scope": {
+          "kind": "account",
+          "accountID": "acc-work"
+        }
+      },
+      "expect": {
+        "rule": {
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "domainIs",
+              "value": "x.com"
+            }
+          ],
+          "isEnabled": true,
+          "labelIDs": [],
+          "name": "Blocked: x.com",
+          "scope": {
+            "accountID": "acc-work",
+            "kind": "account"
+          }
+        }
+      }
+    },
+    {
+      "id": "block-domain-rule-spaced-at-signs",
+      "doc": "Spaces between the @ signs go too.",
+      "input": {
+        "op": "rule",
+        "target": {
+          "kind": "domain",
+          "value": " @ @Mail.X.com "
+        },
+        "scope": {
+          "kind": "allAccounts"
+        }
+      },
+      "expect": {
+        "rule": {
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "domainIs",
+              "value": "mail.x.com"
+            }
+          ],
+          "isEnabled": true,
+          "labelIDs": [],
+          "name": "Blocked: mail.x.com",
+          "scope": {
+            "kind": "allAccounts"
+          }
+        }
+      }
+    },
+    {
+      "id": "block-is-sender-rule",
+      "doc": "A factory-shaped sender rule is a block.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "Blocked: bob@x.com",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": true
+      }
+    },
+    {
+      "id": "block-is-domain-rule",
+      "doc": "A factory-shaped domain rule is a block.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b5",
+          "name": "Blocked: x.com",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "domainIs",
+              "value": "x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": true
+      }
+    },
+    {
+      "id": "block-is-disabled",
+      "doc": "A disabled rule isn't a block.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "Blocked: bob@x.com",
+          "isEnabled": false,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": false
+      }
+    },
+    {
+      "id": "block-is-junk-only",
+      "doc": "Junk without Suppress Notification isn't a block.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "x",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": false
+      }
+    },
+    {
+      "id": "block-is-extra-action",
+      "doc": "Junk plus Mark as Read is the user's own rule.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "x",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification",
+            "markAsRead"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": false
+      }
+    },
+    {
+      "id": "block-is-label",
+      "doc": "Junk plus a label is the user's own rule.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "x",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "labelIDs": [
+            "l"
+          ]
+        }
+      },
+      "expect": {
+        "isBlockRule": false
+      }
+    },
+    {
+      "id": "block-is-recipients-field",
+      "doc": "A recipients condition isn't a block.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "x",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "recipients",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": false
+      }
+    },
+    {
+      "id": "block-is-subject",
+      "doc": "A subject condition isn't a block.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "x",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "subject",
+              "operator": "contains",
+              "value": "bob"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": false
+      }
+    },
+    {
+      "id": "block-is-two-conditions",
+      "doc": "Two conditions aren't a block.",
+      "input": {
+        "op": "isBlockRule",
+        "rule": {
+          "id": "b2",
+          "name": "x",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "bob@x.com"
+            },
+            {
+              "field": "from",
+              "operator": "domainIs",
+              "value": "x.com"
+            }
+          ],
+          "actions": [
+            "moveToJunk",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "isBlockRule": false
+      }
+    },
+    {
+      "id": "block-same-sender-twins",
+      "doc": "Two devices blocked one sender: both rules, ids sorted; another scope and a richer rule aren't the same block.",
+      "input": {
+        "op": "sameRules",
+        "ruleID": "b2",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b1",
+            "name": "Blocked: Bob@X.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "Bob@X.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b3",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b6",
+            "name": "Blocked: @X.COM",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "@X.COM"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ]
+      },
+      "expect": {
+        "ruleIDs": [
+          "b1",
+          "b2"
+        ]
+      }
+    },
+    {
+      "id": "block-same-domain-twins",
+      "doc": "Domain twins compare normalised.",
+      "input": {
+        "op": "sameRules",
+        "ruleID": "b6",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b1",
+            "name": "Blocked: Bob@X.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "Bob@X.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b3",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b6",
+            "name": "Blocked: @X.COM",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "@X.COM"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ]
+      },
+      "expect": {
+        "ruleIDs": [
+          "b5",
+          "b6"
+        ]
+      }
+    },
+    {
+      "id": "block-same-other-scope",
+      "doc": "A block in one account is its own.",
+      "input": {
+        "op": "sameRules",
+        "ruleID": "b3",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b1",
+            "name": "Blocked: Bob@X.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "Bob@X.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b3",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b6",
+            "name": "Blocked: @X.COM",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "@X.COM"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ]
+      },
+      "expect": {
+        "ruleIDs": [
+          "b3"
+        ]
+      }
+    },
+    {
+      "id": "block-same-not-a-block",
+      "doc": "A rule that isn't a block is only itself.",
+      "input": {
+        "op": "sameRules",
+        "ruleID": "b4",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b1",
+            "name": "Blocked: Bob@X.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "Bob@X.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b3",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b6",
+            "name": "Blocked: @X.COM",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "@X.COM"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ]
+      },
+      "expect": {
+        "ruleIDs": [
+          "b4"
+        ]
+      }
+    },
+    {
+      "id": "block-same-unknown-id",
+      "doc": "An unknown id is only itself.",
+      "input": {
+        "op": "sameRules",
+        "ruleID": "nope",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b1",
+            "name": "Blocked: Bob@X.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "Bob@X.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b3",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b6",
+            "name": "Blocked: @X.COM",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "@X.COM"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ]
+      },
+      "expect": {
+        "ruleIDs": [
+          "nope"
+        ]
+      }
+    },
+    {
+      "id": "block-match-sender-before-domain",
+      "doc": "A sender rule beats a domain rule.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "BOB@x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b2"
+      }
+    },
+    {
+      "id": "block-match-domain",
+      "doc": "A domain rule catches the domain.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b5"
+      }
+    },
+    {
+      "id": "block-match-subdomain",
+      "doc": "A domain rule catches its subdomains.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@mail.x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b5"
+      }
+    },
+    {
+      "id": "block-match-not-a-suffix",
+      "doc": "notx.com isn't x.com.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@notx.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "block-match-lowest-id-across-depths",
+      "doc": "Among domain matches the lowest id wins, whichever is more specific.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b0",
+            "name": "Blocked: mail.x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "mail.x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@mail.x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b0"
+      }
+    },
+    {
+      "id": "block-match-lowest-id-parent",
+      "doc": "A parent domain with a lower id wins over a subdomain rule.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "a0",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b0",
+            "name": "Blocked: mail.x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "mail.x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@mail.x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "a0"
+      }
+    },
+    {
+      "id": "block-match-top-level",
+      "doc": "A rule for a top-level label catches everything under it.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b7",
+            "name": "Blocked: test",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "test"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@shop.example.test",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b7"
+      }
+    },
+    {
+      "id": "block-match-scope",
+      "doc": "A block in another account doesn't apply.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "a1",
+            "name": "Blocked: amy@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "amy@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "block-match-scope-same-account",
+      "doc": "A block in this account applies.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "a1",
+            "name": "Blocked: amy@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "amy@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "amy@x.com",
+        "accountID": "acc-work"
+      },
+      "expect": {
+        "ruleID": "a1"
+      }
+    },
+    {
+      "id": "block-match-twins-lowest-id",
+      "doc": "Twin sender blocks: the lowest id.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b1",
+            "name": "Blocked: Bob@X.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "Bob@X.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b3",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b6",
+            "name": "Blocked: @X.COM",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "@X.COM"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "bob@x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b1"
+      }
+    },
+    {
+      "id": "block-match-not-a-block-ignored",
+      "doc": "A richer rule isn't offered for Unblock.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "bob@x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "block-match-no-at",
+      "doc": "A sender without @ has no domain.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b7",
+            "name": "Blocked: test",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "test"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "test",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "block-match-empty-sender",
+      "doc": "An empty sender matches nothing.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b1",
+            "name": "Blocked: Bob@X.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "Bob@X.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b3",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b4",
+            "name": "Bob to junk, read",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification",
+              "markAsRead"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b5",
+            "name": "Blocked: x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "b6",
+            "name": "Blocked: @X.COM",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "domainIs",
+                "value": "@X.COM"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "  ",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "block-match-sender-trimmed",
+      "doc": "The sender is trimmed and lowercased.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "  Bob@X.COM ",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b2"
+      }
+    },
+    {
+      "id": "block-match-display-name-sender",
+      "doc": "A 'Name <address>' sender is its address.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b2",
+            "name": "Blocked: bob@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "Bob <Bob@X.com>",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b2"
+      }
+    },
+    {
+      "id": "block-match-stored-display-name-rule",
+      "doc": "A sender block saved before senders were unwrapped ('bob <bob@x.com>') is found by its address, so Unblock can remove it.",
+      "input": {
+        "op": "match",
+        "rules": [
+          {
+            "id": "b8",
+            "name": "Blocked: bob <bob@x.com>",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob <bob@x.com>"
+              }
+            ],
+            "actions": [
+              "moveToJunk",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "sender": "bob@x.com",
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "b8"
+      }
+    }
+  ]
+}

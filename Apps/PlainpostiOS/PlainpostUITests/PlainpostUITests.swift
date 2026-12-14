@@ -47,6 +47,127 @@ final class PlainpostUITests: XCTestCase {
         }
     }
 
+    /// Moving accounts to the Sync Node shows a centered card over the page, not a spinner
+    /// above the navigation bar: "Moving … to your Sync Node…" with "1 of 2", no way to close
+    /// it mid-move, then a summary with Done. The page lists each account once.
+    func testSyncNodeMoveShowsACenteredProgressCard() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["PLAINPOST_SYNC_NODE_MOVE_PREVIEW"] = "1"
+        app.launch()
+        let move = app.buttons["sync-node.move-all"]
+        waitForLaunch(move, in: app)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "sync-node.account.oleg@gmail.example").count, 1,
+                       "an account on the Node and on this iPhone shows once")
+        XCTAssertFalse(app.staticTexts["Checking Sync Node…"].exists)
+        attachScreenshot(app, named: "sync-node-page")
+        move.tap()
+        let confirm = app.buttons.matching(identifier: "sync-node.move-all.confirm").firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
+        confirm.tap()
+        let card = app.otherElements["sync-node.move.card"]
+        XCTAssertTrue(app.staticTexts["Moving o@olhapi.example to your own server…"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["1 of 2"].exists)
+        XCTAssertFalse(app.buttons["sync-node.move.card.done"].exists, "it can't be closed mid-move")
+        attachScreenshot(app, named: "sync-node-move-card")
+        let done = app.buttons["sync-node.move.card.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Moved 1 of 2 accounts"].exists, app.debugDescription)
+        attachScreenshot(app, named: "sync-node-move-summary")
+        done.tap()
+        XCTAssertTrue(card.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Will switch when your own server has caught up"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Details: lease_not_verified"].exists, app.debugDescription)
+        attachScreenshot(app, named: "sync-node-page-after-move")
+    }
+
+    /// Turning on Plainpost Sync over a fake server: the sign-in sheet's Apple, the invite code, setting
+    /// up, the search question, then the checklist with Outlook staying on this iPhone and the
+    /// Gmail app-password step, until Ready.
+    func testPlainpostSyncTurnOnShowsTheStepsAndTheChecklist() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["PLAINPOST_SYNC_TURN_ON_PREVIEW"] = "1"
+        app.launchEnvironment["PLAINPOST_HOSTED_SYNC_BETA"] = "1"
+        app.launch()
+        let open = app.buttons["plainpost-sync.preview.turn-on"]
+        waitForLaunch(open, in: app)
+        XCTAssertEqual(open.label, "Turn on Plainpost Sync")
+        open.tap()
+
+        let turnOn = app.buttons["plainpost-sync.intro.turn-on"]
+        XCTAssertTrue(turnOn.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(turnOn.label, "Turn on Plainpost Sync")
+        attachScreenshot(app, named: "plainpost-sync-intro")
+        turnOn.tap()
+
+        // The progress card: its four steps in order.
+        let stages = (0 ..< 4).map { app.descendants(matching: .any).matching(identifier: "plainpost-sync.stage.\($0)").firstMatch }
+        XCTAssertTrue(stages[0].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(stages.map(\.label), ["Signing in", "Setting up Plainpost Sync", "Connecting your accounts", "Ready"])
+        // The sign-in sheet (email-passkey sign-in design §8): Apple, email, a passkey. The fake signs in with Apple.
+        let apple = app.buttons["hosted-sign-in.apple"]
+        XCTAssertTrue(apple.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["hosted-sign-in.email"].exists)
+        attachScreenshot(app, named: "plainpost-sync-signing-in")
+        apple.tap()
+        let code = app.textFields["plainpost-sync.invite.code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Enter your invite code"].exists)
+        code.tap()
+        code.typeText("BETA-1")
+        attachScreenshot(app, named: "plainpost-sync-invite")
+        app.buttons["plainpost-sync.invite.continue"].tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["plainpost-sync.working"].waitForExistence(timeout: 10), app.debugDescription)
+        attachScreenshot(app, named: "plainpost-sync-setting-up")
+        let searchContinue = app.buttons["plainpost-sync.search.continue"]
+        XCTAssertTrue(searchContinue.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Search inside messages"].exists)
+        attachScreenshot(app, named: "plainpost-sync-search")
+        searchContinue.tap()
+
+        // Turn-on offers a recovery key once (P2-6); this run leaves it for later.
+        let recoveryKeyLater = app.buttons["plainpost-sync.recovery-key.not-now"]
+        XCTAssertTrue(recoveryKeyLater.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Save a recovery key"].exists)
+        attachScreenshot(app, named: "plainpost-sync-recovery-key")
+        recoveryKeyLater.tap()
+
+        // An Outlook account moves to Plainpost Sync like the others (P2-5): it is listed
+        // with no "stays on this device" note.
+        let outlook = app.descendants(matching: .any)["plainpost-sync.account.ada@outlook.example"]
+        XCTAssertTrue(outlook.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Outlook · stays on this device for now"].exists)
+        attachScreenshot(app, named: "plainpost-sync-checklist")
+        app.buttons["plainpost-sync.accounts.continue"].tap()
+
+        let password = app.secureTextFields["plainpost-sync.gmail.password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Gmail needs an app password for Plainpost Sync. Google asks for 2-Step Verification first."].exists)
+        attachScreenshot(app, named: "plainpost-sync-gmail-step")
+        password.tap()
+        password.typeText("abcd efgh ijkl mnop")
+        app.buttons["plainpost-sync.gmail.continue"].tap()
+
+        // The Google Calendar row, as on the Mac: Ready waits for it (or Continue).
+        let calendar = app.buttons["plainpost-sync.calendar.connect"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 20), app.debugDescription)
+        attachScreenshot(app, named: "plainpost-sync-calendar-row")
+        calendar.tap()
+
+        XCTAssertTrue(app.staticTexts["Remind Me and Send Later are on."].waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Syncing your mail"].exists)
+        attachScreenshot(app, named: "plainpost-sync-ready")
+        app.buttons["plainpost-sync.done"].tap()
+        XCTAssertTrue(app.staticTexts["Remind Me and Send Later are on."].waitForNonExistence(timeout: 10), "Done closes the flow")
+    }
+
+    private func attachScreenshot(_ app: XCUIApplication, named name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     /// The split-view root is iPad-only until sub-project 3; iPhone runs the native shell,
     /// covered by MobileMailUITests.
     private func requireSplitViewRoot() throws {
@@ -70,10 +191,17 @@ final class PlainpostUITests: XCTestCase {
 
     private func pullToRefresh(in app: XCUIApplication) {
         // Start on the first mail row: the top of the list's frame is under the category chips,
-        // a horizontal scroll view that never reaches the list's refresh control.
+        // a horizontal scroll view that never reaches the list's pull. Straight down is Refresh
+        // (`MobilePullMenu.mailboxList`: left on the way is Search, right Command).
+        // An empty list ("You're all done") has no row: start a third of the way down the screen.
         let firstRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mailbox.row.")).firstMatch
-        let start = firstRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 320)))
+        let start = firstRow.exists
+            ? firstRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            : app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.3))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 320)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertFalse(app.descendants(matching: .any)["search.field"].firstMatch.waitForExistence(timeout: 1),
+                       "the pull opened Search, not Refresh: the pull menu's order changed")
     }
 
     private func waitForArchivedCount(_ count: Int) async throws -> Bool {
@@ -117,48 +245,13 @@ final class PlainpostUITests: XCTestCase {
         XCTAssertEqual(Self.launchWaitDecision(appIsRunning: false, elapsed: Self.launchTimeout), .appStopped)
     }
 
-    func testSignedOutLaunchOffersSignInWithApple() {
-        let app = XCUIApplication()
-        app.launchEnvironment["PLAINPOST_SIGNED_OUT_UI_ACCEPTANCE"] = "1"
-        app.launch()
-
-        XCTAssertTrue(waitForLaunch(app.buttons["account.sign-in-with-apple"], in: app))
-    }
-
     func testCleanLocalLaunchOffersProviderSetupWithoutPlainpostSignIn() {
         let app = XCUIApplication()
         app.launchEnvironment["PLAINPOST_LOCAL_MAIL_UI_ACCEPTANCE"] = UUID().uuidString
         app.launch()
 
-        XCTAssertTrue(waitForLaunch(app.staticTexts["Connect an account"], in: app))
+        XCTAssertTrue(waitForLaunch(app.buttons["onboarding.welcome.start"], in: app))
         XCTAssertFalse(app.buttons["account.sign-in-with-apple"].exists)
-        // No account to switch to yet; Settings (Plainpost Account, Sync Node) stays reachable.
-        XCTAssertFalse(app.buttons["mailboxes.account-switcher"].exists)
-        XCTAssertTrue(app.buttons["account-setup.settings"].exists)
-    }
-
-    func testGmailSetupUsesOneFullWidthSignInAction() {
-        let app = XCUIApplication()
-        app.launchEnvironment["PLAINPOST_LOCAL_MAIL_UI_ACCEPTANCE"] = UUID().uuidString
-        app.launch()
-
-        let gmail = app.buttons["account-setup.provider.gmail"]
-        XCTAssertTrue(waitForLaunch(gmail, in: app))
-        XCTAssertTrue(waitForHittable(gmail, in: app))
-        gmail.tap()
-
-        let signIn = app.buttons["gmail-sign-in-with-google"]
-        XCTAssertTrue(waitForLaunch(signIn, in: app))
-        XCTAssertTrue(waitForHittable(signIn, in: app))
-        XCTAssertGreaterThan(signIn.frame.width, 280)
-        XCTAssertEqual(app.textFields.count, 0, "Gmail setup should not ask for a typed name or address")
-        XCTAssertEqual(app.secureTextFields.count, 0)
-        let screenshot = XCTAttachment(screenshot: app.screenshot())
-        screenshot.name = "Gmail setup on compact iPhone"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-        app.buttons["gmail-choose-provider"].tap()
-        XCTAssertTrue(waitForLaunch(app.buttons["account-setup.provider.gmail"], in: app))
     }
 
     func testLocalRouteFailureCanRetryWithoutPlainpostSignIn() {
@@ -172,12 +265,16 @@ final class PlainpostUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Mail unavailable"].exists)
         retry.tap()
 
-        XCTAssertTrue(waitForLaunch(app.staticTexts["Connect an account"], in: app))
+        XCTAssertTrue(waitForLaunch(app.buttons["onboarding.welcome.start"], in: app))
         XCTAssertFalse(app.buttons["account.sign-in-with-apple"].exists)
     }
 
     func testStandaloneDirectMailCleanInstallToRestart() async throws {
         try XCTSkipUnless(isPhone, "The Direct end-to-end run targets the iPhone shell")
+        // Only Scripts/test-ios-standalone-mail-e2e.sh starts the IMAP/SMTP fixture this run
+        // talks to; that script fails on a skip, so the gate itself still has to pass.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAINPOST_MAIL_FIXTURE_CONTROL"] != nil,
+                          "Run by Scripts/test-ios-standalone-mail-e2e.sh, which starts the mail fixture")
         let app = XCUIApplication()
         app.launchEnvironment["PLAINPOST_STANDALONE_MAIL_E2E"] = "1"
         app.launchEnvironment["PLAINPOST_AI_AVAILABILITY_UI_ACCEPTANCE"] = "model-not-ready"
@@ -186,67 +283,18 @@ final class PlainpostUITests: XCTestCase {
             app.launchEnvironment[name] = try XCTUnwrap(ProcessInfo.processInfo.environment[name])
         }
         app.launch()
-        XCTAssertTrue(waitForLaunch(app.staticTexts["Connect an account"], in: app))
+        XCTAssertTrue(waitForLaunch(app.buttons["onboarding.welcome.start"], in: app))
         XCTAssertFalse(app.buttons["account.sign-in-with-apple"].exists)
-        XCTAssertTrue(app.buttons["account-setup.settings"].exists)
         XCTAssertFalse(app.staticTexts["Sync Node required"].exists)
         XCTAssertFalse(app.navigationBars["Notification Producer"].exists,
                        "Standalone local mail must not present Node notification enrollment")
 
         let initial = try await mailFixture("state")
         XCTAssertEqual(initial.smtpDataCount, 0)
-        let otherButtons = app.buttons.matching(identifier: "account-setup.provider.other")
-        var tappedOther = false
-        for attempt in 0..<40 {
-            if let visible = otherButtons.allElementsBoundByIndex.first(where: { $0.isHittable }) {
-                visible.tap()
-                tappedOther = true
-                break
-            }
-            if attempt.isMultiple(of: 4) {
-                app.swipeUp()
-            }
-            try await Task.sleep(for: .milliseconds(250))
-        }
-        guard tappedOther else {
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
-            XCTFail("Other IMAP setup did not become tappable after scrolling")
-            return
-        }
-        let displayName = app.textFields["account-setup.display-name"]
-        if !displayName.waitForExistence(timeout: 5) {
-            XCTContext.runActivity(named: "Provider chooser remained after first tap") { activity in
-                let screenshot = XCTAttachment(screenshot: app.screenshot())
-                screenshot.lifetime = .keepAlways
-                activity.add(screenshot)
-            }
-            let other = app.buttons["account-setup.provider.other"].firstMatch
-            XCTAssertTrue(other.waitForHittable(timeout: 5), "Other IMAP choice disappeared without opening setup")
-            other.tap()
-        }
-        XCTAssertTrue(displayName.waitForExistence(timeout: 5), app.debugDescription)
-        enterSetup("Reader", identifier: "account-setup.display-name", in: app)
-        enterSetup("reader@example.test", identifier: "account-setup.email", in: app)
-        enterSetup("reader@example.test", identifier: "account-setup.username", in: app)
-        enterSetup("127.0.0.1", identifier: "account-setup.imap-host", in: app)
-        enterSetup(try XCTUnwrap(ProcessInfo.processInfo.environment["PLAINPOST_MAIL_FIXTURE_IMAP_PORT"]), identifier: "account-setup.imap-port", in: app, replacing: true)
-        enterSetup("incoming", identifier: "account-setup.imap-password", in: app, secure: true)
-        enterSetup("127.0.0.1", identifier: "account-setup.smtp-host", in: app)
-        enterSetup(try XCTUnwrap(ProcessInfo.processInfo.environment["PLAINPOST_MAIL_FIXTURE_SMTP_PORT"]), identifier: "account-setup.smtp-port", in: app, replacing: true)
-        enterSetup("outgoing", identifier: "account-setup.smtp-password", in: app, secure: true)
-        let connect = app.buttons["Connect Account"]
-        XCTAssertTrue(connect.waitForEnabled(timeout: 10))
-        let dismissKeyboard = app.buttons["account-setup.dismiss-keyboard"].firstMatch
-        XCTAssertTrue(dismissKeyboard.waitForHittable(timeout: 5),
-                      "manual IMAP setup has no reachable keyboard dismissal")
-        dismissKeyboard.tap()
-        for _ in 0..<8 where !connect.isHittable {
-            app.collectionViews.firstMatch.swipeUp()
-        }
-        XCTAssertTrue(connect.isHittable, "Connect Account is covered after filling the IMAP form")
-        connect.tap()
+        app.buttons["onboarding.welcome.start"].tap()
+        let connect = try connectFixtureAccount("reader@example.test", in: app)
+        snap("00-account-connecting")
+        finishOnboarding(in: app, allowingNotifications: true)
         let setupFailure = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Account verification failed.")
         ).firstMatch
@@ -260,7 +308,7 @@ final class PlainpostUITests: XCTestCase {
         }
         XCTAssertTrue(app.staticTexts["Availability"].exists, app.debugDescription)
         let afterSetup = try await mailFixture("state")
-        XCTAssertEqual(afterSetup.smtpDataCount, 1, "setup must submit exactly one verification DATA")
+        XCTAssertEqual(afterSetup.smtpDataCount, 0, "setup logs in to SMTP and sends nothing")
         if ProcessInfo.processInfo.environment["PLAINPOST_SETUP_ONLY"] == "1" {
             app.terminate()
             return
@@ -269,9 +317,11 @@ final class PlainpostUITests: XCTestCase {
         if passwordPrompt.waitForExistence(timeout: 5) { passwordPrompt.tap() }
         else if app.buttons["Not Now"].exists { app.buttons["Not Now"].tap() }
 
+        // First sync: the core imported the fixture's one message.
         let availability = app.buttons["Alice, Availability"]
         XCTAssertTrue(waitForLaunch(availability, in: app),
                       "the cached message is not reachable after Direct account setup")
+        snap("01-first-sync-inbox")
         availability.tap()
         let messageSubject = app.staticTexts["mailbox.reader.subject"]
         XCTAssertTrue(messageSubject.waitForExistence(timeout: 10))
@@ -280,21 +330,55 @@ final class PlainpostUITests: XCTestCase {
                        "the reader must show the subject once on iPhone")
         XCTAssertGreaterThanOrEqual(messageSubject.frame.minY, app.navigationBars.firstMatch.frame.maxY,
                                     "the subject must clear the navigation bar")
+        snap("02-conversation-open")
+        // Opening reads it, on the server too (the core's seen push).
+        let readOnServer = try await waitForFixture { $0.flags("INBOX", "Availability")?.contains("\\Seen") == true }
+        XCTAssertTrue(readOnServer, "opening the message did not set \\Seen on the server")
+
+        // Mark Unread (the bar's button, or ⌃⌄ when Customize Actions moved it) leaves the reader.
+        let markUnread = app.buttons["conversation.toolbar.mark-unread"]
+        if markUnread.waitForExistence(timeout: 3) {
+            markUnread.tap()
+        } else {
+            app.buttons["conversation.toolbar.actions"].tap()
+            app.buttons["conversation.more.markUnread"].tap()
+        }
+        let unreadOnServer = try await waitForFixture { $0.flags("INBOX", "Availability")?.contains("\\Seen") == false }
+        XCTAssertTrue(unreadOnServer, "Mark Unread did not clear \\Seen on the server")
+        snap("03-marked-unread")
+        if !messageSubject.exists {
+            XCTAssertTrue(availability.waitForHittable(timeout: 10), "the list is missing after Mark Unread")
+            availability.tap()
+            XCTAssertTrue(messageSubject.waitForExistence(timeout: 10))
+        }
+        let readAgain = try await waitForFixture { $0.flags("INBOX", "Availability")?.contains("\\Seen") == true }
+        XCTAssertTrue(readAgain, "opening it again did not mark it read")
+        snap("04-read-again")
+
+        // Flag and unflag through the core's MailboxAction, on the server too.
+        let star = app.buttons["conversation.toolbar.star"]
+        XCTAssertTrue(star.waitForExistence(timeout: 5), "the conversation has no Star")
+        star.tap()
+        XCTAssertTrue(waitForValue("Starred", of: star, timeout: 15), "flag did not apply: \(star.debugDescription)")
+        let flagged = try await waitForFixture { $0.flags("INBOX", "Availability")?.contains("\\Flagged") == true }
+        XCTAssertTrue(flagged, "Star did not set \\Flagged on the server")
+        snap("05-flagged")
+        star.tap()
+        XCTAssertTrue(waitForValue("Not starred", of: star, timeout: 15), "unflag did not apply")
+        let unflagged = try await waitForFixture { $0.flags("INBOX", "Availability")?.contains("\\Flagged") == false }
+        XCTAssertTrue(unflagged, "Unstar did not clear \\Flagged on the server")
+        snap("06-unflagged")
+
         app.buttons["conversation.toolbar.ai"].tap()
-        let summary = app.descendants(matching: .any)["conversation.ai.summary"]
-        XCTAssertTrue(summary.waitForExistence(timeout: 10), "conversation summary is missing")
-        // Either a summary or the unavailable reason, depending on the host's on-device AI.
-        XCTAssertFalse(summary.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                       "conversation summary has no text")
-        summary.swipeDown(velocity: .fast)
-        XCTAssertTrue(summary.waitForNonExistence(timeout: 10), "the ✦ sheet closes")
+        let chat = app.buttons["ask-mail.close"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 10), "the conversation chat is missing")
+        chat.tap()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: 10), "the ✦ sheet closes")
         app.buttons["conversation.toolbar.reply"].tap()
-        app.buttons["conversation.reply-menu.reply"].tap()
-        let replyRecipient = app.textFields["To recipients"]
-        let replySubject = app.textFields["Subject"]
-        XCTAssertTrue(replyRecipient.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["compose.token.to.alice@example.com"].waitForExistence(timeout: 10))
-        XCTAssertEqual(replySubject.value as? String, "Re: Availability")
+        // Reply opens as a card; the full page has the To token (a reply keeps its subject unshown).
+        XCTAssertTrue(app.buttons["compose.card.recipients"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["compose.expand"].tap()
+        XCTAssertTrue(app.buttons["compose.token.to.alice@example.com"].waitForExistence(timeout: 10), app.debugDescription)
         // Contacts authorization can interrupt the first tap as the composer
         // loads its local address book. Retry the editor tap after the alert.
         let replyBody = app.textViews.firstMatch
@@ -308,25 +392,29 @@ final class PlainpostUITests: XCTestCase {
         sendReply.tap()
         XCTAssertTrue(app.buttons["compose.close"].waitForNonExistence(timeout: 15),
                       "the reply composer remained open after scheduling Send")
-        XCTAssertTrue(app.descendants(matching: .any)["composer.send-status.sent"].waitForExistence(timeout: 60),
-                      "direct-account reply did not reach durable Sent status")
-        let replySendArrived = try await waitForSMTPData(2)
+        // A send that went is no toast ("Sent" is gone): the countdown ends and SMTP gets the message.
+        XCTAssertTrue(app.descendants(matching: .any)["composer.send-status.pending"].waitForNonExistence(timeout: 60),
+                      "direct-account reply did not leave its Undo window")
+        let replySendArrived = try await waitForSMTPData(1)
         XCTAssertTrue(replySendArrived, "reply did not submit exactly one SMTP DATA")
+        snap("07-reply-sent")
         app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(app.navigationBars["Smart Inbox"].waitForExistence(timeout: 10),
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 10),
                       "reader Back did not return to the mailbox list")
         XCTAssertTrue(app.buttons["Alice, Availability"].waitForHittable(timeout: 10),
                       "message list is not visible after reading")
+
+        // New mail on the server, fetched by pull to refresh.
         let afterInjection = try await mailFixture("inject")
         XCTAssertTrue(afterInjection.injected)
         let injectedMessage = app.buttons["Sender, Incremental fixture"]
-        if !injectedMessage.waitForExistence(timeout: 5) {
-            pullToRefresh(in: app)
-        }
+        pullToRefresh(in: app)
+        snap("08-pull-to-refresh")
         XCTAssertTrue(injectedMessage.waitForExistence(timeout: 30),
                       "the injected message did not arrive through Direct mail sync")
-        app.buttons["mailbox.toolbar.search"].tap()
-        let search = app.searchFields.firstMatch
+        snap("09-pull-to-refresh-new-mail")
+        app.buttons["mail.nav.search"].tap()
+        let search = app.descendants(matching: .any)["search.field"].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.typeText("Incremental")
         let searchResult = app.descendants(matching: .any)
@@ -344,31 +432,106 @@ final class PlainpostUITests: XCTestCase {
                        "Post search reached query validation instead of local results")
         app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
 
+        // Archive (Done) from the row's swipe: the server moves it to Archive after the Undo window.
         let incremental = app.buttons["Sender, Incremental fixture"]
         incremental.swipeLeft()
-        // The row's swipe action, not the toolbar's More menu.
-        app.collectionViews.firstMatch.buttons["More"].tap()
-        app.sheets["Incremental fixture"].buttons["Archive"].tap()
+        app.buttons["mailbox.row.swipe.done"].firstMatch.tap()
         let archived = try await waitForArchivedCount(1)
         XCTAssertTrue(archived, "archive committed after the Undo window")
+        snap("10-archived")
         let afterArchive = try await mailFixture("state")
-        XCTAssertEqual(afterArchive.deletedCount, 1, "archive must mark its copied original deleted")
+        XCTAssertEqual(afterArchive.deletedCount, 1, "archive must take the message out of INBOX")
+
+        // Delete, Undo inside the window (nothing reaches the server), then delete for real.
         app.buttons["Alice, Availability"].tap()
-        app.buttons["conversation.toolbar.remove"].tap()
+        // Delete is in the conversation's ⌃⌄; Done archives.
+        app.buttons["conversation.toolbar.actions"].tap()
+        app.buttons["conversation.more.delete"].tap()
+        let undoDelete = app.buttons["mailbox.undo"]
+        XCTAssertTrue(undoDelete.waitForExistence(timeout: 5), "Delete offered no Undo")
+        snap("11-delete-undo-offered")
+        undoDelete.tap()
+        // Undo brings the row back, and the reader the delete left when nothing moved since.
+        for _ in 0..<15 where !messageSubject.exists && !app.buttons["Alice, Availability"].exists {
+            try await Task.sleep(for: .seconds(1))
+        }
+        snap("12-delete-undone")
+        if messageSubject.exists {
+            XCTAssertEqual(messageSubject.label, "Availability", "Undo reopened another message")
+            app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
+        }
+        XCTAssertTrue(app.buttons["Alice, Availability"].waitForExistence(timeout: 15), "Undo did not restore the message")
+        let afterUndo = try await mailFixture("state")
+        XCTAssertEqual(afterUndo.deletedCount, 1, "an undone delete must not reach the server")
+        app.buttons["Alice, Availability"].tap()
+        app.buttons["conversation.toolbar.actions"].tap()
+        app.buttons["conversation.more.delete"].tap()
         let deleteArrived = try await waitForDeletedCount(2)
-        XCTAssertTrue(deleteArrived,
-                      "explicit delete did not affect a second UID")
+        XCTAssertTrue(deleteArrived, "explicit delete did not take a second message out of INBOX")
+        let trashed = try await waitForFixture { $0.trashCount == 1 }
+        XCTAssertTrue(trashed, "the deleted message is not in the server's Trash")
+        let deleteFailure = app.alerts.firstMatch
+        if deleteFailure.waitForExistence(timeout: 3) {
+            XCTFail("delete showed a failure: \(deleteFailure.label) — \(deleteFailure.staticTexts.allElementsBoundByIndex.map(\.label))")
+            deleteFailure.buttons.firstMatch.tap()
+        }
         XCTAssertTrue(app.buttons["Alice, Availability"].waitForNonExistence(timeout: 15),
                       "deleted message remained in the inbox")
+        snap("13-deleted")
 
-        try composeFixtureMessage(subject: "Accepted fixture send", app: app)
-        XCTAssertTrue(app.descendants(matching: .any)["composer.send-status.sent"].waitForExistence(timeout: 60),
-                      "accepted send did not reach durable Sent status")
-        let acceptedSendArrived = try await waitForSMTPData(3)
+        // Move to Junk (Mark Spam): the server moves it to the \Junk folder.
+        _ = try await mailFixture("deliver?subject=Junk%20candidate")
+        let junkCandidate = app.buttons["Sender, Junk candidate"]
+        if !junkCandidate.waitForExistence(timeout: 5) { pullToRefresh(in: app) }
+        XCTAssertTrue(junkCandidate.waitForExistence(timeout: 30), "the Junk candidate did not arrive")
+        junkCandidate.tap()
+        XCTAssertTrue(messageSubject.waitForExistence(timeout: 10))
+        app.buttons["conversation.toolbar.actions"].tap()
+        let markSpam = app.buttons["conversation.more.spam"]
+        XCTAssertTrue(markSpam.waitForExistence(timeout: 5), "⌃⌄ has no Mark Spam: \(app.debugDescription)")
+        markSpam.tap()
+        let junked = try await waitForFixture { $0.junkCount == 1 }
+        XCTAssertTrue(junked, "Mark Spam did not move the message to the server's Junk")
+        XCTAssertTrue(app.buttons["Sender, Junk candidate"].waitForNonExistence(timeout: 15),
+                      "the junked message remained in the inbox")
+        snap("14-moved-to-junk")
+        if messageSubject.exists { app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap() }
+        tapDrawerRow("spam", in: app)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Junk candidate"))
+            .firstMatch.waitForExistence(timeout: 30), "the junked message is not in Spam")
+        snap("15-spam-mailbox")
+
+        // Compose, close (the draft saves), find it in Drafts, open it and send it.
+        try composeFixtureMessage(subject: "Accepted fixture send", app: app, send: false)
+        let close = app.buttons["compose.close"]
+        XCTAssertTrue(close.waitForHittable(timeout: 10))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "Close did not close the composer")
+        tapDrawerRow("drafts", in: app)
+        let draftRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Accepted fixture send")).firstMatch
+        XCTAssertTrue(draftRow.waitForExistence(timeout: 15), "the closed composer's draft is not in Drafts: \(app.debugDescription)")
+        snap("16-draft-saved")
+        draftRow.tap()
+        let sendDraft = app.buttons["compose.send"]
+        XCTAssertTrue(sendDraft.waitForEnabled(timeout: 15), "the draft did not open in the composer: \(app.debugDescription)")
+        snap("17-draft-reopened")
+        sendDraft.tap()
+        // A send that went is no toast ("Sent" is gone): the countdown ends and SMTP gets the message.
+        XCTAssertTrue(app.descendants(matching: .any)["composer.send-status.pending"].waitForNonExistence(timeout: 60),
+                      "accepted send did not leave its Undo window")
+        let acceptedSendArrived = try await waitForSMTPData(2)
         XCTAssertTrue(acceptedSendArrived)
+        let sentCopy = try await waitForFixture { $0.subjects("Sent").contains("Accepted fixture send") }
+        XCTAssertTrue(sentCopy, "the send left no copy in the server's Sent")
+
+        // A relaunch: the Sent copy is there once. From here, leaving for the background runs
+        // the background refresh (the Simulator never launches a BGTask).
         app.terminate()
+        app.launchEnvironment["PLAINPOST_E2E_BACKGROUND_REFRESH"] = "1"
+        // Compose opens with a small PDF attached from here on (UI tests can't drive the picker).
+        app.launchEnvironment["PLAINPOST_UI_TEST_COMPOSE_ATTACHMENT"] = "dossier.pdf"
         app.launch()
-        XCTAssertTrue(waitForLaunch(app.navigationBars["Smart Inbox"], in: app))
+        XCTAssertTrue(waitForLaunch(app.navigationBars["Inbox"], in: app))
         XCTAssertFalse(app.buttons["account.sign-in-with-apple"].exists)
         openSentMailbox(in: app)
         let acceptedRow = app.buttons.matching(
@@ -377,6 +540,40 @@ final class PlainpostUITests: XCTestCase {
         XCTAssertTrue(acceptedRow.firstMatch.waitForExistence(timeout: 30),
                       "accepted send is missing from Sent after restart")
         XCTAssertEqual(acceptedRow.count, 1, "accepted send appears more than once in Sent")
+        snap("18-sent-copy-after-restart")
+
+        // What was sent shows in Sent as it went out, at once: its attachment, listed once,
+        // under the folder's chip and no "Sent" label beside it.
+        try composeFixtureMessage(subject: "Attached fixture send", app: app)
+        // A send that went is no toast ("Sent" is gone): the countdown ends and SMTP gets the message.
+        XCTAssertTrue(app.descendants(matching: .any)["composer.send-status.pending"].waitForNonExistence(timeout: 60),
+                      "the attached send did not leave its Undo window")
+        let attachedSendArrived = try await waitForSMTPData(3)
+        XCTAssertTrue(attachedSendArrived, "the attached send did not submit exactly one SMTP DATA")
+        openSentMailbox(in: app)
+        let attachedRow = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Attached fixture send"))
+        XCTAssertTrue(attachedRow.firstMatch.waitForExistence(timeout: 30), "the attached send is missing from Sent")
+        XCTAssertEqual(attachedRow.count, 1, "the attached send appears more than once in Sent")
+        attachedRow.firstMatch.tap()
+        let attachedFile = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "dossier.pdf")).firstMatch
+        XCTAssertTrue(attachedFile.waitForExistence(timeout: 20), "Sent shows no attachment: \(app.debugDescription)")
+        XCTAssertFalse(app.descendants(matching: .any)["Label Sent"].exists, "a \"Sent\" label beside the folder: \(app.debugDescription)")
+        snap("18b-sent-copy-with-attachment")
+        app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
+
+        // New mail found by a background pass raises a local notification.
+        XCUIDevice.shared.press(.home)
+        _ = try await mailFixture("deliver?subject=Background%20fixture")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Background fixture")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 60), "the background pass raised no notification: \(springboard.debugDescription)")
+        snap("19-background-notification")
+        app.activate()
+        tapDrawerRow("inbox", in: app)
+        XCTAssertTrue(app.buttons["Sender, Background fixture"].waitForExistence(timeout: 20),
+                      "the background pass's message is not in the inbox")
+        snap("20-background-mail-in-inbox")
 
         _ = try await mailFixture("ambiguous")
         try composeFixtureMessage(subject: "Uncertain fixture send", app: app)
@@ -384,6 +581,7 @@ final class PlainpostUITests: XCTestCase {
                       "ambiguous SMTP acknowledgement did not reach uncertain status")
         let uncertainSendArrived = try await waitForSMTPData(4)
         XCTAssertTrue(uncertainSendArrived)
+        snap("21-uncertain-send")
         app.terminate()
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["composer.send-status.uncertain"].waitForExistence(timeout: 30),
@@ -402,10 +600,11 @@ final class PlainpostUITests: XCTestCase {
         // when the compact toolbar hides the manual Sync action.
         app.terminate()
         app.launch()
-        XCTAssertTrue(waitForLaunch(app.navigationBars["Smart Inbox"], in: app))
+        XCTAssertTrue(waitForLaunch(app.navigationBars["Inbox"], in: app))
         let retrySync = app.buttons["direct-mail.retry-sync"]
         XCTAssertTrue(retrySync.waitForExistence(timeout: 90),
                       "offline sync did not show a visible retry state")
+        snap("22-offline-retry")
         retrySync.tap()
         XCTAssertTrue(retrySync.waitForExistence(timeout: 90),
                       "retry did not return to a visible offline state")
@@ -416,10 +615,10 @@ final class PlainpostUITests: XCTestCase {
         for _ in 0..<3 where !syncFailure.exists { mailboxList.swipeUp() }
         XCTAssertTrue(syncFailure.waitForExistence(timeout: 30),
                       "the Activity section shows the failed sync")
-        let smartInboxRow = app.buttons["mailboxes.row.smartInbox"]
+        let smartInboxRow = app.buttons["mailboxes.row.inbox"]
         for _ in 0..<3 where !smartInboxRow.isHittable { mailboxList.swipeDown() }
         smartInboxRow.tap()
-        XCTAssertTrue(app.navigationBars["Smart Inbox"].exists,
+        XCTAssertTrue(app.navigationBars["Inbox"].exists,
                       "retry left the selected Direct account")
         XCTAssertFalse(app.buttons["account.sign-in-with-apple"].exists)
         // A relaunch can restore the default mailbox. Open Sent explicitly
@@ -437,12 +636,46 @@ final class PlainpostUITests: XCTestCase {
     }
 
     private struct MailFixtureState: Decodable {
+        struct Message: Decodable {
+            let subject: String
+            let flags: [String]
+        }
+
         let smtpDataCount: Int
         let imapLoginCount: Int
         let archivedCount: Int
+        /// Messages that left INBOX (archived, deleted, moved to Junk).
         let deletedCount: Int
+        let trashCount: Int
+        let junkCount: Int
         let injected: Bool
         let offline: Bool
+        /// Every mailbox's messages on the server, by name.
+        let mailboxes: [String: [Message]]
+
+        /// The flags of the message with `subject` in `mailbox`, nil when it isn't there.
+        func flags(_ mailbox: String, _ subject: String) -> [String]? {
+            mailboxes[mailbox]?.first { $0.subject == subject }?.flags
+        }
+
+        func subjects(_ mailbox: String) -> [String] { mailboxes[mailbox]?.map(\.subject) ?? [] }
+    }
+
+    /// Polls the fixture's state until `condition` holds, for up to `timeout` seconds.
+    private func waitForFixture(timeout: Int = 30, _ condition: (MailFixtureState) -> Bool) async throws -> Bool {
+        for _ in 0..<timeout {
+            if condition(try await mailFixture("state")) { return true }
+            try await Task.sleep(for: .seconds(1))
+        }
+        return false
+    }
+
+    /// A screenshot of the run's step into PLAINPOST_E2E_SCREENSHOTS (a host folder), when set.
+    private func snap(_ name: String) {
+        guard let folder = ProcessInfo.processInfo.environment["PLAINPOST_E2E_SCREENSHOTS"], !folder.isEmpty else { return }
+        let data = XCUIScreen.main.screenshot().pngRepresentation
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        try? data.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
     }
 
     private func mailFixture(_ command: String) async throws -> MailFixtureState {
@@ -468,6 +701,131 @@ final class PlainpostUITests: XCTestCase {
             try await Task.sleep(for: .seconds(1))
         }
         return false
+    }
+
+    /// Add Another Account after the first add replaced the runtime: the second account joins
+    /// the running one, not the runtime the first was added on.
+    func testTwoAccountsAddedInOnboardingBothArrive() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAINPOST_MAIL_FIXTURE_CONTROL"] != nil,
+                          "Run by Scripts/test-ios-standalone-mail-e2e.sh, which starts the mail fixture")
+        let app = XCUIApplication()
+        app.launchEnvironment["PLAINPOST_STANDALONE_MAIL_E2E"] = "1"
+        app.launchEnvironment["PLAINPOST_AI_AVAILABILITY_UI_ACCEPTANCE"] = "model-not-ready"
+        for key in ["IMAP_PORT", "SMTP_PORT", "IMAP_ANCHOR", "SMTP_ANCHOR"] {
+            let name = "PLAINPOST_MAIL_FIXTURE_\(key)"
+            app.launchEnvironment[name] = try XCTUnwrap(ProcessInfo.processInfo.environment[name])
+        }
+        app.launch()
+        XCTAssertTrue(waitForLaunch(app.buttons["onboarding.welcome.start"], in: app))
+        app.buttons["onboarding.welcome.start"].tap()
+        _ = try connectFixtureAccount("reader@example.test", in: app)
+        let ready = app.descendants(matching: .any)["setup.ready"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 60), app.debugDescription)
+        // Continue comes only once the new runtime is in: the next page belongs to it.
+        XCTAssertTrue(app.buttons["setup.connected.continue"].waitForEnabled(timeout: 30), app.debugDescription)
+        app.buttons["setup.addAnother"].tap()
+        _ = try connectFixtureAccount("second@example.test", in: app)
+        let secondReady = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "second@example.test")).firstMatch
+        XCTAssertTrue(secondReady.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["setup.error"].exists, app.debugDescription)
+        finishOnboarding(in: app)
+        let avatar = app.descendants(matching: .any)["mail.nav.avatar"]
+        XCTAssertTrue(avatar.waitForExistence(timeout: 60), app.debugDescription)
+        avatar.tap()
+        for address in ["reader@example.test", "second@example.test"] {
+            let row = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", address)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "\(address) is in the running runtime: \(app.debugDescription)")
+        }
+    }
+
+    /// Add your email for an address on the mail fixture, through Server settings, up to Connect.
+    @discardableResult
+    private func connectFixtureAccount(_ address: String, in app: XCUIApplication) throws -> XCUIElement {
+        let other = app.buttons["setup.provider.other"]
+        if other.waitForExistence(timeout: 10) { other.tap() }
+        let email = app.textFields["setup.email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10), app.debugDescription)
+        email.tap()
+        email.typeText(address)
+        app.buttons["setup.continue"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["setup.serverSettings"].waitForExistence(timeout: 30), app.debugDescription)
+        // A route with its own password keeps Server settings collapsed.
+        if !app.textFields["setup.server.username"].waitForExistence(timeout: 2) {
+            app.buttons["Server settings"].firstMatch.tap()
+        }
+        enterServerField("reader@example.test", identifier: "setup.server.username", in: app, replacing: true)
+        enterServerField("127.0.0.1", identifier: "setup.server.imapHost", in: app, replacing: true)
+        enterServerField(try XCTUnwrap(ProcessInfo.processInfo.environment["PLAINPOST_MAIL_FIXTURE_IMAP_PORT"]), identifier: "setup.server.imapPort", in: app, replacing: true)
+        enterServerField("incoming", identifier: "setup.server.imapPassword", in: app, secure: true)
+        enterServerField("127.0.0.1", identifier: "setup.server.smtpHost", in: app, replacing: true)
+        enterServerField(try XCTUnwrap(ProcessInfo.processInfo.environment["PLAINPOST_MAIL_FIXTURE_SMTP_PORT"]), identifier: "setup.server.smtpPort", in: app, replacing: true)
+        let same = app.switches["setup.server.sameAsIncoming"]
+        for _ in 0..<6 where !same.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        if (same.value as? String) == "1" { same.switches.firstMatch.tap() }
+        enterServerField("outgoing", identifier: "setup.server.smtpPassword", in: app, secure: true)
+        let connect = app.buttons["setup.connect"]
+        for _ in 0..<6 where !connect.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(connect.waitForEnabled(timeout: 10), app.debugDescription)
+        connect.tap()
+        return connect
+    }
+
+    /// A field of Server settings, scrolled to and typed in.
+    private func enterServerField(
+        _ value: String, identifier: String, in app: XCUIApplication, secure: Bool = false, replacing: Bool = false
+    ) {
+        let field = (secure ? app.secureTextFields : app.textFields)[identifier]
+        for _ in 0..<8 where !field.exists || !field.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "setup field \(identifier): \(app.debugDescription)")
+        field.tap()
+        guard replacing else {
+            field.typeText(value)
+            return
+        }
+        // The cursor lands where the tap fell, and a prefilled value has to go from its end. A tap
+        // can still land mid-text (the delete then leaves a prefix): check, and try again.
+        for _ in 0..<3 {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + value)
+            if secure || (field.value as? String) == value { return }
+        }
+        XCTFail("setup field \(identifier) holds \(String(describing: field.value)), not \(value)")
+    }
+
+    /// Past the steps after Add your email: each has Skip. With `allowingNotifications`, the
+    /// notifications step is answered on the way: All mail, Turn On Notifications, and Allow.
+    private func finishOnboarding(in app: XCUIApplication, allowingNotifications: Bool = false) {
+        // You're all set's Continue (Add your email's is setup.continue).
+        let continueButton = app.buttons["setup.connected.continue"]
+        let problem = app.descendants(matching: .any)["setup.error"]
+        for _ in 0..<60 where !continueButton.exists && !problem.exists { Thread.sleep(forTimeInterval: 1) }
+        XCTAssertFalse(problem.exists, "setup failed: \(problem.label) \(app.debugDescription)")
+        XCTAssertTrue(continueButton.exists, "setup never finished: \(app.debugDescription)")
+        XCTAssertTrue(continueButton.waitForEnabled(timeout: 30), app.debugDescription)
+        continueButton.tap()
+        let skip = app.buttons["onboarding.skip"]
+        // Get Me To Zero has Skip only while it waits; with mail in, its way out is Do this later.
+        let later = app.buttons["getMeToZero.cancel"]
+        let turnOn = app.buttons["onboarding.devices.notifications"]
+        for _ in 0..<8 {
+            if allowingNotifications, turnOn.waitForExistence(timeout: 2) {
+                let allMail = app.descendants(matching: .any)["onboarding.devices.notify"].buttons["All mail"]
+                if allMail.exists { allMail.tap() }
+                turnOn.tap()
+                let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+                if allow.waitForExistence(timeout: 10) { allow.tap() }
+                XCTAssertTrue(app.descendants(matching: .any)["onboarding.devices.notifications.on"].waitForExistence(timeout: 10),
+                              "notifications did not turn on: \(app.debugDescription)")
+                snap("00b-notifications-on")
+            }
+            // Sync has no Skip: its Not now moves on.
+            let syncNotNow = app.buttons["onboarding.sync.notNow"]
+            if skip.waitForExistence(timeout: 5) { skip.tap() }
+            else if syncNotNow.exists { syncNotNow.tap() }
+            else if later.exists { later.tap() }
+            else { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
     }
 
     private func enterSetup(
@@ -572,7 +930,9 @@ final class PlainpostUITests: XCTestCase {
         field.typeText(value)
     }
 
-    private func composeFixtureMessage(subject: String, app: XCUIApplication) throws {
+    /// New Message to receiver@example.test with "Fixture body", sent unless `send` is false (left
+    /// open in the composer).
+    private func composeFixtureMessage(subject: String, app: XCUIApplication, send shouldSend: Bool = true) throws {
         if isPhone {
             app.buttons["mailbox.toolbar.compose"].tap()
             let recipient = app.textFields["To recipients"]
@@ -586,7 +946,7 @@ final class PlainpostUITests: XCTestCase {
             enter("Fixture body", in: app.textViews.firstMatch)
             let send = app.buttons["compose.send"]
             XCTAssertTrue(send.waitForEnabled(timeout: 10))
-            send.tap()
+            if shouldSend { send.tap() }
             return
         }
         tapNavigationBarButton("mailbox.toolbar.compose", in: app)
@@ -612,13 +972,12 @@ final class PlainpostUITests: XCTestCase {
         enter("Fixture body", in: app.textViews.firstMatch)
         let send = app.buttons["Send"]
         XCTAssertTrue(send.waitForEnabled(timeout: 10))
-        send.tap()
+        if shouldSend { send.tap() }
     }
 
     private func openSentMailbox(in app: XCUIApplication) {
         if isPhone {
-            showMailboxes(in: app)
-            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "mailboxes.folder.", "Sent")).firstMatch.tap()
+            tapDrawerRow("sent", in: app)
             return
         }
         let sent = app.descendants(matching: .any)["mailbox.sidebar.sent"].firstMatch
@@ -652,64 +1011,6 @@ final class PlainpostUITests: XCTestCase {
         sent.tap()
     }
 
-    func testDebugMailboxAcceptanceShowsRealMailRootAndPlainpostAccount() throws {
-        try XCTSkipUnless(isPhone, "The setup screen's Settings button is the iPhone shell's")
-        let app = XCUIApplication()
-        app.launchEnvironment["PLAINPOST_MAILBOX_UI_ACCEPTANCE"] = "1"
-        app.launch()
-
-        XCTAssertTrue(waitForLaunch(app.staticTexts["Connect an account"], in: app))
-        XCTAssertFalse(app.buttons["Account Security"].exists, "the account bar has no Account Security button")
-        XCTAssertFalse(app.staticTexts["Sync Node required"].exists)
-        app.buttons["account-setup.settings"].tap()
-        app.buttons["settings.section.plainpostAccount"].tap()
-        XCTAssertTrue(app.navigationBars["Plainpost Account"].waitForExistence(timeout: 10), app.debugDescription)
-    }
-
-    /// Trusted devices are rows that open the device page; Revoke and Delete are plain
-    /// buttons that confirm, then show the Apple sheet. No Apple button sits on the pages.
-    func testPlainpostAccountProtectedActionsConfirmBeforeTheAppleSheet() throws {
-        try XCTSkipUnless(isPhone, "This regression exercises the iPhone shell")
-        let app = XCUIApplication()
-        app.launchEnvironment["PLAINPOST_MULTI_ACCOUNT_UI_ACCEPTANCE"] = "1"
-        app.launchEnvironment["PLAINPOST_DEBUG_ACCOUNT_SECURITY"] = "1"
-        app.launch()
-        XCTAssertTrue(waitForLaunch(app.navigationBars["Smart Inbox"], in: app))
-        showMailboxes(in: app)
-        app.buttons["mailboxes.row.settings"].tap()
-        app.buttons["settings.section.plainpostAccount"].tap()
-        XCTAssertTrue(app.navigationBars["Plainpost Account"].waitForExistence(timeout: 10), app.debugDescription)
-
-        let appleButtons = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Apple"))
-        let thisPhone = app.buttons["account-security.device.90000000-0000-4000-8000-000000000001"]
-        XCTAssertTrue(thisPhone.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(thisPhone.label.contains("This iPhone"), thisPhone.label)
-        XCTAssertEqual(appleButtons.count, 0, "no inline Apple buttons on the page")
-
-        app.buttons["account-security.device.90000000-0000-4000-8000-000000000002"].tap()
-        XCTAssertTrue(app.textFields["account-security.device-detail.name"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Suspend blocks this device from your account. Revoke removes it permanently."].exists)
-        XCTAssertEqual(appleButtons.count, 0, "no inline Apple buttons on the device page")
-        app.buttons["account-security.device-detail.revoke"].tap()
-        let proceed = app.buttons["Continue to Apple Confirmation"]
-        XCTAssertTrue(proceed.waitForExistence(timeout: 5), app.debugDescription)
-        proceed.tap()
-        XCTAssertTrue(app.buttons["account-security.authorization.apple"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Revoke trusted device"].exists)
-        app.buttons["account-security.authorization.cancel"].tap()
-        XCTAssertTrue(app.buttons["account-security.authorization.apple"].waitForNonExistence(timeout: 5))
-
-        app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
-        let delete = app.buttons["account-security.delete-account"]
-        XCTAssertTrue(delete.waitForExistence(timeout: 10), app.debugDescription)
-        delete.tap()
-        XCTAssertTrue(proceed.waitForExistence(timeout: 5), app.debugDescription)
-        proceed.tap()
-        XCTAssertTrue(app.staticTexts["Delete Plainpost account"].waitForExistence(timeout: 5), app.debugDescription)
-        app.buttons["account-security.authorization.cancel"].tap()
-        XCTAssertTrue(delete.waitForExistence(timeout: 5))
-    }
-
     // Retain the historical failure identifiers, with the phone's current
     // Mailboxes → inbox → conversation contract rather than desktop toolbar labels.
     /// Both Sync Node accounts are in one list; each one's actions reach its own account.
@@ -717,22 +1018,23 @@ final class PlainpostUITests: XCTestCase {
         try XCTSkipUnless(isPhone, "This regression exercises the iPhone shell")
         let app = launchPhoneMultiAccountFixture()
         for (account, subject) in [("ada@example.test", "Analytical engine notes"), ("grace@example.test", "Compiler review")] {
-            XCTAssertTrue(app.navigationBars["Smart Inbox"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
             let row = mailRow(subject, in: app)
             XCTAssertTrue(row.waitForExistence(timeout: 15))
             XCTAssertTrue(app.buttons["mailbox.toolbar.compose"].isHittable)
             row.tap()
             XCTAssertTrue(app.staticTexts["mailbox.reader.subject"].waitForExistence(timeout: 10))
-            for identifier in ["conversation.toolbar.remove", "conversation.toolbar.reply", "mailbox.toolbar.compose"] {
+            for identifier in ["conversation.toolbar.done", "conversation.toolbar.reply"] {
                 XCTAssertTrue(app.buttons[identifier].isHittable, "\(identifier) must be reachable for \(account)")
             }
             attachScreenshot(of: app, named: "Phone conversation actions for \(account)")
-            let removal = app.buttons["conversation.toolbar.remove"]
-            XCTAssertTrue(["Archive", "Delete"].contains(removal.label))
-            let mutation = removal.label == "Archive" ? "archive" : "delete"
-            removal.tap()
-            XCTAssertTrue(app.staticTexts["debug.node-mutation.last"].waitForLabel("\(mutation) \(account)", timeout: 15),
-                          "The removal action must reach the displayed account's runtime")
+            // Done archives, then opens the next conversation when there is one.
+            app.buttons["conversation.toolbar.done"].tap()
+            XCTAssertTrue(app.staticTexts["debug.node-mutation.last"].waitForLabel("archive \(account)", timeout: 15),
+                          "Done must reach the displayed account's runtime")
+            if app.buttons["conversation.toolbar.done"].exists {
+                app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
+            }
             XCTAssertTrue(app.buttons["mailbox.toolbar.compose"].waitForExistence(timeout: 10))
             app.buttons["mailbox.toolbar.compose"].tap()
             XCTAssertTrue(app.textFields["To recipients"].waitForExistence(timeout: 10))
@@ -749,9 +1051,8 @@ final class PlainpostUITests: XCTestCase {
         grace.tap()
         XCTAssertTrue(app.staticTexts["mailbox.reader.subject"].waitForExistence(timeout: 10))
         app.buttons["conversation.toolbar.reply"].tap()
-        app.buttons["conversation.reply-menu.reply"].tap()
-        XCTAssertTrue(app.textFields["To recipients"].waitForExistence(timeout: 10))
-        let body = app.textViews.firstMatch
+        XCTAssertTrue(app.buttons["compose.card.recipients"].waitForExistence(timeout: 10), app.debugDescription)
+        let body = app.textViews["compose.body"]
         XCTAssertTrue(body.waitForExistence(timeout: 10))
         focusComposerBody(body, in: app)
         body.typeText("Reply from grace")
@@ -765,16 +1066,46 @@ final class PlainpostUITests: XCTestCase {
         try XCTSkipUnless(isPhone, "This regression exercises the iPhone shell")
         let app = launchPhoneMultiAccountFixture()
         showMailboxes(in: app)
-        app.buttons["mailboxes.row.settings"].tap()
-        app.buttons["settings.section.smartInbox"].tap()
+        tapDrawerRow("settings", in: app)
+        app.buttons["settings.section.ai"].tap()
         let mode = app.descendants(matching: .any)["settings.smartInbox.mode"].firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertLessThanOrEqual(mode.frame.maxX, app.windows.firstMatch.frame.maxX)
         app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
-        app.buttons["settings.section.notifications"].tap()
-        XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 10))
+        app.buttons["settings.section.inbox"].tap()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["macOS notifications"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "macOS notification access")).firstMatch.exists)
+    }
+
+    /// With no writing style, the section explains itself and offers Learn and Write It Yourself:
+    /// no empty editor, no repeated "Not learned yet", no Clear.
+    func testWritingStyleEmptyStateExplainsAndOffersToLearn() throws {
+        try XCTSkipUnless(isPhone, "This regression exercises the iPhone shell")
+        let app = launchPhoneMultiAccountFixture()
+        showMailboxes(in: app)
+        tapDrawerRow("settings", in: app)
+        app.buttons["settings.section.ai"].tap()
+        let explanation = app.staticTexts["settings.writing-style.empty"]
+        for _ in 0..<6 where !explanation.exists { app.swipeUp() }
+        XCTAssertTrue(explanation.waitForExistence(timeout: 10), app.debugDescription)
+        // The list builds rows as they come on screen; the section's last button may be below it.
+        for _ in 0..<3 where !app.buttons["settings.writing-style.write"].exists { app.swipeUp() }
+        XCTAssertTrue(app.buttons["settings.writing-style.learn"].exists)
+        XCTAssertTrue(app.buttons["settings.writing-style.write"].exists)
+        XCTAssertFalse(app.buttons["settings.writing-style.clear"].exists)
+        XCTAssertFalse(app.textFields["settings.writing-style.text"].exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "writing-style-empty"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        app.buttons["settings.writing-style.write"].tap()
+        XCTAssertTrue(app.textFields["settings.writing-style.text"].waitForExistence(timeout: 5), app.debugDescription)
+        let editing = XCTAttachment(screenshot: app.screenshot())
+        editing.name = "writing-style-write-yourself"
+        editing.lifetime = .keepAlways
+        add(editing)
     }
 
     func testReplyComposerBlankBodyTapAcceptsTyping() throws {
@@ -783,8 +1114,7 @@ final class PlainpostUITests: XCTestCase {
         mailRow("Analytical engine notes", in: app).tap()
         XCTAssertTrue(app.staticTexts["mailbox.reader.subject"].waitForExistence(timeout: 10))
         app.buttons["conversation.toolbar.reply"].tap()
-        app.buttons["conversation.reply-menu.reply"].tap()
-        let body = app.textViews.firstMatch
+        let body = app.textViews["compose.body"]
         XCTAssertTrue(body.waitForExistence(timeout: 10))
         focusComposerBody(body, in: app)
         body.typeText("A typed reply")
@@ -797,7 +1127,7 @@ final class PlainpostUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PLAINPOST_MULTI_ACCOUNT_UI_ACCEPTANCE"] = "1"
         app.launch()
-        XCTAssertTrue(waitForLaunch(app.navigationBars["Smart Inbox"], in: app))
+        XCTAssertTrue(waitForLaunch(app.navigationBars["Inbox"], in: app))
         XCTAssertTrue(mailRow("Analytical engine notes", in: app).waitForExistence(timeout: 15))
         return app
     }
@@ -810,8 +1140,8 @@ final class PlainpostUITests: XCTestCase {
 
         let message = app.staticTexts["Analytical engine notes"]
         XCTAssertTrue(waitForLaunch(message, in: app))
-        message.swipeRight()
-        let read = app.buttons["envelope.open"]
+        message.press(forDuration: 1.2)
+        let read = app.buttons["Mark as Read"]
         XCTAssertTrue(read.waitForExistence(timeout: 5), app.debugDescription)
         read.tap()
         let mutation = app.staticTexts["debug.node-mutation.last"]
@@ -828,9 +1158,9 @@ final class PlainpostUITests: XCTestCase {
         let message = app.staticTexts["Analytical engine notes"]
         XCTAssertTrue(waitForLaunch(message, in: app))
         message.swipeLeft()
-        let archive = app.buttons["Archive"]
-        XCTAssertTrue(archive.waitForExistence(timeout: 5), app.debugDescription)
-        archive.tap()
+        let done = app.buttons["Done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
+        done.tap()
         let mutation = app.staticTexts["debug.node-mutation.last"]
         XCTAssertTrue(mutation.waitForLabel("archive ada@example.test", timeout: 10))
     }
@@ -856,8 +1186,6 @@ final class PlainpostUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["mail-account.header"].exists)
         let navigationBar = app.navigationBars.firstMatch
         XCTAssertTrue(navigationBar.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Account Security"].exists, "the account bar has no Account Security button")
-        XCTAssertFalse(notificationStatus(in: app).exists, "the notification menu moved to Settings")
         assertNavigationBarReachable(in: app, clearOf: [])
         attachScreenshot(of: app, named: "Single account inbox")
 
@@ -939,9 +1267,9 @@ final class PlainpostUITests: XCTestCase {
         app.launchEnvironment["PLAINPOST_LOCAL_SEARCH_UI_ACCEPTANCE"] = UUID().uuidString
         app.launch()
 
-        XCTAssertTrue(waitForLaunch(app.navigationBars["Smart Inbox"], in: app))
+        XCTAssertTrue(waitForLaunch(app.navigationBars["Inbox"], in: app))
         showMailboxes(in: app)
-        app.buttons["mailboxes.row.settings"].tap()
+        tapDrawerRow("settings", in: app)
         let account = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'settings.account.'")).firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 10), app.debugDescription)
         account.tap()
@@ -955,13 +1283,47 @@ final class PlainpostUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Account ID"].exists, "the account page shows no raw account ID")
     }
 
+    /// A folder turned off can be turned back on: the switch of an off folder stays enabled.
+    func testAccountFolderTurnedOffCanBeTurnedBackOn() throws {
+        try XCTSkipUnless(isPhone, "This settings path is retargeted to the iPhone shell")
+        let app = XCUIApplication()
+        app.launchEnvironment["PLAINPOST_LOCAL_SEARCH_UI_ACCEPTANCE"] = UUID().uuidString
+        app.launch()
+
+        XCTAssertTrue(waitForLaunch(app.navigationBars["Inbox"], in: app))
+        showMailboxes(in: app)
+        tapDrawerRow("settings", in: app)
+        let account = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'settings.account.'")).firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 10), app.debugDescription)
+        account.tap()
+        let folders = app.buttons["settings.account.folders"]
+        XCTAssertTrue(folders.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !folders.isHittable { app.swipeUp() }
+        folders.tap()
+
+        let inbox = app.switches["settings.account.folder.INBOX"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(inbox.value as? String, "1")
+        // The switch itself sits at the row's trailing edge.
+        let flip = { inbox.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap() }
+        flip()
+        XCTAssertTrue(waitForValue("0", of: inbox), "Inbox did not turn off")
+        XCTAssertTrue(inbox.isEnabled, "an off folder's switch must stay enabled")
+        flip()
+        XCTAssertTrue(waitForValue("1", of: inbox), "Inbox could not be turned back on")
+        attachScreenshot(of: app, named: "Account folders")
+    }
+
+    private func waitForValue(_ value: String, of element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     /// While the body is being typed, Close and Send stay above the
     /// software keyboard and can be tapped without ending editing first.
-    /// Runs with per-mailbox notification policy rows, the usual Sync Node
-    /// case, which once put a panel over the composer.
     func testComposerActionsStayAboveTheKeyboardWhileTyping() throws {
         try requireSplitViewRoot()
-        try assertComposerActionsStayAboveTheKeyboard(launchSingleAccount(Self.notificationPolicyRows))
+        try assertComposerActionsStayAboveTheKeyboard(launchSingleAccount())
     }
 
     func testComposerBlankBodyTapAcceptsTyping() throws {
@@ -1009,15 +1371,6 @@ final class PlainpostUITests: XCTestCase {
         }
     }
 
-    /// The same with a device-approval prompt taking space above the mail, as
-    /// on a shorter iPhone: the body editor gives way, not the Send bar.
-    func testComposerActionsStayAboveTheKeyboardWithLessRoom() throws {
-        try requireSplitViewRoot()
-        let app = launchSingleAccount(Self.notificationPolicyRows.merging(["PLAINPOST_DEBUG_PENDING_DEVICE_APPROVAL": "1"]) { $1 })
-        XCTAssertTrue(app.buttons["account.pending-device.review"].waitForExistence(timeout: 10))
-        try assertComposerActionsStayAboveTheKeyboard(app)
-    }
-
     private func assertComposerActionsStayAboveTheKeyboard(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) throws {
         let lastMutation = app.staticTexts["debug.node-mutation.last"]
 
@@ -1040,7 +1393,6 @@ final class PlainpostUITests: XCTestCase {
         let send = app.buttons["Send"]
         XCTAssertTrue(close.waitForEnabled(timeout: 10))
         XCTAssertTrue(keyboard.exists, "the keyboard went away while typing", file: file, line: line)
-        let policyPanel = mailboxPolicyPanel(in: app)
         for control in [close, send] {
             XCTAssertLessThanOrEqual(
                 control.frame.maxY, keyboard.frame.minY,
@@ -1048,7 +1400,6 @@ final class PlainpostUITests: XCTestCase {
                 file: file, line: line
             )
             XCTAssertTrue(control.isHittable, "\(control.label) is not hittable while typing", file: file, line: line)
-            assertClear(control, of: [policyPanel], file: file, line: line)
         }
         attachScreenshot(of: app, named: "Composer while typing")
         close.tap()
@@ -1061,7 +1412,7 @@ final class PlainpostUITests: XCTestCase {
     /// The failed-send snackbar's Open Draft is not covered by other chrome.
     func testFailedSendSnackbarOpenDraftIsReachable() throws {
         try requireSplitViewRoot()
-        let app = launchSingleAccount(Self.notificationPolicyRows.merging(["PLAINPOST_DEBUG_NODE_FAILING_SEND": "1"]) { $1 })
+        let app = launchSingleAccount(["PLAINPOST_DEBUG_NODE_FAILING_SEND": "1"])
         let lastMutation = app.staticTexts["debug.node-mutation.last"]
 
         tapNavigationBarButton("mailbox.toolbar.compose", in: app)
@@ -1078,95 +1429,34 @@ final class PlainpostUITests: XCTestCase {
         let send = app.buttons["Send"]
         XCTAssertTrue(send.waitForEnabled(timeout: 10))
         XCTAssertTrue(send.isHittable, "Send is not hittable while typing")
-        assertClear(send, of: [mailboxPolicyPanel(in: app)])
         send.tap()
         XCTAssertTrue(lastMutation.waitForLabel("send rejected ada@example.test", timeout: 30), "last mutation: \(lastMutation.labelIfExists)")
 
         let openDraft = app.buttons["Open Draft"]
         XCTAssertTrue(openDraft.waitForExistence(timeout: 10))
         XCTAssertTrue(openDraft.isHittable, "Open Draft is not hittable")
-        assertClear(openDraft, of: [mailboxPolicyPanel(in: app)])
         attachScreenshot(of: app, named: "Failed send snackbar")
         openDraft.tap()
         XCTAssertTrue(app.buttons["Close composer"].waitForExistence(timeout: 10), "Open Draft did not reopen the composer")
     }
 
-    /// Per-mailbox notification detail lives in a sheet opened from
-    /// Settings ▸ Notifications, never in a panel over the mail.
-    func testPerMailboxNotificationDetailOpensFromNotificationSettings() throws {
-        let app = launchSingleAccount(Self.notificationPolicyRows)
-        let panel = mailboxPolicyPanel(in: app)
-        XCTAssertFalse(panel.exists, "the per-mailbox panel is shown over the mail")
-        try openSettingsSection("notifications", in: app)
-
-        let status = notificationStatus(in: app)
-        XCTAssertTrue(status.waitForExistence(timeout: 10), app.debugDescription)
-        let perMailbox = app.buttons["notifications.per-mailbox-detail"]
-        // The rows load after the mail opens; the page offers them once loaded.
-        XCTAssertTrue(perMailbox.waitForExistence(timeout: 20), "Notifications offers no per-mailbox settings")
-        perMailbox.tap()
-        XCTAssertTrue(panel.waitForExistence(timeout: 10), "the per-mailbox sheet did not open")
-        XCTAssertTrue(app.staticTexts["ada@example.test"].waitForExistence(timeout: 5), "the sheet lacks the mailbox row")
-        attachScreenshot(of: app, named: "Per-mailbox notification detail")
-        let done = app.buttons["notifications.mailbox-policy.done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        done.tap()
-        XCTAssertTrue(panel.waitForNonExistence(timeout: 10), "the per-mailbox sheet did not close")
-        XCTAssertTrue(app.navigationBars["Notifications"].exists)
-    }
-
-    /// At accessibility text sizes (AX3 and the largest, AX5) the
-    /// notification detail in Settings ▸ Notifications fits the screen and
-    /// works, and the mail carries no account-bar controls.
+    /// At accessibility text sizes (AX3 and the largest, AX5) Settings ▸ Inbox's alert rows fit
+    /// the screen and its Sounds switch works.
     func testNotificationSettingsFitAtAccessibilityTextSizes() throws {
         for (name, category) in [("AX3", "UICTContentSizeCategoryAccessibilityXL"), ("AX5", "UICTContentSizeCategoryAccessibilityXXXL")] {
-            let app = launchSingleAccount(
-                Self.notificationPolicyRows,
-                arguments: ["-UIPreferredContentSizeCategoryName", category]
-            )
+            let app = launchSingleAccount(arguments: ["-UIPreferredContentSizeCategoryName", category])
             let window = app.windows.firstMatch
             XCTAssertTrue(window.waitForExistence(timeout: 5))
-            XCTAssertFalse(app.buttons["Account Security"].exists, "the account bar has no Account Security button at \(name)")
-            XCTAssertFalse(notificationStatus(in: app).exists, "the notification menu moved to Settings at \(name)")
-            try openSettingsSection("notifications", in: app)
-            let status = notificationStatus(in: app)
-            for _ in 0..<6 where !(status.exists && status.isHittable) { app.swipeUp() }
-            XCTAssertTrue(status.waitForExistence(timeout: 10), "the notification detail is missing at \(name)")
-            attachScreenshot(of: app, named: "Notification settings at \(name)")
-            XCTAssertTrue(status.isHittable, "the notification detail is not hittable at \(name)")
-            XCTAssertGreaterThanOrEqual(status.frame.minX, window.frame.minX, "\(status.frame) starts off screen at \(name)")
-            XCTAssertLessThanOrEqual(status.frame.maxX, window.frame.maxX, "\(status.frame) ends off screen at \(name)")
+            try openSettingsSection("inbox", in: app)
+            let sounds = app.switches["settings.inbox.alerts.sounds"].firstMatch
+            for _ in 0..<10 where !(sounds.exists && sounds.isHittable) { app.swipeUp() }
+            XCTAssertTrue(sounds.waitForExistence(timeout: 10), "Sounds is missing at \(name)")
+            XCTAssertTrue(sounds.isHittable, "Sounds is not hittable at \(name)")
+            XCTAssertGreaterThanOrEqual(sounds.frame.minX, window.frame.minX, "\(sounds.frame) starts off screen at \(name)")
+            XCTAssertLessThanOrEqual(sounds.frame.maxX, window.frame.maxX, "\(sounds.frame) ends off screen at \(name)")
             app.terminate()
         }
     }
-
-    /// The pending-device review prompt sits in the layout with the other
-    /// account chrome, not over the navigation bar.
-    func testPendingDeviceApprovalPromptLeavesNavigationBarReachable() {
-        let app = launchSingleAccount(["PLAINPOST_DEBUG_PENDING_DEVICE_APPROVAL": "1"])
-
-        let review = app.buttons["account.pending-device.review"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10))
-        XCTAssertTrue(review.isHittable, "the pending-device review is not hittable")
-        XCTAssertFalse(app.buttons["Account Security"].exists, "the account bar has no Account Security button")
-        assertNavigationBarReachable(in: app, clearOf: [review])
-        attachScreenshot(of: app, named: "Pending device approval")
-    }
-
-    /// The device-code confirmation replaces the pending pill in the same place.
-    func testDeviceApprovalCodePromptLeavesNavigationBarReachable() {
-        let app = launchSingleAccount(["PLAINPOST_DEBUG_DEVICE_APPROVAL_CODE": "1"])
-
-        let code = app.staticTexts["Confirm device code 123456"]
-        XCTAssertTrue(code.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["Account Security"].exists, "the account bar has no Account Security button")
-        assertNavigationBarReachable(in: app, clearOf: [code])
-        attachScreenshot(of: app, named: "Device approval code")
-    }
-
-    /// Makes the debug Node's account carry a Sync Node notification
-    /// producer, so per-mailbox notification policy rows exist.
-    private static let notificationPolicyRows = ["PLAINPOST_DEBUG_NOTIFICATION_POLICY_ROWS": "1"]
 
     private func launchSingleAccount(_ environment: [String: String] = [:], arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
@@ -1177,12 +1467,8 @@ final class PlainpostUITests: XCTestCase {
             app.launchEnvironment[key] = value
         }
         app.launch()
-        XCTAssertTrue(waitForLaunch(isPhone ? app.navigationBars["Smart Inbox"] : app.staticTexts["Analytical engine notes"], in: app))
+        XCTAssertTrue(waitForLaunch(isPhone ? app.navigationBars["Inbox"] : app.staticTexts["Analytical engine notes"], in: app))
         return app
-    }
-
-    private func mailboxPolicyPanel(in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)["notifications.mailbox-policy"].firstMatch
     }
 
     /// The software keyboard, or a skip: with a hardware keyboard connected
@@ -1195,15 +1481,11 @@ final class PlainpostUITests: XCTestCase {
         return keyboard
     }
 
-    private func notificationStatus(in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)["notifications.registration-status"].firstMatch
-    }
-
     /// Opens a Settings section through the iPhone shell: Mailboxes ▸ Settings ▸ section.
     private func openSettingsSection(_ raw: String, in app: XCUIApplication) throws {
         try XCTSkipUnless(isPhone, "This Settings path is the iPhone shell's")
         showMailboxes(in: app)
-        app.buttons["mailboxes.row.settings"].tap()
+        tapDrawerRow("settings", in: app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         let section = app.buttons["settings.section.\(raw)"]
         for _ in 0..<4 where !section.isHittable { app.swipeUp() }

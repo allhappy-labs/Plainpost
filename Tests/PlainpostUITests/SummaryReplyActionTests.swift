@@ -1,5 +1,6 @@
 import XCTest
 @testable import PlainpostUI
+import PlainpostCore
 
 final class SummaryReplyActionTests: XCTestCase {
     func testReplyActionPrefersSafeReplyToAddress() {

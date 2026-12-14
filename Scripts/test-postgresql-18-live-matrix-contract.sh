@@ -10,6 +10,14 @@ for required in \
   'PLAINPOST_REQUIRE_LIVE_POSTGRES=1' \
   'PLAINPOST_RUN_SCHEMA_ISOLATION=1' \
   'general repository' \
+  'readonly hosted_root="$repo_root/Services/PlainpostHosted"' \
+  'go_test_in "$hosted_root" ./internal/central/postgres' \
+  'if [[ "$package" == *cmd/plainpost-sync-node || "$package" == *internal/node/postgres ]]; then arguments+=( -timeout 60m ); fi' \
+  'TestNodeSchemaIsolationLive' \
+  'Scripts/test-central-link-interop.sh' \
+  'export PLAINPOST_INTEROP_GOFLAGS=-race' \
+  'stage "central hosted"' \
+  'stage "sync control live"' \
   'backup/restore' \
   'CREATE DATABASE plainpost_matrix_backup_source OWNER plainpost_restore_admin' \
   'CREATE ROLE plainpost_restore_admin LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOINHERIT' \
@@ -39,13 +47,12 @@ for required in \
   "run_node_tests '^TestMailModeLive' TestMailModeLiveLegacyRoutesProjectPrimaryWhileNewRoutesSeeEveryAccount TestMailModeLivePre0042SingleGmailMigratesAsPrimaryWebWithIdenticalProjection TestMailModeLiveAddingSecondAccountKeepsLegacyProjection TestMailModeLiveReservationLeftBehindNeverBecomesPrimary TestMailModeLivePromotionNeverRewritesMessageIDs TestMailModeLiveWaitingAccountDoesNotBlockAllAccountDeltas TestMailModeLiveReservationIsNeverAWaitingAccount" \
   "run_node_clientapi_tests '^TestMailModeLive' TestMailModeLiveClientRoutesProjectPrimaryAndServeEveryAccount TestMailModeLiveScopedReadsServeOnlyTheScopedProviderAccount TestMailModeLiveWaitingAccountCompletionRecoveryDeliversEveryReadyChange" \
   'focused owner did not execute required test' \
-  "run_general_tests 'Test(LiveCurrentMigrationsRemoveLegacyStepUpTargetConstraint|LiveCurrentMigrationsEnforceStepUpTTL|AccountRepositoryLiveGenesisChallengeReplayAndRollback|AccountLifecycleRepositoryLiveDeletesAuthorityAndPersistsCleanupAtomically|DeletionReplayRepairsStaleAccountRestoreFromPhysicallySeparateJournal)\$'" \
+  "run_general_tests '^TestLive(FreshCentralComesUpLinksOnly|CentralWithAccountRowsMigratesToLinksOnly)\$' TestLiveFreshCentralComesUpLinksOnly TestLiveCentralWithAccountRowsMigratesToLinksOnly" \
   "run_general_tests 'TestSchemaIsolationLive\$'" \
   "run_node_tests 'TestLive(NodeMigrationLedgerDetectsDriftAheadAndNonContiguousHistory|Task6MigrationHeadAndHistory|AttachmentPublicationReceiptMigrationBackfillsLegacyRows|ClientAttachmentCapabilityIsDurableScopedUniqueAndCascades|EnsureAccountAndProviderEpoch|OptionalAddressValidatorWorksWithEmptyCallerSearchPath)\$'" \
   "run_backup_tests ./internal/node/backup 'Test(PostgresDumpLivePostgres18|PostgresRestoreLivePostgres18|PostgresActivationLivePostgres18|PostgresFixedResetLivePostgres18|PurgeDatabaseReplaysAfterEveryStatementBoundary|FormatRoundTripEncryptsManifestAndChunks|RestoreRecoveryIsIdempotentAcrossDurableFailpoints)\$'" \
   "run_backup_tests ./internal/node/backup '(^Test.*Live|^TestPurgeDatabaseReplaysAfterEveryStatementBoundary\$|^TestFormatRoundTripEncryptsManifestAndChunks\$|^TestRestoreRecoveryIsIdempotentAcrossDurableFailpoints\$)'" \
   'run_general_tests' \
-  'run_acceptance_tests' \
   'run_node_tests' \
   'run_backup_tests' \
   'unset_matrix_database_environment' \
@@ -56,8 +63,6 @@ for required in \
   '--focused' \
   '--full' \
   'TEST_POSTGRES_URL' \
-  'PLAINPOST_RESET_STATE_AUTHORITY_TEST=enabled' \
-  'TEST_DELETION_JOURNAL_POSTGRES_URL' \
   'TEST_POSTGRES_ADMIN_URL' \
   'TEST_POSTGRES_STAGE_URL' \
   'TEST_POSTGRES_NODE_URL' \
@@ -84,12 +89,30 @@ for required in \
   'pg_restore)' \
 	$'if [[ "\\$binary" == pg_restore ]]; then' \
 	'stdin_flags=(-i)' \
+	$'option_flags=(--env "PGOPTIONS=\\$PGOPTIONS")' \
 	$'exec docker exec --env PGSSLROOTCERT=/run/postgres-tls/postgres-ca.crt --env PGPASSFILE=/run/credentials/pgpass "\\${stdin_flags[@]}"' \
   'unknown PostgreSQL tool binary' \
   'backup_target' \
   "tool_wrapper \"\$temp_root/pg-tools\" \"\$backup_container\""; do
   grep -Fq -- "$required" "$owner" || { printf 'matrix owner lacks required contract %q\n' "$required" >&2; exit 1; }
 done
+
+# The hosted surface's live owners run in both the focused and the full
+# branch, after Central link interop (P1-4 adds its stage after this one).
+focused_branch=$(sed -n '/^elif \[\[ "\$mode" == focused \]\]; then$/,/^else$/p' "$owner")
+full_branch=$(awk 'full && /^fi$/ {exit} full {print} /^elif \[\[ "\$mode" == focused \]\]; then$/ {focused=1} focused && /^else$/ {full=1}' "$owner")
+for branch in focused full; do
+  text=focused_branch; [[ $branch == full ]] && text=full_branch
+  grep -Fq 'stage "central hosted" run_hosted_tests' <<<"${!text}" || {
+    printf 'matrix %s mode lacks stage "central hosted"\n' "$branch" >&2; exit 1; }
+  awk '/stage "Central link interop"/{interop=NR} /stage "central hosted"/{hosted=NR} END{exit !(interop && hosted > interop)}' <<<"${!text}" || {
+    printf 'matrix %s mode runs "central hosted" before Central link interop\n' "$branch" >&2; exit 1; }
+done
+
+# The erase link sweep's live SQL test is part of the hosted stage, so the
+# focused matrix runs it too.
+grep -Fq "./internal/central/postgres '^TestLiveCentralLinkRetireIdentityNodeLinks\$' TestLiveCentralLinkRetireIdentityNodeLinks" <<<"$(sed -n '/^run_hosted_tests() {$/,/^}$/p' "$owner")" || {
+  printf '%s\n' 'run_hosted_tests lacks TestLiveCentralLinkRetireIdentityNodeLinks' >&2; exit 1; }
 
 if grep -Fq 'CREATE ROLE plainpost_restore_admin LOGIN NOSUPERUSER CREATEDB NOCREATEROLE INHERIT' "$owner"; then
   printf '%s\n' 'matrix restore-admin role unexpectedly enables implicit INHERIT' >&2
@@ -102,6 +125,10 @@ if grep -Fq 'POSTGRES_HOST_AUTH_METHOD=trust' "$owner" ||
   printf '%s\n' 'matrix owner permits plaintext or trust-authenticated PostgreSQL connections' >&2
   exit 1
 fi
+grep -Fq '${PLAINPOST_INTEROP_GOFLAGS:-}' "$root/Scripts/test-central-link-interop.sh" || {
+  printf '%s\n' 'interop script ignores PLAINPOST_INTEROP_GOFLAGS, so the race pass would not race-check it' >&2
+  exit 1
+}
 if grep -Fq 'export PGPASSWORD=' "$owner"; then
   printf '%s\n' 'matrix owner masks runtime URL credentials with PGPASSWORD' >&2
   exit 1
@@ -166,7 +193,8 @@ fi
 python3 "$root/Scripts/test-postgresql-18-dispatch.py"
 
 probe_output=""
-probe_cache="$(mktemp -d /private/tmp/plainpost-pg18-contract-cache.XXXXXX)"
+if [[ "$(uname -s)" == Darwin ]]; then probe_cache_parent=/private/tmp; else probe_cache_parent="${TMPDIR:-/tmp}"; fi
+probe_cache="$(mktemp -d "${probe_cache_parent%/}/plainpost-pg18-contract-cache.XXXXXX")"
 cleanup_probe_cache() {
 	local status="$?"
 	trap - EXIT
@@ -187,7 +215,7 @@ cleanup_probe_cache() {
 trap cleanup_probe_cache EXIT
 if probe_output="$(
 	cd "$root/Services/PlainpostGo"
-	env -u TEST_POSTGRES_URL -u TEST_DELETION_JOURNAL_POSTGRES_URL \
+	env -u TEST_POSTGRES_URL \
 		-u TEST_POSTGRES_ADMIN_URL -u TEST_POSTGRES_STAGE_URL -u TEST_POSTGRES_NODE_URL \
 		-u TEST_POSTGRES_RESET_ADMIN_URL -u TEST_POSTGRES_RESET_STAGE_URL \
 		-u TEST_POSTGRES_RESET_DATABASE -u PLAINPOST_TEST_PG_DUMP_PREFIX \

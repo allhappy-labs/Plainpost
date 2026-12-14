@@ -1,0 +1,4752 @@
+{
+  "cases" : [
+    {
+      "name" : "labels-all",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Turned on later",
+          "id" : "g-later",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Later",
+          "updatedAt" : 1600000300
+        },
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Offers",
+          "id" : "g-promo",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Promo",
+          "updatedAt" : 1600000200
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Travel plans",
+          "id" : "g-trips",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Trips",
+          "updatedAt" : 1600000100
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "g-zeta",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : false,
+          "title" : "zeta",
+          "updatedAt" : 1600000400
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "a-apple",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : true,
+          "title" : "apple",
+          "updatedAt" : 1600000600
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "b-bills",
+          "scopeAccountID" : "acc-b",
+          "smartInboxEnabled" : true,
+          "title" : "Bills",
+          "updatedAt" : 1600000800
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Same title as g-trips",
+          "id" : "a-trips",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : false,
+          "title" : "TRIPS",
+          "updatedAt" : 1600000700
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Work mail",
+          "id" : "a-work",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : false,
+          "title" : "Work",
+          "updatedAt" : 1600000500
+        }
+      ]
+    },
+    {
+      "effectiveFor" : "acc-a",
+      "name" : "labels-a",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Turned on later",
+          "id" : "g-later",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Later",
+          "updatedAt" : 1600000300
+        },
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Offers",
+          "id" : "g-promo",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Promo",
+          "updatedAt" : 1600000200
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Travel plans",
+          "id" : "g-trips",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Trips",
+          "updatedAt" : 1600000100
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "g-zeta",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : false,
+          "title" : "zeta",
+          "updatedAt" : 1600000400
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "a-apple",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : true,
+          "title" : "apple",
+          "updatedAt" : 1600000600
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Same title as g-trips",
+          "id" : "a-trips",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : false,
+          "title" : "TRIPS",
+          "updatedAt" : 1600000700
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Work mail",
+          "id" : "a-work",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : false,
+          "title" : "Work",
+          "updatedAt" : 1600000500
+        }
+      ]
+    },
+    {
+      "effectiveFor" : "acc-b",
+      "name" : "labels-b",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Turned on later",
+          "id" : "g-later",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Later",
+          "updatedAt" : 1600000300
+        },
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Offers",
+          "id" : "g-promo",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Promo",
+          "updatedAt" : 1600000200
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Travel plans",
+          "id" : "g-trips",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Trips",
+          "updatedAt" : 1600000100
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "g-zeta",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : false,
+          "title" : "zeta",
+          "updatedAt" : 1600000400
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "b-bills",
+          "scopeAccountID" : "acc-b",
+          "smartInboxEnabled" : true,
+          "title" : "Bills",
+          "updatedAt" : 1600000800
+        }
+      ]
+    },
+    {
+      "effectiveFor" : "acc-z",
+      "name" : "labels-none",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Turned on later",
+          "id" : "g-later",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Later",
+          "updatedAt" : 1600000300
+        },
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Offers",
+          "id" : "g-promo",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Promo",
+          "updatedAt" : 1600000200
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Travel plans",
+          "id" : "g-trips",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Trips",
+          "updatedAt" : 1600000100
+        },
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "g-zeta",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : false,
+          "title" : "zeta",
+          "updatedAt" : 1600000400
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "a-apple"
+      ],
+      "name" : "label-a-apple",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "a-apple",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : true,
+          "title" : "apple",
+          "updatedAt" : 1600000600
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "a-trips"
+      ],
+      "name" : "label-a-trips",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Same title as g-trips",
+          "id" : "a-trips",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : false,
+          "title" : "TRIPS",
+          "updatedAt" : 1600000700
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "a-work"
+      ],
+      "name" : "label-a-work",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Work mail",
+          "id" : "a-work",
+          "scopeAccountID" : "acc-a",
+          "smartInboxEnabled" : false,
+          "title" : "Work",
+          "updatedAt" : 1600000500
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "b-bills"
+      ],
+      "name" : "label-b-bills",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "b-bills",
+          "scopeAccountID" : "acc-b",
+          "smartInboxEnabled" : true,
+          "title" : "Bills",
+          "updatedAt" : 1600000800
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "g-later"
+      ],
+      "name" : "label-g-later",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Turned on later",
+          "id" : "g-later",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Later",
+          "updatedAt" : 1600000300
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "g-promo"
+      ],
+      "name" : "label-g-promo",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : true,
+          "createdAt" : 1600000000,
+          "description" : "Offers",
+          "id" : "g-promo",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Promo",
+          "updatedAt" : 1600000200
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "g-trips"
+      ],
+      "name" : "label-g-trips",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "Travel plans",
+          "id" : "g-trips",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : true,
+          "title" : "Trips",
+          "updatedAt" : 1600000100
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "g-zeta"
+      ],
+      "name" : "label-g-zeta",
+      "op" : "labels",
+      "result" : [
+        {
+          "autoDone" : false,
+          "createdAt" : 1600000000,
+          "description" : "",
+          "id" : "g-zeta",
+          "scopeAccountID" : null,
+          "smartInboxEnabled" : false,
+          "title" : "zeta",
+          "updatedAt" : 1600000400
+        }
+      ]
+    },
+    {
+      "ids" : [
+        "missing"
+      ],
+      "name" : "label-missing",
+      "op" : "labels",
+      "result" : [
+
+      ]
+    },
+    {
+      "name" : "synced-labels",
+      "op" : "syncedLabels",
+      "result" : [
+        "a-work",
+        "b-bills",
+        "g-later",
+        "g-trips"
+      ]
+    },
+    {
+      "messageID" : "m01",
+      "name" : "message-labels-m01",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+          {
+            "createdAt" : 1700000130,
+            "labelID" : "a-work",
+            "messageID" : "m01",
+            "sourceID" : "rule_2",
+            "sourceKind" : "rule"
+          },
+          {
+            "createdAt" : 1700000140,
+            "labelID" : "g-promo",
+            "messageID" : "m01",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          },
+          {
+            "createdAt" : 1700000120,
+            "labelID" : "g-trips",
+            "messageID" : "m01",
+            "sourceID" : "rule_1",
+            "sourceKind" : "rule"
+          },
+          {
+            "createdAt" : 1700000110,
+            "labelID" : "g-trips",
+            "messageID" : "m01",
+            "sourceID" : "",
+            "sourceKind" : "user"
+          }
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m01"
+      ],
+      "name" : "assignments-m01",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+          {
+            "createdAt" : 1700000130,
+            "labelID" : "a-work",
+            "messageID" : "m01",
+            "sourceID" : "rule_2",
+            "sourceKind" : "rule"
+          },
+          {
+            "createdAt" : 1700000140,
+            "labelID" : "g-promo",
+            "messageID" : "m01",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          },
+          {
+            "createdAt" : 1700000120,
+            "labelID" : "g-trips",
+            "messageID" : "m01",
+            "sourceID" : "rule_1",
+            "sourceKind" : "rule"
+          },
+          {
+            "createdAt" : 1700000110,
+            "labelID" : "g-trips",
+            "messageID" : "m01",
+            "sourceID" : "",
+            "sourceKind" : "user"
+          }
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m02",
+      "name" : "message-labels-m02",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m02"
+      ],
+      "name" : "assignments-m02",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m03",
+      "name" : "message-labels-m03",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+          {
+            "createdAt" : 1700000310,
+            "labelID" : "g-promo",
+            "messageID" : "m03",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m03"
+      ],
+      "name" : "assignments-m03",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+          {
+            "createdAt" : 1700000310,
+            "labelID" : "g-promo",
+            "messageID" : "m03",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m04",
+      "name" : "message-labels-m04",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+          {
+            "createdAt" : 1700000410,
+            "labelID" : "g-promo",
+            "messageID" : "m04",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+          {
+            "createdAt" : 1700000420,
+            "labelID" : "g-promo",
+            "messageID" : "m04"
+          }
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m04"
+      ],
+      "name" : "assignments-m04",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+          {
+            "createdAt" : 1700000410,
+            "labelID" : "g-promo",
+            "messageID" : "m04",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+          {
+            "createdAt" : 1700000420,
+            "labelID" : "g-promo",
+            "messageID" : "m04"
+          }
+        ]
+      }
+    },
+    {
+      "messageID" : "m05",
+      "name" : "message-labels-m05",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+          {
+            "createdAt" : 1700000510,
+            "labelID" : "g-promo",
+            "messageID" : "m05",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m05"
+      ],
+      "name" : "assignments-m05",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+          {
+            "createdAt" : 1700000510,
+            "labelID" : "g-promo",
+            "messageID" : "m05",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m06",
+      "name" : "message-labels-m06",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m06"
+      ],
+      "name" : "assignments-m06",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m07",
+      "name" : "message-labels-m07",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m07"
+      ],
+      "name" : "assignments-m07",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m08",
+      "name" : "message-labels-m08",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m08"
+      ],
+      "name" : "assignments-m08",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m09",
+      "name" : "message-labels-m09",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+          {
+            "createdAt" : 1700000910,
+            "labelID" : "g-later",
+            "messageID" : "m09",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m09"
+      ],
+      "name" : "assignments-m09",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+          {
+            "createdAt" : 1700000910,
+            "labelID" : "g-later",
+            "messageID" : "m09",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m10",
+      "name" : "message-labels-m10",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m10"
+      ],
+      "name" : "assignments-m10",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m11",
+      "name" : "message-labels-m11",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m11"
+      ],
+      "name" : "assignments-m11",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "m12",
+      "name" : "message-labels-m12",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+          {
+            "createdAt" : 1700001210,
+            "labelID" : "a-apple",
+            "messageID" : "m12",
+            "sourceID" : "",
+            "sourceKind" : "user"
+          },
+          {
+            "createdAt" : 1700001220,
+            "labelID" : "g-promo",
+            "messageID" : "m12",
+            "sourceID" : "rule_1",
+            "sourceKind" : "rule"
+          }
+        ],
+        "exclusions" : [
+          {
+            "createdAt" : 1700001230,
+            "labelID" : "g-trips",
+            "messageID" : "m12"
+          }
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m12"
+      ],
+      "name" : "assignments-m12",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+          {
+            "createdAt" : 1700001210,
+            "labelID" : "a-apple",
+            "messageID" : "m12",
+            "sourceID" : "",
+            "sourceKind" : "user"
+          },
+          {
+            "createdAt" : 1700001220,
+            "labelID" : "g-promo",
+            "messageID" : "m12",
+            "sourceID" : "rule_1",
+            "sourceKind" : "rule"
+          }
+        ],
+        "exclusions" : [
+          {
+            "createdAt" : 1700001230,
+            "labelID" : "g-trips",
+            "messageID" : "m12"
+          }
+        ]
+      }
+    },
+    {
+      "messageID" : "m13",
+      "name" : "message-labels-m13",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-a",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "a-apple",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : true,
+            "title" : "apple",
+            "updatedAt" : 1600000600
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Same title as g-trips",
+            "id" : "a-trips",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "TRIPS",
+            "updatedAt" : 1600000700
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Work mail",
+            "id" : "a-work",
+            "scopeAccountID" : "acc-a",
+            "smartInboxEnabled" : false,
+            "title" : "Work",
+            "updatedAt" : 1600000500
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "m13"
+      ],
+      "name" : "assignments-m13",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "n01",
+      "name" : "message-labels-n01",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-b",
+        "assignments" : [
+          {
+            "createdAt" : 1700000160,
+            "labelID" : "b-bills",
+            "messageID" : "n01",
+            "sourceID" : "",
+            "sourceKind" : "user"
+          },
+          {
+            "createdAt" : 1700000170,
+            "labelID" : "g-promo",
+            "messageID" : "n01",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+          {
+            "createdAt" : 1700000180,
+            "labelID" : "g-trips",
+            "messageID" : "n01"
+          }
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "b-bills",
+            "scopeAccountID" : "acc-b",
+            "smartInboxEnabled" : true,
+            "title" : "Bills",
+            "updatedAt" : 1600000800
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "n01"
+      ],
+      "name" : "assignments-n01",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+          {
+            "createdAt" : 1700000160,
+            "labelID" : "b-bills",
+            "messageID" : "n01",
+            "sourceID" : "",
+            "sourceKind" : "user"
+          },
+          {
+            "createdAt" : 1700000170,
+            "labelID" : "g-promo",
+            "messageID" : "n01",
+            "sourceID" : "",
+            "sourceKind" : "smartInbox"
+          }
+        ],
+        "exclusions" : [
+          {
+            "createdAt" : 1700000180,
+            "labelID" : "g-trips",
+            "messageID" : "n01"
+          }
+        ]
+      }
+    },
+    {
+      "messageID" : "n02",
+      "name" : "message-labels-n02",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-b",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "b-bills",
+            "scopeAccountID" : "acc-b",
+            "smartInboxEnabled" : true,
+            "title" : "Bills",
+            "updatedAt" : 1600000800
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "n02"
+      ],
+      "name" : "assignments-n02",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "n03",
+      "name" : "message-labels-n03",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-b",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "b-bills",
+            "scopeAccountID" : "acc-b",
+            "smartInboxEnabled" : true,
+            "title" : "Bills",
+            "updatedAt" : 1600000800
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "n03"
+      ],
+      "name" : "assignments-n03",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "messageID" : "n04",
+      "name" : "message-labels-n04",
+      "op" : "messageLabels",
+      "result" : {
+        "accountID" : "acc-b",
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ],
+        "labels" : [
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "b-bills",
+            "scopeAccountID" : "acc-b",
+            "smartInboxEnabled" : true,
+            "title" : "Bills",
+            "updatedAt" : 1600000800
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Turned on later",
+            "id" : "g-later",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Later",
+            "updatedAt" : 1600000300
+          },
+          {
+            "autoDone" : true,
+            "createdAt" : 1600000000,
+            "description" : "Offers",
+            "id" : "g-promo",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Promo",
+            "updatedAt" : 1600000200
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "Travel plans",
+            "id" : "g-trips",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : true,
+            "title" : "Trips",
+            "updatedAt" : 1600000100
+          },
+          {
+            "autoDone" : false,
+            "createdAt" : 1600000000,
+            "description" : "",
+            "id" : "g-zeta",
+            "scopeAccountID" : null,
+            "smartInboxEnabled" : false,
+            "title" : "zeta",
+            "updatedAt" : 1600000400
+          }
+        ]
+      }
+    },
+    {
+      "messageIDs" : [
+        "n04"
+      ],
+      "name" : "assignments-n04",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "error" : "notFound(\"Message not found.\")",
+      "messageID" : "missing",
+      "name" : "message-labels-missing",
+      "op" : "messageLabels"
+    },
+    {
+      "messageIDs" : [
+        "missing"
+      ],
+      "name" : "assignments-missing",
+      "op" : "labelAssignments",
+      "result" : {
+        "assignments" : [
+
+        ],
+        "exclusions" : [
+
+        ]
+      }
+    },
+    {
+      "labelID" : "a-apple",
+      "name" : "label-messages-a-apple",
+      "op" : "labelMessages",
+      "result" : [
+        "m12"
+      ]
+    },
+    {
+      "labelID" : "a-trips",
+      "name" : "label-messages-a-trips",
+      "op" : "labelMessages",
+      "result" : [
+
+      ]
+    },
+    {
+      "labelID" : "a-work",
+      "name" : "label-messages-a-work",
+      "op" : "labelMessages",
+      "result" : [
+        "m01"
+      ]
+    },
+    {
+      "labelID" : "b-bills",
+      "name" : "label-messages-b-bills",
+      "op" : "labelMessages",
+      "result" : [
+        "n01"
+      ]
+    },
+    {
+      "labelID" : "g-later",
+      "name" : "label-messages-g-later",
+      "op" : "labelMessages",
+      "result" : [
+        "m09"
+      ]
+    },
+    {
+      "labelID" : "g-promo",
+      "name" : "label-messages-g-promo",
+      "op" : "labelMessages",
+      "result" : [
+        "m01",
+        "m03",
+        "m04",
+        "m05",
+        "m12",
+        "n01"
+      ]
+    },
+    {
+      "labelID" : "g-trips",
+      "name" : "label-messages-g-trips",
+      "op" : "labelMessages",
+      "result" : [
+        "m01"
+      ]
+    },
+    {
+      "labelID" : "g-zeta",
+      "name" : "label-messages-g-zeta",
+      "op" : "labelMessages",
+      "result" : [
+
+      ]
+    },
+    {
+      "name" : "rule-assignments-rule_1",
+      "op" : "ruleAssignments",
+      "result" : [
+        {
+          "labelID" : "g-trips",
+          "messageID" : "m01"
+        },
+        {
+          "labelID" : "g-promo",
+          "messageID" : "m12"
+        }
+      ],
+      "ruleID" : "rule_1"
+    },
+    {
+      "name" : "rule-assignments-rule_2",
+      "op" : "ruleAssignments",
+      "result" : [
+        {
+          "labelID" : "a-work",
+          "messageID" : "m01"
+        }
+      ],
+      "ruleID" : "rule_2"
+    },
+    {
+      "name" : "rule-assignments-rule_none",
+      "op" : "ruleAssignments",
+      "result" : [
+
+      ],
+      "ruleID" : "rule_none"
+    },
+    {
+      "labelID" : "a-apple",
+      "name" : "usage-a-apple",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 1,
+        "scopeAccountID" : "acc-a",
+        "scopeMessages" : 12
+      }
+    },
+    {
+      "labelID" : "a-trips",
+      "name" : "usage-a-trips",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 0,
+        "scopeAccountID" : "acc-a",
+        "scopeMessages" : 12
+      }
+    },
+    {
+      "labelID" : "a-work",
+      "name" : "usage-a-work",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 1,
+        "scopeAccountID" : "acc-a",
+        "scopeMessages" : 12
+      }
+    },
+    {
+      "labelID" : "b-bills",
+      "name" : "usage-b-bills",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 1,
+        "scopeAccountID" : "acc-b",
+        "scopeMessages" : 4
+      }
+    },
+    {
+      "labelID" : "g-later",
+      "name" : "usage-g-later",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 1,
+        "scopeAccountID" : null,
+        "scopeMessages" : 16
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "name" : "usage-g-promo",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 6,
+        "scopeAccountID" : null,
+        "scopeMessages" : 16
+      }
+    },
+    {
+      "labelID" : "g-trips",
+      "name" : "usage-g-trips",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 1,
+        "scopeAccountID" : null,
+        "scopeMessages" : 16
+      }
+    },
+    {
+      "labelID" : "g-zeta",
+      "name" : "usage-g-zeta",
+      "op" : "labelUsage",
+      "result" : {
+        "messages" : 0,
+        "scopeAccountID" : null,
+        "scopeMessages" : 16
+      }
+    },
+    {
+      "error" : "unknownLabel",
+      "labelID" : "missing",
+      "name" : "usage-missing",
+      "op" : "labelUsage"
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m01",
+      "name" : "rule-hold-m01-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m01",
+      "name" : "rule-hold-m01-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m01",
+      "name" : "rule-hold-m01-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m01",
+      "name" : "rule-hold-m01-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m02",
+      "name" : "rule-hold-m02-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m02",
+      "name" : "rule-hold-m02-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m02",
+      "name" : "rule-hold-m02-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m02",
+      "name" : "rule-hold-m02-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m03",
+      "name" : "rule-hold-m03-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : true,
+        "has" : true
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m03",
+      "name" : "rule-hold-m03-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m03",
+      "name" : "rule-hold-m03-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m03",
+      "name" : "rule-hold-m03-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m04",
+      "name" : "rule-hold-m04-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : true
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m04",
+      "name" : "rule-hold-m04-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : true,
+        "has" : true
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m04",
+      "name" : "rule-hold-m04-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m04",
+      "name" : "rule-hold-m04-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m05",
+      "name" : "rule-hold-m05-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m05",
+      "name" : "rule-hold-m05-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m05",
+      "name" : "rule-hold-m05-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m05",
+      "name" : "rule-hold-m05-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m06",
+      "name" : "rule-hold-m06-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m06",
+      "name" : "rule-hold-m06-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m06",
+      "name" : "rule-hold-m06-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m06",
+      "name" : "rule-hold-m06-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m07",
+      "name" : "rule-hold-m07-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m07",
+      "name" : "rule-hold-m07-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m07",
+      "name" : "rule-hold-m07-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m07",
+      "name" : "rule-hold-m07-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m08",
+      "name" : "rule-hold-m08-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m08",
+      "name" : "rule-hold-m08-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m08",
+      "name" : "rule-hold-m08-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m08",
+      "name" : "rule-hold-m08-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m09",
+      "name" : "rule-hold-m09-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m09",
+      "name" : "rule-hold-m09-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m09",
+      "name" : "rule-hold-m09-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m09",
+      "name" : "rule-hold-m09-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m10",
+      "name" : "rule-hold-m10-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m10",
+      "name" : "rule-hold-m10-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m10",
+      "name" : "rule-hold-m10-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m10",
+      "name" : "rule-hold-m10-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m11",
+      "name" : "rule-hold-m11-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m11",
+      "name" : "rule-hold-m11-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m11",
+      "name" : "rule-hold-m11-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m11",
+      "name" : "rule-hold-m11-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m12",
+      "name" : "rule-hold-m12-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m12",
+      "name" : "rule-hold-m12-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m12",
+      "name" : "rule-hold-m12-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m12",
+      "name" : "rule-hold-m12-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "m13",
+      "name" : "rule-hold-m13-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "m13",
+      "name" : "rule-hold-m13-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "m13",
+      "name" : "rule-hold-m13-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "m13",
+      "name" : "rule-hold-m13-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "n01",
+      "name" : "rule-hold-n01-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "n01",
+      "name" : "rule-hold-n01-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "n01",
+      "name" : "rule-hold-n01-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "n01",
+      "name" : "rule-hold-n01-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : true,
+        "has" : true
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "n02",
+      "name" : "rule-hold-n02-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "n02",
+      "name" : "rule-hold-n02-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "n02",
+      "name" : "rule-hold-n02-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "n02",
+      "name" : "rule-hold-n02-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "n03",
+      "name" : "rule-hold-n03-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "n03",
+      "name" : "rule-hold-n03-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "n03",
+      "name" : "rule-hold-n03-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "n03",
+      "name" : "rule-hold-n03-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "n04",
+      "name" : "rule-hold-n04-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "n04",
+      "name" : "rule-hold-n04-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "n04",
+      "name" : "rule-hold-n04-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "n04",
+      "name" : "rule-hold-n04-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "skipInbox",
+      "messageID" : "missing",
+      "name" : "rule-hold-missing-skipInbox",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "markAsRead",
+      "messageID" : "missing",
+      "name" : "rule-hold-missing-markAsRead",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "suppressNotification",
+      "messageID" : "missing",
+      "name" : "rule-hold-missing-suppressNotification",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "action" : "moveToJunk",
+      "messageID" : "missing",
+      "name" : "rule-hold-missing-moveToJunk",
+      "op" : "ruleHold",
+      "result" : {
+        "active" : false,
+        "has" : false
+      }
+    },
+    {
+      "name" : "run-items-all",
+      "op" : "ruleRunItems",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "skipInbox"
+          ],
+          "jobIDs" : [
+            "job-1"
+          ],
+          "messageID" : "m01",
+          "ordinal" : 0,
+          "state" : "pending"
+        },
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "skipInbox",
+            "markAsRead"
+          ],
+          "jobIDs" : [
+            "job-2",
+            "job-3"
+          ],
+          "messageID" : "m03",
+          "ordinal" : 1,
+          "state" : "enqueued"
+        },
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "moveToJunk"
+          ],
+          "jobIDs" : [
+
+          ],
+          "messageID" : "m04",
+          "ordinal" : 2,
+          "state" : "failed"
+        },
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "skipInbox"
+          ],
+          "jobIDs" : [
+            "job-4"
+          ],
+          "messageID" : "m05",
+          "ordinal" : 3,
+          "state" : "completed"
+        },
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "skipInbox"
+          ],
+          "jobIDs" : [
+            "job-5"
+          ],
+          "messageID" : "m09",
+          "ordinal" : 4,
+          "state" : "cancelled"
+        },
+        {
+          "accountID" : "acc-b",
+          "actions" : [
+            "moveToJunk"
+          ],
+          "jobIDs" : [
+
+          ],
+          "messageID" : "n01",
+          "ordinal" : 5,
+          "state" : "node"
+        },
+        {
+          "accountID" : "acc-b",
+          "actions" : [
+            "moveToJunk"
+          ],
+          "jobIDs" : [
+            "job-6",
+            "job-gone"
+          ],
+          "messageID" : "n03",
+          "ordinal" : 6,
+          "state" : "enqueued"
+        }
+      ],
+      "runID" : "run-1"
+    },
+    {
+      "name" : "run-items-direct",
+      "op" : "ruleRunItems",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "skipInbox"
+          ],
+          "jobIDs" : [
+            "job-1"
+          ],
+          "messageID" : "m01",
+          "ordinal" : 0,
+          "state" : "pending"
+        },
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "skipInbox",
+            "markAsRead"
+          ],
+          "jobIDs" : [
+            "job-2",
+            "job-3"
+          ],
+          "messageID" : "m03",
+          "ordinal" : 1,
+          "state" : "enqueued"
+        },
+        {
+          "accountID" : "acc-a",
+          "actions" : [
+            "moveToJunk"
+          ],
+          "jobIDs" : [
+
+          ],
+          "messageID" : "m04",
+          "ordinal" : 2,
+          "state" : "failed"
+        },
+        {
+          "accountID" : "acc-b",
+          "actions" : [
+            "moveToJunk"
+          ],
+          "jobIDs" : [
+            "job-6",
+            "job-gone"
+          ],
+          "messageID" : "n03",
+          "ordinal" : 6,
+          "state" : "enqueued"
+        }
+      ],
+      "runID" : "run-1",
+      "states" : [
+        "pending",
+        "enqueued",
+        "failed"
+      ]
+    },
+    {
+      "name" : "run-items-node",
+      "op" : "ruleRunItems",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "actions" : [
+            "moveToJunk"
+          ],
+          "jobIDs" : [
+
+          ],
+          "messageID" : "n01",
+          "ordinal" : 5,
+          "state" : "node"
+        }
+      ],
+      "runID" : "run-1",
+      "states" : [
+        "node"
+      ]
+    },
+    {
+      "name" : "run-items-empty",
+      "op" : "ruleRunItems",
+      "result" : [
+
+      ],
+      "runID" : "run-2"
+    },
+    {
+      "name" : "run-items-missing",
+      "op" : "ruleRunItems",
+      "result" : [
+
+      ],
+      "runID" : "run-missing"
+    },
+    {
+      "name" : "rule-candidates-all",
+      "op" : "ruleCandidates",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "nodate",
+            "cc" : [
+
+            ],
+            "from" : "nodate@example.com",
+            "id" : "m11",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "nodate",
+            "references" : [
+
+            ],
+            "smartCategory" : "personal",
+            "subject" : "No date",
+            "to" : [
+
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "Plan body",
+            "bodyHTML" : "<p>Plan<\/p>",
+            "cc" : [
+              "cc@example.com"
+            ],
+            "from" : "alice@example.com",
+            "fromDisplayName" : "Alice",
+            "id" : "m01",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+              "Trips"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "plan",
+            "references" : [
+
+            ],
+            "replyTo" : "reply@example.com",
+            "rfcMessageID" : "<m01@x>",
+            "sentAt" : 1700000100,
+            "smartCategory" : "personal",
+            "subject" : "Plan",
+            "threadID" : "thr_1",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-b",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "hi",
+            "cc" : [
+
+            ],
+            "from" : "carol@example.com",
+            "id" : "n01",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+              "Bills"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "hi",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<n01@x>",
+            "sentAt" : 1700000150,
+            "smartCategory" : "personal",
+            "subject" : "Hello",
+            "to" : [
+              "b@example.com"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "ok",
+            "cc" : [
+
+            ],
+            "from" : "ME@a.example",
+            "id" : "m02",
+            "inReplyTo" : "<m01@x>",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Sent",
+            "preview" : "ok",
+            "references" : [
+              "<m01@x>"
+            ],
+            "rfcMessageID" : "<m02@x>",
+            "sentAt" : 1700000200,
+            "smartCategory" : "personal",
+            "subject" : "Re: Plan",
+            "threadID" : "thr_1",
+            "to" : [
+              "alice@example.com"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-b",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "bin",
+            "cc" : [
+
+            ],
+            "from" : "carol@example.com",
+            "id" : "n02",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "[Gmail]\/Bin",
+            "preview" : "bin",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<n02@x>",
+            "sentAt" : 1700000250,
+            "smartCategory" : "personal",
+            "subject" : "Binned",
+            "to" : [
+              "b@example.com"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "news body",
+            "cc" : [
+
+            ],
+            "from" : "news@paper.example",
+            "fromDisplayName" : "Paper",
+            "id" : "m03",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+              "Promo"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "news",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m03@x>",
+            "sentAt" : 1700000300,
+            "smartCategory" : "newsletter",
+            "subject" : "Weekly",
+            "threadID" : "thr_2",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-b",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "junk",
+            "cc" : [
+
+            ],
+            "from" : "junk@example.com",
+            "id" : "n03",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "[Gmail]\/Spam",
+            "preview" : "junk",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<n03@x>",
+            "sentAt" : 1700000350,
+            "smartCategory" : "personal",
+            "subject" : "Junk",
+            "to" : [
+              "b@example.com"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "news body 2",
+            "cc" : [
+
+            ],
+            "from" : "news@paper.example",
+            "id" : "m04",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+              "Promo"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "news",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m04@x>",
+            "sentAt" : 1700000400,
+            "smartCategory" : "newsletter",
+            "subject" : "Weekly 2",
+            "threadID" : "thr_2",
+            "to" : [
+              "me@a.example",
+              "other@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "vip",
+            "cc" : [
+
+            ],
+            "from" : "vip@Example.com",
+            "id" : "m05",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "vip",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m05@x>",
+            "sentAt" : 1700000500,
+            "smartCategory" : "newsletter",
+            "subject" : "VIP",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "old",
+            "cc" : [
+
+            ],
+            "from" : "old@example.com",
+            "id" : "m06",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Trash",
+            "preview" : "old",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m06@x>",
+            "sentAt" : 1700000600,
+            "smartCategory" : "personal",
+            "subject" : "Old",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "gone",
+            "cc" : [
+
+            ],
+            "from" : "old@example.com",
+            "id" : "m07",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Deleted Messages",
+            "preview" : "gone",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m07@x>",
+            "sentAt" : 1700000700,
+            "smartCategory" : "personal",
+            "subject" : "Deleted",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "spam",
+            "cc" : [
+
+            ],
+            "from" : "spam@example.com",
+            "id" : "m08",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Junk",
+            "preview" : "spam",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m08@x>",
+            "sentAt" : 1700000800,
+            "smartCategory" : "personal",
+            "subject" : "Spam",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "both",
+            "cc" : [
+
+            ],
+            "from" : "both@example.com",
+            "id" : "m09",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "both",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m09@x>",
+            "sentAt" : 1700000900,
+            "smartCategory" : "personal",
+            "subject" : "Both",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "tie",
+            "cc" : [
+
+            ],
+            "from" : "tie@example.com",
+            "id" : "m12",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "tie",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m12@x>",
+            "sentAt" : 1700001200,
+            "smartCategory" : "personal",
+            "subject" : "Tie",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "blank",
+            "cc" : [
+
+            ],
+            "from" : "blank@example.com",
+            "id" : "m13",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "blank",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m13@x>",
+            "sentAt" : 1700001200,
+            "smartCategory" : "personal",
+            "subject" : "Blank account",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-a",
+      "name" : "rule-candidates-a",
+      "op" : "ruleCandidates",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "nodate",
+            "cc" : [
+
+            ],
+            "from" : "nodate@example.com",
+            "id" : "m11",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "nodate",
+            "references" : [
+
+            ],
+            "smartCategory" : "personal",
+            "subject" : "No date",
+            "to" : [
+
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "Plan body",
+            "bodyHTML" : "<p>Plan<\/p>",
+            "cc" : [
+              "cc@example.com"
+            ],
+            "from" : "alice@example.com",
+            "fromDisplayName" : "Alice",
+            "id" : "m01",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+              "Trips"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "plan",
+            "references" : [
+
+            ],
+            "replyTo" : "reply@example.com",
+            "rfcMessageID" : "<m01@x>",
+            "sentAt" : 1700000100,
+            "smartCategory" : "personal",
+            "subject" : "Plan",
+            "threadID" : "thr_1",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "ok",
+            "cc" : [
+
+            ],
+            "from" : "ME@a.example",
+            "id" : "m02",
+            "inReplyTo" : "<m01@x>",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Sent",
+            "preview" : "ok",
+            "references" : [
+              "<m01@x>"
+            ],
+            "rfcMessageID" : "<m02@x>",
+            "sentAt" : 1700000200,
+            "smartCategory" : "personal",
+            "subject" : "Re: Plan",
+            "threadID" : "thr_1",
+            "to" : [
+              "alice@example.com"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "news body",
+            "cc" : [
+
+            ],
+            "from" : "news@paper.example",
+            "fromDisplayName" : "Paper",
+            "id" : "m03",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+              "Promo"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "news",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m03@x>",
+            "sentAt" : 1700000300,
+            "smartCategory" : "newsletter",
+            "subject" : "Weekly",
+            "threadID" : "thr_2",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "news body 2",
+            "cc" : [
+
+            ],
+            "from" : "news@paper.example",
+            "id" : "m04",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+              "Promo"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "news",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m04@x>",
+            "sentAt" : 1700000400,
+            "smartCategory" : "newsletter",
+            "subject" : "Weekly 2",
+            "threadID" : "thr_2",
+            "to" : [
+              "me@a.example",
+              "other@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "vip",
+            "cc" : [
+
+            ],
+            "from" : "vip@Example.com",
+            "id" : "m05",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "vip",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m05@x>",
+            "sentAt" : 1700000500,
+            "smartCategory" : "newsletter",
+            "subject" : "VIP",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "old",
+            "cc" : [
+
+            ],
+            "from" : "old@example.com",
+            "id" : "m06",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Trash",
+            "preview" : "old",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m06@x>",
+            "sentAt" : 1700000600,
+            "smartCategory" : "personal",
+            "subject" : "Old",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "gone",
+            "cc" : [
+
+            ],
+            "from" : "old@example.com",
+            "id" : "m07",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : true,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Deleted Messages",
+            "preview" : "gone",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m07@x>",
+            "sentAt" : 1700000700,
+            "smartCategory" : "personal",
+            "subject" : "Deleted",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "spam",
+            "cc" : [
+
+            ],
+            "from" : "spam@example.com",
+            "id" : "m08",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "Junk",
+            "preview" : "spam",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m08@x>",
+            "sentAt" : 1700000800,
+            "smartCategory" : "personal",
+            "subject" : "Spam",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "both",
+            "cc" : [
+
+            ],
+            "from" : "both@example.com",
+            "id" : "m09",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "both",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m09@x>",
+            "sentAt" : 1700000900,
+            "smartCategory" : "personal",
+            "subject" : "Both",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "tie",
+            "cc" : [
+
+            ],
+            "from" : "tie@example.com",
+            "id" : "m12",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "tie",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m12@x>",
+            "sentAt" : 1700001200,
+            "smartCategory" : "personal",
+            "subject" : "Tie",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-a",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "blank",
+            "cc" : [
+
+            ],
+            "from" : "blank@example.com",
+            "id" : "m13",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "blank",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<m13@x>",
+            "sentAt" : 1700001200,
+            "smartCategory" : "personal",
+            "subject" : "Blank account",
+            "to" : [
+              "me@a.example"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-b",
+      "name" : "rule-candidates-b",
+      "op" : "ruleCandidates",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "hi",
+            "cc" : [
+
+            ],
+            "from" : "carol@example.com",
+            "id" : "n01",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+              "Bills"
+            ],
+            "mailboxPath" : "INBOX",
+            "preview" : "hi",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<n01@x>",
+            "sentAt" : 1700000150,
+            "smartCategory" : "personal",
+            "subject" : "Hello",
+            "to" : [
+              "b@example.com"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-b",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "bin",
+            "cc" : [
+
+            ],
+            "from" : "carol@example.com",
+            "id" : "n02",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "[Gmail]\/Bin",
+            "preview" : "bin",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<n02@x>",
+            "sentAt" : 1700000250,
+            "smartCategory" : "personal",
+            "subject" : "Binned",
+            "to" : [
+              "b@example.com"
+            ]
+          }
+        },
+        {
+          "accountID" : "acc-b",
+          "message" : {
+            "bcc" : [
+
+            ],
+            "body" : "junk",
+            "cc" : [
+
+            ],
+            "from" : "junk@example.com",
+            "id" : "n03",
+            "isDeleted" : false,
+            "isFlagged" : false,
+            "isSeen" : false,
+            "labels" : [
+
+            ],
+            "mailboxPath" : "[Gmail]\/Spam",
+            "preview" : "junk",
+            "references" : [
+
+            ],
+            "rfcMessageID" : "<n03@x>",
+            "sentAt" : 1700000350,
+            "smartCategory" : "personal",
+            "subject" : "Junk",
+            "to" : [
+              "b@example.com"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-z",
+      "name" : "rule-candidates-none",
+      "op" : "ruleCandidates",
+      "result" : [
+
+      ]
+    },
+    {
+      "messageIDs" : [
+        "m01",
+        "m02",
+        "m03",
+        "m04",
+        "m05",
+        "m06",
+        "m07",
+        "m08",
+        "m09",
+        "m10",
+        "m11",
+        "m12",
+        "m13",
+        "n01",
+        "n02",
+        "n03",
+        "n04",
+        "missing"
+      ],
+      "name" : "auto-done-log",
+      "op" : "autoDoneLog",
+      "result" : [
+        "m03",
+        "n01"
+      ]
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "m01"
+      ],
+      "name" : "auto-done-conversation-written-in",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : true,
+        "conversationKeys" : [
+          "thr_1"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "m03",
+        "m04"
+      ],
+      "name" : "auto-done-conversation-thread-2",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : true,
+        "conversationKeys" : [
+          "thr_2"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "m03"
+      ],
+      "name" : "auto-done-conversation-m03",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : false,
+        "conversationKeys" : [
+          "thr_2"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "m05"
+      ],
+      "name" : "auto-done-conversation-pinned",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : true,
+        "conversationKeys" : [
+          "m05"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-later",
+      "messageIDs" : [
+        "m09"
+      ],
+      "name" : "auto-done-conversation-before-since",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : true,
+        "conversationKeys" : [
+          "m09"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "m12"
+      ],
+      "name" : "auto-done-conversation-m12",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : false,
+        "conversationKeys" : [
+          "m12"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-trips",
+      "messageIDs" : [
+        "m12"
+      ],
+      "name" : "auto-done-conversation-excluded",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : true,
+        "conversationKeys" : [
+          "m12"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "n01"
+      ],
+      "name" : "auto-done-conversation-n01",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : false,
+        "conversationKeys" : [
+          "n01"
+        ]
+      }
+    },
+    {
+      "labelID" : "missing",
+      "messageIDs" : [
+        "m03"
+      ],
+      "name" : "auto-done-conversation-no-label",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : false,
+        "conversationKeys" : [
+          "thr_2"
+        ]
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "missing"
+      ],
+      "name" : "auto-done-conversation-missing-message",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : false,
+        "conversationKeys" : [
+
+        ]
+      }
+    },
+    {
+      "labelID" : "g-promo",
+      "messageIDs" : [
+        "m12",
+        "n01",
+        "m11"
+      ],
+      "name" : "auto-done-conversation-mixed",
+      "op" : "autoDoneConversation",
+      "result" : {
+        "blocked" : true,
+        "conversationKeys" : [
+          "m11",
+          "m12",
+          "n01"
+        ]
+      }
+    },
+    {
+      "messageID" : "m01",
+      "name" : "trash-or-spam-m01",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m02",
+      "name" : "trash-or-spam-m02",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m03",
+      "name" : "trash-or-spam-m03",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m04",
+      "name" : "trash-or-spam-m04",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m05",
+      "name" : "trash-or-spam-m05",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m06",
+      "name" : "trash-or-spam-m06",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m07",
+      "name" : "trash-or-spam-m07",
+      "op" : "trashOrSpam",
+      "result" : true
+    },
+    {
+      "messageID" : "m08",
+      "name" : "trash-or-spam-m08",
+      "op" : "trashOrSpam",
+      "result" : true
+    },
+    {
+      "messageID" : "m09",
+      "name" : "trash-or-spam-m09",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m10",
+      "name" : "trash-or-spam-m10",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m11",
+      "name" : "trash-or-spam-m11",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m12",
+      "name" : "trash-or-spam-m12",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "m13",
+      "name" : "trash-or-spam-m13",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "n01",
+      "name" : "trash-or-spam-n01",
+      "op" : "trashOrSpam",
+      "result" : false
+    },
+    {
+      "messageID" : "n02",
+      "name" : "trash-or-spam-n02",
+      "op" : "trashOrSpam",
+      "result" : true
+    },
+    {
+      "messageID" : "n03",
+      "name" : "trash-or-spam-n03",
+      "op" : "trashOrSpam",
+      "result" : true
+    },
+    {
+      "messageID" : "n04",
+      "name" : "trash-or-spam-n04",
+      "op" : "trashOrSpam",
+      "result" : true
+    },
+    {
+      "messageID" : "missing",
+      "name" : "trash-or-spam-missing",
+      "op" : "trashOrSpam",
+      "result" : false
+    }
+  ],
+  "context" : {
+    "accounts" : [
+      {
+        "accountID" : "acc-a",
+        "address" : "Me@A.example"
+      },
+      {
+        "accountID" : "acc-b",
+        "address" : "b@example.com"
+      }
+    ],
+    "now" : 1700010000,
+    "overrides" : [
+      {
+        "address" : "VIP@example.com",
+        "target" : "important",
+        "updatedAt" : 1700000020
+      }
+    ],
+    "returns" : [
+
+    ],
+    "smartInboxEnabled" : true,
+    "splits" : [
+      {
+        "alsoShowInImportant" : false,
+        "id" : "notifications",
+        "position" : 1,
+        "source" : {
+          "categories" : [
+            "notification",
+            "security",
+            "system"
+          ],
+          "kind" : "category"
+        },
+        "title" : "Notifications"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "newsletters",
+        "position" : 2,
+        "source" : {
+          "categories" : [
+            "newsletter"
+          ],
+          "kind" : "category"
+        },
+        "title" : "Newsletters"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "updates",
+        "position" : 3,
+        "source" : {
+          "categories" : [
+            "finance",
+            "receipt",
+            "social",
+            "support",
+            "travel",
+            "unknown"
+          ],
+          "kind" : "category"
+        },
+        "title" : "Updates"
+      }
+    ],
+    "timeZone" : "Europe\/Berlin"
+  }
+}

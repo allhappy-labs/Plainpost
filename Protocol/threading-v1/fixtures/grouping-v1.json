@@ -1,0 +1,646 @@
+{
+  "kind": "threading-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Thread grouping (Spec E, E2 threading-v1). Input: one mailbox's messages as header sets (Message-ID, In-Reply-To, References, Subject, From, Date as raw header values) plus, for Gmail, X-GM-MSGID/X-GM-THRID. Expect: the threads, each listing its message keys in input order, threads ordered by their first message. The vectors encode the TARGET rule: the provider thread ID when the provider gives one (Gmail); otherwise References/In-Reply-To/Message-ID. A case a side doesn't meet yet is pending A-5 for that side only (\"pending\": {\"go\": \"A-5\"} or {\"swift\": \"A-5\"}; a plain \"A-5\" where both miss it), and the other side keeps checking it. Go (Spec A phase 5, decision 10) runs the core's rule over the case's messages as one stored set and meets every case: the header rule (P5-h1a: the apps' formula, References root, else In-Reply-To, else Message-ID, else sender and subject, applied to the top of each message's parent chain, In-Reply-To else the last References entry, so a reply that names only its direct parent joins its parent's thread) with Gmail's threads on top (P5-h1b: the messages sharing an X-GM-THRID are one thread, with the header ID of its earliest member by Date; provider threads whose earliest members share a header ID split, the one holding the message that ID is anchored on keeping it and the others taking message-identity-v1's gm: ID). The Swift reader and MailThreading.threadID went in P5-h2 (Spec A phase 5, decision 11), when the Node mirror, their last caller, moved its threads into the core, so the family is Go only and no case is pending. Readers: Services/PlainpostGo/core/provider/threading_vector_test.go (the header normaliser + core/policy/threading.ThreadIDs; TestThreadingNodeGmailThreadIDs also checks the Node's X-GM-THRID rule, syncMessageIdentities, on the Gmail cases), the store's arrival-order check, Services/PlainpostGo/core/engine/device/threading_test.go, and the Node mirror's, mirror_threading_test.go there (a Sync Node account keeps the header rule whatever thread ID the Node sends).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "generic-unrelated-same-subject",
+      "doc": "Two messages with their own Message-IDs and no reply headers stay apart, even with the same sender and subject.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:05:00 +0000",
+            "messageID": "<b@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a"
+          ],
+          [
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-no-ids-different-senders",
+      "doc": "Messages without any id header from different senders stay apart.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Invoice",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000"
+          },
+          {
+            "key": "b",
+            "subject": "Invoice",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a"
+          ],
+          [
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "gmail-thread-id-matches-reply-chain",
+      "doc": "Gmail's X-GM-THRID and the References chain agree: one thread.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "gmailMessageID": "1001",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>",
+            "gmailMessageID": "1002",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>",
+            "references": "<a@mail.example.com> <b@mail.example.com>",
+            "gmailMessageID": "1003",
+            "gmailThreadID": "9001"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b",
+            "c"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "gmail-distinct-thread-ids",
+      "doc": "Unrelated Gmail messages with different X-GM-THRID values are different threads.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "gmailMessageID": "1001",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "Quarterly report",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "gmailMessageID": "1002",
+            "gmailThreadID": "9002"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a"
+          ],
+          [
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "gmail-same-thread-id-no-headers-same-subject",
+      "doc": "Gmail messages without id headers share an X-GM-THRID (and, here, sender and subject): one thread.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Invoice",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "gmailMessageID": "1001",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "Invoice",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "gmailMessageID": "1002",
+            "gmailThreadID": "9001"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-reply-chain",
+      "doc": "Without a provider thread ID, a References chain makes one thread.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>",
+            "references": "<a@mail.example.com> <b@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b",
+            "c"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-in-reply-to-only",
+      "doc": "A reply with In-Reply-To and no References joins its parent's thread.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-separate-conversations",
+      "doc": "Two reply chains in one mailbox make two threads.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>"
+          },
+          {
+            "key": "x",
+            "subject": "Quarterly report",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<x@mail.example.com>"
+          },
+          {
+            "key": "y",
+            "subject": "Re: Quarterly report",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:03:00 +0000",
+            "messageID": "<y@mail.example.com>",
+            "inReplyTo": "<x@mail.example.com>",
+            "references": "<x@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ],
+          [
+            "x",
+            "y"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-reply-before-root",
+      "doc": "A reply synced before its root still joins it: order doesn't matter.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>"
+          },
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "b",
+            "a"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-reply-to-unseen-root",
+      "doc": "Replies whose root isn't in the mailbox still group by the root they reference.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>",
+            "references": "<a@mail.example.com> <b@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "b",
+            "c"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-subject-change-keeps-thread",
+      "doc": "A reply that changes the subject stays in the thread its References name.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Change of plans",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "icloud-reply-chain",
+      "doc": "iCloud gives no thread ID either: References decide.",
+      "input": {
+        "provider": "icloud",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-no-ids-sender-subject-fallback",
+      "doc": "With no Message-ID, In-Reply-To or References at all, the same sender and normalised subject (Re:/Fwd: dropped, case folded) make one thread. The spec's rule is silent here; this is the apps' conservative fallback, captured for A-5 to keep or drop.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Invoice",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000"
+          },
+          {
+            "key": "b",
+            "subject": "RE: invoice",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "generic-references-missing-root",
+      "doc": "A reply that names only its direct parent (In-Reply-To, no References) still joins the parent's thread, whose root is further up.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b",
+            "c"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "gmail-thread-id-without-headers",
+      "doc": "Gmail put two messages in one thread that no header links: the provider thread ID wins.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "gmailMessageID": "1001",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "gmailMessageID": "1002",
+            "gmailThreadID": "9001"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "gmail-thread-id-splits-despite-references",
+      "doc": "Gmail split a reply into its own thread although its References name the first message: the provider thread ID wins.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "gmailMessageID": "1001",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "New topic",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>",
+            "gmailMessageID": "1002",
+            "gmailThreadID": "9002"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a"
+          ],
+          [
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "gmail-thread-id-covers-missing-root",
+      "doc": "Gmail's thread ID keeps a reply naming only its direct parent in the thread.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "gmailMessageID": "1001",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>",
+            "gmailMessageID": "1002",
+            "gmailThreadID": "9001"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>",
+            "gmailMessageID": "1003",
+            "gmailThreadID": "9001"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b",
+            "c"
+          ]
+        ]
+      }
+    }
+  ]
+}

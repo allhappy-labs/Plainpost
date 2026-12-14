@@ -1,19 +1,16 @@
 import Foundation
+import PlainpostCore
 
-public protocol MicrosoftOAuthHTTP: Sendable {
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
-}
-
-public struct URLSessionMicrosoftOAuthHTTP: MicrosoftOAuthHTTP {
-    private let session: URLSession
-
-    public init(session: URLSession = .shared) { self.session = session }
-
-    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw MicrosoftOAuthError.invalidResponse }
-        return (data, http)
-    }
+/// Whether a Graph access token may send mail (`Mail.Send`), read from the
+/// token endpoint's `scope` metadata.
+public enum MicrosoftGraphMailSend: Equatable, Sendable {
+    /// The answer named `Mail.Send`.
+    case granted
+    /// The answer named its scopes, without `Mail.Send` (an older grant, or a
+    /// tenant that blocks it): sending goes over SMTP.
+    case missing
+    /// The answer named no scopes: Graph is tried, and a `403` falls back.
+    case unknown
 }
 
 public struct MicrosoftAccessToken: Sendable, CustomStringConvertible,
@@ -22,11 +19,21 @@ public struct MicrosoftAccessToken: Sendable, CustomStringConvertible,
     public let value: String
     public let expiresAt: Date
     public let rotatedRefreshToken: String?
+    /// For a Graph token, whether it carries `Mail.Send`; `.unknown` for an
+    /// Exchange token.
+    public let graphMailSend: MicrosoftGraphMailSend
+    /// For a Graph token, whether it may read `/me` (`User.Read` named, or no
+    /// scopes named), which proving the identity at setup needs. Sending needs
+    /// only `Mail.Send`, as on the Node. False for an Exchange token.
+    public let graphReadsIdentity: Bool
 
-    public init(value: String, expiresAt: Date, rotatedRefreshToken: String?) {
+    public init(value: String, expiresAt: Date, rotatedRefreshToken: String?,
+                graphMailSend: MicrosoftGraphMailSend = .unknown, graphReadsIdentity: Bool = false) {
         self.value = value
         self.expiresAt = expiresAt
         self.rotatedRefreshToken = rotatedRefreshToken
+        self.graphMailSend = graphMailSend
+        self.graphReadsIdentity = graphReadsIdentity
     }
 
     public var description: String {
@@ -38,24 +45,23 @@ public struct MicrosoftAccessToken: Sendable, CustomStringConvertible,
     }
 }
 
+/// Microsoft's token and Graph `/me` calls, in the Go mail core (`ProviderTransport`). The app's
+/// reading of each answer stays here: the Exchange and Graph token checks, `Mail.Send` and
+/// `User.Read`, the rotated refresh token and the lower-cased identity. Failures come back as
+/// today's `MicrosoftOAuthError`s (`ProviderFailureAdapter.microsoftOAuthError`).
 struct MicrosoftMailOAuthTokenClient: Sendable {
-    static let tokenEndpoint = URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/token")!
-    static let profileEndpoint = URL(string: "https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName")!
-    private static let maximumResponseBytes = 64 * 1024
     private static let maximumTokenBytes = 16 * 1024
 
     private let client: MicrosoftOAuthPublicClient
-    private let http: any MicrosoftOAuthHTTP
-    private let now: @Sendable () -> Date
+    let transport: any ProviderTransport
 
-    init(client: MicrosoftOAuthPublicClient, http: any MicrosoftOAuthHTTP, now: @escaping @Sendable () -> Date) {
+    init(client: MicrosoftOAuthPublicClient, transport: any ProviderTransport) {
         self.client = client
-        self.http = http
-        self.now = now
+        self.transport = transport
     }
 
     func exchangeCode(_ code: MicrosoftAuthorizationCode) async throws -> ExchangeGrant {
-        guard code.redirectURI == client.redirectURI,
+        guard client.accepts(redirectURI: code.redirectURI),
               Self.isFramable(code.code), code.verifier.utf8.count >= 43,
               code.verifier.utf8.count <= 128,
               code.verifier.unicodeScalars.allSatisfy({
@@ -63,119 +69,157 @@ struct MicrosoftMailOAuthTokenClient: Sendable {
                       .contains($0)
               })
         else { throw MicrosoftOAuthError.invalidResponse }
-        let response = try await token(form: [
-            ("client_id", client.clientID),
-            ("grant_type", "authorization_code"),
-            ("code", code.code),
-            ("code_verifier", code.verifier),
-            ("redirect_uri", client.redirectURI),
-            ("scope", MicrosoftMailOAuthProvider.exchangeScope),
-        ], resource: .exchange)
+        let response = try await token(.exchange, resource: .exchange) {
+            try await transport.oauthExchange(ProviderOAuthExchange(
+                issuer: .microsoft, code: code.code, verifier: code.verifier, redirectURI: code.redirectURI,
+                clientID: client.clientID, scope: MicrosoftMailOAuthProvider.exchangeScope
+            ))
+        }
         guard let refresh = response.refreshToken, Self.isFramable(refresh) else {
             throw MicrosoftOAuthError.invalidResponse
         }
-        return ExchangeGrant(value: response.accessToken, expiresAt: now().addingTimeInterval(response.expiresIn), refreshToken: refresh)
+        return ExchangeGrant(value: response.accessToken, expiresAt: response.expiresAt, refreshToken: refresh)
     }
 
     func refreshExchangeToken(refreshToken: String) async throws -> MicrosoftAccessToken {
-        guard Self.isFramable(refreshToken) else { throw MicrosoftOAuthError.invalidGrant }
-        let response = try await token(form: [
-            ("client_id", client.clientID),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refreshToken),
-            ("scope", MicrosoftMailOAuthProvider.exchangeScope),
-        ], resource: .exchange)
-        return try accessToken(from: response, previousRefresh: refreshToken)
+        try await refresh(refreshToken: refreshToken, resource: .exchange)
     }
 
     func refreshGraphToken(refreshToken: String) async throws -> MicrosoftAccessToken {
+        try await refresh(refreshToken: refreshToken, resource: .graph)
+    }
+
+    private func refresh(refreshToken: String, resource: Resource) async throws -> MicrosoftAccessToken {
         guard Self.isFramable(refreshToken) else { throw MicrosoftOAuthError.invalidGrant }
-        let response = try await token(form: [
-            ("client_id", client.clientID),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refreshToken),
-            ("scope", MicrosoftMailOAuthProvider.graphScope),
-        ], resource: .graph)
-        return try accessToken(from: response, previousRefresh: refreshToken)
+        let response = try await token(.refresh, resource: resource) {
+            try await transport.oauthRefresh(ProviderOAuthRefresh(
+                issuer: .microsoft, refreshToken: refreshToken, clientID: client.clientID,
+                scope: resource == .graph ? MicrosoftMailOAuthProvider.graphScope : MicrosoftMailOAuthProvider.exchangeScope,
+                resource: resource == .graph ? .graph : .exchange
+            ))
+        }
+        return try accessToken(from: response, previousRefresh: refreshToken, resource: resource)
     }
 
     func graphIdentity(accessToken: String) async throws -> String {
         guard Self.isFramable(accessToken) else { throw MicrosoftOAuthError.invalidGrant }
-        var request = URLRequest(url: Self.profileEndpoint)
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await send(request)
-        switch response.statusCode {
-        case 200: break
-        case 401: throw MicrosoftOAuthError.invalidGrant
-        case 403: throw MicrosoftOAuthError.scopeMissing
-        case 408, 429, 500...599: throw MicrosoftOAuthError.unavailable
-        default: throw MicrosoftOAuthError.invalidResponse
+        let address: String
+        do {
+            address = try await transport.microsoftVerify(accessToken: accessToken)
+        } catch let failure as ProviderFailure {
+            throw ProviderFailureAdapter.microsoftOAuthError(failure, call: .verify)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw MicrosoftOAuthError.unavailable
         }
-        guard let profile = try? JSONDecoder().decode(GraphProfile.self, from: data),
-              let candidate = [profile.mail, profile.userPrincipalName].compactMap({ $0 }).first(where: Self.isEmail)
-        else { throw MicrosoftOAuthError.invalidResponse }
-        return candidate.lowercased()
+        guard Self.isEmail(address) else { throw MicrosoftOAuthError.invalidResponse }
+        return address.lowercased()
     }
 
-    private func accessToken(from response: TokenResponse, previousRefresh: String) throws -> MicrosoftAccessToken {
+    private func accessToken(
+        from response: ProviderOAuthTokens, previousRefresh: String, resource: Resource
+    ) throws -> MicrosoftAccessToken {
         let rotated = response.refreshToken.flatMap { $0 == previousRefresh ? nil : $0 }
         if let rotated, !Self.isFramable(rotated) { throw MicrosoftOAuthError.invalidResponse }
+        let scope = response.scopes.joined(separator: " ")
         return MicrosoftAccessToken(
             value: response.accessToken,
-            expiresAt: now().addingTimeInterval(response.expiresIn),
-            rotatedRefreshToken: rotated
+            expiresAt: response.expiresAt,
+            rotatedRefreshToken: rotated,
+            graphMailSend: resource == .graph ? Self.graphMailSend(scope: scope) : .unknown,
+            graphReadsIdentity: resource == .graph && Self.graphReadsIdentity(scope: scope)
         )
     }
 
-    private enum Resource { case exchange, graph }
+    /// `User.Read` in a Graph answer's scopes, or no scopes named (then the
+    /// grant is what was asked for).
+    static func graphReadsIdentity(scope: String?) -> Bool {
+        guard let scope = namedScope(scope) else { return true }
+        return normalizedScopes(scope, resource: .graph)
+            .contains(normalizedScope(MicrosoftMailOAuthProvider.graphUserReadScope, resource: .graph))
+    }
 
-    private func token(form: [(String, String)], resource: Resource) async throws -> TokenResponse {
-        var request = URLRequest(url: Self.tokenEndpoint)
-        request.httpMethod = "POST"
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = Data(form.map { "\(Self.formEncode($0.0))=\(Self.formEncode($0.1))" }.joined(separator: "&").utf8)
-        let (data, response) = try await send(request)
-        switch response.statusCode {
-        case 200: break
-        case 400, 401:
-            let code = (try? JSONDecoder().decode(TokenFailure.self, from: data))?.error
-            switch code {
-            case "invalid_grant", "interaction_required": throw MicrosoftOAuthError.invalidGrant
-            case "invalid_client", "unauthorized_client": throw MicrosoftOAuthError.notConfigured
-            case "invalid_scope", "consent_required": throw MicrosoftOAuthError.scopeMissing
-            default: throw MicrosoftOAuthError.invalidResponse
-            }
-        case 408, 429, 500...599: throw MicrosoftOAuthError.unavailable
-        default: throw MicrosoftOAuthError.invalidResponse
+    /// `Mail.Send` in a Graph answer's scopes. Graph is the default resource,
+    /// so Microsoft may name its scopes without the resource prefix
+    /// (`Mail.Send`) and in any case; both forms count.
+    static func graphMailSend(scope: String?) -> MicrosoftGraphMailSend {
+        guard let scope = namedScope(scope) else { return .unknown }
+        let returned = normalizedScopes(scope, resource: .graph)
+        return returned.contains(normalizedScope(MicrosoftMailOAuthProvider.graphMailSendScope, resource: .graph))
+            ? .granted : .missing
+    }
+
+    enum Resource { case exchange, graph }
+
+    /// The answer's scopes, or nil when it names none: an absent and an empty
+    /// `scope` both mean the grant is what was asked for, as on the Node.
+    private static func namedScope(_ scope: String?) -> String? {
+        guard let scope, scope.split(separator: " ").contains(where: { !$0.isEmpty }) else { return nil }
+        return scope
+    }
+
+    /// A scope compared case-insensitively; for Graph, without its
+    /// `https://graph.microsoft.com/` prefix.
+    private static func normalizedScope(_ scope: String, resource: Resource) -> String {
+        let lowered = scope.lowercased()
+        let graphPrefix = "https://graph.microsoft.com/"
+        if resource == .graph, lowered.hasPrefix(graphPrefix) { return String(lowered.dropFirst(graphPrefix.count)) }
+        return lowered
+    }
+
+    private static func normalizedScopes(_ scope: String, resource: Resource) -> Set<String> {
+        Set(scope.split(separator: " ").map { normalizedScope(String($0), resource: resource) })
+    }
+
+    /// One token call through the core, then the app's check of the answer's scopes.
+    private func token(
+        _ call: ProviderFailureAdapter.OAuthCall, resource: Resource, _ body: () async throws -> ProviderOAuthTokens
+    ) async throws -> ProviderOAuthTokens {
+        let token: ProviderOAuthTokens
+        do {
+            token = try await body()
+        } catch let failure as ProviderFailure {
+            throw ProviderFailureAdapter.microsoftOAuthError(failure, call: call)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // The core itself failed (not Microsoft's answer): try again later.
+            throw MicrosoftOAuthError.unavailable
         }
-        guard let token = try? JSONDecoder().decode(TokenResponse.self, from: data),
-              Self.isFramable(token.accessToken),
-              token.expiresIn > 0, token.expiresIn <= 86_400,
-              token.tokenType.caseInsensitiveCompare("Bearer") == .orderedSame
-        else { throw MicrosoftOAuthError.invalidResponse }
         // Microsoft access tokens belong to the resource API and can be
         // encrypted or opaque, especially for consumer accounts. Bind the
         // request to one resource and check the token endpoint's scope
         // metadata when it supplies it; Graph and Exchange then verify tokens
         // against their own resources. Never parse JWT claims here.
+        // An Exchange answer must name both mailbox scopes. A Graph answer
+        // needs none here: `User.Read` (identity, `graphReadsIdentity`) is
+        // checked by setup, and `Mail.Send` only decides how mail is sent
+        // (`graphMailSend`), as on the Node (Protocol/oauth-v1, granted-scopes-v1).
+        // An answer naming another resource's scope by its resource URI, or
+        // Google's mail scope, is a token for another audience. Unprefixed
+        // `IMAP.AccessAsUser.All` / `SMTP.Send` in a Graph answer are no such
+        // signal: they are Microsoft Graph delegated permissions
+        // (learn.microsoft.com/graph/permissions-reference), an unprefixed
+        // scope means Graph (learn.microsoft.com/entra/identity-platform/
+        // scopes-oidc), and a Graph answer may list every consented Graph scope.
         let requiredResponseScopes: Set<String>
-        let otherResourcePrefix: String
+        let isOtherResource: (String) -> Bool
+        let googleMailScope = GoogleOAuthTokenClient.mailScope.lowercased()
         switch resource {
         case .exchange:
-            requiredResponseScopes = Set(MicrosoftMailOAuthProvider.exchangeScope.split(separator: " ").map(String.init))
-            otherResourcePrefix = "https://graph.microsoft.com/"
+            requiredResponseScopes = Self.normalizedScopes(MicrosoftMailOAuthProvider.exchangeScope, resource: .exchange)
+            isOtherResource = { $0.hasPrefix("https://graph.microsoft.com/") || $0 == googleMailScope }
         case .graph:
-            requiredResponseScopes = [MicrosoftMailOAuthProvider.graphScope]
-            otherResourcePrefix = "https://outlook.office.com/"
+            requiredResponseScopes = []
+            isOtherResource = {
+                $0.hasPrefix("https://outlook.office.com/") || $0.hasPrefix("https://outlook.office365.com/")
+                    || $0 == googleMailScope
+            }
         }
-        if let scope = token.scope {
-            let returnedScopes = Set(scope.split(separator: " ").map(String.init))
-            if returnedScopes.contains(where: { $0.hasPrefix(otherResourcePrefix) }) {
+        if let scope = Self.namedScope(token.scopes.joined(separator: " ")) {
+            let returnedScopes = Self.normalizedScopes(scope, resource: resource)
+            if returnedScopes.contains(where: isOtherResource) {
                 throw MicrosoftOAuthError.wrongAudience
             }
             guard requiredResponseScopes.isSubset(of: returnedScopes) else {
@@ -183,16 +227,6 @@ struct MicrosoftMailOAuthTokenClient: Sendable {
             }
         }
         return token
-    }
-
-    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let result: (Data, HTTPURLResponse)
-        do { result = try await http.send(request) }
-        catch let error as MicrosoftOAuthError { throw error }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw MicrosoftOAuthError.unavailable }
-        guard result.0.count <= Self.maximumResponseBytes else { throw MicrosoftOAuthError.invalidResponse }
-        return result
     }
 
     private static func isFramable(_ value: String) -> Bool {
@@ -211,29 +245,9 @@ struct MicrosoftMailOAuthTokenClient: Sendable {
             }
     }
 
-    private static func formEncode(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-    }
-
     struct ExchangeGrant {
         let value: String
         let expiresAt: Date
         let refreshToken: String
     }
-
-    private struct TokenResponse: Decodable {
-        let accessToken: String
-        let expiresIn: TimeInterval
-        let refreshToken: String?
-        let scope: String?
-        let tokenType: String
-        enum CodingKeys: String, CodingKey {
-            case accessToken = "access_token", expiresIn = "expires_in", refreshToken = "refresh_token"
-            case scope, tokenType = "token_type"
-        }
-    }
-    private struct TokenFailure: Decodable { let error: String }
-    private struct GraphProfile: Decodable { let mail: String?; let userPrincipalName: String? }
 }

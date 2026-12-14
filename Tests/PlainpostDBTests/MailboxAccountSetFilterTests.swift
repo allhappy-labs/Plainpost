@@ -1,12 +1,12 @@
 import PlainpostCore
+import PlainpostTestSupport
 @testable import PlainpostDB
 import XCTest
 
 final class MailboxAccountSetFilterTests: XCTestCase {
     private func seededStore() throws -> (SQLiteMailStore, [AccountID]) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("account-set-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("account-set")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let ids = ["a", "b", "c"].map { AccountID("acc_set_\($0)") }

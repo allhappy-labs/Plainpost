@@ -24,10 +24,19 @@ public enum MarkdownEmailRenderer {
                 continue
             }
             if value.hasPrefix("> ") { value.removeFirst(2) }
+            // A link's destination is kept as written: it is set aside (U+FFFF n U+FFFF) while
+            // the markers are stripped, so a `*` or a backtick in it stays.
+            var destinations: [String] = []
+            value = replaceLinks(in: value) { label, url in
+                destinations.append(url)
+                return "\(label) <\u{FFFF}\(destinations.count - 1)\u{FFFF}>"
+            }
             value = value.replacingOccurrences(of: "**", with: "")
             value = value.replacingOccurrences(of: "`", with: "")
-            value = replaceLinks(in: value) { label, url in "\(label) <\(url)>" }
             value = replacePattern(#"(?<!\*)\*([^*]+)\*"#, in: value, template: "$1")
+            for (index, destination) in destinations.enumerated() {
+                value = value.replacingOccurrences(of: "<\u{FFFF}\(index)\u{FFFF}>", with: "<\(destination)>")
+            }
             lines.append(value)
         }
         return lines.joined(separator: "\n")
@@ -46,9 +55,35 @@ public enum MarkdownEmailRenderer {
             }
         }
 
+        // Lines with no blank between them are one paragraph, as in a quote: a single Return
+        // is a line break, and only a blank line makes the wider paragraph gap.
+        var paragraph: [String] = []
+
+        func closeParagraph() {
+            guard !paragraph.isEmpty else { return }
+            output.append("<p>\(paragraph.joined(separator: "<br>\n"))</p>")
+            paragraph = []
+        }
+
+        var quote: [(depth: Int, text: String)] = []
+
+        func closeQuote() {
+            guard !quote.isEmpty else { return }
+            output.append(quoteHTML(quote))
+            quote = []
+        }
+
         for rawLine in canonical.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = String(rawLine)
+            if !isCodeBlock, let quoted = quoteLine(line) {
+                closeParagraph()
+                closeList()
+                quote.append(quoted)
+                continue
+            }
+            closeQuote()
             if line.hasPrefix("```") {
+                closeParagraph()
                 closeList()
                 if isCodeBlock { output.append("</code></pre>") } else { output.append("<pre><code>") }
                 isCodeBlock.toggle()
@@ -59,10 +94,12 @@ public enum MarkdownEmailRenderer {
                 continue
             }
             if line.isEmpty {
+                closeParagraph()
                 closeList()
                 continue
             }
             if let item = listItem(line) {
+                closeParagraph()
                 if listKind != item.kind {
                     closeList()
                     listKind = item.kind
@@ -72,18 +109,58 @@ public enum MarkdownEmailRenderer {
                 continue
             }
             closeList()
-            if line.hasPrefix("> ") {
-                output.append("<blockquote><p>\(inlineHTML(String(line.dropFirst(2))))</p></blockquote>")
-            } else {
-                output.append("<p>\(inlineHTML(line))</p>")
-            }
+            paragraph.append(inlineHTML(line))
         }
+        closeParagraph()
+        closeQuote()
         closeList()
         if isCodeBlock { output.append("</code></pre>") }
         return output.joined(separator: "\n")
     }
 
     private enum ListKind: String { case ul, ol }
+
+    /// A quoted line's nesting depth and text: ">" or "> text", nested as "> > text" or ">> text".
+    private static func quoteLine(_ line: String) -> (depth: Int, text: String)? {
+        var rest = Substring(line)
+        var depth = 0
+        while rest.hasPrefix(">") {
+            let after = rest.dropFirst()
+            // ">text" with nothing between is not a quote marker.
+            guard after.isEmpty || after.hasPrefix(" ") || after.hasPrefix(">") else { break }
+            depth += 1
+            rest = after.hasPrefix(" ") ? after.dropFirst() : after
+        }
+        return depth > 0 ? (depth, String(rest)) : nil
+    }
+
+    /// A run of quoted lines as one quote, the way mail clients send it: nested by depth, an
+    /// empty quoted line starting a new paragraph, and the lines between kept apart. The text
+    /// is someone else's, so it is escaped and nothing more.
+    private static func quoteHTML(_ lines: [(depth: Int, text: String)]) -> String {
+        let open = #"<blockquote type="cite" style="margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex">"#
+        var html = ""
+        var depth = 0
+        var paragraph: [String] = []
+
+        func closeParagraph() {
+            guard !paragraph.isEmpty else { return }
+            html += "<p>\(paragraph.joined(separator: "<br>\n"))</p>"
+            paragraph = []
+        }
+
+        for line in lines {
+            if line.depth != depth {
+                closeParagraph()
+                while depth < line.depth { html += open; depth += 1 }
+                while depth > line.depth { html += "</blockquote>"; depth -= 1 }
+            }
+            if line.text.isEmpty { closeParagraph() } else { paragraph.append(escape(line.text)) }
+        }
+        closeParagraph()
+        html += String(repeating: "</blockquote>", count: depth)
+        return html
+    }
 
     private static func listItem(_ line: String) -> (kind: ListKind, text: String)? {
         if line.hasPrefix("- ") || line.hasPrefix("* ") {
@@ -99,14 +176,36 @@ public enum MarkdownEmailRenderer {
 
     private static func inlineHTML(_ text: String) -> String {
         var value = escape(text)
-        value = replaceLinks(in: value) { label, url in
+        // A link's destination is taken verbatim: it is set aside as `<n>` (a `<` the escaped
+        // line can't hold otherwise) while the emphasis and code passes run, so a `*` or a
+        // backtick in it stays one, and it is escaped once, for the attribute.
+        var destinations: [String] = []
+        value = replaceLinks(in: value) { label, escapedURL in
+            let url = unescape(escapedURL)
             guard allowedLink(url) else { return label }
-            return #"<a href="\#(escapeAttribute(url))">\#(label)</a>"#
+            destinations.append(attributeEscape(url))
+            return #"<a href="<\#(destinations.count - 1)>">\#(label)</a>"#
         }
         value = replacePattern(#"\*\*([^*]+)\*\*"#, in: value, template: "<strong>$1</strong>")
         value = replacePattern(#"(?<!\*)\*([^*]+)\*"#, in: value, template: "<em>$1</em>")
         value = replacePattern(#"`([^`]+)`"#, in: value, template: "<code>$1</code>")
+        for (index, destination) in destinations.enumerated() {
+            value = value.replacingOccurrences(of: "\"<\(index)>\"", with: "\"\(destination)\"")
+        }
         return value
+    }
+
+    /// `escape` undone: the text as written.
+    private static func unescape(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    /// `value` escaped for a double-quoted HTML attribute.
+    private static func attributeEscape(_ value: String) -> String {
+        escape(value).replacingOccurrences(of: "\"", with: "&quot;")
     }
 
     private static func replaceLinks(in value: String, replacement: (String, String) -> String) -> String {
@@ -149,9 +248,5 @@ public enum MarkdownEmailRenderer {
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
-    }
-
-    private static func escapeAttribute(_ value: String) -> String {
-        escape(value).replacingOccurrences(of: "\"", with: "&quot;")
     }
 }

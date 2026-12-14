@@ -7,6 +7,7 @@ import AppKit
 import UIKit
 #endif
 import PlainpostDB
+import Combine
 
 public struct ApprovalQueueAttachmentModel: Equatable, Sendable, Identifiable {
     public let id: String
@@ -63,6 +64,8 @@ public struct ApprovalQueueItemModel: Equatable, Sendable, Identifiable {
     public let requiresAuthentication: Bool
     public let status: String
     public let reviewDetails: ApprovalQueueReviewDetails?
+    /// When the request stops waiting for review; nil for requests made before expiry existed.
+    public let expiresAt: Date?
 
     public init(
         id: String,
@@ -73,7 +76,8 @@ public struct ApprovalQueueItemModel: Equatable, Sendable, Identifiable {
         hasAttachments: Bool,
         requiresAuthentication: Bool = false,
         status: String,
-        reviewDetails: ApprovalQueueReviewDetails? = nil
+        reviewDetails: ApprovalQueueReviewDetails? = nil,
+        expiresAt: Date? = nil
     ) {
         self.id = id
         self.agentName = agentName
@@ -84,6 +88,70 @@ public struct ApprovalQueueItemModel: Equatable, Sendable, Identifiable {
         self.requiresAuthentication = requiresAuthentication
         self.status = status
         self.reviewDetails = reviewDetails
+        self.expiresAt = expiresAt
+    }
+
+    /// When the agent asked: a request expires a fixed time after it is made.
+    public var requestedAt: Date? {
+        expiresAt.map { $0.addingTimeInterval(-SendRequestPolicy.approvalLifetime) }
+    }
+
+    /// Where the request stands at `now`: a pending request past its expiry can no longer be sent.
+    public func state(now: Date = Date()) -> ApprovalRequestState {
+        ApprovalRequestState(status: status, requiresAuthentication: requiresAuthentication, expiresAt: expiresAt, now: now)
+    }
+
+    /// Waiting for a decision: pending and not expired.
+    public func awaitsReview(now: Date = Date()) -> Bool { state(now: now).awaitsReview }
+
+    func with(status: String) -> ApprovalQueueItemModel {
+        ApprovalQueueItemModel(
+            id: id, agentName: agentName, subject: subject, recipientSummary: recipientSummary, riskFlags: riskFlags,
+            hasAttachments: hasAttachments, requiresAuthentication: requiresAuthentication, status: status,
+            reviewDetails: reviewDetails, expiresAt: expiresAt
+        )
+    }
+
+    /// Newest request first; requests without a time (made before expiry existed) last.
+    static func newestFirst(_ items: [ApprovalQueueItemModel]) -> [ApprovalQueueItemModel] {
+        items.enumerated().sorted { lhs, rhs in
+            switch (lhs.element.expiresAt, rhs.element.expiresAt) {
+            case let (l?, r?) where l != r: l > r
+            case (.some, nil): true
+            case (nil, .some): false
+            default: lhs.offset > rhs.offset
+            }
+        }.map(\.element)
+    }
+}
+
+extension ApprovalQueueItemModel {
+    /// A stored request and its draft as both apps list them: recipients with the names the
+    /// draft has for them ("Priya Shah <priya@…>"), the request's expiry for its time.
+    static func make(request: SendRequest, draft: Draft, requiresAuthentication: Bool) -> ApprovalQueueItemModel {
+        ApprovalQueueItemModel(
+            id: request.id.rawValue,
+            agentName: request.requestedBy,
+            subject: draft.subject,
+            recipientSummary: draft.displayRecipients(draft.to + draft.cc + draft.bcc).joined(separator: ", "),
+            riskFlags: request.riskFlags.map(\.rawValue),
+            hasAttachments: !draft.attachments.isEmpty,
+            requiresAuthentication: requiresAuthentication,
+            status: request.status.rawValue,
+            reviewDetails: ApprovalQueueReviewDetails(
+                from: draft.from.rawValue,
+                to: draft.displayRecipients(draft.to),
+                cc: draft.displayRecipients(draft.cc),
+                bcc: draft.displayRecipients(draft.bcc),
+                bodyPlain: draft.bodyPlain,
+                attachments: draft.attachments.map {
+                    ApprovalQueueAttachmentModel(id: $0.id, filename: $0.filename, mimeType: $0.mimeType, byteCount: $0.data.count)
+                },
+                requestReason: request.reason,
+                riskScore: request.riskScore
+            ),
+            expiresAt: request.expiresAt
+        )
     }
 }
 
@@ -93,80 +161,22 @@ public protocol ApprovalQueueHandling: Sendable {
     func deny(requestID: String, reason: String?) async throws
 }
 
-public final class ApprovalQueueService<Store: ApprovalQueueReadableStore>: ApprovalQueueHandling, @unchecked Sendable {
-    public static var authenticationRiskScoreThreshold: Int { 45 }
+/// When a send request asks the user to authenticate before it is approved.
+public enum ApprovalQueueAuthentication {
+    public static var riskScoreThreshold: Int { 45 }
 
-    private let store: Store
-    private let smtpService: ApprovalSMTPService<Store>
-    private let guiUser: Actor
-    private let authenticator: LocalApprovalAuthenticating
-
-    public init(
-        store: Store,
-        smtpClient: SMTPClientProtocol,
-        authenticator: LocalApprovalAuthenticating = LocalApprovalAuthenticatorFactory.defaultAuthenticator(),
-        guiUser: Actor = Actor(id: "local-user", kind: .user, displayName: "Local User", permissions: .guiUser)
-    ) {
-        self.store = store
-        self.smtpService = ApprovalSMTPService(store: store, smtpClient: smtpClient)
-        self.authenticator = authenticator
-        self.guiUser = guiUser
+    /// Whether approving `request` asks the user to authenticate first (Touch ID / passcode).
+    public static func requiresAuthentication(_ request: SendRequest) -> Bool {
+        request.riskScore >= riskScoreThreshold
     }
 
-    public func items() throws -> [ApprovalQueueItemModel] {
-        try store.approvalQueueRequests.map { request in
-            let draft = try store.draft(id: request.draftID)
-            return ApprovalQueueItemModel(
-                id: request.id.rawValue,
-                agentName: request.requestedBy,
-                subject: draft.subject,
-                recipientSummary: (draft.to + draft.cc + draft.bcc).map(\.rawValue).joined(separator: ", "),
-                riskFlags: request.riskFlags.map(\.rawValue),
-                hasAttachments: !draft.attachments.isEmpty,
-                requiresAuthentication: Self.requiresAuthentication(for: request),
-                status: request.status.rawValue,
-                reviewDetails: ApprovalQueueReviewDetails(
-                    from: draft.from.rawValue,
-                    to: draft.to.map(\.rawValue),
-                    cc: draft.cc.map(\.rawValue),
-                    bcc: draft.bcc.map(\.rawValue),
-                    bodyPlain: draft.bodyPlain,
-                    attachments: draft.attachments.map {
-                        ApprovalQueueAttachmentModel(
-                            id: $0.id,
-                            filename: $0.filename,
-                            mimeType: $0.mimeType,
-                            byteCount: $0.data.count
-                        )
-                    },
-                    requestReason: request.reason,
-                    riskScore: request.riskScore
-                )
-            )
-        }
-    }
-
-    public func approve(requestID: String, username: String, password: String) async throws {
-        let request = try store.sendRequest(id: SendRequestID(requestID))
-        if Self.requiresAuthentication(for: request) {
-            let draft = try store.draft(id: request.draftID)
-            try await authenticator.authenticate(
-                reason: "Authenticate to approve high-risk send \"\(draft.subject)\"."
-            )
-        }
-        try await smtpService.approveAndSend(
-            requestID: SendRequestID(requestID),
-            actor: guiUser,
-            configuration: SMTPDeliveryConfiguration(username: username, password: password)
-        )
-    }
-
-    public func deny(requestID: String, reason: String?) async throws {
-        try smtpService.deny(requestID: SendRequestID(requestID), actor: guiUser, reason: reason)
-    }
-
-    private static func requiresAuthentication(for request: SendRequest) -> Bool {
-        request.riskScore >= authenticationRiskScoreThreshold
+    /// The gate every approval passes before anything is sent, on both apps: a high-risk request
+    /// is approved only once `authenticator` succeeds; its refusal throws and nothing is sent.
+    public static func authorizeApproval(
+        of request: SendRequest, draftSubject: String, authenticator: any LocalApprovalAuthenticating
+    ) async throws {
+        guard requiresAuthentication(request) else { return }
+        try await authenticator.authenticate(reason: "Authenticate to approve high-risk send \"\(draftSubject)\".")
     }
 }
 
@@ -174,127 +184,184 @@ public protocol ApprovalQueueReadableStore: ApprovalSendStore, DraftRepository {
     var approvalQueueRequests: [SendRequest] { get }
 }
 
+#if DEBUG
 extension InMemoryMailStore: ApprovalQueueReadableStore {}
+#endif
 extension SQLiteMailStore: ApprovalQueueReadableStore {}
 
+/// Agent Approvals' outcome lines, announced to VoiceOver on both apps (the send queue's and the held changes').
 @MainActor
-public final class ApprovalQueueViewModel: ObservableObject {
-    @Published public private(set) var items: [ApprovalQueueItemModel]
-    @Published public private(set) var isWorking: Bool
-    /// Why the last refresh failed, until one succeeds. Unlike `statusMessage`, an approval's
-    /// outcome never replaces it, so a list can keep showing that it's stale.
-    @Published public private(set) var refreshFailure: String?
-    @Published public private(set) var statusMessage: String? {
-        didSet {
-            announceStatusMessage()
-        }
-    }
-
-    private let queue: ApprovalQueueHandling
-
-    public init(queue: ApprovalQueueHandling, items: [ApprovalQueueItemModel] = []) {
-        self.queue = queue
-        self.items = items
-        self.isWorking = false
-    }
-
-    private func announceStatusMessage() {
-        guard let statusMessage, !statusMessage.isEmpty else {
-            return
-        }
+enum ApprovalAnnouncement {
+    static func post(_ message: String?) {
+        guard let message, !message.isEmpty else { return }
 #if os(macOS)
         NSAccessibility.post(
             element: NSApplication.shared,
             notification: .announcementRequested,
             userInfo: [
-                .announcement: statusMessage,
+                .announcement: message,
                 .priority: NSAccessibilityPriorityLevel.medium.rawValue
             ]
         )
 #elseif canImport(UIKit)
-        UIAccessibility.post(notification: .announcement, argument: statusMessage)
+        UIAccessibility.post(notification: .announcement, argument: message)
 #endif
     }
+}
 
+/// What happened when a request was last acted on, shown on that request's review only.
+public struct ApprovalOutcome: Equatable, Sendable {
+    public let message: String
+    public let isFailure: Bool
+}
+
+@MainActor
+public final class ApprovalQueueViewModel: ObservableObject {
+    /// Newest first.
+    @Published public private(set) var items: [ApprovalQueueItemModel]
+    /// The request being approved or denied. A background refresh never sets it, so it never
+    /// blocks Send or spins a review's progress.
+    @Published public private(set) var actingRequestID: String?
+    @Published public private(set) var isRefreshing = false
+    /// Why the last refresh failed, until one succeeds. Unlike `statusMessage`, an approval's
+    /// outcome never replaces it, so a list can keep showing that it's stale.
+    @Published public private(set) var refreshFailure: String?
+    /// The last action's or refresh's message, announced to VoiceOver.
+    @Published public private(set) var statusMessage: String? {
+        didSet {
+            announceStatusMessage()
+        }
+    }
+    /// The progress or outcome of each request acted on, by request id.
+    @Published public private(set) var outcomes: [String: ApprovalOutcome] = [:]
+    /// Requests sent or declined from this list: they stay listed, with how they ended, until
+    /// the filter changes or the list is left, so a Send doesn't make its review vanish.
+    @Published public private(set) var recentlyActedIDs: Set<String> = []
+
+    private let queue: ApprovalQueueHandling
+
+    public init(queue: ApprovalQueueHandling, items: [ApprovalQueueItemModel] = []) {
+        self.queue = queue
+        self.items = ApprovalQueueItemModel.newestFirst(items)
+    }
+
+    /// An approval or denial is running.
+    public var isWorking: Bool { actingRequestID != nil }
+
+    private func announceStatusMessage() {
+        ApprovalAnnouncement.post(statusMessage)
+    }
+
+    /// Requests waiting for a decision (pending and not expired): the drawer's count.
     public var pendingItemCount: Int {
-        items.filter { $0.status.caseInsensitiveCompare("pending") == .orderedSame }.count
+        let now = Date()
+        return items.filter { $0.awaitsReview(now: now) }.count
+    }
+
+    public func outcome(for requestID: String) -> ApprovalOutcome? { outcomes[requestID] }
+
+    /// The list moved on (another filter, or left): acted requests list by their state again.
+    public func forgetRecentActions() {
+        if !recentlyActedIDs.isEmpty { recentlyActedIDs = [] }
+    }
+
+    /// `filter`'s requests, plus the ones acted on here since the list was opened.
+    public func items(matching filter: ApprovalQueueFilter) -> [ApprovalQueueItemModel] {
+        items.filter { filter.matches($0) || recentlyActedIDs.contains($0.id) }
     }
 
     public func refresh() async throws {
         try Task.checkCancellation()
-        isWorking = true
-        defer { isWorking = false }
+        isRefreshing = true
+        defer { isRefreshing = false }
         do {
             let refreshed = try queue.items()
             // A synchronous store read may finish after its caller was cancelled.
             try Task.checkCancellation()
-            items = refreshed
+            items = ApprovalQueueItemModel.newestFirst(refreshed)
             refreshFailure = nil
         } catch {
             if !Task.isCancelled {
-                statusMessage = "Unable to refresh approval queue."
-                refreshFailure = "Unable to refresh approval queue."
+                statusMessage = Self.refreshFailureMessage
+                refreshFailure = Self.refreshFailureMessage
             }
             throw error
         }
     }
 
+    static let refreshFailureMessage = "Couldn't refresh requests. The list may be out of date."
+
     public func approve(requestID: String, username: String, password: String) async throws {
-        guard !isWorking else {
-            statusMessage = "Approval already in progress."
-            throw PlainpostError.validationFailed("Approval already in progress.")
+        guard actingRequestID == nil else {
+            statusMessage = "Another request is being handled."
+            throw PlainpostError.validationFailed("Another request is being handled.")
         }
-        isWorking = true
-        defer { isWorking = false }
-        statusMessage = requiresAuthentication(requestID: requestID)
-            ? "Waiting for local authentication..."
-            : "Approving send request..."
+        if let item = items.first(where: { $0.id == requestID }), item.state() == .expired {
+            setOutcome(requestID, Self.expiredMessage, failure: true)
+            throw PlainpostError.validationFailed(Self.expiredMessage)
+        }
+        actingRequestID = requestID
+        recentlyActedIDs.insert(requestID)
+        defer { actingRequestID = nil }
+        setOutcome(requestID, requiresAuthentication(requestID: requestID) ? "Waiting for authentication…" : "Sending…", failure: false)
         do {
             let subject = try subject(for: requestID)
             try await queue.approve(requestID: requestID, username: username, password: password)
-            recordCompletedAction(requestID: requestID, status: "sent")
+            recordCompletedAction(requestID: requestID, status: SendRequestStatus.sent.rawValue)
             refreshAfterCompletedAction()
-            statusMessage = "Sent \(subject)"
+            setOutcome(requestID, "Sent “\(subject)”", failure: false)
         } catch {
             refreshAfterCompletedAction()
             let possiblySent = items.first(where: { $0.id == requestID })?.status == ApprovalStatusPresentation.deliveryUncertain
-            statusMessage = possiblySent || SMTPDeliveryAmbiguity.isAmbiguous(error)
-                ? Self.possiblySentMessage
-                : Self.failureMessage(for: .approve, error: error)
+            setOutcome(
+                requestID,
+                possiblySent || SMTPDeliveryAmbiguity.isAmbiguous(error) ? Self.possiblySentMessage : Self.failureMessage(for: .approve, error: error),
+                failure: true
+            )
             throw error
         }
     }
 
-    /// Never "try again": asking to send it again would be refused.
-    static let possiblySentMessage = "This message may have been sent. Check Sent before sending it again."
+    static var possiblySentMessage: String { ApprovalsCopy.possiblySentMessage }
+    static var expiredMessage: String { ApprovalsCopy.expiredMessage }
 
     func approveUsingConfiguredCredentials(requestID: String) async throws {
         try await approve(requestID: requestID, username: "", password: "")
     }
 
-    public func deny(requestID: String, reason: String?) async throws {
-        isWorking = true
-        defer { isWorking = false }
-        statusMessage = "Denying send request..."
+    public func deny(requestID: String, reason: String? = nil) async throws {
+        guard actingRequestID == nil else {
+            statusMessage = "Another request is being handled."
+            throw PlainpostError.validationFailed("Another request is being handled.")
+        }
+        actingRequestID = requestID
+        recentlyActedIDs.insert(requestID)
+        defer { actingRequestID = nil }
+        setOutcome(requestID, "Declining…", failure: false)
         do {
             let subject = try subject(for: requestID)
             try await queue.deny(requestID: requestID, reason: reason)
-            recordCompletedAction(requestID: requestID, status: "denied")
+            recordCompletedAction(requestID: requestID, status: SendRequestStatus.denied.rawValue)
             refreshAfterCompletedAction()
-            statusMessage = "Denied \(subject)"
+            setOutcome(requestID, "Declined “\(subject)”. It won't be sent.", failure: false)
         } catch {
-            statusMessage = Self.failureMessage(for: .deny, error: error)
+            setOutcome(requestID, Self.failureMessage(for: .deny, error: error), failure: true)
             throw error
         }
     }
 
+    private func setOutcome(_ requestID: String, _ message: String, failure: Bool) {
+        outcomes[requestID] = ApprovalOutcome(message: message, isFailure: failure)
+        statusMessage = message
+    }
+
     private func subject(for requestID: String) throws -> String {
         if let item = items.first(where: { $0.id == requestID }) {
-            return item.subject
+            return ApprovalStatusPresentation.subject(item.subject)
         }
         let loadedItems = try queue.items()
-        items = loadedItems
-        return loadedItems.first(where: { $0.id == requestID })?.subject ?? requestID
+        items = ApprovalQueueItemModel.newestFirst(loadedItems)
+        return loadedItems.first(where: { $0.id == requestID }).map { ApprovalStatusPresentation.subject($0.subject) } ?? requestID
     }
 
     private func requiresAuthentication(requestID: String) -> Bool {
@@ -302,20 +369,7 @@ public final class ApprovalQueueViewModel: ObservableObject {
     }
 
     private func recordCompletedAction(requestID: String, status: String) {
-        items = items.map { item in
-            guard item.id == requestID else { return item }
-            return ApprovalQueueItemModel(
-                id: item.id,
-                agentName: item.agentName,
-                subject: item.subject,
-                recipientSummary: item.recipientSummary,
-                riskFlags: item.riskFlags,
-                hasAttachments: item.hasAttachments,
-                requiresAuthentication: item.requiresAuthentication,
-                status: status,
-                reviewDetails: item.reviewDetails
-            )
-        }
+        items = items.map { $0.id == requestID ? $0.with(status: status) : $0 }
     }
 
     private func refreshAfterCompletedAction() {
@@ -323,7 +377,7 @@ public final class ApprovalQueueViewModel: ObservableObject {
         // projection read must not turn that success into a false failure or
         // leave the completed request visible in the Pending filter.
         if let refreshedItems = try? queue.items() {
-            items = refreshedItems
+            items = ApprovalQueueItemModel.newestFirst(refreshedItems)
         }
     }
 
@@ -333,12 +387,13 @@ public final class ApprovalQueueViewModel: ObservableObject {
     }
 
     private static func failureMessage(for action: ApprovalAction, error: Error) -> String {
+        let verb = action == .approve ? "Couldn't send" : "Couldn't decline"
         if let authenticationError = error as? LocalApprovalAuthenticationError {
             switch authenticationError {
             case .denied:
-                return "Approval cancelled. Local authentication was not completed."
+                return "Not sent. Authentication was cancelled."
             case .unavailable:
-                return "Approval failed. Local authentication is unavailable."
+                return "\(verb). Authentication isn't available on this device."
             }
         }
         if let mailError = error as? PlainpostError {
@@ -347,9 +402,9 @@ public final class ApprovalQueueViewModel: ObservableObject {
             case .permissionDenied(let message), .validationFailed(let message), .notFound(let message):
                 detail = message
             }
-            return "\(action == .approve ? "Approval" : "Denial") failed. \(detail)"
+            return "\(verb). \(detail)"
         }
-        return "\(action == .approve ? "Approval" : "Denial") failed. Try again."
+        return "\(verb). Try again."
     }
 
     public static func preview() -> ApprovalQueueViewModel {

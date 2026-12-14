@@ -17,9 +17,9 @@ final class MobileReadOnlyReasonTests: XCTestCase {
         XCTAssertTrue(line.hasPrefix("Offline"), line)
     }
 
-    func testReauthorizationPointsToTheMac() {
-        XCTAssertEqual(MobileReadOnlyReason.reauthorization.changesLine, "Sign in to this account again on your Mac to make changes.")
-        XCTAssertEqual(MobileReadOnlyReason.reauthorization.sendingLine, "Sign in to this account again on your Mac to send.")
+    func testReauthorizationPointsToSettings() {
+        XCTAssertEqual(MobileReadOnlyReason.reauthorization.changesLine, "Sign in to this account again in Settings to make changes.")
+        XCTAssertEqual(MobileReadOnlyReason.reauthorization.sendingLine, "Sign in to this account again in Settings to send.")
     }
 
     func testNoReasonFallsBackToAGenericLine() {

@@ -61,7 +61,7 @@ final class AskMailAnswerServiceTests: XCTestCase {
         let store = InMemoryMailStore(messages: [lena])
         let result = try await service(store).answer(
             AskMailboxQuestionInput(question: "Draft a reply saying Saturday works", scope: .activeConversation,
-                                    activeConversationKey: MailThreading.conversationKey(for: lena)),
+                                    activeConversationKey: MailThreading.listGroupKey(for: lena)),
             actor: PlainpostFixtures.guiUser)
         let answer = try XCTUnwrap(result.askMailAnswer)
         guard case .draft(let draft) = try XCTUnwrap(answer.blocks.first) else { return XCTFail() }
@@ -76,7 +76,7 @@ final class AskMailAnswerServiceTests: XCTestCase {
         let store = InMemoryMailStore(messages: [lena])
         let result = try await service(store).answer(
             AskMailboxQuestionInput(question: "Draft a reply saying Saturday works", scope: .activeConversation,
-                                    activeConversationKey: MailThreading.conversationKey(for: lena)),
+                                    activeConversationKey: MailThreading.listGroupKey(for: lena)),
             actor: PlainpostFixtures.guiUser)
         let answer = try XCTUnwrap(result.askMailAnswer)
         guard case .draft(let draft) = try XCTUnwrap(answer.blocks.first) else { return XCTFail() }

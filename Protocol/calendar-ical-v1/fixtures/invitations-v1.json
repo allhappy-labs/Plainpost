@@ -1,0 +1,1818 @@
+{
+  "kind": "calendar-ical-v1.vectors",
+  "schemaVersion": 1,
+  "description": "iMIP invitation projection (P7-v2): ParseInvitations (one row per VEVENT: uid, organizer and attendees lowercased without mailto:, the upper-cased METHOD, DTSTAMP, SEQUENCE, the canonical recurrence ID and the semantic revision) and InvitationDetails (title, location, start/end, meeting URL of the selected invitation). Reader TestVectorCalendarICalInvitations. Captured from Go with PLAINPOST_VECTOR_CAPTURE=1 (TestCaptureCalendarICal, core/calendar/ical/vector_ical_test.go). Go only: Swift parses and writes no iCalendar. Calendars are content lines joined with CRLF; an emitted calendar is its physical lines (folding kept), or {count, head, sha256} above 160 lines; a wall-clock DTSTAMP is written DTSTAMP:(now).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "parse-request",
+      "doc": "A METHOD:REQUEST meeting: one row with the organizer and attendees lowercased without mailto:.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "a0a570049c3df504928720818355c295e00be23dcf66c4b3de09633ff21daf3b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-request-reordered-same-revision",
+      "doc": "The same meeting with its properties in another order has the same revision.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "a0a570049c3df504928720818355c295e00be23dcf66c4b3de09633ff21daf3b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-cancel-revision-differs",
+      "doc": "The same meeting as METHOD:CANCEL: the method is part of the revision.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:CANCEL",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "CANCEL",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "a9f70a5d5d14963d6dc6c67c7638421b587513df1cb5fa2daffd263c8f2f9024"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-method-lowercase",
+      "doc": "A lowercase METHOD is upper-cased.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:request",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "a0a570049c3df504928720818355c295e00be23dcf66c4b3de09633ff21daf3b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-no-method",
+      "doc": "A calendar without METHOD (a stored copy) has an empty method.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "f6e51e3500649e393759f1de6d4b267d99c411fa1e2c9506631b89e1823e8a91"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-reply",
+      "doc": "A METHOD:REPLY with the one responding attendee.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REPLY",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "ORGANIZER:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REPLY",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "me@example.test"
+            ],
+            "revision": "016c040dd39132b034d82dc538fa732f57d47ae16c8812cc96de9f7443ab737e"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-refresh",
+      "doc": "A METHOD:REFRESH parses like any other method.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REFRESH",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "ORGANIZER:mailto:host@example.test",
+          "ATTENDEE:mailto:me@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REFRESH",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "me@example.test"
+            ],
+            "revision": "36439bbe6a15a8bb816ba408174e81ad51a6dece06f7bbc87c7bd4c9761b2051"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-organizer-uppercase-mailto",
+      "doc": "MAILTO: in any case is stripped after lowercasing.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER:MAILTO:Host@Example.TEST",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "d3e6ccd1747313e8c1c7cfa6a6cb121af828d5f9806e413128f2c44b84cc70b8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-organizer-missing",
+      "doc": "A meeting without ORGANIZER parses with an empty organizer.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "b0fd10293a69dbe4796aa896844dcfe9f1a94e0b819c563137193b52de3648b7"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-attendee-without-mailto",
+      "doc": "An attendee address without mailto: is kept lowercased.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE:Guest@Example.Test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "guest@example.test"
+            ],
+            "revision": "9e0a4e168d5a12c9094fc46d6f730305b4d5110a946d5f31f803ceafbffec1a1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-missing-uid",
+      "doc": "A VEVENT without UID is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-uid-over-512",
+      "doc": "A UID over 512 bytes is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-uid-512",
+      "doc": "A UID of exactly 512 bytes is accepted.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "9b0ee6cce57e64054827cec429f57ea8a15d2440e2462b5d6a172bde515d8042"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-missing-dtstamp",
+      "doc": "A VEVENT without DTSTAMP is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-dtstamp-not-utc",
+      "doc": "A DTSTAMP that isn't UTC is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-sequence-max",
+      "doc": "SEQUENCE 2^53−1 is accepted.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:9007199254740991",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 9007199254740991,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "89765ec529bf892790cfcb12c9684a228f260e3cb4389e0f3dcc367f1e688b4b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-sequence-over-2-53",
+      "doc": "SEQUENCE 2^53 is refused (it would not survive a JSON number).",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:9007199254740992",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-sequence-negative",
+      "doc": "A negative SEQUENCE is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:-1",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-sequence-missing",
+      "doc": "A missing SEQUENCE is 0.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "bf317a7b6df619e4ccfbb03ed3852d599b4beb2c17b276bcfe0886ba86ee1638"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-recurrence-id-zoned",
+      "doc": "A zoned RECURRENCE-ID is the UTC instant in RFC 3339.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:series-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260915T090000",
+          "DTEND;TZID=Europe/Berlin:20260915T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260915T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "series-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "2026-09-15T07:00:00Z",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "42d198e07b5fa4cd7857e4ff57bb0556a7e21a0e2af2ab7c315ecdb2ca982bdb"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-recurrence-id-utc",
+      "doc": "A UTC RECURRENCE-ID is the instant in RFC 3339.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID:20260915T070000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "2026-09-15T07:00:00Z",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "787a27a954d2f2ae8e8845464adf7b2e9c836daeeb45acb3847fadedca634466"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-recurrence-id-date",
+      "doc": "A DATE RECURRENCE-ID is yyyymmdd.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;VALUE=DATE:20260915",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "20260915",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "4d10a2fbe4d2069078a6d910fd9f6ec9324c3085172e39bb3afab3bc573203eb"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-recurrence-id-floating",
+      "doc": "A floating RECURRENCE-ID is the local yyyymmddThhmmss.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID:20260915T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "20260915T090000",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "368b71d28312411fe94c1c0e1d6c57d1424b103814a67e5de651677eeec7597b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-recurrence-id-range",
+      "doc": "A RECURRENCE-ID with RANGE (THISANDFUTURE) is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20260915T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-recurrence-id-unknown-zone",
+      "doc": "A RECURRENCE-ID in an unknown zone without a VTIMEZONE is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=Mars/Olympus:20260915T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-recurrence-id-outlook-1601-zone",
+      "doc": "An Outlook update for one occurrence: its RECURRENCE-ID names a Windows TZID whose VTIMEZONE observances start in 1601 (CAL-2), read within the budget.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VTIMEZONE",
+          "TZID:W. Europe Standard Time",
+          "BEGIN:STANDARD",
+          "DTSTART:16010101T030000",
+          "TZOFFSETFROM:+0200",
+          "TZOFFSETTO:+0100",
+          "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10",
+          "END:STANDARD",
+          "BEGIN:DAYLIGHT",
+          "DTSTART:16010101T020000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0200",
+          "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3",
+          "END:DAYLIGHT",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=W. Europe Standard Time:20260915T110000",
+          "DTEND;TZID=W. Europe Standard Time:20260915T120000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=W. Europe Standard Time:20260915T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "2026-09-15T07:00:00Z",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "43bc1dd578b7eaed98a757522e9d93191dfb93df03c4f3bc5acc0b0b12308144"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-recurrence-id-outlook-1601-zone-next-year",
+      "doc": "An occurrence a year past the DTSTAMP in the 1601 VTIMEZONE keeps its summer offset (the zone covers every value that names it).",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VTIMEZONE",
+          "TZID:W. Europe Standard Time",
+          "BEGIN:STANDARD",
+          "DTSTART:16010101T030000",
+          "TZOFFSETFROM:+0200",
+          "TZOFFSETTO:+0100",
+          "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10",
+          "END:STANDARD",
+          "BEGIN:DAYLIGHT",
+          "DTSTART:16010101T020000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0200",
+          "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3",
+          "END:DAYLIGHT",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=W. Europe Standard Time:20270615T090000",
+          "DTEND;TZID=W. Europe Standard Time:20270615T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=W. Europe Standard Time:20270615T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "2027-06-15T07:00:00Z",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "b8eae460b4f40bbdc28503a7e8ae5e248c032db21319bca3aabab9ad6a8298c0"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-recurrence-id-hostile-vtimezone",
+      "doc": "A RECURRENCE-ID in a VTIMEZONE whose observance RRULE is BYDAY=10FR (CAL-1, which panicked inside rrule-go) is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VTIMEZONE",
+          "TZID:Evil",
+          "BEGIN:STANDARD",
+          "DTSTART:19700101T000000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0100",
+          "RRULE:FREQ=MONTHLY;BYDAY=10FR",
+          "END:STANDARD",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=Evil:20260915T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-recurrence-id-hostile-vtimezone-negative",
+      "doc": "The same with BYDAY=-10FR is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VTIMEZONE",
+          "TZID:Evil",
+          "BEGIN:STANDARD",
+          "DTSTART:19700101T000000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0100",
+          "RRULE:FREQ=MONTHLY;BYDAY=-10FR",
+          "END:STANDARD",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=Evil:20260915T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-master-and-override",
+      "doc": "A master and an override are two rows in document order.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:series-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RRULE:FREQ=DAILY;COUNT=5",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:series-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260916T090000",
+          "DTEND;TZID=Europe/Berlin:20260916T100000",
+          "SUMMARY:Moved",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260916T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "series-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "10dfa7150cafcae18f116d77550e937f4a1eeba1881e3de3b724d069073f8ebd"
+          },
+          {
+            "uid": "series-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "2026-09-16T07:00:00Z",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "6b254576988b11fb3ac5c5f94f25c57e4ea56e581a81981f1d83d22d99d52661"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-vtimezone-in-revision",
+      "doc": "A VTIMEZONE is part of the revision.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VTIMEZONE",
+          "TZID:Europe/Berlin",
+          "BEGIN:STANDARD",
+          "DTSTART:19701025T030000",
+          "TZOFFSETFROM:+0200",
+          "TZOFFSETTO:+0100",
+          "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU",
+          "END:STANDARD",
+          "BEGIN:DAYLIGHT",
+          "DTSTART:19700329T020000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0200",
+          "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",
+          "END:DAYLIGHT",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "invitations": [
+          {
+            "uid": "meeting-1@example.test",
+            "organizer": "host@example.test",
+            "method": "REQUEST",
+            "stamp": "2026-09-10T08:00:00Z",
+            "sequence": 0,
+            "recurrenceID": "",
+            "attendees": [
+              "host@example.test",
+              "me@example.test",
+              "guest@example.test"
+            ],
+            "revision": "133ea87bbb23b705b4f7f1a4a420f02031fdcdff612f4cb311fbd21d244ad5ae"
+          }
+        ]
+      }
+    },
+    {
+      "id": "parse-no-event",
+      "doc": "A calendar without a VEVENT is refused.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VTODO",
+          "UID:todo",
+          "DTSTAMP:20260910T080000Z",
+          "END:VTODO",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "parse-invalid-calendar",
+      "doc": "A payload Decode refuses is refused with its code.",
+      "input": {
+        "op": "parse",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0"
+        ]
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "details-timed",
+      "doc": "Title, location and the zoned start and end.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "LOCATION:Room 4",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Planning",
+          "location": "Room 4",
+          "start": {
+            "kind": "date_time",
+            "value": "2026-09-14T09:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "end": {
+            "kind": "date_time",
+            "value": "2026-09-14T10:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    {
+      "id": "details-all-day",
+      "doc": "An all-day invitation's dates.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;VALUE=DATE:20260914",
+          "DTEND;VALUE=DATE:20260915",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Planning",
+          "location": "",
+          "start": {
+            "kind": "date",
+            "value": "2026-09-14",
+            "timezone": "UTC"
+          },
+          "end": {
+            "kind": "date",
+            "value": "2026-09-15",
+            "timezone": "UTC"
+          }
+        }
+      }
+    },
+    {
+      "id": "details-meeting-url-google",
+      "doc": "X-GOOGLE-CONFERENCE is the first meeting URL candidate.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij",
+          "URL:https://example.test/event",
+          "LOCATION:https://zoom.us/j/1",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Planning",
+          "location": "https://zoom.us/j/1",
+          "start": {
+            "kind": "date_time",
+            "value": "2026-09-14T09:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "end": {
+            "kind": "date_time",
+            "value": "2026-09-14T10:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "meetingURL": "https://meet.google.com/abc-defg-hij"
+        }
+      }
+    },
+    {
+      "id": "details-meeting-url-in-location",
+      "doc": "An https token in LOCATION is the meeting URL when nothing else names one.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "LOCATION:Zoom (https://zoom.us/j/123?pwd=x)\\, dial in",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Planning",
+          "location": "Zoom (https://zoom.us/j/123?pwd=x), dial in",
+          "start": {
+            "kind": "date_time",
+            "value": "2026-09-14T09:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "end": {
+            "kind": "date_time",
+            "value": "2026-09-14T10:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "meetingURL": "https://zoom.us/j/123?pwd=x"
+        }
+      }
+    },
+    {
+      "id": "details-meeting-url-refused",
+      "doc": "http:, userinfo and hostless URLs are no meeting URL.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "X-GOOGLE-CONFERENCE:http://meet.example.test/x",
+          "URL:https://user@example.test/x",
+          "LOCATION:https:///nohost",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Planning",
+          "location": "https:///nohost",
+          "start": {
+            "kind": "date_time",
+            "value": "2026-09-14T09:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "end": {
+            "kind": "date_time",
+            "value": "2026-09-14T10:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    {
+      "id": "details-title-bounded",
+      "doc": "A title over 512 code points is cut at 512 without splitting UTF-8.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+          "location": "",
+          "start": {
+            "kind": "date_time",
+            "value": "2026-09-14T09:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "end": {
+            "kind": "date_time",
+            "value": "2026-09-14T10:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    {
+      "id": "details-override-selected",
+      "doc": "The override's own component answers for its recurrence ID.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:series-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RRULE:FREQ=DAILY;COUNT=5",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:series-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260916T140000",
+          "DTEND;TZID=Europe/Berlin:20260916T150000",
+          "SUMMARY:Moved",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260916T090000",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "series-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": "2026-09-16T07:00:00Z"
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Moved",
+          "location": "",
+          "start": {
+            "kind": "date_time",
+            "value": "2026-09-16T14:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          },
+          "end": {
+            "kind": "date_time",
+            "value": "2026-09-16T15:00:00+02:00",
+            "timezone": "Europe/Berlin"
+          }
+        }
+      }
+    },
+    {
+      "id": "details-outlook-1601-zone",
+      "doc": "An Outlook single invitation in the 1601 VTIMEZONE has its start and end (CAL-2).",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VTIMEZONE",
+          "TZID:W. Europe Standard Time",
+          "BEGIN:STANDARD",
+          "DTSTART:16010101T030000",
+          "TZOFFSETFROM:+0200",
+          "TZOFFSETTO:+0100",
+          "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10",
+          "END:STANDARD",
+          "BEGIN:DAYLIGHT",
+          "DTSTART:16010101T020000",
+          "TZOFFSETFROM:+0100",
+          "TZOFFSETTO:+0200",
+          "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3",
+          "END:DAYLIGHT",
+          "END:VTIMEZONE",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=W. Europe Standard Time:20260914T090000",
+          "DTEND;TZID=W. Europe Standard Time:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Planning",
+          "location": "",
+          "start": {
+            "kind": "date_time",
+            "value": "2026-09-14T07:00:00Z",
+            "timezone": "UTC"
+          },
+          "end": {
+            "kind": "date_time",
+            "value": "2026-09-14T08:00:00Z",
+            "timezone": "UTC"
+          }
+        }
+      }
+    },
+    {
+      "id": "details-not-found",
+      "doc": "A selector matching no component is not_found.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "DTSTART;TZID=Europe/Berlin:20260914T090000",
+          "DTEND;TZID=Europe/Berlin:20260914T100000",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "other@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "error": "not_found"
+      }
+    },
+    {
+      "id": "details-no-start",
+      "doc": "An invitation whose interval can't be read has no start or end.",
+      "input": {
+        "op": "details",
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "METHOD:REQUEST",
+          "BEGIN:VEVENT",
+          "UID:meeting-1@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "SEQUENCE:0",
+          "SUMMARY:Planning",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "select": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "recurrenceID": ""
+        }
+      },
+      "expect": {
+        "details": {
+          "title": "Planning",
+          "location": ""
+        }
+      }
+    }
+  ]
+}

@@ -34,6 +34,55 @@ final class RecipientSuggestionProviderTests: XCTestCase {
         XCTAssertEqual(RecipientSuggestionProvider.merge(contacts: [], recent: recent, query: "  ", excluding: [], limit: 8), [])
     }
 
+    func testRankingWeighsHowOftenByHowLately() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        let recent = [
+            // Newest, but mailed once.
+            Correspondent(address: "sam.once@example.com", displayName: "Sam Once", lastSeen: now.addingTimeInterval(-day), messageCount: 1),
+            // Two days older, mailed every week.
+            Correspondent(address: "sam.often@example.com", displayName: "Sam Often", lastSeen: now.addingTimeInterval(-3 * day), messageCount: 20),
+            // Often, but a year ago.
+            Correspondent(address: "sam.old@example.com", displayName: "Sam Old", lastSeen: now.addingTimeInterval(-365 * day), messageCount: 40),
+        ]
+        let contacts = [MailContact(contactID: "k", displayName: "Sam Never", emailAddress: "sam.never@example.com")]
+        let result = RecipientSuggestionProvider.merge(contacts: contacts, recent: recent, query: "sam", excluding: [], limit: 8, now: now)
+        XCTAssertEqual(
+            result.map(\.address),
+            ["sam.often@example.com", "sam.once@example.com", "sam.never@example.com", "sam.old@example.com"],
+            "frequency lifts someone mailed often over someone mailed once a little later; a contact stays above old mail"
+        )
+        XCTAssertEqual(result[0].hint(now: now), "emailed 3d ago")
+        XCTAssertEqual(result[1].hint(now: now), "emailed yesterday")
+        XCTAssertNil(result[2].hint(now: now), "no mail, no hint")
+    }
+
+    func testNewslettersNeverPushAMatchingContactOutOfTheList() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: TimeInterval = 86_400
+        let newsletters = (1...6).map { index in
+            Correspondent(address: "news\(index)@daily.example", displayName: "Daily News \(index)",
+                          lastSeen: now.addingTimeInterval(-Double(10 + index) * day), messageCount: 1)
+        }
+        let colleague = Correspondent(address: "dana@work.example", displayName: "Dana Lee", lastSeen: now.addingTimeInterval(-3_600), messageCount: 12)
+        let contact = MailContact(contactID: "k", displayName: "Dan Ortiz", emailAddress: "dan@ortiz.example")
+        let result = RecipientSuggestionProvider.merge(contacts: [contact], recent: newsletters + [colleague], query: "da",
+                                                       excluding: [], limit: 5, now: now)
+        XCTAssertEqual(result.first?.address, "dana@work.example", "someone mailed often and lately still comes first")
+        XCTAssertEqual(result.dropFirst().first?.address, "dan@ortiz.example", "the contact beats the newsletters")
+        XCTAssertEqual(result.count, 5)
+    }
+
+    func testAContactKeepsTheHistoryOfTheirAddress() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let contacts = [MailContact(contactID: "k1", displayName: "Maria Chen", emailAddress: "maria@northwind.example")]
+        let recent = [Correspondent(address: "MARIA@northwind.example", displayName: "Maria", lastSeen: now.addingTimeInterval(-7_200), messageCount: 4)]
+        let result = RecipientSuggestionProvider.merge(contacts: contacts, recent: recent, query: "ma", excluding: [], limit: 8, now: now)
+        XCTAssertEqual(result.map(\.source), [.contact])
+        XCTAssertEqual(result.first?.messageCount, 4)
+        XCTAssertEqual(result.first?.hint(now: now), "emailed today")
+    }
+
     func testMergeCapsAtTheLimitAndKeepsRecentOrder() {
         let contacts = [
             MailContact(contactID: "a", displayName: "Sam Able", emailAddress: "sam.able@example.com"),
@@ -46,7 +95,8 @@ final class RecipientSuggestionProviderTests: XCTestCase {
         ]
         XCTAssertEqual(
             RecipientSuggestionProvider.merge(contacts: contacts, recent: recent, query: "sam", excluding: [], limit: 3).map(\.address),
-            ["sam.able@example.com", "sam.baker@example.com", "sam.zed@example.com"]
+            ["sam.able@example.com", "sam.baker@example.com", "sam.zed@example.com"],
+            "contacts keep their floor above undated mail; equal scores keep their order"
         )
         XCTAssertEqual(
             RecipientSuggestionProvider.merge(contacts: [], recent: recent, query: "sam", excluding: [], limit: 8).map(\.address),
@@ -136,6 +186,23 @@ final class RecipientSuggestionProviderTests: XCTestCase {
         await provider.prepareContactsIfNeeded()
 
         XCTAssertEqual(contacts.snapshot.authorization, .unavailable)
+    }
+
+    func testKnownNamesPutTheRecentCorrespondentFirstThenTheContact() {
+        let names = RecipientSuggestionProvider.knownNames(
+            for: "MARIA@northwind.example",
+            correspondents: [
+                Correspondent(address: "maria@northwind.example", displayName: "Maria", lastSeen: nil),
+                Correspondent(address: "tom@okafor.example", displayName: "Tom", lastSeen: nil),
+            ],
+            contact: MailContact(contactID: "k1", displayName: "Maria Chen", emailAddress: "maria@northwind.example")
+        )
+        XCTAssertEqual(names, ["Maria", "Maria Chen"])
+        XCTAssertEqual(RecipientSuggestionProvider.knownNames(
+            for: "nobody@example.com",
+            correspondents: [Correspondent(address: "nobody@example.com", displayName: "  ", lastSeen: nil)],
+            contact: nil
+        ), [])
     }
 }
 

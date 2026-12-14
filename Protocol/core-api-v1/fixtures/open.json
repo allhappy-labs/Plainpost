@@ -1,0 +1,394 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "pp_core_open outcomes (Spec A2: a handle > 0, or a negative code). Read by Services/PlainpostGo/core/ffi/vectors_test.go (TestVectorCoreAPIOpen) and Tests/PlainpostCoreBridgeTests/CoreAPICallVectorTests.swift.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "open-writer",
+      "doc": "A writer core opens.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA"
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-reader-with-limits",
+      "doc": "A reader core with a memory limit and host timeout opens.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "$DATA",
+          "platform": "ios",
+          "memoryLimitBytes": 157286400,
+          "hostTimeoutMs": 2000
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-api-version-mismatch",
+      "doc": "Another API version is -2.",
+      "input": {
+        "config": {
+          "apiVersion": 2,
+          "role": "writer",
+          "dataDir": "$DATA"
+        }
+      },
+      "expect": {
+        "openError": -2
+      }
+    },
+    {
+      "id": "open-not-json",
+      "doc": "A config that isn't JSON is -1.",
+      "input": {
+        "config": "apiVersion=1"
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-unknown-role",
+      "doc": "An unknown role is -1.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "observer",
+          "dataDir": "$DATA"
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-unknown-member",
+      "doc": "An unknown config member is -1: Config is closed.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "threads": 4
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-missing-data-dir",
+      "doc": "A data directory that doesn't exist is -3.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA/missing"
+        }
+      },
+      "expect": {
+        "openError": -3
+      }
+    },
+    {
+      "id": "open-host-timeout-zero",
+      "doc": "A host timeout of 0 ms is below the schema's minimum of 1: -1.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "hostTimeoutMs": 0
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-host-timeout-negative",
+      "doc": "A negative host timeout is -1.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "hostTimeoutMs": -5
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-host-timeout-overflow",
+      "doc": "A host timeout over the schema's maximum of 600000 ms (here one that overflows a Go time.Duration) is -1.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "hostTimeoutMs": 99999999999999
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-memory-limit-negative",
+      "doc": "A negative memory limit is -1.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "memoryLimitBytes": -1
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-host-timeout-maximum",
+      "doc": "The maximum host timeout, 600000 ms, opens.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "hostTimeoutMs": 600000
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-max-reply-bytes-zero",
+      "doc": "A reply bound of 0 is below the schema's minimum of 1: -1.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "maxReplyBytes": 0
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-max-reply-bytes-over-maximum",
+      "doc": "A reply bound over 256 MiB (268435456) is -1: the default is also the most.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "maxReplyBytes": 268435457
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-max-reply-bytes-maximum",
+      "doc": "The most reply bound, 256 MiB, opens.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "maxReplyBytes": 268435456
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-reader-crash-file-tag",
+      "doc": "FFI-3: an opener that isn't the app (the Mac's plainpost CLI) names its own crash file, core-crash-<crashFileTag>.txt.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "$DATA",
+          "crashFileTag": "cli"
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-crash-file-tag-names-the-reader",
+      "doc": "FFI-3: a crashFileTag that would name the app reader's file (core-crash-reader.txt) is an invalid config.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "$DATA",
+          "crashFileTag": "reader"
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-crash-file-tag-pattern",
+      "doc": "FFI-3: crashFileTag is 1–16 lowercase letters and digits, starting with a letter.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "$DATA",
+          "crashFileTag": "Plainpost CLI"
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-with-oauth-clients",
+      "doc": "CR-5: the build's OAuth clients come with the open config.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "oauthClients": {
+            "google": {
+              "clientID": "g.apps.example",
+              "clientSecret": "synthetic"
+            },
+            "microsoft": {
+              "clientID": "00000000-0000-0000-0000-000000000000"
+            }
+          }
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-oauth-client-id-too-long",
+      "doc": "An oauthClients clientID is at most 256 characters: an invalid config (-1).",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "oauthClients": {
+            "microsoft": {
+              "clientID": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          }
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-channel-actor",
+      "doc": "TF-14: a channelActor activity.v1 can record opens (the plainpost CLI's person at a terminal).",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "channelActor": {
+            "origin": "human",
+            "surface": "cli"
+          }
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-channel-actor-agent-without-run",
+      "doc": "TF-14: a channelActor activity.v1 can't record (an agent without its run) is an invalid config: -1.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "$DATA",
+          "channelActor": {
+            "origin": "agent",
+            "surface": "mcp"
+          }
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-reader-central-origin",
+      "doc": "#87: centralOrigin is the app's Central as a canonical https origin; a reader takes it and fetches nothing (only a writer refreshes the bootstrap manifest).",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "$DATA",
+          "centralOrigin": "https://central.example"
+        }
+      },
+      "expect": {
+        "opened": true
+      }
+    },
+    {
+      "id": "open-central-origin-not-https",
+      "doc": "#87: a centralOrigin that isn't https is an invalid config.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "$DATA",
+          "centralOrigin": "http://central.example"
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    },
+    {
+      "id": "open-central-origin-not-canonical",
+      "doc": "#87: a centralOrigin with a path, an upper-case host or :443 is an invalid config: the core takes the app's canonical form only.",
+      "input": {
+        "config": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "$DATA",
+          "centralOrigin": "https://central.example/"
+        }
+      },
+      "expect": {
+        "openError": -1
+      }
+    }
+  ]
+}

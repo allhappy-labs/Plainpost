@@ -1,0 +1,74 @@
+{
+  "kind": "body-text-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The body text search indexes: SQLiteMailSearchProjectionWriter.searchableBodyText(bodyText:bodyHTML:) (Sources/PlainpostDB/SQLiteMailSearchProjectionWriter.swift): the plain part as stored when it is non-empty, else the HTML's text (html-text-v1) when there is non-empty HTML, else empty. input.bodyHTML absent or null means no HTML part. The MIME decoding before this (StoredEmailBodyRenderer) is not pinned here: MIME belongs to Protocol/provider-fixtures. Captured from Swift; the Go port is bodytext.SearchableBodyText. Readers: Tests/PlainpostCoreTests/BodyTextVectorTests.swift (Swift), Services/PlainpostGo/core/mail/bodytext/vector_test.go (Go, package bodytext).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "searchable-plain-wins",
+      "doc": "The plain part wins over HTML.",
+      "input": {
+        "bodyText": "Hello",
+        "bodyHTML": "<p>Other</p>"
+      },
+      "expect": {
+        "text": "Hello"
+      }
+    },
+    {
+      "id": "searchable-plain-raw",
+      "doc": "The plain part is returned as stored, not normalised.",
+      "input": {
+        "bodyText": "a  b\r\n",
+        "bodyHTML": "<p>x</p>"
+      },
+      "expect": {
+        "text": "a  b\r\n"
+      }
+    },
+    {
+      "id": "searchable-whitespace-plain-wins",
+      "doc": "A whitespace-only plain part is not empty, so it wins.",
+      "input": {
+        "bodyText": " ",
+        "bodyHTML": "<p>x</p>"
+      },
+      "expect": {
+        "text": " "
+      }
+    },
+    {
+      "id": "searchable-html-only",
+      "doc": "Empty plain text reads the HTML's text.",
+      "input": {
+        "bodyText": "",
+        "bodyHTML": "<p>Hello &amp; welcome</p><script>x</script>"
+      },
+      "expect": {
+        "text": "Hello & welcome"
+      }
+    },
+    {
+      "id": "searchable-no-html",
+      "doc": "No plain text and no HTML is empty.",
+      "input": {
+        "bodyText": "",
+        "bodyHTML": null
+      },
+      "expect": {
+        "text": ""
+      }
+    },
+    {
+      "id": "searchable-empty-html",
+      "doc": "Empty HTML is empty.",
+      "input": {
+        "bodyText": "",
+        "bodyHTML": ""
+      },
+      "expect": {
+        "text": ""
+      }
+    }
+  ]
+}

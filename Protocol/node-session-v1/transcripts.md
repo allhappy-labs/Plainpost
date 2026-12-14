@@ -29,40 +29,10 @@ bytes; counter fields are eight-byte unsigned big-endian values. Times are the
 ASCII bytes of their canonical timestamp. No byte field is converted to text
 inside a transcript.
 
-## Endpoint envelope
-
-`EndpointEnvelopeV1` is `{ "kind": "node.endpoint.v1", "ciphertext":
-"<base64url>" }`.
-
-`EndpointTranscript` fields:
-
-1. `Plainpost.NodeEndpoint.v1`
-2. schema version `1`
-3. endpoint ciphertext bytes
-
-## Activation request
-
-`ActivationRequestV2` is `{ "kind": "node.activation.v2", "resultWire":
-"<base64url>", "refreshWire": "<base64url>", "leaseWire": "<base64url>",
-"trustCommitWire": "<base64url>", "admissionEvidenceWire": "<base64url>",
-"claimProofSignature": "<base64url>" }`. A Node accepts this v2 shape only;
-the evidence is required to recompute both operation-binding digests.
-
-`ActivationTranscript` fields:
-
-1. `Plainpost.NodeActivation.v2`
-2. schema version `2`
-3. result wire bytes
-4. refresh credential wire bytes
-5. offline lease wire bytes
-6. trust-commit wire bytes
-7. admission-evidence wire bytes
-8. claim-proof signature bytes
-
-`ActivationRequestV3` adds the canonical `cleanupCapabilityWire` immediately
-before the claim proof. It uses `Plainpost.NodeActivation.v3` and U16BE(3).
-V2 remains decodable solely for exact diagnostic replay; it cannot establish a
-production-ready installation because it has no Central-issued capability.
+The endpoint envelope and the activation request (v2, v3) were the Central
+enrollment's; a Node is now set up by the owner's genesis
+(`POST /v1/bootstrap/genesis`), and `session-v1.json` keeps their old vectors
+only for readers that still check them.
 
 ## Signed request
 
@@ -99,3 +69,29 @@ percent encoding, empty pairs, and duplicate separators are rejected.
 
 The vector in `fixtures/session-v1.json` pins all three transcript byte strings
 and the SHA-256 digest of the request transcript.
+
+## Sequences
+
+The Node keeps one record per account, client, Node and trust epoch: the last
+accepted sequence and its request transcript digest. After the signature,
+current authority and the five-minute `issuedAt` window are verified, a request
+is accepted only if its sequence is above the record (any sequence starts a
+stream with no record), so each value is accepted at most once. A gap is
+accepted: clients sign only increasing values, and a Node that lost recent
+writes must not wedge a client that already used them. The exact last request
+answers `node-sequence-consumed`; any other sequence at or below the record
+answers `node-sequence-rejected` (409) with the fixed two-field problem body
+and a `Plainpost-Node-Last-Sequence` header naming the record. A client with
+nothing pending moves its next sequence past that value, never backward.
+
+Problems typed `about:blank` come from the Node's HTTP front before
+authentication (not admitting requests, unknown route) and never consume a
+sequence; clients keep the reservation and retry the same request.
+
+## Version handshake
+
+Every request names its client and protocol level (`Plainpost-Client`) and the
+features it understands (`Plainpost-Features`); every answer names the Node's
+level (`Plainpost-Node`). The headers are not signed. `../node-sync-v1/errors.md`,
+"Version handshake", states the rules, and `fixtures/handshake-v1.json` pins
+them for Go (`protocol/handshake`) and Swift (`NodeHandshake`).

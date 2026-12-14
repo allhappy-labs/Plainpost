@@ -51,6 +51,17 @@ final class SmartInboxSettingsPageTests: XCTestCase {
         XCTAssertTrue(elseBranch.contains("translationSection"), "translationSection must render once AI is available")
     }
 
+    func testWritingStyleSectionShowsWhenTheRuntimeProvidesIt() throws {
+        let source = try pageSource()
+        guard let elseRange = source.range(of: "} else {") else { return XCTFail("no AI gate") }
+        let rest = source[elseRange.upperBound...]
+        XCTAssertTrue(rest.contains("if let writingStyle = settings.writingStyle"), "renders only when the runtime set it")
+        XCTAssertTrue(rest.contains("WritingStyleSection(coordinator: writingStyle"))
+        let modelIndex = try XCTUnwrap(rest.range(of: "modelSection")).lowerBound
+        let styleIndex = try XCTUnwrap(rest.range(of: "WritingStyleSection(")).lowerBound
+        XCTAssertLessThan(modelIndex, styleIndex, "after the AI model")
+    }
+
     private func pageSource() throws -> String {
         try String(contentsOfFile: #filePath.replacingOccurrences(
             of: "Tests/PlainpostUITests/SmartInboxSettingsPageTests.swift",

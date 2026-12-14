@@ -1,0 +1,103 @@
+{
+  "description": "Central link (design §5, Batch 7; push transport, team-foundations design §4.3). Written by Go linkwire TestCentralLinkVectors with PLAINPOST_WRITE_CENTRAL_LINK_VECTORS=1; checked by Swift CentralLinkVectorTests (macOS) and CentralLinkTransportVectorTests (macOS and iOS, the pushToken transport cases).",
+  "appleNonce": "-AxEuMsYj7Z13dLX9vwAXFRMtRqUzZTM70WHKW_1lzs",
+  "centralKey": {
+    "publicKey": "BP5O073myYMnc8adhDuOmmbFNJW6ONQxjrQdAI-UvBNAbeJrf4ZHjNFstK3PyeYzrFJPrK8MTp0g50uWY77mkJc",
+    "serverKeyID": "pagination-2026"
+  },
+  "challengeResult": "{\"challenge\":{\"kind\":\"node.central-link-challenge.v1\",\"payload\":\"eyJhY2NvdW50SUQiOiJmMGYzODgxOC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJleHBpcmVzQXQiOiIyMDI2LTEwLTI0VDEyOjEwOjAwWiIsIm5vZGVBZ3JlZW1lbnRQdWJsaWNLZXkiOiJCQXRYN2VaZld4MmxxWG9QZ3BSaDJEcGRRM2VpNnJYd1FvTWJDdjVtSGczY1pUbFJ1eWZIQnhGYnRqdTVUYVlnTkc1NXRobXExc1ZqMVNidzhqUHM4OW8iLCJub2RlSUQiOiI1NjkyNGI2Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJub2RlU2lnbmluZ1B1YmxpY0tleSI6IkJJQWhsdXdaYVdYYmFKMm01eXBEbk9aWVY0QWdyY2tvUTVoRXlwOFJRc0VwM1pfejhqYUs4bG5VeWxqUmVMVzJJWmRGLTF6NHgwOWtKMzB2SU5kOHIxZyIsIm5vbmNlIjoibVlDTGRLa1dfZmNTcUs2aEZ3M3VSTXA5RTVCdy1nMGRiLXVWU0ZqQWtaYyJ9\",\"signature\":\"mASfipgR5Xay28Nxk9wjFv1KpRvPWRoHseDShMx3yz82YtzZV5Xmh0iYy5MeBTEZFxZK1gmbfEZicVMGlEEtYA\"},\"kind\":\"node.central-link-challenge-result.v1\"}",
+  "credential": "pzFDA7YelzMlZUQf9Hsbv0zKn5bQP3fcu_q-QUYdx1Y",
+  "deletionOrderResult": "{\"kind\":\"node.central-link-deletion-order.v1\",\"order\":{\"kind\":\"node.central-link-delete.v1\",\"payload\":\"eyJpc3N1ZWRBdCI6IjIwMjYtMTAtMjRUMTI6MDA6MDBaIiwibGlua0lEIjoiNGMxZTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDBhIiwibm9kZUlEIjoiNTY5MjRiNmMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIn0\",\"signature\":\"lCJBWnJ6MZYwieu25HkC1LletFJQ2DGJw3d4mnhU9FthwiW8_ODVH2M6RQqwwaYzYg5ionBtchhGV--1x-yykA\"},\"origin\":\"https://api.plainpost.dev\"}",
+  "entitlements": "{\"issuedAt\":\"2026-10-24T12:00:00Z\",\"kind\":\"central.link-entitlements.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI3LTEwLTI0VDEyOjAwOjAwWiIsImZlYXR1cmVzIjpbInB1c2giXSwibGlua0lEIjoiNGMxZTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDBhIiwibm9kZUlEIjoiNTY5MjRiNmMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIn0\",\"serverKeyID\":\"pagination-2026\",\"signature\":\"cS3XtrWygjQUg6rtmA5RvvgEhENQVbBliysxJwh4xjsNz8Q3upPn9qGanegJUFxver0OcDygQyzVhT4hg1R_yg\"}",
+  "linkDeleteRequest": "{\"kind\":\"central.link-delete-request.v1\",\"order\":{\"kind\":\"node.central-link-delete.v1\",\"payload\":\"eyJpc3N1ZWRBdCI6IjIwMjYtMTAtMjRUMTI6MDA6MDBaIiwibGlua0lEIjoiNGMxZTAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDBhIiwibm9kZUlEIjoiNTY5MjRiNmMtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAxIn0\",\"signature\":\"lCJBWnJ6MZYwieu25HkC1LletFJQ2DGJw3d4mnhU9FthwiW8_ODVH2M6RQqwwaYzYg5ionBtchhGV--1x-yykA\"}}",
+  "linkInstall": "{\"centralKey\":{\"publicKey\":\"BP5O073myYMnc8adhDuOmmbFNJW6ONQxjrQdAI-UvBNAbeJrf4ZHjNFstK3PyeYzrFJPrK8MTp0g50uWY77mkJc\",\"serverKeyID\":\"pagination-2026\"},\"kind\":\"node.central-link-install.v1\",\"link\":{\"issuedAt\":\"2026-10-24T12:00:00Z\",\"kind\":\"central.link.v1\",\"payload\":\"eyJhY2NvdW50SUQiOiJmMGYzODgxOC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJjaGFsbGVuZ2VOb25jZSI6Im1ZQ0xkS2tXX2ZjU3FLNmhGdzN1Uk1wOUU1QnctZzBkYi11VlNGakFrWmMiLCJsaW5rSUQiOiI0YzFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMGEiLCJub2RlSUQiOiI1NjkyNGI2Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJub2RlU2lnbmluZ0tleURpZ2VzdCI6Im95eUZrT1YxazNkak5UY2U5cm9FWWNBal81MzUtdWZZbXpBbUVkclJiOTQifQ\",\"serverKeyID\":\"pagination-2026\",\"signature\":\"OG0IHcvAWDa_9y4wAS-7c0HryCw6qvaFEzfRg-tFx8AMohiJaVzws9RSxn2jfqIzOJ0-a5HKYyp98maCwHKyPA\"},\"origin\":\"https://api.plainpost.dev\",\"sealedCredential\":{\"ciphertext\":\"pkS4R_XbuwMnCGe9VPupPa7YMJ_iAGW1zLI-rv6ZTqgsZYYg7Hql7yvQ85UFgpz7\",\"credentialExpiresAt\":\"2026-11-23T12:00:00Z\",\"ephemeralPublicKey\":\"BJ3_A5OSXkCAYTiZuaNZ0FB2jSIYpGSyT7OJeS_2ltkYMWHJu2Dn4bVE09exmLJWG788eIb5eGl8lzG9YMlJ8Io\",\"nonce\":\"uIIhEYq_8XzEqgXw\"}}",
+  "linkRequest": "{\"appleIdentityToken\":\"eyJhbGciOiJSUzI1NiJ9.eyJub25jZSI6IngifQ.c2ln\",\"challenge\":{\"kind\":\"node.central-link-challenge.v1\",\"payload\":\"eyJhY2NvdW50SUQiOiJmMGYzODgxOC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJleHBpcmVzQXQiOiIyMDI2LTEwLTI0VDEyOjEwOjAwWiIsIm5vZGVBZ3JlZW1lbnRQdWJsaWNLZXkiOiJCQXRYN2VaZld4MmxxWG9QZ3BSaDJEcGRRM2VpNnJYd1FvTWJDdjVtSGczY1pUbFJ1eWZIQnhGYnRqdTVUYVlnTkc1NXRobXExc1ZqMVNidzhqUHM4OW8iLCJub2RlSUQiOiI1NjkyNGI2Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJub2RlU2lnbmluZ1B1YmxpY0tleSI6IkJJQWhsdXdaYVdYYmFKMm01eXBEbk9aWVY0QWdyY2tvUTVoRXlwOFJRc0VwM1pfejhqYUs4bG5VeWxqUmVMVzJJWmRGLTF6NHgwOWtKMzB2SU5kOHIxZyIsIm5vbmNlIjoibVlDTGRLa1dfZmNTcUs2aEZ3M3VSTXA5RTVCdy1nMGRiLXVWU0ZqQWtaYyJ9\",\"signature\":\"mASfipgR5Xay28Nxk9wjFv1KpRvPWRoHseDShMx3yz82YtzZV5Xmh0iYy5MeBTEZFxZK1gmbfEZicVMGlEEtYA\"},\"kind\":\"central.link-request.v1\"}",
+  "linkResult": "{\"kind\":\"central.link-result.v1\",\"link\":{\"issuedAt\":\"2026-10-24T12:00:00Z\",\"kind\":\"central.link.v1\",\"payload\":\"eyJhY2NvdW50SUQiOiJmMGYzODgxOC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJjaGFsbGVuZ2VOb25jZSI6Im1ZQ0xkS2tXX2ZjU3FLNmhGdzN1Uk1wOUU1QnctZzBkYi11VlNGakFrWmMiLCJsaW5rSUQiOiI0YzFlMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMGEiLCJub2RlSUQiOiI1NjkyNGI2Yy0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJub2RlU2lnbmluZ0tleURpZ2VzdCI6Im95eUZrT1YxazNkak5UY2U5cm9FWWNBal81MzUtdWZZbXpBbUVkclJiOTQifQ\",\"serverKeyID\":\"pagination-2026\",\"signature\":\"OG0IHcvAWDa_9y4wAS-7c0HryCw6qvaFEzfRg-tFx8AMohiJaVzws9RSxn2jfqIzOJ0-a5HKYyp98maCwHKyPA\"},\"sealedCredential\":{\"ciphertext\":\"pkS4R_XbuwMnCGe9VPupPa7YMJ_iAGW1zLI-rv6ZTqgsZYYg7Hql7yvQ85UFgpz7\",\"credentialExpiresAt\":\"2026-11-23T12:00:00Z\",\"ephemeralPublicKey\":\"BJ3_A5OSXkCAYTiZuaNZ0FB2jSIYpGSyT7OJeS_2ltkYMWHJu2Dn4bVE09exmLJWG788eIb5eGl8lzG9YMlJ8Io\",\"nonce\":\"uIIhEYq_8XzEqgXw\"}}",
+  "linkState": "{\"expiresAt\":\"2027-10-24T12:00:00Z\",\"features\":[\"push\"],\"kind\":\"node.central-link-state.v1\",\"state\":\"on\"}",
+  "nodeAgreementScalar": "N32eqdSdnwa6W6LWTs8NjbjY4oGX6uB-rok5ahqUpfQ",
+  "origin": "https://api.plainpost.dev",
+  "pushToken": "{\"agreementPublicKey\":\"BM9Uru7dNaYqwjblTJXcjHB7lR2VMcGELnp-eODNNh6uGqqmcspVCJR6pC98mybBY21RZUuwe3Go0vQNe_HT5AY\",\"environment\":\"production\",\"kind\":\"node.push-token.v1\",\"token\":\"q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\",\"topic\":\"com.marynavdovenko.Plainpost\",\"transport\":\"apns\",\"trustHead\":{\"commitDigest\":\"ny5tM6NxfugmNTpAS6RhjRrutoea15Nrzo7V9GgUkk0\",\"epoch\":\"8\",\"revision\":\"14\"}}",
+  "pushTokenResult": "{\"kind\":\"node.push-token-result.v1\",\"state\":\"registered\"}",
+  "statusCentralLink": "{\"expiresAt\":\"2027-10-24T12:00:00Z\",\"features\":[\"push\"],\"state\":\"on\"}",
+  "transports": {
+    "served": [
+      "apns"
+    ],
+    "reserved": [
+      "fcm",
+      "wns"
+    ]
+  },
+  "transportCases": [
+    {
+      "id": "recipient-transport-apns",
+      "doc": "An APNs route names its transport, token, topic and environment.",
+      "reader": "recipients",
+      "wire": "{\"kind\":\"central.link-recipients.v1\",\"recipients\":[{\"deviceID\":\"10000000-0000-4000-8000-000000000001\",\"environment\":\"production\",\"token\":\"zc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0\",\"topic\":\"com.marynavdovenko.Plainpost\",\"transport\":\"apns\"}]}",
+      "expect": "accepted"
+    },
+    {
+      "id": "recipient-unknown-transport-refused",
+      "doc": "A transport the wire doesn't know is refused: the recipient list is a request Central decodes, so it stays closed.",
+      "reader": "recipients",
+      "wire": "{\"kind\":\"central.link-recipients.v1\",\"recipients\":[{\"deviceID\":\"10000000-0000-4000-8000-000000000001\",\"environment\":\"production\",\"token\":\"zc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0\",\"topic\":\"com.marynavdovenko.Plainpost\",\"transport\":\"webpush\"}]}",
+      "expect": "refused"
+    },
+    {
+      "id": "recipient-reserved-transport-refused",
+      "doc": "A reserved transport (fcm) is refused until a release defines its route and Central serves it.",
+      "reader": "recipients",
+      "wire": "{\"kind\":\"central.link-recipients.v1\",\"recipients\":[{\"deviceID\":\"10000000-0000-4000-8000-000000000001\",\"token\":\"zc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0\",\"transport\":\"fcm\"}]}",
+      "expect": "refused"
+    },
+    {
+      "id": "recipient-apns-without-topic-refused",
+      "doc": "An APNs route without its topic is refused.",
+      "reader": "recipients",
+      "wire": "{\"kind\":\"central.link-recipients.v1\",\"recipients\":[{\"deviceID\":\"10000000-0000-4000-8000-000000000001\",\"environment\":\"production\",\"token\":\"zc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0\",\"transport\":\"apns\"}]}",
+      "expect": "refused"
+    },
+    {
+      "id": "recipient-apns-token-member-refused",
+      "doc": "The pre-transport member apnsToken is gone (clean break, design §4.6).",
+      "reader": "recipients",
+      "wire": "{\"kind\":\"central.link-recipients.v1\",\"recipients\":[{\"deviceID\":\"10000000-0000-4000-8000-000000000001\",\"apnsToken\":\"zc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0\",\"environment\":\"production\",\"topic\":\"com.marynavdovenko.Plainpost\"}]}",
+      "expect": "refused"
+    },
+    {
+      "id": "push-token-transport-apns",
+      "doc": "A device's APNs route names its transport, token, topic and environment.",
+      "reader": "pushToken",
+      "wire": "{\"agreementPublicKey\":\"BM9Uru7dNaYqwjblTJXcjHB7lR2VMcGELnp-eODNNh6uGqqmcspVCJR6pC98mybBY21RZUuwe3Go0vQNe_HT5AY\",\"environment\":\"production\",\"kind\":\"node.push-token.v1\",\"token\":\"q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\",\"topic\":\"com.marynavdovenko.Plainpost\",\"transport\":\"apns\",\"trustHead\":{\"commitDigest\":\"ny5tM6NxfugmNTpAS6RhjRrutoea15Nrzo7V9GgUkk0\",\"epoch\":\"8\",\"revision\":\"14\"}}",
+      "expect": "accepted"
+    },
+    {
+      "id": "push-token-unknown-transport-refused",
+      "doc": "A transport the wire doesn't know is refused: the push token is a request the Node decodes.",
+      "reader": "pushToken",
+      "wire": "{\"agreementPublicKey\":\"BM9Uru7dNaYqwjblTJXcjHB7lR2VMcGELnp-eODNNh6uGqqmcspVCJR6pC98mybBY21RZUuwe3Go0vQNe_HT5AY\",\"environment\":\"production\",\"kind\":\"node.push-token.v1\",\"token\":\"q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\",\"topic\":\"com.marynavdovenko.Plainpost\",\"transport\":\"webpush\",\"trustHead\":{\"commitDigest\":\"ny5tM6NxfugmNTpAS6RhjRrutoea15Nrzo7V9GgUkk0\",\"epoch\":\"8\",\"revision\":\"14\"}}",
+      "expect": "refused"
+    },
+    {
+      "id": "push-token-reserved-transport-refused",
+      "doc": "A reserved transport (wns) is refused until a release defines its route and the Node serves it.",
+      "reader": "pushToken",
+      "wire": "{\"agreementPublicKey\":\"BM9Uru7dNaYqwjblTJXcjHB7lR2VMcGELnp-eODNNh6uGqqmcspVCJR6pC98mybBY21RZUuwe3Go0vQNe_HT5AY\",\"kind\":\"node.push-token.v1\",\"token\":\"q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\",\"transport\":\"wns\",\"trustHead\":{\"commitDigest\":\"ny5tM6NxfugmNTpAS6RhjRrutoea15Nrzo7V9GgUkk0\",\"epoch\":\"8\",\"revision\":\"14\"}}",
+      "expect": "refused"
+    },
+    {
+      "id": "push-token-apns-without-environment-refused",
+      "doc": "An APNs route without its environment is refused.",
+      "reader": "pushToken",
+      "wire": "{\"agreementPublicKey\":\"BM9Uru7dNaYqwjblTJXcjHB7lR2VMcGELnp-eODNNh6uGqqmcspVCJR6pC98mybBY21RZUuwe3Go0vQNe_HT5AY\",\"kind\":\"node.push-token.v1\",\"token\":\"q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\",\"topic\":\"com.marynavdovenko.Plainpost\",\"transport\":\"apns\",\"trustHead\":{\"commitDigest\":\"ny5tM6NxfugmNTpAS6RhjRrutoea15Nrzo7V9GgUkk0\",\"epoch\":\"8\",\"revision\":\"14\"}}",
+      "expect": "refused"
+    },
+    {
+      "id": "push-token-apns-token-member-refused",
+      "doc": "The pre-transport member apnsToken is gone (clean break, design §4.6).",
+      "reader": "pushToken",
+      "wire": "{\"agreementPublicKey\":\"BM9Uru7dNaYqwjblTJXcjHB7lR2VMcGELnp-eODNNh6uGqqmcspVCJR6pC98mybBY21RZUuwe3Go0vQNe_HT5AY\",\"apnsToken\":\"q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s\",\"environment\":\"production\",\"kind\":\"node.push-token.v1\",\"topic\":\"com.marynavdovenko.Plainpost,\"trustHead\":{\"commitDigest\":\"ny5tM6NxfugmNTpAS6RhjRrutoea15Nrzo7V9GgUkk0\",\"epoch\":\"8\",\"revision\":\"14\"}}",
+      "expect": "refused"
+    }
+  ]
+}

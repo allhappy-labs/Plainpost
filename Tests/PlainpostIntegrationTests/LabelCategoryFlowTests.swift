@@ -4,25 +4,12 @@ import XCTest
 import PlainpostTestSupport
 
 final class LabelCategoryFlowTests: XCTestCase {
-    func testLabelsAndRecategorizationApplyToIMAPSyncedMessageAndAuditActions() async throws {
-        let server = LocalIMAPServer(
-            username: "me@example.com",
-            password: "secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        try await server.start()
-        defer { server.stop() }
-
-        let store = InMemoryMailStore()
-        let client = PlaintextIMAPClient(host: "127.0.0.1", port: server.port)
-        let sync = IMAPSyncService(client: client, cache: store)
-        _ = try await sync.syncInbox(
-            credentials: IMAPAccountCredentials(
-                accountID: PlainpostFixtures.personalAccount.id,
-                email: PlainpostFixtures.personalAccount.email,
-                username: "me@example.com",
-                password: "secret"
-            )
+    /// Labels and recategorization on a cached message (the core syncs it; seeded here) audit each action.
+    func testLabelsAndRecategorizationApplyToCachedMessageAndAuditActions() async throws {
+        let store = InMemoryMailStore(
+            accounts: [PlainpostFixtures.personalAccount],
+            mailboxes: [PlainpostFixtures.inboxMailbox],
+            messages: [PlainpostFixtures.aliceMessage]
         )
 
         let actor = PlainpostFixtures.codexActor

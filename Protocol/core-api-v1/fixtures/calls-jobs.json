@@ -1,0 +1,1087 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The local job runner's requests (Spec A phase 6, P6-j; phase 6 plan, decisions 10 and 13): ScheduleJob, CancelJob and Jobs, and SendDraft's expectedSourceGeneration; and P6-d1g's directSnooze and directRemind jobs and the SnoozedMessages read (decision 19); the approvedDelivery and denySend jobs (core-account-registry CR-4), on a fresh core: answers, roles and refusals. The runner itself (due, late with no cap, cancelled, a generation mismatch failing with the draft kept, crashes between the claim and the send sending once) is pinned on a fake clock by core/engine/jobs' tests, and through the ABI by core/ffi's submit_jobs_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "schedule-job-without-its-draft",
+      "doc": "P6-j: an Undo Send job whose draft isn't stored could never send: refused (not_found) and nothing is scheduled. core/engine/jobs' runner tests pin a stored draft's job on a fake clock.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "expectedSourceGeneration": 1,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-submitted",
+      "doc": "ScheduleJob is call or submit; submitted, it answers the same.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "expectedSourceGeneration": 1,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-without-a-generation",
+      "doc": "An Undo Send job carries the source generation captured when the send started; one without is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-without-its-payload",
+      "doc": "An Undo Send job names its draft; one without undoSend is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "expectedSourceGeneration": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-without-its-message",
+      "doc": "P6-d1g: a Direct account's snooze on the device holds its conversation out of the Inbox; a message the store doesn't have is not_found and nothing is scheduled. core/engine/jobs' snooze tests pin a stored conversation on a fake clock.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directSnooze",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-direct-remind-submitted",
+      "doc": "directRemind (a reply-aware Remind Me) is call or submit; submitted, it answers the same.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directRemind",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada",
+              "mode": "if_no_reply",
+              "conversationKey": "thread-1",
+              "ownAddresses": [
+                "me@example.test"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-without-its-payload",
+      "doc": "A snooze job without its snooze is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directSnooze",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-reply-aware-mode",
+      "doc": "A directSnooze is a standard snooze; a reply-aware mode is a directRemind's: invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directSnooze",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada",
+              "mode": "regardless"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-direct-remind-standard-mode",
+      "doc": "A directRemind is if_no_reply or regardless; standard is a directSnooze's: invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directRemind",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada",
+              "mode": "standard"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-with-an-undo-send",
+      "doc": "A snooze job carries a snooze, not an Undo Send's draft: invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directSnooze",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada"
+            },
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-in-the-past",
+      "doc": "A snooze due at or before now is refused before its message is looked up (snooze-v1's schedule): mail_refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directSnooze",
+            "accountID": "acc_jobs",
+            "dueAt": 0,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-long-message-id",
+      "doc": "A snooze's messageID is at most 512 bytes (bounds).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directSnooze",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+              "subject": "Plans",
+              "sender": "Ada"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-unknown-mode",
+      "doc": "A mode is standard, if_no_reply or regardless; another is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directRemind",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada",
+              "mode": "later"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-direct-snooze-reader",
+      "doc": "A reader core doesn't schedule snoozes: forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "directSnooze",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "snooze": {
+              "messageID": "msg-1",
+              "subject": "Plans",
+              "sender": "Ada"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "snoozed-messages-empty",
+      "doc": "SnoozedMessages on an empty store: none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SnoozedMessages"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SnoozedMessagesResult",
+          "snoozes": []
+        }
+      }
+    },
+    {
+      "id": "snoozed-messages-of-an-account",
+      "doc": "SnoozedMessages of one account, submitted: none on an empty store.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SnoozedMessages",
+            "accountID": "acc_jobs"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SnoozedMessagesResult",
+          "snoozes": []
+        }
+      }
+    },
+    {
+      "id": "snoozed-messages-empty-account",
+      "doc": "An accountID is at least one character (bounds).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SnoozedMessages",
+            "accountID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "snoozed-messages-reader",
+      "doc": "A reader core answers SnoozedMessages on the read connections; on a directory no writer opened yet there is no store to read (store_unavailable).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SnoozedMessages"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "schedule-job-approved-delivery-without-its-request",
+      "doc": "CR-4: an approvedDelivery job for a send request that isn't stored could never deliver: not_found, nothing scheduled. A past dueAt isn't refused (the delivery kinds run at once). The delivery itself is pinned by core/engine/jobs' delivery tests.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "approvedDelivery",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000,
+            "approvedDelivery": {
+              "requestID": "srq_drf_approve",
+              "actorID": "local-user"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-approved-delivery-submitted",
+      "doc": "CR-4: the same through submit: not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "approvedDelivery",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000,
+            "approvedDelivery": {
+              "requestID": "srq_drf_approve",
+              "actorID": "local-user",
+              "idempotencyKey": "browser-send:key-1",
+              "sentMailbox": "Sent"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-approved-delivery-without-its-payload",
+      "doc": "CR-4: an approvedDelivery job names its send request; one without approvedDelivery is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "approvedDelivery",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-approved-delivery-with-a-deny",
+      "doc": "CR-4: an approvedDelivery job carries its own payload only: with denySend it is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "approvedDelivery",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000,
+            "approvedDelivery": {
+              "requestID": "srq_drf_approve",
+              "actorID": "local-user"
+            },
+            "denySend": {
+              "requestID": "srq_drf_approve",
+              "actorID": "local-user"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-approved-delivery-empty-actor",
+      "doc": "CR-4: the approver is named: an empty actorID is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "approvedDelivery",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000,
+            "approvedDelivery": {
+              "requestID": "srq_drf_approve",
+              "actorID": ""
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-approved-delivery-reader",
+      "doc": "CR-4: a reader core doesn't run approvals: forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "approvedDelivery",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000,
+            "approvedDelivery": {
+              "requestID": "srq_drf_approve",
+              "actorID": "local-user"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "schedule-job-deny-send-without-its-request",
+      "doc": "CR-4: a denySend job for a send request that isn't stored: not_found, nothing scheduled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "denySend",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000,
+            "denySend": {
+              "requestID": "srq_drf_approve",
+              "actorID": "local-user"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-deny-send-without-its-payload",
+      "doc": "CR-4: a denySend job names its send request; one without denySend is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "denySend",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-deny-send-with-an-undo-send",
+      "doc": "CR-4: a denySend job with another kind's payload (undoSend) is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-approval",
+            "jobKind": "denySend",
+            "accountID": "acc_jobs",
+            "dueAt": 1700000000,
+            "denySend": {
+              "requestID": "srq_drf_approve",
+              "actorID": "local-user"
+            },
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-unknown-kind",
+      "doc": "A job kind the schema doesn't list is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "sendLater",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "expectedSourceGeneration": 1,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-short-hash",
+      "doc": "expectedHash is a 64-character content hash (bounds).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "expectedSourceGeneration": 1,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "abc"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-negative-generation",
+      "doc": "A generation is never negative.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "expectedSourceGeneration": -1,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-due-beyond-9999",
+      "doc": "dueAt is Unix seconds up to the end of 9999 (bounds): a larger one is invalid_request, never an overflowed time.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 253402300800.5,
+            "expectedSourceGeneration": 1,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-job-reader",
+      "doc": "A reader core doesn't schedule jobs: forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "job-1",
+            "jobKind": "undoSend",
+            "accountID": "acc_jobs",
+            "dueAt": 4102444800,
+            "expectedSourceGeneration": 1,
+            "undoSend": {
+              "draftID": "drf_undo",
+              "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "cancel-job-unknown",
+      "doc": "Cancelling a job ID with no job answers cancelled false, with no state.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CancelJobResult",
+          "cancelled": false
+        }
+      }
+    },
+    {
+      "id": "cancel-job-empty-id",
+      "doc": "A job ID is never empty.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "cancel-job-reader",
+      "doc": "A reader core doesn't cancel jobs: forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "jobs-empty",
+      "doc": "Jobs on an empty store: none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Jobs"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JobsResult",
+          "jobs": []
+        }
+      }
+    },
+    {
+      "id": "jobs-filtered",
+      "doc": "Jobs of one account in some states, at most limit.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Jobs",
+            "accountID": "acc_jobs",
+            "states": [
+              "scheduled",
+              "failed"
+            ],
+            "limit": 10
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JobsResult",
+          "jobs": []
+        }
+      }
+    },
+    {
+      "id": "jobs-reader",
+      "doc": "A reader core answers Jobs on the read connections (the Mac app reads what the service's runner did); on a directory no writer opened yet there is no store to read (store_unavailable).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Jobs"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "jobs-no-states",
+      "doc": "states, when given, names at least one.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Jobs",
+            "states": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "jobs-limit-too-large",
+      "doc": "limit is at most 1000.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Jobs",
+            "limit": 1001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-draft-negative-generation",
+      "doc": "P6-j: SendDraft's expectedSourceGeneration is never negative.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendDraft",
+            "draftID": "drf_undo",
+            "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expectedSourceGeneration": -1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-draft-fenced-without-a-draft",
+      "doc": "P6-j: SendDraft with expectedSourceGeneration still answers a missing draft not_found first; the fence itself is pinned by core/engine/device's TestSendDraftWithAStaleExpectedGenerationIsRefused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendDraft",
+            "draftID": "drf_undo",
+            "expectedHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "expectedSourceGeneration": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    }
+  ]
+}

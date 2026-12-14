@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 @testable import PlainpostDB
 import PlainpostSecrets
+import PlainpostTestSupport
 
 final class SQLiteCredentialCiphertextRepositoryTests: XCTestCase {
     func testCiphertextPersistsWithoutPlaintext() async throws {
@@ -106,8 +107,7 @@ final class SQLiteCredentialCiphertextRepositoryTests: XCTestCase {
     }
 
     private func temporaryDatabasePath() -> String {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("sqlite-credential-ciphertexts-\(UUID().uuidString).sqlite")
+        SQLiteTestFiles.databaseURL("sqlite-credential-ciphertexts")
             .path
     }
 }

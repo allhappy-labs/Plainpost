@@ -57,6 +57,12 @@ typedef NS_ENUM(NSInteger, PlainpostForegroundOperationKind) {
     PlainpostForegroundOperationKindFlag,
     PlainpostForegroundOperationKindUnflag,
     PlainpostForegroundOperationKindMove,
+    PlainpostForegroundOperationKindUploadNodeDraft,
+    PlainpostForegroundOperationKindJournalArchiveBatch,
+    PlainpostForegroundOperationKindDispatchArchiveBatch,
+    PlainpostForegroundOperationKindMicrosoftAccountAdd,
+    PlainpostForegroundOperationKindReplaceMicrosoftAccountCredential,
+    PlainpostForegroundOperationKindSwitchGoogleAccountToAppPassword,
 };
 
 @interface PlainpostVaultStatusDTO : NSObject <NSSecureCoding>
@@ -86,52 +92,6 @@ typedef NS_ENUM(NSInteger, PlainpostForegroundOperationKind) {
 - (nullable instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
                              recoveredJobCount:(NSInteger)recoveredJobCount
                              processedJobCount:(NSInteger)processedJobCount;
-@end
-
-@interface PlainpostSmartInboxBatchRequestDTO : NSObject <NSSecureCoding>
-@property (nonatomic, readonly) NSInteger schemaVersion;
-@property (nonatomic, copy, readonly) NSString *accountID;
-@property (nonatomic, copy, readonly) NSString *category;
-@property (nonatomic, copy, readonly) NSString *action;
-@property (nonatomic, copy, readonly) NSString *archiveMailbox;
-- (nullable instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                                      accountID:(NSString *)accountID
-                                       category:(NSString *)category
-                                         action:(NSString *)action
-                                 archiveMailbox:(NSString *)archiveMailbox;
-@end
-
-@interface PlainpostSmartInboxBatchResultDTO : NSObject <NSSecureCoding>
-@property (nonatomic, readonly) NSInteger schemaVersion;
-@property (nonatomic, copy, readonly) NSString *accountID;
-@property (nonatomic, copy, readonly) NSString *category;
-@property (nonatomic, copy, readonly) NSString *action;
-@property (nonatomic, copy, readonly) NSArray<NSString *> *affectedMessageIDs;
-@property (nonatomic, copy, readonly) NSString *archiveMailbox;
-- (nullable instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                                      accountID:(NSString *)accountID
-                                       category:(NSString *)category
-                                         action:(NSString *)action
-                             affectedMessageIDs:(NSArray<NSString *> *)affectedMessageIDs
-                                 archiveMailbox:(NSString *)archiveMailbox;
-@end
-
-@interface PlainpostBrowserApprovedReplyRequestDTO : NSObject <NSSecureCoding>
-@property (nonatomic, readonly) NSInteger schemaVersion;
-@property (nonatomic, copy, readonly) NSString *jobID;
-- (nullable instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                                          jobID:(NSString *)jobID;
-@end
-
-@interface PlainpostBrowserApprovedReplyResultDTO : NSObject <NSSecureCoding>
-@property (nonatomic, readonly) NSInteger schemaVersion;
-@property (nonatomic, copy, readonly) NSString *requestID;
-@property (nonatomic, copy, readonly) NSString *jobID;
-@property (nonatomic, copy, readonly) NSString *state;
-- (nullable instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                                      requestID:(NSString *)requestID
-                                          jobID:(NSString *)jobID
-                                          state:(NSString *)state;
 @end
 
 @interface PlainpostDraftSyncRequestDTO : NSObject <NSSecureCoding>
@@ -202,20 +162,6 @@ typedef NS_ENUM(NSInteger, PlainpostForegroundOperationKind) {
                                            body:(NSData *)body;
 @end
 
-/// The service's Sync Node mail-mode status. It carries a closed state
-/// (`PlainpostNodeMailModeStatus.State` raw value) and two bounded counts;
-/// no credential, identity, address or path.
-@interface PlainpostNodeMailModeStatusDTO : NSObject <NSSecureCoding>
-@property (nonatomic, readonly) NSInteger schemaVersion;
-@property (nonatomic, copy, readonly) NSString *state;
-@property (nonatomic, readonly) NSInteger nodeBackedAccountCount;
-@property (nonatomic, readonly) NSInteger waitingIntentCount;
-- (nullable instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                                         state:(NSString *)state
-                        nodeBackedAccountCount:(NSInteger)nodeBackedAccountCount
-                            waitingIntentCount:(NSInteger)waitingIntentCount;
-@end
-
 @protocol PlainpostServiceXPCProtocol
 - (void)statusWithReply:(void (^)(PlainpostVaultStatusDTO *_Nullable status,
                                   PlainpostXPCErrorDTO *_Nullable error))reply
@@ -229,18 +175,6 @@ typedef NS_ENUM(NSInteger, PlainpostForegroundOperationKind) {
     (void (^)(PlainpostBackgroundJobResultDTO *_Nullable result,
               PlainpostXPCErrorDTO *_Nullable error))reply
     NS_SWIFT_NAME(processBackgroundJobs(reply:));
-- (void)performSmartInboxBatch:
-    (PlainpostSmartInboxBatchRequestDTO *)request
-                            reply:
-    (void (^)(PlainpostSmartInboxBatchResultDTO *_Nullable result,
-              PlainpostXPCErrorDTO *_Nullable error))reply
-    NS_SWIFT_NAME(performSmartInboxBatch(_:reply:));
-- (void)sendBrowserApprovedReply:
-    (PlainpostBrowserApprovedReplyRequestDTO *)request
-                              reply:
-    (void (^)(PlainpostBrowserApprovedReplyResultDTO *_Nullable result,
-              PlainpostXPCErrorDTO *_Nullable error))reply
-    NS_SWIFT_NAME(sendBrowserApprovedReply(_:reply:));
 - (void)syncDraftToServer:
     (PlainpostDraftSyncRequestDTO *)request
                        reply:
@@ -259,19 +193,48 @@ typedef NS_ENUM(NSInteger, PlainpostForegroundOperationKind) {
     (void (^)(PlainpostNodeSessionResponseDTO *_Nullable response,
               PlainpostXPCErrorDTO *_Nullable error))reply
     NS_SWIFT_NAME(performNodeSessionRequest(_:reply:));
-- (void)invalidateNodeSessionWithReply:
-    (void (^)(PlainpostXPCErrorDTO *_Nullable error))reply
-    NS_SWIFT_NAME(invalidateNodeSession(reply:));
-/// Replies with a `PlainpostNodeSessionIdentityReadiness` raw value.
-- (void)nodeSessionIdentityReadinessWithReply:
-    (void (^)(NSString *_Nullable readiness,
+/// The Mac's accounts on its Sync Node (app only): move one to the Node, read the
+/// pending switches, check them now, or release every Node account. The request and
+/// reply are bounded JSON (`PlainpostNodeAccountCommand` / `PlainpostNodeAccountReply`);
+/// a Gmail move's one-time authorization code is the only secret, app to service.
+- (void)performNodeAccountCommand:(NSData *)command
+                            reply:
+    (void (^)(NSData *_Nullable reply,
               PlainpostXPCErrorDTO *_Nullable error))reply
-    NS_SWIFT_NAME(nodeSessionIdentityReadiness(reply:));
-/// The service's Sync Node mail-mode status (app only).
-- (void)nodeMailModeStatusWithReply:
-    (void (^)(PlainpostNodeMailModeStatusDTO *_Nullable status,
+    NS_SWIFT_NAME(performNodeAccountCommand(_:reply:));
+/// A trust action on this Mac's Node account (app only): set one up, join, add or remove
+/// a device, erase the Node, or read the Sync Node page's state. The service owns the Node
+/// session, so the signed trust requests go out from it. The request and reply are bounded,
+/// versioned JSON (`PlainpostNodeTrustCommand` / `PlainpostNodeTrustReply`); the join code
+/// is the only secret, and it travels app to service or service to app only.
+- (void)performNodeTrustCommand:(NSData *)command
+                          reply:
+    (void (^)(NSData *_Nullable reply,
               PlainpostXPCErrorDTO *_Nullable error))reply
-    NS_SWIFT_NAME(nodeMailModeStatus(reply:));
+    NS_SWIFT_NAME(performNodeTrustCommand(_:reply:));
+/// One core-api-v1 request for the service's writer core (Spec A5: XPC carries opaque core JSON; P4-f2):
+/// `envelope` is a request envelope, `submit` picks `submit` over `call`, and `response` is the core's
+/// response envelope (a core refusal is a response, not an XPC error). App only; the service admits only
+/// the write commands the app issues (`PlainpostCoreRequestPolicy`) and bounds the bytes.
+- (void)performCoreRequest:(NSData *)envelope
+                    submit:(BOOL)submit
+                     reply:(void (^)(NSData *_Nullable response,
+                                     PlainpostXPCErrorDTO *_Nullable error))reply
+    NS_SWIFT_NAME(performCoreRequest(_:submit:reply:));
+/// `performCoreRequest` the app may cancel (P6-u4): tagged with `operationID`, unique on this connection. The
+/// service tracks the running request per connection until it answers; `cancelCoreRequest` with the same ID cancels
+/// it there (the writer core's `CancelSubmit`), and it answers with an error. A duplicate in-flight ID, or more
+/// tracked requests than the service bounds per connection, is refused.
+- (void)performCoreRequest:(NSData *)envelope
+                    submit:(BOOL)submit
+               operationID:(uint64_t)operationID
+                     reply:(void (^)(NSData *_Nullable response,
+                                     PlainpostXPCErrorDTO *_Nullable error))reply
+    NS_SWIFT_NAME(performCoreRequest(_:submit:operationID:reply:));
+/// Cancels this connection's tagged core request `operationID` (app only, P6-u4). Another connection's
+/// requests are never touched; an unknown or finished ID is a no-op. No reply.
+- (void)cancelCoreRequestWithOperationID:(uint64_t)operationID
+    NS_SWIFT_NAME(cancelCoreRequest(operationID:));
 /// The service's own bundle path and build stamp, captured when it
 /// launched (app only). Lets the app tell its own service from another
 /// installation's, or from a stale build still running replaced files.
@@ -286,6 +249,15 @@ typedef NS_ENUM(NSInteger, PlainpostForegroundOperationKind) {
 - (void)startOverAfterVaultKeyLossWithReason:(NSString *)reason
                                         reply:(void (^)(PlainpostXPCErrorDTO *_Nullable error))reply
     NS_SWIFT_NAME(startOverAfterVaultKeyLoss(reason:reply:));
+/// Reset Mail Storage (app only, R4-F4): the service's writer core starts its mail storage over (the
+/// old file held aside, never deleted), the storage update runs into it, and the held drafts and
+/// outbox come back. The app restarts the service afterwards and opens its mail again.
+- (void)resetMailStorageWithReply:(void (^)(PlainpostXPCErrorDTO *_Nullable error))reply
+    NS_SWIFT_NAME(resetMailStorage(reply:));
+/// Reset Mail Storage's "Reset anyway" (app only, phase 7 decision 6): the same reset, with the core's `force`, after
+/// it answered calendar writes still under way; they are carried over as uncertain instead of waited for.
+- (void)resetMailStorageAnywayWithReply:(void (^)(PlainpostXPCErrorDTO *_Nullable error))reply
+    NS_SWIFT_NAME(resetMailStorageAnyway(reply:));
 @end
 
 /// Defensive Objective-C bridge for the private audit-token KVC surface.

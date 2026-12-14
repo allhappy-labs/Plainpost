@@ -94,7 +94,7 @@ final class MailQuestionAnsweringServiceTests: XCTestCase {
         let answer = try await service.answer(
             AskMailboxQuestionInput(
                 question: "What is happening in this conversation?",
-                activeConversationKey: MailThreading.conversationKey(for: message)
+                activeConversationKey: MailThreading.listGroupKey(for: message)
             ),
             actor: PlainpostFixtures.guiUser
         )
@@ -177,7 +177,7 @@ final class MailQuestionAnsweringServiceTests: XCTestCase {
         let answer = try await service.answer(
             AskMailboxQuestionInput(
                 question: "Where is the signed contractor agreement?",
-                activeConversationKey: MailThreading.conversationKey(for: message)
+                activeConversationKey: MailThreading.listGroupKey(for: message)
             ),
             actor: PlainpostFixtures.guiUser
         )

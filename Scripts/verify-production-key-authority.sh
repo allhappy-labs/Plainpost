@@ -1,17 +1,19 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 5 ]; then
-  echo "usage: $0 ABSOLUTE_PRIVATE_DIRECTORY ABSOLUTE_ACCOUNT_PUBLIC_DIRECTORY ABSOLUTE_SESSION_PUBLIC_DIRECTORY EXPECTED_ACCOUNT_ROOT_SHA256 ABSOLUTE_SESSION_KEY_LOCATION" >&2
+# Checks the packet against the pinned root set the apps carry
+# (Protocol/account-v1/fixtures/production-root-set.json). While the backup root
+# is still a placeholder it passes with a WARN line; a configured backup must be
+# valid and mounted (#40, design D3).
+if [ "$#" -ne 3 ]; then
+  echo "usage: $0 ABSOLUTE_PRIVATE_DIRECTORY ABSOLUTE_ACCOUNT_PUBLIC_DIRECTORY EXPECTED_ACCOUNT_ROOT_SHA256" >&2
   exit 2
 fi
 
 private_directory=$1
 account_public_directory=$2
-session_public_directory=$3
-expected_account_root_sha256=$4
-session_key_location=$5
-for path in "$private_directory" "$account_public_directory" "$session_public_directory" "$session_key_location"; do
+expected_account_root_sha256=$3
+for path in "$private_directory" "$account_public_directory"; do
   case "$path" in
     /*) ;;
     *) echo "authority paths must be absolute" >&2; exit 2 ;;
@@ -19,12 +21,11 @@ for path in "$private_directory" "$account_public_directory" "$session_public_di
 done
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$repo_root/Services/PlainpostGo"
+cd "$repo_root/Services/PlainpostHosted"
 export GOPROXY=off
 export GOSUMDB=off
 exec go run ./cmd/plainpost-verify-key-authority \
   --private-dir "$private_directory" \
   --account-public-dir "$account_public_directory" \
-  --session-public-dir "$session_public_directory" \
   --expected-account-root-sha256 "$expected_account_root_sha256" \
-  --session-key-location "$session_key_location"
+  --root-set "$repo_root/Protocol/account-v1/fixtures/production-root-set.json"

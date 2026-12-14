@@ -1,7 +1,9 @@
 import Darwin
 import XCTest
+import PlainpostCoreTestSupport
 @testable import PlainpostCLI
 import PlainpostCore
+import PlainpostCoreBridge
 import PlainpostDB
 import PlainpostOperations
 import PlainpostSecrets
@@ -35,7 +37,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
             decoding: output.fileHandleForReading.readDataToEndOfFile(),
             as: UTF8.self
         )
-        process.waitUntilExit()
+        try process.waitForExit()
         XCTAssertEqual(process.terminationStatus, 0, completeOutput)
     }
 
@@ -63,7 +65,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
                 decoding: output.fileHandleForReading.readDataToEndOfFile(),
                 as: UTF8.self
             )
-            process.waitUntilExit()
+            try process.waitForExit()
             XCTAssertEqual(
                 process.terminationStatus,
                 0,
@@ -159,7 +161,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
             decoding: output.fileHandleForReading.readDataToEndOfFile(),
             as: UTF8.self
         )
-        process.waitUntilExit()
+        try process.waitForExit()
 
         XCTAssertEqual(process.terminationStatus, 23, completeOutput)
         XCTAssertTrue(FileManager.default.fileExists(atPath: bodyMarkerURL.path))
@@ -256,7 +258,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
             decoding: signalOutput.fileHandleForReading.readDataToEndOfFile(),
             as: UTF8.self
         )
-        signalProcess.waitUntilExit()
+        try signalProcess.waitForExit()
 
         XCTAssertEqual(
             signalProcess.terminationStatus,
@@ -387,7 +389,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
                 immediateOutput.fileHandleForReading.readDataToEndOfFile(),
             as: UTF8.self
         )
-        immediateProcess.waitUntilExit()
+        try immediateProcess.waitForExit()
 
         XCTAssertEqual(
             immediateProcess.terminationStatus,
@@ -463,6 +465,110 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertNil((profile["Entitlements"] as? [String: Any])?["com.apple.developer.associated-domains"], "the fixture profile must not need Associated Domains")
     }
 
+    // New-mail alerts show the sender's photo as a communication notification, which needs the
+    // Communication Notifications entitlement. It is signed in only when the app's profile grants
+    // it: one the profile lacks would stop the app launching.
+    func testSignedPackagingAddsCommunicationNotificationsOnlyWhenTheProfileGrantsIt() throws {
+        for granted in [false, true] {
+            let fixture = try PackagingScriptFixture()
+            defer { fixture.remove() }
+            let signed = try fixture.prepareSignedPackaging()
+            if granted {
+                var profile = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: signed.appProfileURL), format: nil) as? [String: Any])
+                var entitlements = try XCTUnwrap(profile["Entitlements"] as? [String: Any])
+                entitlements["com.apple.developer.usernotifications.communication"] = true
+                profile["Entitlements"] = entitlements
+                try PropertyListSerialization.data(fromPropertyList: profile, format: .xml, options: 0).write(to: signed.appProfileURL)
+            }
+            let capture = fixture.rootURL.appendingPathComponent("captured-app-entitlements.plist")
+            let signer = try fixture.createExecutable(relativePath: "communication-codesign.sh", contents: """
+            #!/bin/bash
+            previous=""
+            for argument in "$@"; do
+                if [[ "$previous" == "--entitlements" && "$argument" == *PlainpostApp.entitlements ]]; then
+                    /bin/cp "$argument" "\(capture.path)"
+                fi
+                previous="$argument"
+            done
+            """)
+            var environment = signed.environment
+            environment["PLAINPOST_PACKAGE_TEST_CODESIGN_COMMAND"] = signer.path
+            let result = try fixture.runScript(named: "package-app-bundle.sh", environment: environment)
+            XCTAssertEqual(result.status, 0, result.output)
+            let signedWith = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: capture), format: nil) as? [String: Any])
+            XCTAssertEqual(signedWith["com.apple.developer.usernotifications.communication"] as? Bool, granted ? true : nil, "granted: \(granted)")
+            XCTAssertEqual(signedWith["com.apple.developer.team-identifier"] as? String, "9XN7WN8JN2", "the committed entitlements are kept")
+        }
+    }
+
+    /// Passkeys on the Mac (#31 S5): only `PLAINPOST_MAC_PASSKEYS=1` signs in the relying party's webcredentials
+    /// domain, and only from a profile with Associated Domains; without the flag nothing changes.
+    func testSignedPackagingSignsInPasskeysOnlyBehindTheFlagAndAProfileThatGrantsThem() throws {
+        for (flag, granted) in [(false, true), (true, false), (true, true)] {
+            let fixture = try PackagingScriptFixture()
+            defer { fixture.remove() }
+            try fixture.copyRepositoryFile(named: "Config/PlainpostCentral.xcconfig")
+            let signed = try fixture.prepareSignedPackaging()
+            if granted {
+                var profile = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: signed.appProfileURL), format: nil) as? [String: Any])
+                var entitlements = try XCTUnwrap(profile["Entitlements"] as? [String: Any])
+                entitlements["com.apple.developer.associated-domains"] = "*"
+                profile["Entitlements"] = entitlements
+                try PropertyListSerialization.data(fromPropertyList: profile, format: .xml, options: 0).write(to: signed.appProfileURL)
+            }
+            let capture = fixture.rootURL.appendingPathComponent("captured-app-entitlements.plist")
+            let signer = try fixture.createExecutable(relativePath: "passkey-codesign.sh", contents: """
+            #!/bin/bash
+            previous=""
+            for argument in "$@"; do
+                if [[ "$previous" == "--entitlements" && "$argument" == *PlainpostApp.entitlements ]]; then
+                    /bin/cp "$argument" "\(capture.path)"
+                fi
+                previous="$argument"
+            done
+            """)
+            var environment = signed.environment
+            environment["PLAINPOST_PACKAGE_TEST_CODESIGN_COMMAND"] = signer.path
+            if flag { environment["PLAINPOST_MAC_PASSKEYS"] = "1" }
+            let result = try fixture.runScript(named: "package-app-bundle.sh", environment: environment)
+            if flag, !granted {
+                XCTAssertNotEqual(result.status, 0, result.output)
+                XCTAssertTrue(result.output.contains("the app provisioning profile has no Associated Domains"), result.output)
+                continue
+            }
+            XCTAssertEqual(result.status, 0, result.output)
+            let signedWith = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: capture), format: nil) as? [String: Any])
+            XCTAssertEqual(signedWith["com.apple.developer.associated-domains"] as? [String], flag ? ["webcredentials:plainpost.dev"] : nil, "flag \(flag)")
+            XCTAssertEqual(signedWith["com.apple.developer.team-identifier"] as? String, "9XN7WN8JN2", "the committed entitlements are kept")
+        }
+    }
+
+    /// The signing copy that adds Communication Notifications is held to its validated digest,
+    /// as the committed entitlements are: changed after validation, packaging stops.
+    func testPackagingRejectsASigningEntitlementsCopyChangedAfterValidation() throws {
+        let fixture = try PackagingScriptFixture()
+        defer { fixture.remove() }
+        let signed = try fixture.prepareSignedPackaging()
+        var profile = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: signed.appProfileURL), format: nil) as? [String: Any])
+        var granted = try XCTUnwrap(profile["Entitlements"] as? [String: Any])
+        granted["com.apple.developer.usernotifications.communication"] = true
+        profile["Entitlements"] = granted
+        try PropertyListSerialization.data(fromPropertyList: profile, format: .xml, options: 0).write(to: signed.appProfileURL)
+        let hook = try fixture.createExecutable(relativePath: "tamper-signing-entitlements.sh", contents: """
+        #!/bin/sh
+        for copy in "$TMPDIR"/plainpost-package-preflight.*/signing/PlainpostApp.entitlements; do
+            [ -f "$copy" ] || continue
+            /bin/chmod u+w "$copy"
+            /usr/libexec/PlistBuddy -c "Add :com.apple.security.get-task-allow bool true" "$copy"
+        done
+        """)
+        var environment = signed.environment
+        environment["PLAINPOST_PACKAGE_TEST_HOOK"] = hook.path
+        let result = try fixture.runScript(named: "package-app-bundle.sh", environment: environment)
+        XCTAssertNotEqual(result.status, 0, result.output)
+        XCTAssertTrue(result.output.contains("App entitlements do not match the committed packaging contract."), result.output)
+    }
+
     func testCalendarOAuthPackagingRejectsReintroducedAssociatedDomainEntitlement() throws {
         let fixture = try PackagingScriptFixture()
         defer { fixture.remove() }
@@ -479,7 +585,14 @@ final class PlainpostCLIHarnessTests: XCTestCase {
     func testAssociatedDomainContractCoversOnlyIOSGmailApplinks() throws {
         let fixture = try PackagingScriptFixture()
         defer { fixture.remove() }
-        for path in ["Scripts/verify-associated-domain.sh", "Deploy/sync-node/apple-app-site-association.json", "Apps/PlainpostiOS/Config/Plainpost.entitlements", "Apps/PlainpostiOS/Config/Base.xcconfig", "Apps/PlainpostiOS/Plainpost.xcodeproj/project.pbxproj"] {
+        for path in ["Scripts/verify-associated-domain.sh", "Deploy/sync-node/apple-app-site-association.json", "Apps/PlainpostiOS/Config/Plainpost.entitlements", "Apps/PlainpostiOS/Config/Base.xcconfig", "Apps/PlainpostiOS/Plainpost.xcodeproj/project.pbxproj",
+                     // The script checks the hosted passkey AASAs too (#31).
+                     "Deploy/hosted/apple-app-site-association.json", "Deploy/hosted/apple-app-site-association.staging.json",
+                     // And the apps' passkey side (S5): the relying party, every iPhone entitlements file, the Mac's.
+                     "Config/PlainpostCentral.xcconfig", "Apps/PlainpostiOS/Config/PlainpostAvatars.entitlements", "Apps/PlainpostiOS/Config/PlainpostMailClient.entitlements",
+                     "Apps/PlainpostiOS/Config/PlainpostMailClientAvatars.entitlements", "Apps/PlainpostiOS/Config/PlainpostSimulator.entitlements",
+                     "Support/PlainpostApp/PlainpostApp.entitlements", "Support/PlainpostApp/PlainpostAppPasskeys.entitlements",
+                     "Support/PlainpostApp/Info.plist", "Apps/PlainpostiOS/Config/Info.plist"] {
             try fixture.copyRepositoryFile(named: path)
         }
         let aasaURL = fixture.rootURL.appendingPathComponent("Deploy/sync-node/apple-app-site-association.json")
@@ -1553,6 +1666,13 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertEqual(info["CFBundleExecutable"] as? String, "PlainpostService")
         XCTAssertEqual(info["LSBackgroundOnly"] as? Bool, true)
         XCTAssertEqual(info["LSMinimumSystemVersion"] as? String, "26.0")
+        // The service posts this Mac's Send Later and follow-up alerts (#95): the app's icon and sound.
+        XCTAssertEqual(info["CFBundleIconFile"] as? String, "AppIcon")
+        XCTAssertEqual(
+            try? String(contentsOf: serviceBundle.appendingPathComponent("Contents/Resources/AppIcon.icns"), encoding: .utf8),
+            "icon sentinel")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: serviceBundle.appendingPathComponent("Contents/Resources/PlainpostNotification.caf").path))
         let launchAgentData = try Data(
             contentsOf: fixture.bundleURL.appendingPathComponent(
                 "Contents/Library/LaunchAgents/com.marynavdovenko.Plainpost.BackgroundAgent.plist"
@@ -2330,6 +2450,21 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         )
     }
 
+    /// A Hardened Runtime app gets no microphone without it, and macOS never asks.
+    func testEntitlementsAllowAudioInput() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let entitlements = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: Data(contentsOf: root.appendingPathComponent("Support/PlainpostApp/PlainpostApp.entitlements")), format: nil
+        ) as? [String: Any])
+        XCTAssertEqual(entitlements["com.apple.security.device.audio-input"] as? Bool, true)
+        let info = try XCTUnwrap(PropertyListSerialization.propertyList(
+            from: Data(contentsOf: root.appendingPathComponent("Support/PlainpostApp/Info.plist")), format: nil
+        ) as? [String: Any])
+        XCTAssertEqual(info["NSMicrophoneUsageDescription"] as? String, "Plainpost uses the microphone when you dictate an email.")
+        XCTAssertEqual(info["NSSpeechRecognitionUsageDescription"] as? String, "Plainpost turns what you say into text on this Mac.")
+    }
+
     func testReleasePackagingUsesDevelopmentSignatureWithoutSecureTimestamp() throws {
         let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -2382,6 +2517,12 @@ final class PlainpostCLIHarnessTests: XCTestCase {
                 "extra entitlement",
                 {
                     $0["com.apple.security.network.client"] = true
+                }
+            ),
+            (
+                "missing audio input",
+                {
+                    $0.removeValue(forKey: "com.apple.security.device.audio-input")
                 }
             ),
         ]
@@ -3068,7 +3209,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
             }
             if supervisor.isRunning {
                 supervisor.terminate()
-                supervisor.waitUntilExit()
+                try? supervisor.waitForExit()
             }
         }
 
@@ -3409,980 +3550,17 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         )
     }
 
-    func testAccountTestUsesLocalIMAPAndSMTPHarnesses() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
 
-        let credentials = CLITestCredentialCapability()
-        defer { credentials.clear() }
-        let output = try credentials.runCLI([
-            "account", "test",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--password", "secret",
-            "--json"
-        ])
 
-        XCTAssertTrue(output.contains(#""imap":true"#))
-        XCTAssertTrue(output.contains(#""smtp":true"#))
-        XCTAssertFalse(output.contains("secret"))
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1)
-    }
 
-    func testDraftSyncAppendsLocalDraftToRemoteDraftsMailbox() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(
-            username: "me@example.com",
-            password: "smtp-secret"
-        )
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
 
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-draft-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
 
-        let bodyURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-draft-body-\(UUID().uuidString).txt")
-        try "Draft body for server sync.".write(to: bodyURL, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: bodyURL) }
-        let credentials = CLITestCredentialCapability()
-        defer { credentials.clear() }
 
-        _ = try credentials.runCLI([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "imap-secret",
-            "--smtp-password", "smtp-secret",
-            "--db-path", dbURL.path,
-            "--json",
-        ])
-        let createOutput = try credentials.runCLI([
-            "draft", "create",
-            "--account", "acc_me_example_com",
-            "--from", "me@example.com",
-            "--to", "alice@example.com",
-            "--subject", "Server draft sync",
-            "--body-file", bodyURL.path,
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(createOutput.contains(#""draft_id":"drf_cli_1""#), createOutput)
 
-        let syncOutput = try credentials.runCLI([
-            "draft", "sync", "drf_cli_1",
-            "--to-server",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
 
-        XCTAssertTrue(syncOutput.contains(#""draft_id":"drf_cli_1""#), syncOutput)
-        XCTAssertTrue(syncOutput.contains(#""mailbox":"Drafts""#), syncOutput)
-        XCTAssertTrue(syncOutput.contains(#""server_draft_uid":1001"#), syncOutput)
-        XCTAssertTrue(syncOutput.contains(#""server_draft_mailbox_id":"Drafts""#), syncOutput)
-        XCTAssertTrue(syncOutput.contains(#""synced_to_server":true"#), syncOutput)
-        XCTAssertFalse(syncOutput.contains("imap-secret"))
 
-        let appended = imap.appendedMessages
-        guard let remoteDraft = appended.first else {
-            XCTFail("Expected remote Drafts append after sync. Output: \(syncOutput)")
-            return
-        }
-        XCTAssertEqual(appended.count, 1)
-        XCTAssertEqual(remoteDraft.uid, 1001)
-        XCTAssertEqual(remoteDraft.mailbox, "Drafts")
-        XCTAssertEqual(remoteDraft.flags, ["\\Draft"])
-        XCTAssertTrue(remoteDraft.data.contains("Subject: Server draft sync"))
-        XCTAssertTrue(remoteDraft.data.contains("Draft body for server sync."))
-        XCTAssertFalse(remoteDraft.data.contains("Bcc:"))
 
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let draft = try reloaded.draft(id: DraftID("drf_cli_1"))
-        XCTAssertEqual(draft.serverDraftUID, 1001)
-        XCTAssertEqual(draft.serverDraftMailboxID, "Drafts")
-    }
 
-    func testPlainpostCLIDraftSyncCanUsePlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-draft-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-draft-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-draft-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let bodyURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-draft-body-\(UUID().uuidString).txt")
-        try "Draft body through service sync.".write(to: bodyURL, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: bodyURL) }
-
-        let keychainService = "PlainpostServiceDraftSyncTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "service-draft-imap-secret",
-            "--smtp-password", "service-draft-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("service-draft-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("service-draft-smtp-secret"))
-
-        let createOutput = try keychain.runCLI([
-            "draft", "create",
-            "--account", "acc_me_example_com",
-            "--from", "me@example.com",
-            "--to", "alice@example.com",
-            "--subject", "Service draft sync",
-            "--body-file", bodyURL.path,
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(createOutput.contains(#""draft_id":"drf_cli_1""#), createOutput)
-
-        let output = try keychain.runCLI([
-            "draft", "sync", "drf_cli_1",
-            "--to-server",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"draft_sync""#), output)
-        XCTAssertTrue(output.contains(#""draft_id":"drf_cli_1""#), output)
-        XCTAssertTrue(output.contains(#""mailbox":"Drafts""#), output)
-        XCTAssertTrue(output.contains(#""server_draft_uid":1001"#), output)
-        XCTAssertTrue(output.contains(#""server_draft_mailbox_id":"Drafts""#), output)
-        XCTAssertTrue(output.contains(#""synced_to_server":true"#), output)
-        XCTAssertFalse(output.contains("service-draft-imap-secret"))
-        XCTAssertFalse(output.contains("service-draft-smtp-secret"))
-
-        let appended = imap.appendedMessages
-        guard let remoteDraft = appended.first else {
-            XCTFail("Expected service-owned Drafts append. Output: \(output)")
-            return
-        }
-        XCTAssertEqual(appended.count, 1)
-        XCTAssertEqual(remoteDraft.mailbox, "Drafts")
-        XCTAssertEqual(remoteDraft.flags, ["\\Draft"])
-        XCTAssertTrue(remoteDraft.data.contains("Subject: Service draft sync"))
-        XCTAssertTrue(remoteDraft.data.contains("Draft body through service sync."))
-        XCTAssertFalse(remoteDraft.data.contains("Bcc:"))
-        XCTAssertEqual(
-            imap.loginAttempts.last,
-            LocalIMAPLoginAttempt(username: "me@example.com", password: "service-draft-imap-secret")
-        )
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let draft = try reloaded.draft(id: DraftID("drf_cli_1"))
-        XCTAssertEqual(draft.serverDraftUID, 1001)
-        XCTAssertEqual(draft.serverDraftMailboxID, "Drafts")
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-draft-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-draft-smtp-secret"))
-    }
-
-    func testAccountAddPersistsSQLiteAndKeychainViaLocalHarnesses() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-account-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let keychainService = "PlainpostCLIAccountTests.\(UUID().uuidString)"
-        let credentialCapability = CLITestCredentialCapability(service: keychainService)
-        defer { credentialCapability.clear() }
-
-        let output = try credentialCapability.runCLI([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "imap-secret",
-            "--smtp-password", "smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(output.contains(#""account_id":"acc_me_example_com""#))
-        XCTAssertTrue(output.contains(#""imap_verified":true"#))
-        XCTAssertTrue(output.contains(#""smtp_verified":true"#))
-        XCTAssertFalse(output.contains("imap-secret"))
-        XCTAssertFalse(output.contains("smtp-secret"))
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("imap-secret"))
-        XCTAssertFalse(dbText.contains("smtp-secret"))
-
-    }
-
-    func testAccountAddUsesDefaultDataDirectoryWhenDbPathIsAbsent() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dataDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-account-data-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: dataDir) }
-
-        let keychainService = "PlainpostCLIAccountDefaultDataDirTests.\(UUID().uuidString)"
-        let credentialCapability = CLITestCredentialCapability(service: keychainService)
-        defer { credentialCapability.clear() }
-
-        let output = try credentialCapability.runCLI([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "imap-secret",
-            "--smtp-password", "smtp-secret",
-            "--keychain-service", keychainService,
-            "--json"
-        ], environment: ["PLAINPOST_DATA_DIR": dataDir.path])
-
-        XCTAssertTrue(output.contains(#""account_id":"acc_me_example_com""#))
-        XCTAssertTrue(output.contains(#""imap_verified":true"#))
-        XCTAssertTrue(output.contains(#""smtp_verified":true"#))
-        XCTAssertFalse(output.contains("imap-secret"))
-        XCTAssertFalse(output.contains("smtp-secret"))
-
-        let dbURL = dataDir.appendingPathComponent("Plainpost.sqlite")
-        guard FileManager.default.fileExists(atPath: dbURL.path) else {
-            XCTFail("Expected account add to create \(dbURL.path)")
-            return
-        }
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.accounts.map(\.id.rawValue), ["acc_me_example_com"])
-        XCTAssertEqual(reloaded.mailboxes.map(\.path), ["INBOX"])
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("imap-secret"))
-        XCTAssertFalse(dbText.contains("smtp-secret"))
-    }
-
-    func testPlainpostCLIServiceBridgeUsesApplicationSupportStoreWhenDbPathIsAbsent() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-default-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-default-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let appSupportDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-app-support-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: appSupportDir) }
-        let environment = ["PLAINPOST_APPLICATION_SUPPORT_DIR": appSupportDir.path]
-
-        let keychainService = "PlainpostServiceDefaultStoreTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "service-default-imap-secret",
-            "--smtp-password", "service-default-smtp-secret",
-            "--keychain-service", keychainService,
-            "--json"
-        ], environment: environment)
-
-        XCTAssertTrue(accountOutput.contains(#""service":"PlainpostService""#), accountOutput)
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#))
-        XCTAssertFalse(accountOutput.contains("service-default-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("service-default-smtp-secret"))
-        let acceptedBeforeSync = await smtp.acceptedMessages()
-
-        let syncOutput = try keychain.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--keychain-service", keychainService,
-            "--json"
-        ], environment: environment)
-
-        XCTAssertTrue(syncOutput.contains(#""service":"PlainpostService""#), syncOutput)
-        XCTAssertTrue(syncOutput.contains(#""action":"sync_inbox""#))
-        XCTAssertTrue(
-            syncOutput.contains(#""message_ids":[]"#),
-            syncOutput
-        )
-        XCTAssertFalse(syncOutput.contains("service-default-imap-secret"))
-        XCTAssertFalse(syncOutput.contains("service-default-smtp-secret"))
-
-        let acceptedAfterSync = await smtp.acceptedMessages()
-        XCTAssertEqual(acceptedAfterSync.count, acceptedBeforeSync.count)
-
-        let dbURL = appSupportDir.appendingPathComponent("Plainpost.sqlite")
-        guard FileManager.default.fileExists(atPath: dbURL.path) else {
-            XCTFail("Expected service bridge to create \(dbURL.path)")
-            return
-        }
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.accounts.map(\.id.rawValue), ["acc_me_example_com"])
-        XCTAssertTrue(reloaded.messages.contains { $0.id == MessageID("msg_acc_me_example_com_inbox_1_1") })
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-default-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-default-smtp-secret"))
-    }
-
-    func testPlainpostCLIAccountAddCanUsePlainpostService() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "bridge-add-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "bridge-add-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-bridge-add-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceBridgeAddTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let output = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "bridge-add-imap-secret",
-            "--smtp-password", "bridge-add-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        guard output.contains(#""service":"PlainpostService""#) else {
-            XCTFail(output)
-            return
-        }
-        XCTAssertTrue(output.contains(#""action":"account_add""#))
-        XCTAssertTrue(output.contains(#""account_id":"acc_me_example_com""#))
-        XCTAssertTrue(output.contains(#""imap_verified":true"#))
-        XCTAssertTrue(output.contains(#""smtp_verified":true"#))
-        XCTAssertFalse(output.contains("bridge-add-imap-secret"))
-        XCTAssertFalse(output.contains("bridge-add-smtp-secret"))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.accounts.map(\.id.rawValue), ["acc_me_example_com"])
-        XCTAssertEqual(reloaded.mailboxes.map(\.path), ["INBOX"])
-
-        let syncOutput = try keychain.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(syncOutput.contains(#""action":"sync_inbox""#), syncOutput)
-        XCTAssertTrue(syncOutput.contains(#""synced_message_count":1"#))
-        XCTAssertTrue(
-            syncOutput.contains(#""message_ids":[]"#),
-            syncOutput
-        )
-        XCTAssertFalse(syncOutput.contains("bridge-add-imap-secret"))
-        XCTAssertFalse(syncOutput.contains("bridge-add-smtp-secret"))
-        XCTAssertEqual(imap.loginAttempts.last, LocalIMAPLoginAttempt(username: "me@example.com", password: "bridge-add-imap-secret"))
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("bridge-add-imap-secret"))
-        XCTAssertFalse(dbText.contains("bridge-add-smtp-secret"))
-    }
-
-    func testAccountSyncUsesLocalIMAPHarnessAndReturnsCachedMetadata() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "sync-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(
-            username: "me@example.com",
-            password: "sync-secret"
-        )
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(
-                "plainpost-account-sync-\(UUID().uuidString).sqlite"
-            )
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let credentials = CLITestCredentialCapability()
-        defer { credentials.clear() }
-
-        _ = try credentials.runCLI([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--password", "sync-secret",
-            "--db-path", databaseURL.path,
-            "--json",
-        ])
-        try seedUnrelatedCachedSyncMessage(
-            databaseURL: databaseURL
-        )
-        let output = try credentials.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--db-path", databaseURL.path,
-            "--json"
-        ])
-
-        let envelope = try XCTUnwrap(
-            JSONSerialization.jsonObject(
-                with: Data(output.utf8)
-            ) as? [String: Any]
-        )
-        let data = try XCTUnwrap(envelope["data"] as? [String: Any])
-        let jobID = try XCTUnwrap(data["job_id"] as? String)
-        XCTAssertFalse(jobID.isEmpty)
-        XCTAssertEqual(
-            envelope as NSDictionary,
-            [
-                "ok": true,
-                "data": [
-                    "service": "PlainpostService",
-                    "action": "sync_inbox",
-                    "account": "acc_me_example_com",
-                    "synced_message_count": 1,
-                    "newly_discovered_message_count": 0,
-                    "message_ids": [],
-                    "mailboxes": [
-                        ["path": "INBOX"]
-                    ],
-                    "messages": [
-                        [
-                            "message_id":
-                                "msg_acc_me_example_com_inbox_1_1",
-                            "subject": "Availability",
-                            "preview": "Can you meet next Tuesday?",
-                            "path": "INBOX",
-                        ]
-                    ],
-                    "job_id": jobID,
-                ] as [String: Any],
-            ] as NSDictionary,
-            output
-        )
-        XCTAssertFalse(output.contains("sync-secret"))
-
-        let reloaded = try SQLiteMailStore(path: databaseURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(
-            reloaded.messages.first?.preview,
-            "Can you meet next Tuesday?"
-        )
-    }
-
-    func testPlainpostServiceSyncInboxUsesLocalIMAPAndPersistsSQLite() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-sync-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(
-            username: "me@example.com",
-            password: "service-sync-secret"
-        )
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let credentials = CLITestCredentialCapability()
-        defer { credentials.clear() }
-        _ = try credentials.runCLI([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--password", "service-sync-secret",
-            "--db-path", dbURL.path,
-            "--json",
-        ])
-        let output = try credentials.runCLI([
-            "account", "sync", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--json",
-        ])
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"sync_inbox""#))
-        XCTAssertTrue(output.contains(#""account":"acc_me_example_com""#))
-        XCTAssertTrue(output.contains(#""synced_message_count":1"#))
-        XCTAssertTrue(output.contains(#""path":"INBOX""#))
-        XCTAssertTrue(output.contains(#""message_ids":[]"#), output)
-        XCTAssertFalse(output.contains("service-sync-secret"))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.mailboxes.map(\.path), ["INBOX"])
-        XCTAssertEqual(
-            reloaded.messages.map(\.id.rawValue),
-            ["msg_acc_me_example_com_inbox_1_1"]
-        )
-        XCTAssertEqual(reloaded.messages.first?.preview, "Can you meet next Tuesday?")
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-sync-secret"))
-    }
-
-    func testPlainpostServiceSyncInboxReturnsValidJSONForControlCharacters() async throws {
-        let message = MessageSummary(
-            id: MessageID("msg_control_1"),
-            threadID: ThreadID("thr_control_1"),
-            from: EmailAddress("alice@example.com"),
-            subject: "Availability\tWindow",
-            preview: "Can you meet next Tuesday?",
-            smartCategory: .personal
-        )
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-sync-control-secret",
-            message: message
-        )
-        let smtp = LocalSMTPServer(
-            username: "me@example.com",
-            password: "service-sync-control-secret"
-        )
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-sync-control-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let credentials = CLITestCredentialCapability()
-        defer { credentials.clear() }
-        _ = try credentials.runCLI([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--password", "service-sync-control-secret",
-            "--db-path", dbURL.path,
-            "--json",
-        ])
-        let output = try credentials.runCLI([
-            "account", "sync", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--json",
-        ])
-        _ = try JSONSerialization.jsonObject(with: Data(output.utf8))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.messages.first?.subject, "Availability\tWindow")
-        XCTAssertFalse(output.contains("service-sync-control-secret"))
-    }
-
-    func testPlainpostServiceSyncInboxUsesSQLiteAccountAndKeychainPassword() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "keychain-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "keychain-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-keychain-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceSyncTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "keychain-imap-secret",
-            "--smtp-password", "keychain-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(accountOutput.contains(#""service":"PlainpostService""#), accountOutput)
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#))
-        XCTAssertTrue(accountOutput.contains(#""account_id":"acc_me_example_com""#))
-        XCTAssertTrue(accountOutput.contains(#""imap_verified":true"#))
-        XCTAssertTrue(accountOutput.contains(#""smtp_verified":true"#))
-        XCTAssertFalse(accountOutput.contains("keychain-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("keychain-smtp-secret"))
-
-        let output = try keychain.runService([
-            "sync", "inbox",
-            "--account", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#))
-        XCTAssertTrue(output.contains(#""action":"sync_inbox""#))
-        XCTAssertTrue(output.contains(#""account":"acc_me_example_com""#))
-        XCTAssertTrue(output.contains(#""synced_message_count":1"#))
-        XCTAssertTrue(output.contains(#""message_ids":[]"#), output)
-        XCTAssertFalse(output.contains("keychain-imap-secret"))
-        XCTAssertFalse(output.contains("keychain-smtp-secret"))
-        XCTAssertEqual(imap.loginAttempts.last, LocalIMAPLoginAttempt(username: "me@example.com", password: "keychain-imap-secret"))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.accounts.map(\.id.rawValue), ["acc_me_example_com"])
-        XCTAssertEqual(reloaded.mailboxes.map(\.path), ["INBOX"])
-        XCTAssertEqual(reloaded.messages.map(\.id.rawValue), ["msg_acc_me_example_com_inbox_1_1"])
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("keychain-imap-secret"))
-        XCTAssertFalse(dbText.contains("keychain-smtp-secret"))
-    }
-
-    func testPlainpostServiceStoredCredentialsUsePersistedLoginUsername() async throws {
-        let imap = LocalIMAPServer(
-            username: "login-id",
-            password: "stored-login-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "login-id", password: "stored-login-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-login-username-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let keychainService = "PlainpostServiceLoginUsernameTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "login-id",
-            "--imap-password", "stored-login-imap-secret",
-            "--smtp-password", "stored-login-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(accountOutput.contains(#""service":"PlainpostService""#), accountOutput)
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#))
-        XCTAssertFalse(accountOutput.contains("stored-login-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("stored-login-smtp-secret"))
-
-        let syncOutput = try keychain.runService([
-            "sync", "inbox",
-            "--account", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(syncOutput.contains(#""action":"sync_inbox""#), syncOutput)
-        XCTAssertTrue(syncOutput.contains(#""message_ids":[]"#), syncOutput)
-        XCTAssertFalse(syncOutput.contains("stored-login-imap-secret"))
-        XCTAssertFalse(syncOutput.contains("stored-login-smtp-secret"))
-
-        let store = try SQLiteMailStore(path: dbURL.path)
-        try store.migrate()
-        let draft = Draft(
-            id: DraftID("drf_login_username"),
-            accountID: AccountID("acc_me_example_com"),
-            from: EmailAddress("me@example.com"),
-            to: [EmailAddress("alice@example.com")],
-            cc: [],
-            bcc: [],
-            subject: "Re: Availability",
-            bodyPlain: "Tuesday works for me.",
-            createdBy: "codex",
-            aiGenerated: false,
-            sourceThreadID: nil
-        )
-        _ = try store.createDraft(draft, actor: PlainpostFixtures.codexActor)
-        let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Send with stored login username")
-        let acceptedBeforeApproval = await smtp.acceptedMessages()
-
-        let approvalResult = try keychain.perform(
-            .approveSend(
-                PlainpostApprovalDecisionInput(
-                    requestID: request.id,
-                    actorID: "local-user"
-                )
-            ),
-            databaseURL: dbURL
-        )
-        XCTAssertEqual(approvalResult.kind, .approveSend)
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeApproval.count + 1)
-        let acceptedMessage = try XCTUnwrap(accepted.last)
-        XCTAssertEqual(acceptedMessage.mailFrom, EmailAddress("me@example.com"))
-        XCTAssertEqual(acceptedMessage.recipients, [EmailAddress("alice@example.com")])
-
-        let appended = try XCTUnwrap(imap.appendedMessages.last)
-        XCTAssertEqual(appended.mailbox, "Sent")
-        XCTAssertEqual(appended.flags, ["\\Seen"])
-        XCTAssertTrue(appended.data.contains("Subject: Re: Availability"))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(try reloaded.sendRequest(id: request.id).status, .sent)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("stored-login-imap-secret"))
-        XCTAssertFalse(dbText.contains("stored-login-smtp-secret"))
-    }
-
-    func testPlainpostCLIAccountSyncCanUsePlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "bridge-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "bridge-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-bridge-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceBridgeSyncTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "bridge-imap-secret",
-            "--smtp-password", "bridge-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("bridge-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("bridge-smtp-secret"))
-
-        let output = try keychain.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"sync_inbox""#))
-        XCTAssertTrue(output.contains(#""account":"acc_me_example_com""#))
-        XCTAssertTrue(output.contains(#""synced_message_count":1"#))
-        XCTAssertTrue(output.contains(#""message_ids":[]"#), output)
-        XCTAssertFalse(output.contains("bridge-imap-secret"))
-        XCTAssertFalse(output.contains("bridge-smtp-secret"))
-        XCTAssertEqual(imap.loginAttempts.last, LocalIMAPLoginAttempt(username: "me@example.com", password: "bridge-imap-secret"))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.accounts.map(\.id.rawValue), ["acc_me_example_com"])
-        XCTAssertEqual(reloaded.mailboxes.map(\.path), ["INBOX"])
-        XCTAssertEqual(reloaded.messages.map(\.id.rawValue), ["msg_acc_me_example_com_inbox_1_1"])
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("bridge-imap-secret"))
-        XCTAssertFalse(dbText.contains("bridge-smtp-secret"))
-    }
 
     func testPlainpostServiceProcessReturnsAfterAOneShotServiceTimeout() throws {
         let scriptURL = FileManager.default.temporaryDirectory
@@ -4476,6 +3654,20 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertTrue(output.contains("reason=15"), output)
     }
 
+    /// The harness's pipe write reports a reader that is gone (a child that exited before reading its capability
+    /// payload: EPIPE) instead of failing the test or raising SIGPIPE; a live reader gets every byte.
+    func testHarnessPipeWriteReportsAGoneReader() throws {
+        let gone = Pipe()
+        try gone.fileHandleForReading.close()
+        XCTAssertFalse(try PlainpostCLIProcess.writeAll(Data("payload".utf8), to: gone.fileHandleForWriting.fileDescriptor))
+        try gone.fileHandleForWriting.close()
+
+        let live = Pipe()
+        XCTAssertTrue(try PlainpostCLIProcess.writeAll(Data("payload".utf8), to: live.fileHandleForWriting.fileDescriptor))
+        try live.fileHandleForWriting.close()
+        XCTAssertEqual(live.fileHandleForReading.readDataToEndOfFile(), Data("payload".utf8))
+    }
+
     func testCLIIgnoresRetiredCredentialForwardingAndHighDescriptor() throws {
         let sentinel: Int32 = 1024
         let original = dup(sentinel)
@@ -4493,9 +3685,8 @@ final class PlainpostCLIHarnessTests: XCTestCase {
 
         let wrapper = try PlainpostServiceProcess.capabilityDescriptorProbeWrapper(sentinel: sentinel)
         defer { try? FileManager.default.removeItem(at: wrapper) }
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-capability-forwarding-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-capability-forwarding")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let capability = CLITestCredentialCapability()
         let output = try capability.withPayload { payload in
             try PlainpostCLIProcess.runWithCredentialCapability(
@@ -4525,575 +3716,12 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertTrue(persistentOutput.contains(#""id":1"#), persistentOutput)
     }
 
-    func testPlainpostCLISmartInboxBatchCanUsePlainpostServiceStoredCredentials() async throws {
-        let newsletter = MessageSummary(
-            id: MessageID("msg_uid_1"),
-            threadID: ThreadID("thr_newsletter_1"),
-            from: EmailAddress("newsletter@example.com"),
-            subject: "Weekly Product Updates",
-            preview: "This week in product news.",
-            smartCategory: .newsletter
-        )
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-smart-imap-secret",
-            message: newsletter,
-            extraMailboxes: [.init(path: "Archive")]
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-smart-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
 
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-smart-inbox-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
 
-        let keychainService = "PlainpostServiceSmartInboxTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
 
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "service-smart-imap-secret",
-            "--smtp-password", "service-smart-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("service-smart-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("service-smart-smtp-secret"))
 
-        let syncOutput = try keychain.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(syncOutput.contains(#""message_ids":[]"#), syncOutput)
 
-        let syncedStore = try SQLiteMailStore(path: dbURL.path)
-        try syncedStore.migrate()
-        _ = try syncedStore.recategorize(
-            MessageID("msg_acc_me_example_com_inbox_1_1"),
-            as: .newsletter,
-            actor: PlainpostFixtures.codexActor
-        )
-        _ = try syncedStore.markSeen(
-            MessageID("msg_acc_me_example_com_inbox_1_1"),
-            seen: false,
-            actor: PlainpostFixtures.codexActor
-        )
 
-        let output = try keychain.runCLI([
-            "smart-inbox", "batch",
-            "newsletters",
-            "--action", "archive-read",
-            "--use-service",
-            "--account", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"smart_inbox_batch""#), output)
-        XCTAssertTrue(output.contains(#""category":"newsletter""#), output)
-        XCTAssertTrue(output.contains(#""affected_count":1"#), output)
-        XCTAssertTrue(output.contains(#""message_ids":["msg_acc_me_example_com_inbox_1_1"]"#), output)
-        XCTAssertTrue(output.contains(#""mailbox":"Archive""#), output)
-        XCTAssertFalse(output.contains("service-smart-imap-secret"))
-        XCTAssertFalse(output.contains("service-smart-smtp-secret"))
-        XCTAssertEqual(imap.archivedUIDs, [1])
-        XCTAssertEqual(imap.deletedUIDs, [1])
-        XCTAssertEqual(imap.expungeCount, 1)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.messages.first(where: { $0.id == MessageID("msg_acc_me_example_com_inbox_1_1") })?.isSeen, true)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-smart-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-smart-smtp-secret"))
-    }
-
-    func testPlainpostCLIMailSeenActionsCanUsePlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-mail-action-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-mail-action-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-mail-action-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceMailActionTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "service-mail-action-imap-secret",
-            "--smtp-password", "service-mail-action-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("service-mail-action-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("service-mail-action-smtp-secret"))
-
-        let syncOutput = try keychain.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(syncOutput.contains(#""message_ids":[]"#), syncOutput)
-
-        let markReadOutput = try keychain.runCLI([
-            "mail", "mark-read", "msg_acc_me_example_com_inbox_1_1",
-            "--use-service",
-            "--account", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(markReadOutput.contains(#""service":"PlainpostService""#), markReadOutput)
-        XCTAssertTrue(markReadOutput.contains(#""action":"mark_read""#), markReadOutput)
-        XCTAssertTrue(markReadOutput.contains(#""message_id":"msg_acc_me_example_com_inbox_1_1""#), markReadOutput)
-        XCTAssertTrue(markReadOutput.contains(#""seen":true"#), markReadOutput)
-        XCTAssertFalse(markReadOutput.contains("service-mail-action-imap-secret"))
-        XCTAssertFalse(markReadOutput.contains("service-mail-action-smtp-secret"))
-        XCTAssertEqual(
-            try reloadedSeen(
-                dbURL: dbURL,
-                messageID: "msg_acc_me_example_com_inbox_1_1"
-            ),
-            true
-        )
-
-        let markUnreadOutput = try keychain.runCLI([
-            "mail", "mark-unread", "msg_acc_me_example_com_inbox_1_1",
-            "--use-service",
-            "--account", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(markUnreadOutput.contains(#""service":"PlainpostService""#), markUnreadOutput)
-        XCTAssertTrue(markUnreadOutput.contains(#""action":"mark_unread""#), markUnreadOutput)
-        XCTAssertTrue(markUnreadOutput.contains(#""message_id":"msg_acc_me_example_com_inbox_1_1""#), markUnreadOutput)
-        XCTAssertTrue(markUnreadOutput.contains(#""seen":false"#), markUnreadOutput)
-        XCTAssertFalse(markUnreadOutput.contains("service-mail-action-imap-secret"))
-        XCTAssertFalse(markUnreadOutput.contains("service-mail-action-smtp-secret"))
-        XCTAssertEqual(
-            try reloadedSeen(
-                dbURL: dbURL,
-                messageID: "msg_acc_me_example_com_inbox_1_1"
-            ),
-            false
-        )
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-mail-action-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-mail-action-smtp-secret"))
-    }
-
-    func testMCPMarkSeenUsesPlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "mcp-mark-seen-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "mcp-mark-seen-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-mark-seen-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostMCPMarkSeenTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "mcp-mark-seen-imap-secret",
-            "--smtp-password", "mcp-mark-seen-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("mcp-mark-seen-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("mcp-mark-seen-smtp-secret"))
-
-        let syncOutput = try keychain.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(syncOutput.contains(#""message_ids":[]"#), syncOutput)
-
-        let retainedServiceRequests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.mark_seen","arguments":{"message_id":"msg_acc_me_example_com_inbox_1_1","seen":true,"account":"acc_me_example_com"}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.mark_seen","arguments":{"message_id":"msg_acc_me_example_com_inbox_1_1","seen":false,"account":"acc_me_example_com"}}}"#,
-        ].joined(separator: "\n")
-        let retainedServiceOutput = try keychain.runCLI(
-            ["mcp", "serve", "--use-service", "--db-path", dbURL.path, "--keychain-service", keychainService],
-            stdin: retainedServiceRequests + "\n"
-        )
-
-        XCTAssertTrue(retainedServiceOutput.contains(#""id":1"#), retainedServiceOutput)
-        XCTAssertTrue(retainedServiceOutput.contains(#""id":2"#), retainedServiceOutput)
-        XCTAssertTrue(retainedServiceOutput.contains(#""action":"mark_read""#), retainedServiceOutput)
-        XCTAssertTrue(retainedServiceOutput.contains(#""action":"mark_unread""#), retainedServiceOutput)
-        XCTAssertFalse(retainedServiceOutput.contains("mcp-mark-seen-imap-secret"))
-        XCTAssertFalse(retainedServiceOutput.contains("mcp-mark-seen-smtp-secret"))
-        XCTAssertEqual(
-            try reloadedSeen(
-                dbURL: dbURL,
-                messageID: "msg_acc_me_example_com_inbox_1_1"
-            ),
-            false
-        )
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("mcp-mark-seen-imap-secret"))
-        XCTAssertFalse(dbText.contains("mcp-mark-seen-smtp-secret"))
-    }
-
-    func testPlainpostCLIMailArchiveCanUsePlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-archive-imap-secret",
-            message: PlainpostFixtures.aliceMessage,
-            extraMailboxes: [.init(path: "Archive")]
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-archive-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-archive-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceArchiveTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        try addAndSyncServiceAccount(
-            credentials: keychain,
-            imap: imap,
-            smtp: smtp,
-            dbURL: dbURL,
-            keychainService: keychainService,
-            imapPassword: "service-archive-imap-secret",
-            smtpPassword: "service-archive-smtp-secret"
-        )
-
-        let output = try keychain.runCLI([
-            "mail", "archive", "msg_acc_me_example_com_inbox_1_1",
-            "--use-service",
-            "--account", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"archive""#), output)
-        XCTAssertTrue(output.contains(#""message_id":"msg_acc_me_example_com_inbox_1_1""#), output)
-        XCTAssertTrue(output.contains(#""mailbox":"Archive""#), output)
-        XCTAssertTrue(output.contains(#""archived":true"#), output)
-        XCTAssertFalse(output.contains("service-archive-imap-secret"))
-        XCTAssertFalse(output.contains("service-archive-smtp-secret"))
-        XCTAssertEqual(imap.archivedUIDs, [1])
-        XCTAssertEqual(imap.deletedUIDs, [1])
-        XCTAssertEqual(imap.expungeCount, 1)
-
-        let archived = try reloadedMessage(
-            dbURL: dbURL,
-            messageID: "msg_acc_me_example_com_inbox_1_1"
-        )
-        XCTAssertEqual(archived?.mailboxPath, "Archive")
-        XCTAssertEqual(archived?.isDeleted, false)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-archive-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-archive-smtp-secret"))
-    }
-
-    func testPlainpostCLIMailDeleteCanUsePlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-delete-imap-secret",
-            message: PlainpostFixtures.aliceMessage,
-            extraMailboxes: [.init(path: "Trash", specialUse: "\\Trash")]
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-delete-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-delete-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceDeleteTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        try addAndSyncServiceAccount(
-            credentials: keychain,
-            imap: imap,
-            smtp: smtp,
-            dbURL: dbURL,
-            keychainService: keychainService,
-            imapPassword: "service-delete-imap-secret",
-            smtpPassword: "service-delete-smtp-secret"
-        )
-
-        let output = try keychain.runCLI([
-            "mail", "delete", "msg_acc_me_example_com_inbox_1_1",
-            "--use-service",
-            "--account", "acc_me_example_com",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"delete""#), output)
-        XCTAssertTrue(output.contains(#""message_id":"msg_acc_me_example_com_inbox_1_1""#), output)
-        XCTAssertTrue(output.contains(#""outcome":"moved_to_trash""#), output)
-        XCTAssertTrue(output.contains(#""deleted":false"#), output)
-        XCTAssertTrue(output.contains(#""mailbox":"Trash""#), output)
-        XCTAssertFalse(output.contains("service-delete-imap-secret"))
-        XCTAssertFalse(output.contains("service-delete-smtp-secret"))
-        // Delete moves to Trash: copy, then expunge that UID from the Inbox.
-        XCTAssertEqual(imap.copyAttempts, [LocalIMAPCopyAttempt(uid: 1, mailbox: "Trash")])
-        XCTAssertEqual(imap.deletedUIDs, [1])
-        XCTAssertEqual(imap.expungeCount, 1)
-
-        let deleted = try reloadedMessage(
-            dbURL: dbURL,
-            messageID: "msg_acc_me_example_com_inbox_1_1"
-        )
-        XCTAssertEqual(deleted?.isDeleted, false)
-        XCTAssertEqual(deleted?.mailboxPath, "Trash")
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-delete-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-delete-smtp-secret"))
-    }
-
-    func testMCPArchiveUsesPlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "mcp-archive-imap-secret",
-            message: PlainpostFixtures.aliceMessage,
-            extraMailboxes: [.init(path: "Archive")]
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "mcp-archive-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-archive-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostMCPArchiveTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        try addAndSyncServiceAccount(
-            credentials: keychain,
-            imap: imap,
-            smtp: smtp,
-            dbURL: dbURL,
-            keychainService: keychainService,
-            imapPassword: "mcp-archive-imap-secret",
-            smtpPassword: "mcp-archive-smtp-secret"
-        )
-
-        let archiveRequest = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.archive","arguments":{"message_id":"msg_acc_me_example_com_inbox_1_1","account":"acc_me_example_com","archive_mailbox":"Archive"}}}"#
-        let output = try keychain.runCLI(
-            ["mcp", "serve", "--use-service", "--db-path", dbURL.path, "--keychain-service", keychainService],
-            stdin: archiveRequest + "\n"
-        )
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"archive""#), output)
-        XCTAssertTrue(output.contains(#""message_id":"msg_acc_me_example_com_inbox_1_1""#), output)
-        XCTAssertTrue(output.contains(#""mailbox":"Archive""#), output)
-        XCTAssertTrue(output.contains(#""archived":true"#), output)
-        XCTAssertFalse(output.contains("mcp-archive-imap-secret"))
-        XCTAssertFalse(output.contains("mcp-archive-smtp-secret"))
-        XCTAssertEqual(imap.archivedUIDs, [1])
-        XCTAssertEqual(imap.deletedUIDs, [1])
-        XCTAssertEqual(imap.expungeCount, 1)
-
-        let archived = try reloadedMessage(
-            dbURL: dbURL,
-            messageID: "msg_acc_me_example_com_inbox_1_1"
-        )
-        XCTAssertEqual(archived?.mailboxPath, "Archive")
-        XCTAssertEqual(archived?.isDeleted, false)
-    }
-
-    func testMCPDeleteUsesPlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "mcp-delete-imap-secret",
-            message: PlainpostFixtures.aliceMessage,
-            extraMailboxes: [.init(path: "Trash", specialUse: "\\Trash")]
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "mcp-delete-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-delete-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostMCPDeleteTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        try addAndSyncServiceAccount(
-            credentials: keychain,
-            imap: imap,
-            smtp: smtp,
-            dbURL: dbURL,
-            keychainService: keychainService,
-            imapPassword: "mcp-delete-imap-secret",
-            smtpPassword: "mcp-delete-smtp-secret"
-        )
-
-        let deleteRequest = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.delete","arguments":{"message_id":"msg_acc_me_example_com_inbox_1_1","account":"acc_me_example_com"}}}"#
-        // The same call again, as an agent retrying would send it.
-        let retryRequest = deleteRequest.replacingOccurrences(of: #""id":1"#, with: #""id":2"#)
-        let output = try keychain.runCLI(
-            ["mcp", "serve", "--use-service", "--db-path", dbURL.path, "--keychain-service", keychainService],
-            stdin: deleteRequest + "\n" + retryRequest + "\n"
-        )
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"delete""#), output)
-        XCTAssertTrue(output.contains(#""message_id":"msg_acc_me_example_com_inbox_1_1""#), output)
-        // In Trash, not erased: the reply says what happened, and the retry erases nothing.
-        XCTAssertTrue(output.contains("moved_to_trash"), output)
-        XCTAssertTrue(output.contains("already_in_trash"), output)
-        XCTAssertTrue(output.contains("Moved to Trash."), output)
-        XCTAssertTrue(output.contains("Trash"), output)
-        XCTAssertFalse(output.contains("mcp-delete-imap-secret"))
-        XCTAssertFalse(output.contains("mcp-delete-smtp-secret"))
-        XCTAssertEqual(imap.copyAttempts, [LocalIMAPCopyAttempt(uid: 1, mailbox: "Trash")])
-        XCTAssertEqual(imap.deletedUIDs, [1])
-        XCTAssertEqual(imap.expungeCount, 1)
-
-        let deleted = try reloadedMessage(
-            dbURL: dbURL,
-            messageID: "msg_acc_me_example_com_inbox_1_1"
-        )
-        XCTAssertEqual(deleted?.isDeleted, false)
-        XCTAssertEqual(deleted?.mailboxPath, "Trash")
-    }
-
-    private func remoteHeader(imap: LocalIMAPServer, password: String) async throws -> String {
-        let client = PlaintextIMAPClient(host: "127.0.0.1", port: imap.port)
-        try await client.login(username: "me@example.com", password: password)
-        _ = try await client.selectMailbox("INBOX")
-        return try await client.fetchHeader(uid: 1)
-    }
 
     private func reloadedSeen(dbURL: URL, messageID: String) throws -> Bool? {
         let reloaded = try SQLiteMailStore(path: dbURL.path)
@@ -5115,814 +3743,92 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         return matches.count == 1 ? matches[0] : nil
     }
 
-    private func addAndSyncServiceAccount(
-        credentials: CLITestCredentialCapability,
-        imap: LocalIMAPServer,
-        smtp: LocalSMTPServer,
-        dbURL: URL,
-        keychainService: String,
-        imapPassword: String,
-        smtpPassword: String
-    ) throws {
-        let accountOutput = try credentials.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", imapPassword,
-            "--smtp-password", smtpPassword,
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains(imapPassword))
-        XCTAssertFalse(accountOutput.contains(smtpPassword))
 
-        let syncOutput = try credentials.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(syncOutput.contains(#""message_ids":[]"#), syncOutput)
-    }
-
-    func testPlainpostServiceCreatesPendingSendRequestWithoutSMTP() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-request-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-request-smtp-secret")
-        try await imap.start()
+    /// R4-F4: drafts and send requests are Plainpost Service's. A store its writer core doesn't take (this test's
+    /// `--db-path` store, as any store without the service) is refused by the CLI, the legacy service arguments and
+    /// MCP alike: nothing is saved, requested, cancelled or sent, and nothing reads as done. The routed path, into a
+    /// real writer core over the CLI's core channel, is `PlainpostCLIServiceCoreRouteTests`.
+    func testSendRequestsWithoutTheServiceWriterSaveNothingAndSendNothing() async throws {
+        let smtp = LocalSMTPServer(username: "me@example.com", password: "no-service-smtp-secret")
         try await smtp.start()
         defer {
-            imap.stop()
             smtp.stop()
         }
 
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-send-request-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-cli-no-service")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let bodyURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-send-request-\(UUID().uuidString).txt")
-        try "Tuesday works for me from the service queue.".write(to: bodyURL, atomically: true, encoding: .utf8)
+            .appendingPathComponent("plainpost-cli-no-service-\(UUID().uuidString).txt")
+        try "Tuesday works for me.".write(to: bodyURL, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: bodyURL) }
 
-        let keychainService = "PlainpostServiceSendRequestTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
+        let keychain = CLITestCredentialCapability(service: "PlainpostCLINoServiceTests.\(UUID().uuidString)")
         defer {
             try? keychain.deletePassword(account: "acc_me_example_com:imap")
             try? keychain.deletePassword(account: "acc_me_example_com:smtp")
         }
+        try seedServiceSendAccount(dbURL: dbURL, smtpPort: smtp.port)
+        let acceptedBefore = await smtp.acceptedMessages()
 
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "service-request-imap-secret",
-            "--smtp-password", "service-request-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("service-request-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("service-request-smtp-secret"))
-        let acceptedBeforeRequest = await smtp.acceptedMessages()
-
-        let output = try keychain.runService([
-            "send", "request",
-            "--account", "acc_me_example_com",
-            "--from", "me@example.com",
-            "--to", "alice@example.com",
-            "--subject", "Service follow up",
-            "--body-file", bodyURL.path,
-            "--agent", "codex",
-            "--reason", "Prepare this reply",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-
-        let outputData = try cliData(output)
-        let requestID = try XCTUnwrap(
-            outputData["request_id"] as? String
-        )
-        XCTAssertTrue(output.contains(#""status":"pending""#))
-        XCTAssertFalse(output.contains("service-request-imap-secret"))
-        XCTAssertFalse(output.contains("service-request-smtp-secret"))
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeRequest.count)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let request = try reloaded.sendRequest(
-            id: SendRequestID(requestID)
-        )
-        let draft = try reloaded.draft(id: request.draftID)
-        XCTAssertEqual(draft.accountID, AccountID("acc_me_example_com"))
-        XCTAssertEqual(draft.from, EmailAddress("me@example.com"))
-        XCTAssertEqual(draft.to, [EmailAddress("alice@example.com")])
-        XCTAssertEqual(draft.subject, "Service follow up")
-        XCTAssertEqual(draft.bodyPlain, "Tuesday works for me from the service queue.")
-        XCTAssertEqual(request.draftID, draft.id)
-        XCTAssertEqual(request.requestedBy, "codex")
-        XCTAssertEqual(request.status, .pending)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-request-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-request-smtp-secret"))
-    }
-
-    func testPlainpostServiceReadsAndCancelsSendRequestWithoutSMTP() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-status-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-status-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
+        let request = [
+            "--account", "acc_me_example_com", "--from", "me@example.com", "--to", "alice@example.com",
+            "--subject", "Follow up", "--body-file", bodyURL.path, "--agent", "codex", "--reason", "Prepare",
+            "--db-path", dbURL.path, "--json",
+        ]
+        let outputs = [
+            try keychain.runService(["send", "request"] + request),
+            try keychain.runCLI(["send", "request", "--use-service"] + request),
+            try keychain.runService(["send", "status", "--request", "srq_drf_x", "--db-path", dbURL.path, "--json"]),
+            try keychain.runCLI(["send", "cancel", "srq_drf_x", "--use-service", "--agent", "codex", "--db-path", dbURL.path, "--json"]),
+            try keychain.runCLI(["draft", "create", "--account", "acc_me_example_com", "--to", "alice@example.com",
+                                 "--subject", "Draft", "--body-file", bodyURL.path, "--db-path", dbURL.path, "--json"]),
+        ]
+        for output in outputs {
+            XCTAssertTrue(output.contains(#""ok":false"#), output)
+            XCTAssertTrue(output.contains(#""code":"SERVICE_UNAVAILABLE""#), output)
+            XCTAssertTrue(output.contains("Plainpost Service isn't reachable"), output)
+            XCTAssertFalse(output.contains(#""request_id""#), output)
+            XCTAssertFalse(output.contains(#""draft_id""#), output)
         }
 
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-status-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let bodyURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-status-\(UUID().uuidString).txt")
-        try "Tuesday works for me from service status.".write(to: bodyURL, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: bodyURL) }
-
-        let keychainService = "PlainpostServiceStatusTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "service-status-imap-secret",
-            "--smtp-password", "service-status-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-
-        let requestOutput = try keychain.runService([
-            "send", "request",
-            "--account", "acc_me_example_com",
-            "--from", "me@example.com",
-            "--to", "alice@example.com",
-            "--subject", "Service status follow up",
-            "--body-file", bodyURL.path,
-            "--agent", "codex",
-            "--reason", "Prepare then inspect",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        let requestID = try XCTUnwrap(
-            try cliData(requestOutput)["request_id"] as? String
-        )
-        let acceptedBeforeStatus = await smtp.acceptedMessages()
-
-        let statusOutput = try keychain.runService([
-            "send", "status",
-            "--request", requestID,
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(statusOutput.contains(#""request_id":"\#(requestID)""#))
-        XCTAssertTrue(statusOutput.contains(#""status":"pending""#))
-        XCTAssertFalse(statusOutput.contains("service-status-imap-secret"))
-        XCTAssertFalse(statusOutput.contains("service-status-smtp-secret"))
-
-        let cancelOutput = try keychain.runService([
-            "send", "cancel",
-            "--request", requestID,
-            "--actor", "codex",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(cancelOutput.contains(#""request_id":"\#(requestID)""#))
-        XCTAssertTrue(cancelOutput.contains(#""status":"cancelled""#))
-        XCTAssertFalse(cancelOutput.contains("service-status-imap-secret"))
-        XCTAssertFalse(cancelOutput.contains("service-status-smtp-secret"))
-
-        let statusAfterCancelOutput = try keychain.runService([
-            "send", "status",
-            "--request", requestID,
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(statusAfterCancelOutput.contains(#""status":"cancelled""#))
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeStatus.count)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let request = try reloaded.sendRequest(id: SendRequestID(requestID))
-        XCTAssertEqual(request.status, .cancelled)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-status-imap-secret"))
-        XCTAssertFalse(dbText.contains("service-status-smtp-secret"))
-    }
-
-    func testPlainpostCLISendRequestCanUsePlainpostServiceWithoutSMTP() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "cli-service-request-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "cli-service-request-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-service-send-request-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let bodyURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-service-send-request-\(UUID().uuidString).txt")
-        try "Tuesday works for me through plainpost service bridge.".write(to: bodyURL, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: bodyURL) }
-
-        let keychainService = "PlainpostCLIServiceSendRequestTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "cli-service-request-imap-secret",
-            "--smtp-password", "cli-service-request-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("cli-service-request-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("cli-service-request-smtp-secret"))
-        let acceptedBeforeRequest = await smtp.acceptedMessages()
-
-        let output = try keychain.runCLI([
-            "send", "request",
-            "--use-service",
-            "--account", "acc_me_example_com",
-            "--from", "me@example.com",
-            "--to", "alice@example.com",
-            "--subject", "CLI service follow up",
-            "--body-file", bodyURL.path,
-            "--agent", "codex",
-            "--reason", "Prepare through service",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-
-        let requestID = try XCTUnwrap(
-            try cliData(output)["request_id"] as? String
-        )
-        XCTAssertTrue(output.contains(#""status":"pending""#))
-        XCTAssertFalse(output.contains("cli-service-request-imap-secret"))
-        XCTAssertFalse(output.contains("cli-service-request-smtp-secret"))
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeRequest.count)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let request = try reloaded.sendRequest(
-            id: SendRequestID(requestID)
-        )
-        let draft = try reloaded.draft(id: request.draftID)
-        XCTAssertEqual(draft.accountID, AccountID("acc_me_example_com"))
-        XCTAssertEqual(draft.from, EmailAddress("me@example.com"))
-        XCTAssertEqual(draft.to, [EmailAddress("alice@example.com")])
-        XCTAssertEqual(draft.subject, "CLI service follow up")
-        XCTAssertEqual(draft.bodyPlain, "Tuesday works for me through plainpost service bridge.")
-        XCTAssertEqual(request.draftID, draft.id)
-        XCTAssertEqual(request.requestedBy, "codex")
-        XCTAssertEqual(request.status, .pending)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("cli-service-request-imap-secret"))
-        XCTAssertFalse(dbText.contains("cli-service-request-smtp-secret"))
-    }
-
-    func testPlainpostCLISendStatusAndCancelCanUsePlainpostService() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "cli-service-status-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "cli-service-status-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-service-status-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let bodyURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-service-status-\(UUID().uuidString).txt")
-        try "Tuesday works for me through plainpost service status.".write(to: bodyURL, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: bodyURL) }
-
-        let keychainService = "PlainpostCLIServiceStatusTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "cli-service-status-imap-secret",
-            "--smtp-password", "cli-service-status-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-
-        let requestOutput = try keychain.runCLI([
-            "send", "request",
-            "--use-service",
-            "--account", "acc_me_example_com",
-            "--from", "me@example.com",
-            "--to", "alice@example.com",
-            "--subject", "CLI service status follow up",
-            "--body-file", bodyURL.path,
-            "--agent", "codex",
-            "--reason", "Prepare then inspect through CLI",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        let requestID = try XCTUnwrap(
-            try cliData(requestOutput)["request_id"] as? String
-        )
-        let acceptedBeforeStatus = await smtp.acceptedMessages()
-
-        let statusOutput = try keychain.runCLI([
-            "send", "status",
-            requestID,
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(statusOutput.contains(#""request_id":"\#(requestID)""#))
-        XCTAssertTrue(statusOutput.contains(#""status":"pending""#))
-
-        let cancelOutput = try keychain.runCLI([
-            "send", "cancel",
-            requestID,
-            "--use-service",
-            "--agent", "codex",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(cancelOutput.contains(#""request_id":"\#(requestID)""#))
-        XCTAssertTrue(cancelOutput.contains(#""status":"cancelled""#))
-        XCTAssertFalse(statusOutput.contains("cli-service-status-imap-secret"))
-        XCTAssertFalse(statusOutput.contains("cli-service-status-smtp-secret"))
-        XCTAssertFalse(cancelOutput.contains("cli-service-status-imap-secret"))
-        XCTAssertFalse(cancelOutput.contains("cli-service-status-smtp-secret"))
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeStatus.count)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(
-            try reloaded.sendRequest(id: SendRequestID(requestID)).status,
-            .cancelled
-        )
-    }
-
-    func testMCPRequestSendCanUsePlainpostServiceWithoutSMTP() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "mcp-service-request-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "mcp-service-request-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-service-send-request-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostMCPServiceSendRequestTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "mcp-service-request-imap-secret",
-            "--smtp-password", "mcp-service-request-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("mcp-service-request-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("mcp-service-request-smtp-secret"))
-        let acceptedBeforeRequest = await smtp.acceptedMessages()
-
-        let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.request_send","arguments":{"account":"acc_me_example_com","from":"me@example.com","to":"alice@example.com","subject":"MCP service follow up","body":"Tuesday works for me through MCP service bridge.","agent":"codex","reason":"Prepare through MCP service"}}}"#
+        let mcpRequests = [
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.request_send","arguments":{"account":"acc_me_example_com","from":"me@example.com","to":"alice@example.com","subject":"MCP follow up","body":"Through MCP.","reason":"Prepare"}}}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_x"}}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"email.cancel_send_request","arguments":{"request_id":"srq_drf_x","agent":"codex"}}}"#,
         ].joined(separator: "\n")
-
-        let output = try keychain.runCLI(
+        let mcpOutput = try keychain.runCLI(
             ["mcp", "serve", "--use-service", "--db-path", dbURL.path],
-            stdin: requests + "\n"
+            stdin: mcpRequests + "\n"
         )
-
-        XCTAssertTrue(output.contains(#""id":1"#))
-        XCTAssertTrue(output.contains(#""draft_id":"drf_mcp_1""#))
-        XCTAssertTrue(output.contains(#""request_id":"srq_drf_mcp_1""#))
-        XCTAssertTrue(output.contains(#""status":"pending""#))
-        XCTAssertFalse(output.contains("mcp-service-request-imap-secret"))
-        XCTAssertFalse(output.contains("mcp-service-request-smtp-secret"))
+        for id in 1...3 {
+            XCTAssertTrue(mcpOutput.contains(#""id":\#(id)"#), mcpOutput)
+        }
+        // The unpaired MCP client is refused before anything is opened (B1).
+        XCTAssertEqual(mcpOutput.components(separatedBy: #""code":"NOT_PAIRED""#).count - 1, 3, mcpOutput)
+        XCTAssertFalse(mcpOutput.contains(#""result""#), mcpOutput)
 
         let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeRequest.count)
-
+        XCTAssertEqual(accepted.count, acceptedBefore.count)
         let reloaded = try SQLiteMailStore(path: dbURL.path)
         try reloaded.migrate()
-        let draft = try reloaded.draft(id: DraftID("drf_mcp_1"))
-        XCTAssertEqual(draft.accountID, AccountID("acc_me_example_com"))
-        XCTAssertEqual(draft.from, EmailAddress("me@example.com"))
-        XCTAssertEqual(draft.to, [EmailAddress("alice@example.com")])
-        XCTAssertEqual(draft.subject, "MCP service follow up")
-        XCTAssertEqual(draft.bodyPlain, "Tuesday works for me through MCP service bridge.")
-        let request = try reloaded.sendRequest(
-            id: SendRequestID("srq_drf_mcp_1")
-        )
-        XCTAssertEqual(request.draftID, draft.id)
-        XCTAssertEqual(request.requestedBy, "plainpost")
-        XCTAssertEqual(request.status, .pending)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("mcp-service-request-imap-secret"))
-        XCTAssertFalse(dbText.contains("mcp-service-request-smtp-secret"))
+        XCTAssertEqual(reloaded.approvalQueueRequests.count, 0)
+        for creator in ["codex", "cli", "plainpost"] {
+            XCTAssertEqual(
+                try reloaded.drafts(requiredIDPrefix: "drf_", requiredCreatorID: creator,
+                                    accountID: AccountID("acc_me_example_com"), limit: 10).count,
+                0, creator
+            )
+        }
+        for output in outputs + [mcpOutput] {
+            XCTAssertFalse(output.contains("no-service-smtp-secret"))
+        }
     }
 
-    func testMCPSyncDraftUsesPlainpostServiceStoredCredentials() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "mcp-draft-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "mcp-draft-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-draft-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostMCPDraftSyncTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "mcp-draft-imap-secret",
-            "--smtp-password", "mcp-draft-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("mcp-draft-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("mcp-draft-smtp-secret"))
-
-        let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.create_draft","arguments":{"account":"acc_me_example_com","from":"me@example.com","to":"alice@example.com","subject":"MCP synced draft","body":"Draft body through MCP sync."}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.sync_draft","arguments":{"draft_id":"drf_mcp_1"}}}"#
-        ].joined(separator: "\n")
-
-        let output = try keychain.runCLI(
-            ["mcp", "serve", "--use-service", "--db-path", dbURL.path, "--keychain-service", keychainService],
-            stdin: requests + "\n"
-        )
-
-        XCTAssertTrue(output.contains(#""id":1"#), output)
-        XCTAssertTrue(output.contains(#""draft_id":"drf_mcp_1""#), output)
-        XCTAssertTrue(output.contains(#""id":2"#), output)
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"draft_sync""#), output)
-        XCTAssertTrue(output.contains(#""mailbox":"Drafts""#), output)
-        XCTAssertTrue(output.contains(#""server_draft_uid":1001"#), output)
-        XCTAssertTrue(output.contains(#""server_draft_mailbox_id":"Drafts""#), output)
-        XCTAssertTrue(output.contains(#""synced_to_server":true"#), output)
-        XCTAssertFalse(output.contains("mcp-draft-imap-secret"))
-        XCTAssertFalse(output.contains("mcp-draft-smtp-secret"))
-
-        let appended = imap.appendedMessages
-        guard let remoteDraft = appended.first else {
-            XCTFail("Expected MCP service Drafts append. Output: \(output)")
-            return
-        }
-        XCTAssertEqual(appended.count, 1)
-        XCTAssertEqual(remoteDraft.uid, 1001)
-        XCTAssertEqual(remoteDraft.mailbox, "Drafts")
-        XCTAssertEqual(remoteDraft.flags, ["\\Draft"])
-        XCTAssertTrue(remoteDraft.data.contains("Subject: MCP synced draft"))
-        XCTAssertTrue(remoteDraft.data.contains("Draft body through MCP sync."))
-        XCTAssertFalse(remoteDraft.data.contains("Bcc:"))
-        XCTAssertEqual(
-            imap.loginAttempts.last,
-            LocalIMAPLoginAttempt(username: "me@example.com", password: "mcp-draft-imap-secret")
-        )
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let draft = try reloaded.draft(id: DraftID("drf_mcp_1"))
-        XCTAssertEqual(draft.accountID, AccountID("acc_me_example_com"))
-        XCTAssertEqual(draft.from, EmailAddress("me@example.com"))
-        XCTAssertEqual(draft.serverDraftUID, 1001)
-        XCTAssertEqual(draft.serverDraftMailboxID, "Drafts")
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("mcp-draft-imap-secret"))
-        XCTAssertFalse(dbText.contains("mcp-draft-smtp-secret"))
-    }
-
-    func testMCPSmartInboxBatchUsesPlainpostServiceStoredCredentials() async throws {
-        let newsletter = MessageSummary(
-            id: MessageID("msg_uid_1"),
-            threadID: ThreadID("thr_newsletter_1"),
-            from: EmailAddress("newsletter@example.com"),
-            subject: "Weekly Product Updates",
-            preview: "This week in product news.",
-            smartCategory: .newsletter
-        )
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "mcp-smart-imap-secret",
-            message: newsletter,
-            extraMailboxes: [.init(path: "Archive")]
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "mcp-smart-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-smart-inbox-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostMCPSmartInboxTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "mcp-smart-imap-secret",
-            "--smtp-password", "mcp-smart-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("mcp-smart-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("mcp-smart-smtp-secret"))
-
-        let syncOutput = try keychain.runCLI([
-            "account", "sync",
-            "acc_me_example_com",
-            "--use-service",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(syncOutput.contains(#""message_ids":[]"#), syncOutput)
-
-        let syncedStore = try SQLiteMailStore(path: dbURL.path)
-        try syncedStore.migrate()
-        _ = try syncedStore.recategorize(
-            MessageID("msg_acc_me_example_com_inbox_1_1"),
-            as: .newsletter,
-            actor: PlainpostFixtures.codexActor
-        )
-        _ = try syncedStore.markSeen(
-            MessageID("msg_acc_me_example_com_inbox_1_1"),
-            seen: false,
-            actor: PlainpostFixtures.codexActor
-        )
-
-        let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.smart_inbox_batch","arguments":{"category":"newsletters","action":"archive-read","account":"acc_me_example_com"}}}"#
-        ].joined(separator: "\n")
-
-        let output = try keychain.runCLI(
-            ["mcp", "serve", "--use-service", "--db-path", dbURL.path, "--keychain-service", keychainService],
-            stdin: requests + "\n"
-        )
-
-        XCTAssertTrue(output.contains(#""service":"PlainpostService""#), output)
-        XCTAssertTrue(output.contains(#""action":"smart_inbox_batch""#), output)
-        XCTAssertTrue(output.contains(#""affected_count":1"#), output)
-        XCTAssertTrue(output.contains(#""message_ids":["msg_acc_me_example_com_inbox_1_1"]"#), output)
-        XCTAssertTrue(output.contains(#""mailbox":"Archive""#), output)
-        XCTAssertFalse(output.contains("mcp-smart-imap-secret"))
-        XCTAssertFalse(output.contains("mcp-smart-smtp-secret"))
-        XCTAssertEqual(imap.archivedUIDs, [1])
-        XCTAssertEqual(imap.deletedUIDs, [1])
-        XCTAssertEqual(imap.expungeCount, 1)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.messages.first(where: { $0.id == MessageID("msg_acc_me_example_com_inbox_1_1") })?.isSeen, true)
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("mcp-smart-imap-secret"))
-        XCTAssertFalse(dbText.contains("mcp-smart-smtp-secret"))
-    }
-
-    func testMCPServiceSendStatusAndCancelUsePlainpostService() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "mcp-service-status-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "mcp-service-status-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-service-status-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostMCPServiceStatusTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runCLI([
-            "account", "add",
-            "--use-service",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "mcp-service-status-imap-secret",
-            "--smtp-password", "mcp-service-status-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ])
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        let acceptedBeforeStatus = await smtp.acceptedMessages()
-
-        let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.request_send","arguments":{"account":"acc_me_example_com","from":"me@example.com","to":"alice@example.com","subject":"MCP service status follow up","body":"Tuesday works for me through MCP service status.","agent":"codex","reason":"Prepare through MCP service status"}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#,
-            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"email.cancel_send_request","arguments":{"request_id":"srq_drf_mcp_1","agent":"codex"}}}"#,
-            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#
-        ].joined(separator: "\n")
-
-        let output = try keychain.runCLI(
-            ["mcp", "serve", "--use-service", "--db-path", dbURL.path],
-            stdin: requests + "\n"
-        )
-
-        XCTAssertTrue(output.contains(#""id":1"#), output)
-        XCTAssertTrue(output.contains(#""request_id":"srq_drf_mcp_1""#))
-        XCTAssertTrue(output.contains(#""id":2"#))
-        XCTAssertTrue(output.contains(#""status":"pending""#))
-        XCTAssertTrue(output.contains(#""id":3"#))
-        XCTAssertTrue(output.contains(#""status":"cancelled""#))
-        XCTAssertTrue(output.contains(#""id":4"#))
-        XCTAssertFalse(output.contains("mcp-service-status-imap-secret"))
-        XCTAssertFalse(output.contains("mcp-service-status-smtp-secret"))
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeStatus.count)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(
-            try reloaded.sendRequest(id: SendRequestID("srq_drf_mcp_1"))
-                .status,
-            .cancelled
-        )
-    }
-
-    func testMCPSearchIgnoresRetiredGenericServiceExecutableOverride() throws {
+    func testMCPSearchIgnoresRetiredGenericServiceExecutableOverride() async throws {
         let fixture = try CLIMailSearchFixture()
         defer { fixture.removeArtifacts() }
         let dbURL = fixture.directory.appendingPathComponent("Plainpost.sqlite")
+        try await MCPTestPairing.pair(databaseURL: dbURL)
 
         let wrapper = try PlainpostServiceProcess.wrapperLoggingInvocations()
         defer {
@@ -5981,9 +3887,8 @@ final class PlainpostCLIHarnessTests: XCTestCase {
     }
 
     func testMCPIgnoresMissingRetiredGenericServiceExecutable() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-service-startup-failure-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-mcp-service-startup-failure")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let missingService = FileManager.default.temporaryDirectory
             .appendingPathComponent("missing-plainpost-service-\(UUID().uuidString)")
@@ -5998,15 +3903,15 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         )
 
         XCTAssertTrue(output.contains(#""id":1"#), output)
-        XCTAssertFalse(output.contains(#""error""#), output)
-        XCTAssertTrue(output.contains(#""request_id""#), output)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: dbURL.path), output)
+        // The retired executable is never started; the unpaired client's request fails, saving nothing (R4-F4, B1).
+        XCTAssertTrue(output.contains(#""code":"NOT_PAIRED""#), output)
+        XCTAssertFalse(output.contains(#""request_id""#), output)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dbURL.path), output)
     }
 
     func testMCPIgnoresHungRetiredGenericServiceExecutable() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-service-hang-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-mcp-service-hang")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let wrapper = try PlainpostServiceProcess.hangingStdioWrapper()
         defer {
@@ -6027,405 +3932,21 @@ final class PlainpostCLIHarnessTests: XCTestCase {
 
         XCTAssertLessThan(Date().timeIntervalSince(start), 8)
         XCTAssertTrue(output.contains(#""id":1"#), output)
-        XCTAssertFalse(output.contains(#""error""#), output)
-        XCTAssertTrue(output.contains(#""request_id""#), output)
+        XCTAssertTrue(output.contains(#""code":"NOT_PAIRED""#), output)
+        XCTAssertFalse(output.contains(#""request_id""#), output)
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: wrapper.logURL.path)
         )
     }
 
-    func testPlainpostServiceApprovalSendsPendingSQLiteRequestThroughLocalSMTP() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "service-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "service-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
 
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-approval-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
 
-        let credentials = CLITestCredentialCapability()
-        defer { credentials.clear() }
-        _ = try credentials.runCLI([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "service-imap-secret",
-            "--smtp-password", "service-smtp-secret",
-            "--db-path", dbURL.path,
-            "--json",
-        ])
-        let writer = try SQLiteMailStore(path: dbURL.path)
-        try writer.migrate()
-        let draft = try writer.createDraft(
-            Draft(
-                id: DraftID("drf_typed_service_approval"),
-                accountID: AccountID("acc_me_example_com"),
-                from: EmailAddress("me@example.com"),
-                to: [EmailAddress("alice@example.com")],
-                cc: [],
-                bcc: [],
-                subject: "Re: Availability",
-                bodyPlain: "Tuesday works for me.",
-                createdBy: "codex",
-                aiGenerated: false,
-                sourceThreadID: nil
-            ),
-            actor: PlainpostFixtures.codexActor
-        )
-        let request = try writer.requestSend(
-            draftID: draft.id,
-            actor: PlainpostFixtures.codexActor,
-            reason: "User asked me to reply"
-        )
-
-        let acceptedBeforeApproval = await smtp.acceptedMessages()
-        let approvalResult = try credentials.perform(
-            .approveSend(
-                PlainpostApprovalDecisionInput(
-                    requestID: request.id,
-                    actorID: "local-user"
-                )
-            ),
-            databaseURL: dbURL
-        )
-        XCTAssertEqual(approvalResult.kind, .approveSend)
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeApproval.count + 1)
-        let acceptedMessage = try XCTUnwrap(accepted.last)
-        XCTAssertTrue(acceptedMessage.data.contains("Subject: Re: Availability"))
-        XCTAssertTrue(acceptedMessage.data.contains("Tuesday works for me."))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let persisted = try reloaded.sendRequest(id: request.id)
-        XCTAssertEqual(persisted.status, .sent)
-        XCTAssertEqual(persisted.approvedBy, "local-user")
-        XCTAssertEqual(persisted.approvedDraftHash, draft.contentHash)
-        XCTAssertTrue(reloaded.messages.contains { $0.id == MessageID("msg_sent_\(request.id.rawValue)") })
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("service-smtp-secret"))
-    }
-
-    func testPlainpostServiceApprovalUsesSQLiteAccountAndKeychainSMTPPassword() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "stored-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "stored-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-stored-approval-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceApprovalTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "stored-imap-secret",
-            "--smtp-password", "stored-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ], timeout: 30)
-
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("stored-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("stored-smtp-secret"))
-        let acceptedBeforeApproval = await smtp.acceptedMessages()
-
-        let writer = try SQLiteMailStore(path: dbURL.path)
-        try writer.migrate()
-        let draft = Draft(
-            id: DraftID("drf_service_keychain_approval"),
-            accountID: AccountID("acc_me_example_com"),
-            from: EmailAddress("me@example.com"),
-            to: [EmailAddress("alice@example.com")],
-            cc: [],
-            bcc: [],
-            subject: "Re: Availability",
-            bodyPlain: "Tuesday works for me.",
-            createdBy: "codex",
-            aiGenerated: true,
-            sourceThreadID: ThreadID("thr_alice_1")
-        )
-        let persistedDraft = try writer.createDraft(draft, actor: PlainpostFixtures.codexActor)
-        let request = try writer.requestSend(
-            draftID: persistedDraft.id,
-            actor: PlainpostFixtures.codexActor,
-            reason: "User asked me to reply"
-        )
-
-        let approvalResult = try keychain.perform(
-            .approveSend(
-                PlainpostApprovalDecisionInput(
-                    requestID: request.id,
-                    actorID: "local-user"
-                )
-            ),
-            databaseURL: dbURL
-        )
-        XCTAssertEqual(approvalResult.kind, .approveSend)
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeApproval.count + 1)
-        let acceptedMessage = try XCTUnwrap(accepted.last)
-        XCTAssertEqual(acceptedMessage.mailFrom, EmailAddress("me@example.com"))
-        XCTAssertEqual(acceptedMessage.recipients, [EmailAddress("alice@example.com")])
-        XCTAssertTrue(acceptedMessage.data.contains("Subject: Re: Availability"))
-        XCTAssertTrue(acceptedMessage.data.contains("Tuesday works for me."))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        let persisted = try reloaded.sendRequest(id: request.id)
-        XCTAssertEqual(persisted.status, .sent)
-        XCTAssertEqual(persisted.approvedBy, "local-user")
-        XCTAssertEqual(persisted.approvedDraftHash, persistedDraft.contentHash)
-        XCTAssertTrue(reloaded.messages.contains { $0.id == MessageID("msg_sent_\(request.id.rawValue)") })
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("stored-imap-secret"))
-        XCTAssertFalse(dbText.contains("stored-smtp-secret"))
-    }
-
-    func testPlainpostServiceApprovalAppendsRemoteSentCopyWithStoredIMAPCredential() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "stored-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "stored-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-remote-sent-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceRemoteSentTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "stored-imap-secret",
-            "--smtp-password", "stored-smtp-secret",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ], timeout: 30)
-
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("stored-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("stored-smtp-secret"))
-        let acceptedBeforeApproval = await smtp.acceptedMessages()
-
-        let writer = try SQLiteMailStore(path: dbURL.path)
-        try writer.migrate()
-        let draft = Draft(
-            id: DraftID("drf_service_remote_sent"),
-            accountID: AccountID("acc_me_example_com"),
-            from: EmailAddress("me@example.com"),
-            to: [EmailAddress("alice@example.com")],
-            cc: [],
-            bcc: [],
-            subject: "Re: Availability",
-            bodyPlain: "Tuesday works for me.",
-            createdBy: "codex",
-            aiGenerated: true,
-            sourceThreadID: ThreadID("thr_alice_1")
-        )
-        let persistedDraft = try writer.createDraft(draft, actor: PlainpostFixtures.codexActor)
-        let request = try writer.requestSend(
-            draftID: persistedDraft.id,
-            actor: PlainpostFixtures.codexActor,
-            reason: "User asked me to reply"
-        )
-
-        let approvalResult = try keychain.perform(
-            .approveSend(
-                PlainpostApprovalDecisionInput(
-                    requestID: request.id,
-                    actorID: "local-user"
-                )
-            ),
-            databaseURL: dbURL
-        )
-        XCTAssertEqual(approvalResult.kind, .approveSend)
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, acceptedBeforeApproval.count + 1)
-
-        let appended = try XCTUnwrap(imap.appendedMessages.last)
-        XCTAssertEqual(appended.mailbox, "Sent")
-        XCTAssertEqual(appended.flags, ["\\Seen"])
-        XCTAssertTrue(appended.data.contains("Subject: Re: Availability"))
-        XCTAssertTrue(appended.data.contains("Tuesday works for me."))
-        XCTAssertFalse(appended.data.contains("stored-imap-secret"))
-        XCTAssertFalse(appended.data.contains("stored-smtp-secret"))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(try reloaded.sendRequest(id: request.id).status, .sent)
-        XCTAssertTrue(reloaded.messages.contains { $0.id == MessageID("msg_sent_\(request.id.rawValue)") })
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("stored-imap-secret"))
-        XCTAssertFalse(dbText.contains("stored-smtp-secret"))
-    }
-
-    func testPlainpostServiceApprovalUsesConfiguredSentMailbox() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "custom-sent-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "custom-sent-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-custom-sent-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostServiceCustomSentTests.\(UUID().uuidString)"
-        let keychain = CLITestCredentialCapability(service: keychainService)
-        defer {
-            try? keychain.deletePassword(account: "acc_me_example_com:imap")
-            try? keychain.deletePassword(account: "acc_me_example_com:smtp")
-        }
-
-        let accountOutput = try keychain.runService([
-            "account", "add",
-            "--display-name", "Personal",
-            "--email", "me@example.com",
-            "--imap-host", "127.0.0.1",
-            "--imap-port", "\(imap.port)",
-            "--smtp-host", "127.0.0.1",
-            "--smtp-port", "\(smtp.port)",
-            "--username", "me@example.com",
-            "--imap-password", "custom-sent-imap-secret",
-            "--smtp-password", "custom-sent-smtp-secret",
-            "--sent-mailbox", "Sent Items",
-            "--db-path", dbURL.path,
-            "--keychain-service", keychainService,
-            "--json"
-        ], timeout: 30)
-
-        XCTAssertTrue(accountOutput.contains(#""action":"account_add""#), accountOutput)
-        XCTAssertFalse(accountOutput.contains("custom-sent-imap-secret"))
-        XCTAssertFalse(accountOutput.contains("custom-sent-smtp-secret"))
-
-        let writer = try SQLiteMailStore(path: dbURL.path)
-        try writer.migrate()
-        XCTAssertEqual(writer.accounts.first?.sentMailbox, "Sent Items")
-        let draft = Draft(
-            id: DraftID("drf_service_custom_sent"),
-            accountID: AccountID("acc_me_example_com"),
-            from: EmailAddress("me@example.com"),
-            to: [EmailAddress("alice@example.com")],
-            cc: [],
-            bcc: [],
-            subject: "Re: Availability",
-            bodyPlain: "Tuesday works for me.",
-            createdBy: "codex",
-            aiGenerated: true,
-            sourceThreadID: ThreadID("thr_alice_1")
-        )
-        let persistedDraft = try writer.createDraft(draft, actor: PlainpostFixtures.codexActor)
-        let request = try writer.requestSend(
-            draftID: persistedDraft.id,
-            actor: PlainpostFixtures.codexActor,
-            reason: "User asked me to reply"
-        )
-
-        let approvalResult = try keychain.perform(
-            .approveSend(
-                PlainpostApprovalDecisionInput(
-                    requestID: request.id,
-                    actorID: "local-user"
-                )
-            ),
-            databaseURL: dbURL
-        )
-        XCTAssertEqual(approvalResult.kind, .approveSend)
-
-        let appended = try XCTUnwrap(imap.appendedMessages.last)
-        XCTAssertEqual(appended.mailbox, "Sent Items")
-        XCTAssertEqual(appended.flags, ["\\Seen"])
-        XCTAssertTrue(appended.data.contains("Subject: Re: Availability"))
-        XCTAssertFalse(appended.data.contains("custom-sent-imap-secret"))
-        XCTAssertFalse(appended.data.contains("custom-sent-smtp-secret"))
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(try reloaded.sendRequest(id: request.id).status, .sent)
-        XCTAssertTrue(reloaded.mailboxes.contains { $0.path == "Sent Items" && $0.specialUse == "\\Sent" })
-        XCTAssertTrue(reloaded.messages.contains { $0.id == MessageID("msg_sent_\(request.id.rawValue)") })
-
-        let dbText = String(decoding: try Data(contentsOf: dbURL), as: UTF8.self)
-        XCTAssertFalse(dbText.contains("custom-sent-imap-secret"))
-        XCTAssertFalse(dbText.contains("custom-sent-smtp-secret"))
-    }
 
     func testPlainpostServiceRejectsRetiredGenericStdioWithoutMutatingQueue()
         async throws
     {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-service-stdio-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-service-stdio")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let writer = try SQLiteMailStore(path: dbURL.path)
         try writer.migrate()
@@ -6489,16 +4010,17 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         )
     }
 
-    func testMCPStdioListsAndCallsSafeTools() throws {
+    func testMCPStdioListsAndCallsSafeTools() async throws {
         let fixture = try CLIMailSearchFixture()
         defer { fixture.removeArtifacts() }
+        try await MCPTestPairing.pair(databaseURL: fixture.directory.appendingPathComponent("Plainpost.sqlite"))
+        // Labels and drafts are Plainpost Service's and none runs here (R4 m6, R4-F4): they fail, nothing is
+        // reported done. Categories can't change from the command line. Direct send is never a tool.
         let requests = [
             #"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#,
             #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.search","arguments":{"query":"project","limit":5}}}"#,
-            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"email.add_label","arguments":{"message_id":"msg_alice_1","label":"Needs Reply"}}}"#,
             #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"email.recategorize","arguments":{"message_id":"msg_alice_1","category":"support"}}}"#,
-            #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"email.remove_label","arguments":{"message_id":"msg_alice_1","label":"Needs Reply"}}}"#,
-            #"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"email.create_draft","arguments":{"to":"alice@example.com","subject":"MCP draft","body":"Draft body"}}}"#,
+            #"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"email.create_draft","arguments":{"account_id":"acc_cli_primary","to":"alice@example.com","subject":"MCP draft","body":"Draft body"}}}"#,
             #"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"email.update_draft","arguments":{"draft_id":"drf_mcp_1","subject":"Updated MCP draft","body":"Updated body"}}}"#,
             #"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"email.delete_draft","arguments":{"draft_id":"drf_mcp_1"}}}"#,
             #"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"email.send_now","arguments":{}}}"#
@@ -6520,11 +4042,10 @@ final class PlainpostCLIHarnessTests: XCTestCase {
             output.contains(#""bestMatchingMessageID":"msg_cli_primary""#),
             output
         )
-        XCTAssertTrue(output.contains(#""labels":["Needs Reply"]"#))
-        XCTAssertTrue(output.contains(#""category":"support""#))
-        XCTAssertTrue(output.contains(#""draft_id":"drf_mcp_1""#))
-        XCTAssertTrue(output.contains(#""subject":"Updated MCP draft""#), output)
-        XCTAssertTrue(output.contains(#""status":"deleted""#), output)
+        XCTAssertFalse(output.contains(#""category":"support""#))
+        XCTAssertEqual(output.components(separatedBy: #""code":"SERVICE_UNAVAILABLE""#).count - 1, 3, output)
+        XCTAssertFalse(output.contains(#""draft_id""#), output)
+        XCTAssertFalse(output.contains(#""status":"deleted""#), output)
         XCTAssertTrue(output.contains(#""id":14"#))
         XCTAssertTrue(output.contains(#""error""#))
         XCTAssertFalse(output.contains(#""email.send_now""#))
@@ -6537,6 +4058,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
     {
         let fixture = try CLIMailSearchFixture()
         defer { fixture.removeArtifacts() }
+        try await MCPTestPairing.pair(databaseURL: fixture.directory.appendingPathComponent("Plainpost.sqlite"))
         let request = MailSearchRequest(
             query: "project",
             scope: MailSearchSelectionScope(
@@ -6551,7 +4073,7 @@ final class PlainpostCLIHarnessTests: XCTestCase {
                 .appendingPathComponent("Plainpost.sqlite").path
         )
         try directStore.migrate()
-        let direct = try await SQLiteMailSearchService(
+        let direct = try await CoreMailSearchService(
             store: directStore
         ).search(request)
         let mcpArguments: [String: Any] = [
@@ -6589,9 +4111,10 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertFalse(mcpOutput.contains("msg_alice_1"), mcpOutput)
     }
 
-    func testMCPSearchMapsTypedErrorsWithoutLeakingQueryText() throws {
+    func testMCPSearchMapsTypedErrorsWithoutLeakingQueryText() async throws {
         let fixture = try CLIMailSearchFixture()
         defer { fixture.removeArtifacts() }
+        try await MCPTestPairing.pair(databaseURL: fixture.directory.appendingPathComponent("Plainpost.sqlite"))
         let privateQuery = #""private\q""#
         let mcpCall = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0",
@@ -6612,9 +4135,10 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertFalse(output.contains(privateQuery), output)
     }
 
-    func testMCPSearchAllowsOmittedQueryOnlyWithStructuralScope() throws {
+    func testMCPSearchAllowsOmittedQueryOnlyWithStructuralScope() async throws {
         let fixture = try CLIMailSearchFixture()
         defer { fixture.removeArtifacts() }
+        try await MCPTestPairing.pair(databaseURL: fixture.directory.appendingPathComponent("Plainpost.sqlite"))
 
         func call(arguments: [String: Any], id: Int) throws -> String {
             let request = try JSONSerialization.data(withJSONObject: [
@@ -6644,9 +4168,10 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertTrue(unscopedOutput.contains("Invalid email.search arguments."), unscopedOutput)
     }
 
-    func testMCPSearchRejectsBooleanLimitAsInvalidArguments() throws {
+    func testMCPSearchRejectsBooleanLimitAsInvalidArguments() async throws {
         let fixture = try CLIMailSearchFixture()
         defer { fixture.removeArtifacts() }
+        try await MCPTestPairing.pair(databaseURL: fixture.directory.appendingPathComponent("Plainpost.sqlite"))
         let mcpCall = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0",
             "id": 44,
@@ -6665,9 +4190,8 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertTrue(output.contains("Invalid email.search arguments."), output)
     }
 
-    func testMCPSearchRuntimeRejectsCanonicalScopeBoundsBeforeServiceDispatch() throws {
-        let missingDatabase = FileManager.default.temporaryDirectory
-            .appendingPathComponent("missing-mcp-search-\(UUID().uuidString).sqlite")
+    func testMCPSearchRuntimeRejectsCanonicalScopeBoundsBeforeServiceDispatch() async throws {
+        let missingDatabase = SQLiteTestFiles.databaseURL("missing-mcp-search")
         let accountIDs = (0 ... MailSearchScopeContract.maximumAccountCount).map {
             "account-\($0)"
         }
@@ -6681,17 +4205,28 @@ final class PlainpostCLIHarnessTests: XCTestCase {
             ],
         ], options: [.sortedKeys])
 
-        let output = try PlainpostCLIProcess.run(
+        // An unpaired client is refused before anything is opened (B1); nothing is made.
+        let unpaired = try PlainpostCLIProcess.run(
             ["mcp", "serve", "--db-path", missingDatabase.path],
+            stdin: String(decoding: mcpCall, as: UTF8.self) + "\n"
+        )
+        XCTAssertTrue(unpaired.contains(#""code":"NOT_PAIRED""#), unpaired)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missingDatabase.path))
+
+        let fixture = try CLIMailSearchFixture()
+        defer { fixture.removeArtifacts() }
+        let databaseURL = fixture.directory.appendingPathComponent("Plainpost.sqlite")
+        try await MCPTestPairing.pair(databaseURL: databaseURL)
+        let output = try PlainpostCLIProcess.run(
+            ["mcp", "serve", "--db-path", databaseURL.path],
             stdin: String(decoding: mcpCall, as: UTF8.self) + "\n"
         )
 
         XCTAssertTrue(output.contains(#""code":-32602"#), output)
         XCTAssertTrue(output.contains("Invalid email.search arguments."), output)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: missingDatabase.path))
     }
 
-    func testMCPDoesNotExposeOrExecuteFormerAIToolsOrResources() throws {
+    func testMCPDoesNotExposeOrExecuteFormerAIToolsOrResources() async throws {
         let list = try PlainpostCLIProcess.run(
             ["mcp", "serve"],
             stdin: #"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"# + "\n"
@@ -6705,10 +4240,14 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertTrue(toolCall.contains(#""code":-32601"#))
         XCTAssertTrue(toolCall.contains("Unknown MCP tool."))
 
+        let world = try CLIReadFixtureWorld()
+        defer { world.close() }
+        try await MCPTestPairing.pair(databaseURL: world.databaseURL, writer: world.writer)
         let resources = try PlainpostCLIProcess.run(
-            ["mcp", "serve"],
+            ["mcp", "serve", "--db-path", world.databaseURL.path],
             stdin: #"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"# + "\n"
         )
+        XCTAssertTrue(resources.contains("email://smart-inbox"), resources)
         XCTAssertFalse(resources.contains("email://ai-summary/"))
 
         let resourceRead = try PlainpostCLIProcess.run(
@@ -6768,16 +4307,21 @@ final class PlainpostCLIHarnessTests: XCTestCase {
         XCTAssertTrue(searchDescription.contains("people, subject, date, state, or mailbox"))
         XCTAssertTrue(searchDescription.contains("next_cursor"))
 
-        let markSeen = try annotations(for: "email.mark_seen")
-        XCTAssertEqual(markSeen["readOnlyHint"] as? Bool, false)
-        XCTAssertEqual(markSeen["destructiveHint"] as? Bool, true)
-
-        let delete = try annotations(for: "email.delete")
-        XCTAssertEqual(delete["readOnlyHint"] as? Bool, false)
-        XCTAssertEqual(delete["destructiveHint"] as? Bool, true)
+        // The mail changes are the action contract's (agent-actions slice 7): a change is undone in Plainpost, so it is
+        // neither read-only nor destructive.
+        for name in ["mail.mark_read", "mail.trash"] {
+            let change = try annotations(for: name)
+            XCTAssertEqual(change["readOnlyHint"] as? Bool, false, name)
+            XCTAssertEqual(change["destructiveHint"] as? Bool, false, name)
+        }
     }
 
-    func testMCPSendStatusAndCancelUseStoredRequestState() throws {
+    /// The fixture once answered pending and cancelled for `srq_drf_reply_1` and saved nothing (R4-F4): without
+    /// Plainpost Service these fail, and a missing request is no different.
+    func testMCPSendStatusAndCancelFailWithoutTheService() throws {
+        let dataDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("plainpost-mcp-data-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dataDir) }
         let requests = [
             #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.request_send","arguments":{"draft_id":"drf_reply_1"}}}"#,
             #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_reply_1"}}}"#,
@@ -6786,230 +4330,99 @@ final class PlainpostCLIHarnessTests: XCTestCase {
             #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"email.cancel_send_request","arguments":{"request_id":"srq_missing"}}}"#
         ].joined(separator: "\n")
 
-        let output = try PlainpostCLIProcess.run(["mcp", "serve"], stdin: requests + "\n")
+        let output = try PlainpostCLIProcess.run(
+            ["mcp", "serve"], stdin: requests + "\n", environment: ["PLAINPOST_DATA_DIR": dataDir.path]
+        )
 
-        XCTAssertTrue(output.contains(#""id":1"#))
-        XCTAssertTrue(output.contains(#""request_id":"srq_drf_reply_1""#))
-        XCTAssertTrue(output.contains(#""id":2"#))
-        XCTAssertTrue(output.contains(#""status":"pending""#))
-        XCTAssertTrue(output.contains(#""id":3"#))
-        XCTAssertTrue(output.contains(#""status":"cancelled""#))
-        XCTAssertTrue(output.contains(#""id":4"#))
-        XCTAssertTrue(output.contains(#""id":5"#))
-        XCTAssertTrue(output.contains("Send request not found."))
-        XCTAssertFalse(output.contains(#""request_id":"srq_missing""#))
+        for id in 1...5 {
+            XCTAssertTrue(output.contains(#""id":\#(id)"#), output)
+        }
+        // An unpaired client is refused before anything is opened (B1).
+        XCTAssertEqual(output.components(separatedBy: #""code":"NOT_PAIRED""#).count - 1, 5, output)
+        XCTAssertFalse(output.contains(#""result""#), output)
+        XCTAssertFalse(output.contains(#""status":"pending""#))
+        XCTAssertFalse(output.contains(#""status":"cancelled""#))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dataDir.appendingPathComponent("Plainpost.sqlite").path))
         XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
         XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
     }
 
-    func testMCPStdioSendQueuePersistsAcrossSQLiteSessions() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mcp-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let firstSession = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.create_draft","arguments":{"to":"alice@example.com","subject":"Durable MCP draft","body":"Persist this draft"}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.request_send","arguments":{"draft_id":"drf_mcp_1"}}}"#,
-            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#
-        ].joined(separator: "\n")
-
-        let firstOutput = try PlainpostCLIProcess.run(
-            ["mcp", "serve", "--db-path", dbURL.path],
-            stdin: firstSession + "\n"
-        )
-
-        XCTAssertTrue(firstOutput.contains(#""id":1"#))
-        XCTAssertTrue(firstOutput.contains(#""draft_id":"drf_mcp_1""#))
-        XCTAssertTrue(firstOutput.contains(#""id":2"#))
-        XCTAssertTrue(firstOutput.contains(#""request_id":"srq_drf_mcp_1""#))
-        XCTAssertTrue(firstOutput.contains(#""id":3"#))
-        XCTAssertTrue(firstOutput.contains(#""status":"pending""#))
-
-        let secondSession = [
-            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#,
-            #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"email.cancel_send_request","arguments":{"request_id":"srq_drf_mcp_1"}}}"#,
-            #"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#
-        ].joined(separator: "\n")
-
-        let secondOutput = try PlainpostCLIProcess.run(
-            ["mcp", "serve", "--db-path", dbURL.path],
-            stdin: secondSession + "\n"
-        )
-
-        XCTAssertTrue(secondOutput.contains(#""id":4"#))
-        XCTAssertTrue(secondOutput.contains(#""status":"pending""#))
-        XCTAssertTrue(secondOutput.contains(#""id":5"#))
-        XCTAssertTrue(secondOutput.contains(#""status":"cancelled""#))
-        XCTAssertTrue(secondOutput.contains(#""id":6"#))
-        XCTAssertTrue(secondOutput.contains(#""status":"cancelled""#))
-        XCTAssertFalse(firstOutput.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(firstOutput.localizedCaseInsensitiveContains("secret"))
-        XCTAssertFalse(secondOutput.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(secondOutput.localizedCaseInsensitiveContains("secret"))
-    }
-
-    func testMCPStdioSendQueueUsesDefaultDataDirectoryAcrossSessions() throws {
+    /// `--db-path` and `PLAINPOST_DATA_DIR` name the store Plainpost Service writes; a store it doesn't write is
+    /// refused, never written by the MCP server itself, across sessions alike.
+    func testMCPDraftAndSendQueueNeverWritesAStoreWithoutTheService() throws {
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-mcp")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let dataDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("plainpost-mcp-data-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dataDir) }
-        let environment = ["PLAINPOST_DATA_DIR": dataDir.path]
 
-        let firstSession = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.create_draft","arguments":{"to":"alice@example.com","subject":"Default MCP draft","body":"Persist through default store"}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.request_send","arguments":{"draft_id":"drf_mcp_1"}}}"#,
+        let session = [
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.create_draft","arguments":{"account_id":"acc_personal","to":"alice@example.com","subject":"Durable MCP draft","body":"Persist this draft"}}}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.request_send","arguments":{"account_id":"acc_personal","to":"alice@example.com","subject":"S","body":"B"}}}"#,
             #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#
         ].joined(separator: "\n")
 
-        let firstOutput = try PlainpostCLIProcess.run(
-            ["mcp", "serve"],
-            stdin: firstSession + "\n",
-            environment: environment
-        )
-
-        XCTAssertTrue(firstOutput.contains(#""draft_id":"drf_mcp_1""#))
-        XCTAssertTrue(firstOutput.contains(#""request_id":"srq_drf_mcp_1""#))
-        XCTAssertTrue(firstOutput.contains(#""status":"pending""#))
-
-        let secondSession = [
-            #"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#,
-            #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"email.cancel_send_request","arguments":{"request_id":"srq_drf_mcp_1"}}}"#,
-            #"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"email.send_status","arguments":{"request_id":"srq_drf_mcp_1"}}}"#
-        ].joined(separator: "\n")
-
-        let secondOutput = try PlainpostCLIProcess.run(
-            ["mcp", "serve"],
-            stdin: secondSession + "\n",
-            environment: environment
-        )
-
-        XCTAssertTrue(secondOutput.contains(#""id":4"#))
-        XCTAssertTrue(secondOutput.contains(#""status":"pending""#))
-        XCTAssertTrue(secondOutput.contains(#""id":5"#))
-        XCTAssertTrue(secondOutput.contains(#""status":"cancelled""#))
-        XCTAssertTrue(secondOutput.contains(#""id":6"#))
-        XCTAssertTrue(secondOutput.contains(#""status":"cancelled""#))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: dataDir.appendingPathComponent("Plainpost.sqlite").path))
-        XCTAssertFalse(firstOutput.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(firstOutput.localizedCaseInsensitiveContains("secret"))
-        XCTAssertFalse(secondOutput.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(secondOutput.localizedCaseInsensitiveContains("secret"))
+        for (arguments, environment) in [
+            (["mcp", "serve", "--db-path", dbURL.path], [String: String]()),
+            (["mcp", "serve"], ["PLAINPOST_DATA_DIR": dataDir.path]),
+        ] {
+            let output = try PlainpostCLIProcess.run(arguments, stdin: session + "\n", environment: environment)
+            // Unpaired, refused before anything is opened (B1); paired, the service's (PlainpostCLIRoutingTests).
+            XCTAssertEqual(output.components(separatedBy: #""code":"NOT_PAIRED""#).count - 1, 3, output)
+            XCTAssertFalse(output.contains(#""draft_id""#), output)
+            XCTAssertFalse(output.contains(#""status":"pending""#), output)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dbURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dataDir.appendingPathComponent("Plainpost.sqlite").path))
     }
 
-    func testMCPStdioListsAndReadsSafeResources() throws {
+    /// Resources are the installed store's (P5-cli; `PlainpostCLICoreReadTests` checks each payload), read by the
+    /// executable through its own reader core.
+    func testMCPStdioListsAndReadsSafeResources() async throws {
+        let world = try CLIReadFixtureWorld()
+        defer { world.close() }
+        try await MCPTestPairing.pair(databaseURL: world.databaseURL, writer: world.writer)
+        let message = CLIReadFixtureWorld.firstMessageID.rawValue
         let requests = [
             #"{"jsonrpc":"2.0","id":1,"method":"resources/list","params":{}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"email://message/msg_alice_1"}}"#,
-            #"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"email://thread/thr_alice_1"}}"#,
-            #"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"email://draft/drf_reply_1"}}"#,
-            #"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"email://send-request/srq_drf_reply_1"}}"#,
-            #"{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"email://smart-inbox"}}"#
+            #"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"email://message/\#(message)"}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"email://thread/\#(world.threadID.rawValue)"}}"#,
+            #"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"email://smart-inbox"}}"#
         ].joined(separator: "\n")
 
-        let output = try PlainpostCLIProcess.run(["mcp", "serve"], stdin: requests + "\n")
+        let output = try PlainpostCLIProcess.run(["mcp", "serve", "--db-path", world.databaseURL.path], stdin: requests + "\n")
 
-        XCTAssertTrue(output.contains(#""uri":"email://message/msg_alice_1""#))
-        XCTAssertTrue(output.contains(#""uri":"email://thread/thr_alice_1""#))
-        XCTAssertTrue(output.contains(#""uri":"email://draft/drf_reply_1""#))
-        XCTAssertTrue(output.contains(#""uri":"email://send-request/srq_drf_reply_1""#))
-        XCTAssertTrue(output.contains(#""uri":"email://smart-inbox""#))
-        XCTAssertTrue(output.contains(#""subject":"Availability""#))
-        XCTAssertTrue(output.contains(#""body":"Can you meet next Tuesday?""#))
+        XCTAssertTrue(output.contains(#""uri":"email://message/\#(message)""#), output)
+        XCTAssertTrue(output.contains(#""uri":"email://thread/\#(world.threadID.rawValue)""#), output)
+        XCTAssertTrue(output.contains(#""uri":"email://smart-inbox""#), output)
+        XCTAssertTrue(output.contains(#""subject":"\#(CLIReadFixtureWorld.subject)""#), output)
+        XCTAssertTrue(output.contains(#""body":"\#(CLIReadFixtureWorld.body)""#), output)
+        XCTAssertFalse(output.contains("drf_reply_1"), "no fixture draft")
         XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
         XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
     }
 
-    func testMCPBodyReadsHonorRestrictedAgentPermission() throws {
+    /// An MCP client reads bodies and never an attachment list, whatever the former `PLAINPOST_AGENT_*` switches in the
+    /// environment say (agent-actions slice 7: they are gone; reads come under the grant with the read actions).
+    func testMCPReadsIgnoreTheRetiredAgentEnvironmentSwitches() async throws {
+        let world = try CLIReadFixtureWorld()
+        defer { world.close() }
+        try await MCPTestPairing.pair(databaseURL: world.databaseURL, writer: world.writer)
+        let message = CLIReadFixtureWorld.firstMessageID.rawValue
         let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.read","arguments":{"message_id":"msg_alice_1","include":"body"}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"email://message/msg_alice_1"}}"#
+            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.read","arguments":{"message_id":"\#(message)","include":"body"}}}"#,
+            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.read","arguments":{"message_id":"\#(message)","include":"attachments"}}}"#,
         ].joined(separator: "\n")
 
         let output = try PlainpostCLIProcess.run(
-            ["mcp", "serve"],
+            ["mcp", "serve", "--db-path", world.databaseURL.path],
             stdin: requests + "\n",
-            environment: ["PLAINPOST_AGENT_READ_BODY": "false"]
+            environment: ["PLAINPOST_AGENT_READ_BODY": "false", "PLAINPOST_AGENT_READ_ATTACHMENTS": "true"]
         )
 
-        XCTAssertTrue(output.contains(#""id":1"#))
-        XCTAssertTrue(output.contains(#""id":2"#))
-        XCTAssertTrue(output.contains(#""error""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to read message bodies."))
-        XCTAssertFalse(output.contains("Can you meet next Tuesday?"))
+        XCTAssertTrue(output.contains(CLIReadFixtureWorld.body), output)
+        XCTAssertTrue(output.contains("Actor is not allowed to read attachments."), output)
         XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
-    }
-
-    func testMCPAttachmentReadsHonorRestrictedAgentPermission() throws {
-        let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.read","arguments":{"message_id":"msg_alice_1","include":"attachments"}}}"#
-        ].joined(separator: "\n")
-
-        let output = try PlainpostCLIProcess.run(
-            ["mcp", "serve"],
-            stdin: requests + "\n",
-            environment: ["PLAINPOST_AGENT_READ_ATTACHMENTS": "false"]
-        )
-
-        XCTAssertTrue(output.contains(#""id":1"#))
-        XCTAssertTrue(output.contains(#""error""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to read attachments."))
-        XCTAssertFalse(output.contains(#""attachments""#))
-        XCTAssertFalse(output.contains("Can you meet next Tuesday?"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
-    }
-
-    func testMCPMutationToolsHonorRestrictedAgentPermissions() throws {
-        let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.create_draft","arguments":{"to":"alice@example.com","subject":"Blocked draft","body":"Draft body"}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.request_send","arguments":{"draft_id":"drf_reply_1"}}}"#
-        ].joined(separator: "\n")
-
-        let output = try PlainpostCLIProcess.run(
-            ["mcp", "serve"],
-            stdin: requests + "\n",
-            environment: [
-                "PLAINPOST_AGENT_CREATE_DRAFTS": "false",
-                "PLAINPOST_AGENT_REQUEST_SEND": "false"
-            ]
-        )
-
-        XCTAssertTrue(output.contains(#""id":1"#))
-        XCTAssertTrue(output.contains(#""id":2"#))
-        XCTAssertTrue(output.contains(#""error""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to create drafts."))
-        XCTAssertTrue(output.contains("Actor is not allowed to request sends."))
-        XCTAssertFalse(output.contains(#""draft_id":"drf_mcp_1""#))
-        XCTAssertFalse(output.contains(#""request_id":"srq_drf_reply_1""#))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
-    }
-
-    func testMCPMessageMutationToolsHonorRestrictedAgentPermissions() throws {
-        let requests = [
-            #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"email.add_label","arguments":{"message_id":"msg_alice_1","label":"Needs Reply"}}}"#,
-            #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"email.recategorize","arguments":{"message_id":"msg_alice_1","category":"support"}}}"#
-        ].joined(separator: "\n")
-
-        let output = try PlainpostCLIProcess.run(
-            ["mcp", "serve"],
-            stdin: requests + "\n",
-            environment: [
-                "PLAINPOST_AGENT_ADD_LABELS": "false",
-                "PLAINPOST_AGENT_RECATEGORIZE": "false",
-                "PLAINPOST_AGENT_MARK_SEEN": "false"
-            ]
-        )
-
-        XCTAssertTrue(output.contains(#""id":1"#))
-        XCTAssertTrue(output.contains(#""id":2"#))
-        XCTAssertTrue(output.contains(#""error""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to modify labels."))
-        XCTAssertTrue(output.contains("Actor is not allowed to recategorize messages."))
-        XCTAssertFalse(output.contains(#""labels":["Needs Reply"]"#))
-        XCTAssertFalse(output.contains(#""category":"support""#))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
     }
 
     private func cliData(_ output: String) throws -> [String: Any] {
@@ -7073,6 +4486,10 @@ private final class PackagingScriptFixture {
     static let packageTestMarker = "Plainpost package fixture v1\n"
 
     let rootURL: URL
+    /// The fixture's own directory, which its scripts get as TMPDIR: the per-user temp directory is shared by every
+    /// test process, and a hook that globbed `$TMPDIR/plainpost-package-preflight.*` there edited another run's copy
+    /// (issue #115).
+    private let parentURL: URL
     private let repositoryRootURL: URL
     var bundleURL: URL {
         rootURL.appendingPathComponent(
@@ -7086,7 +4503,10 @@ private final class PackagingScriptFixture {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        rootURL = FileManager.default.temporaryDirectory
+        parentURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ppk-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: parentURL, withIntermediateDirectories: false)
+        rootURL = parentURL
             .appendingPathComponent("plainpost-packaging-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
             at: rootURL.appendingPathComponent("Scripts", isDirectory: true),
@@ -7100,7 +4520,7 @@ private final class PackagingScriptFixture {
     }
 
     func remove() {
-        try? FileManager.default.removeItem(at: rootURL)
+        try? FileManager.default.removeItem(at: parentURL)
     }
 
     func repositoryScriptExists(named name: String) -> Bool {
@@ -7150,6 +4570,8 @@ private final class PackagingScriptFixture {
         try copyRepositoryFile(
             named: "Support/PlainpostService/PlainpostService.entitlements"
         )
+        // The service's alerts play the app's sound (#95).
+        try copyRepositoryFile(named: "Support/PlainpostApp/Resources/PlainpostNotification.caf")
     }
 
     @discardableResult
@@ -7296,6 +4718,13 @@ private final class PackagingScriptFixture {
                 ".build/xcode-derived/Build/Products/Debug/"
                 + "Plainpost.app/Contents/MacOS/Plainpost",
             contents: "native-app sentinel"
+        )
+        // The compiled app icon, which the service helper's alerts show too (#95).
+        try createFile(
+            relativePath:
+                ".build/xcode-derived/Build/Products/Debug/"
+                + "Plainpost.app/Contents/Resources/AppIcon.icns",
+            data: Data("icon sentinel".utf8)
         )
     }
 
@@ -7539,7 +4968,7 @@ private final class PackagingScriptFixture {
         compiler.standardOutput = output
         compiler.standardError = output
         try compiler.run()
-        compiler.waitUntilExit()
+        try compiler.waitForExit()
         guard compiler.terminationStatus == 0 else {
             let detail = String(
                 decoding: output.fileHandleForReading.readDataToEndOfFile(),
@@ -7572,6 +5001,11 @@ private final class PackagingScriptFixture {
         processEnvironment.removeValue(
             forKey: "PLAINPOST_RUNTIME_STOP_TEST_ROOT"
         )
+        // The fixture contract requires the root to sit directly in the script's TMPDIR. Foundation's
+        // temporary directory in this process can differ from the inherited TMPDIR (under
+        // `Scripts/swift-test-isolated.sh` it stays the per-user /var/folders/…/T while TMPDIR is the
+        // runner's /private/tmp/ppst.*), so the scripts get the directory the fixture was made in.
+        processEnvironment["TMPDIR"] = rootURL.deletingLastPathComponent().path
         if includeStructuralTestMode,
            name == "package-app-bundle.sh"
             || name == "select-codesign-identity.sh"
@@ -7595,7 +5029,7 @@ private final class PackagingScriptFixture {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        process.waitUntilExit()
+        try process.waitForExit()
         return (
             process.terminationStatus,
             String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
@@ -7811,6 +5245,10 @@ private actor CLIHarnessTypedServiceClient:
         )
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
+        // The service's composition starts its writer core, the process's provider transport
+        // (SMTP, Graph, OAuth); this stand-in for it does the same, or every SMTP check and send
+        // fails as `unavailable` unless an earlier test in the process happened to start one.
+        PlainpostCoreRuntime.startForTesting()
         let assembly = SQLiteCredentialVaultAssembly(
             store: store,
             provider: CLIHarnessVaultKeyProvider()
@@ -7821,7 +5259,7 @@ private actor CLIHarnessTypedServiceClient:
         let operations = PlainpostServiceOperations(
             applicationSupportURL: databaseURL.deletingLastPathComponent(),
             store: store,
-            assembly: assembly
+            assembly: assembly, nodeMailWriter: store
         )
         await operations.reopenRuntimeConstruction()
         return CLIHarnessTypedServiceClient(
@@ -7862,18 +5300,6 @@ private actor CLIHarnessTypedServiceClient:
         -> PlainpostBackgroundJobResult
     {
         try await operations.processBackgroundJobs()
-    }
-
-    func performSmartInboxBatch(
-        _ request: PlainpostSmartInboxBatchRequest
-    ) async throws -> PlainpostSmartInboxBatchResult {
-        try await operations.performSmartInboxBatch(request)
-    }
-
-    func sendBrowserApprovedReply(
-        jobID: String
-    ) async throws -> PlainpostBrowserApprovedReplyResult {
-        try await operations.sendBrowserApprovedReply(jobID: jobID)
     }
 
     func syncDraftToServer(
@@ -8266,7 +5692,7 @@ private enum PlainpostCLIProcess {
         }
         try process.run()
         if let stdin {
-            stdinPipe.fileHandleForWriting.write(Data(stdin.utf8))
+            try? stdinPipe.fileHandleForWriting.write(contentsOf: Data(stdin.utf8)) // a child that exits first: its status says why
             try stdinPipe.fileHandleForWriting.close()
         }
         let deadline = Date().addingTimeInterval(30)
@@ -8281,7 +5707,7 @@ private enum PlainpostCLIProcess {
             if process.isRunning {
                 kill(process.processIdentifier, SIGKILL)
             }
-            process.waitUntilExit()
+            try process.waitForExit()
         }
 
         let data = stdout.fileHandleForReading.readDataToEndOfFile()
@@ -8373,10 +5799,14 @@ private enum PlainpostCLIProcess {
         try? capability.fileHandleForReading.close()
         try? stdout.fileHandleForWriting.close()
         if stdin != nil { try? stdinPipe.fileHandleForReading.close() }
-        try capability.fileHandleForWriting.write(contentsOf: payload)
+        // A child that never reads the capability (a command that ignores credential forwarding) may exit before
+        // the payload is written: the write then fails with EPIPE. That is the child having finished, not a harness
+        // failure; the caller asserts on its output and exit status, which the trailer below reports.
+        var undelivered: [String] = []
+        if try !writeAll(payload, to: capability.fileHandleForWriting.fileDescriptor) { undelivered.append("capability") }
         try capability.fileHandleForWriting.close()
         if let stdin {
-            try stdinPipe.fileHandleForWriting.write(contentsOf: Data(stdin.utf8))
+            if try !writeAll(Data(stdin.utf8), to: stdinPipe.fileHandleForWriting.fileDescriptor) { undelivered.append("stdin") }
             try stdinPipe.fileHandleForWriting.close()
         }
 
@@ -8396,9 +5826,30 @@ private enum PlainpostCLIProcess {
         let exitStatus = normalExit ? (status >> 8) & 0xff : 128 + (status & 0x7f)
         let terminationReason = normalExit ? 0 : status & 0x7f
         if timedOut || output.isEmpty || exitStatus != 0 {
-            return output + "\n<plainpost status=\(exitStatus) reason=\(terminationReason) timedOut=\(timedOut)>"
+            let reader = undelivered.isEmpty ? "" : " undelivered=\(undelivered.joined(separator: ","))"
+            return output + "\n<plainpost status=\(exitStatus) reason=\(terminationReason) timedOut=\(timedOut)\(reader)>"
         }
         return output
+    }
+
+    /// Writes all of `data` to the pipe `descriptor` without raising SIGPIPE. Returns `false` when no reader is left
+    /// (EPIPE: the child exited, or closed its end, before reading it all).
+    fileprivate static func writeAll(_ data: Data, to descriptor: Int32) throws -> Bool {
+        _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
+        return try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) -> Bool in
+            var offset = 0
+            while offset < buffer.count {
+                let written = Darwin.write(descriptor, buffer.baseAddress! + offset, buffer.count - offset)
+                if written >= 0 {
+                    offset += written
+                } else if errno == EPIPE {
+                    return false
+                } else if errno != EINTR {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+            return true
+        }
     }
 
     fileprivate static func markCloseOnExec(_ descriptors: [Int32]) throws {
@@ -8457,7 +5908,7 @@ private final class InteractivePlainpostCLIProcess {
     }
 
     func writeLine(_ line: String) throws {
-        stdin.fileHandleForWriting.write(Data((line + "\n").utf8))
+        try stdin.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
     }
 
     func readLine(timeout: TimeInterval) throws -> String? {
@@ -8504,7 +5955,7 @@ private final class InteractivePlainpostCLIProcess {
             }
         }
         if process.isRunning {
-            process.waitUntilExit()
+            try? process.waitForExit()
         }
     }
 }
@@ -8592,9 +6043,11 @@ enum PlainpostServiceProcess {
         process.standardError = stdout
         try process.run()
         if let data = input.data(using: .utf8) {
-            stdin.fileHandleForWriting.write(data)
+            // Throwing, not `write(_:)`: a service that refuses before reading closes the pipe, and the legacy call
+            // raised an Objective-C exception there that ended the whole test process (seen under load, issue #115).
+            try? stdin.fileHandleForWriting.write(contentsOf: data)
         }
-        stdin.fileHandleForWriting.closeFile()
+        try? stdin.fileHandleForWriting.close()
 
         let deadline = Date().addingTimeInterval(10)
         while process.isRunning, Date() < deadline {
@@ -8608,7 +6061,7 @@ enum PlainpostServiceProcess {
             if process.isRunning {
                 kill(process.processIdentifier, SIGKILL)
             }
-            process.waitUntilExit()
+            try process.waitForExit()
         }
 
         let data = stdout.fileHandleForReading.readDataToEndOfFile()
@@ -8677,4 +6130,23 @@ enum PlainpostServiceProcess {
         }
         fatalError("could not find products directory")
     }
+}
+
+/// The account `account add` leaves on the Mac (setup's IMAP check and first sync are the core's
+/// since P4-g): the account, its Inbox and its password sign-in, for the send-request routes.
+private func seedServiceSendAccount(dbURL: URL, smtpPort: Int) throws {
+    let store = try SQLiteMailStore(path: dbURL.path)
+    try store.migrate()
+    let account = Account(
+        id: AccountID("acc_me_example_com"), displayName: "Personal", email: EmailAddress("me@example.com"),
+        username: "me@example.com", imapHost: "127.0.0.1", imapPort: 1143, smtpHost: "127.0.0.1", smtpPort: smtpPort
+    )
+    try store.cacheAccountSetup(
+        account: account,
+        inbox: Mailbox(
+            id: MailboxID("mbx_acc_me_example_com_inbox"), accountID: account.id,
+            name: "INBOX", path: "INBOX", specialUse: "\\Inbox"
+        )
+    )
+    try store.setAccountAuthentication(accountID: account.id, method: .password, state: .ready)
 }

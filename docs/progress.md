@@ -6,6 +6,619 @@ It preserves historical verification dates and SHAs; its documented PASS,
 FAIL, SKIP, and UNAVAILABLE outcomes are not replacements for historical
 milestones.
 
+## 2026-11-14 Spec A phase 7 closed (P7-d): the calendar is the core's
+
+Every calendar request on both apps is a core-api request; the core's calendar engine alone speaks node-calendar-v1
+(Node accounts over the core's lane, Direct accounts on the device). Plan: `docs/plans/2026-11-11-core-phase7-calendar-plan.md`,
+"P7-d as built" (deletions, follow-ups, gates).
+
+- [x] Swift Node calendar client, codec, schema copy and authority deleted (2,644 + 216 lines, 4 test classes);
+  `CoreCalendarBoundarySourceTests` keeps them out.
+- [x] `NodeProxyRequest` refuses `/v1/calendar`; the app route allow-list drops it.
+- [x] The Node account move's Google client ID comes from `CalendarCapabilities{pairedNode}` on both apps (and works
+  before any account is Node-backed).
+- [ ] R7: three independent reviews.
+- [ ] G5 (per-call ABI timings): pending: p7/g5.
+- [ ] Device session (TASKS.md "DEVICE"): Direct CalDAV and Google on the owner's devices.
+
+## 2026-11-05 Mac app: tab switch under 100 ms, list at 60 fps
+
+Measured by `MailPerfProbe` (`PLAINPOST_PERF_PROBE=1` or the `PlainpostPerfProbe` default; notifications
+`com.plainpost.performance.bench.{tabs,scroll,hover}` with the app's pid as object). Tab switch: input to the
+first display frame showing the new tab's rows. Scroll: the list moved at a constant speed, one step per
+1/60 s; a step whose main-thread work (layout, SwiftUI updates, Core Animation commit) passes 16.7 ms is a
+dropped frame. Release build, real two-account store, 2026-11-05 03:15 CET:
+
+| | before | after |
+|---|---|---|
+| tab switch p50 / p90 | 433 / 456 ms | 83 / 108 ms |
+| scroll 800 pt/s, frames over 16.7 ms | (List) | 0 of 603, max 13 ms |
+| scroll 2400 pt/s | 10 ms/s hitches, 6 dropped / 10 s | 0.7 %, p99 13.8 ms |
+
+- [x] Every sync re-signalled "accounts changed", so the service synced every account again: ~27 syncs a minute. `246a9c8b7`
+- [x] Split tab: kept rows per tab, no global refresh. `a91798c76`
+- [x] Unchanged Node status polls and user-record state writes redrew the whole window. `feeb907eb`
+- [x] Mac list is an NSTableView of natively drawn rows (pixel-matched to SwiftUI by test); only the row under a resting pointer is SwiftUI. `39dcb3b21`, `cd3e664ea`
+- [ ] Tab switch p90: ~45 ms of each switch is SwiftUI diffing `PlainpostRootView` (it observes most of the session); needs the root split into smaller observing views.
+- [ ] Confirm the sync-loop fix on the real store once the Keychain prompt is approved (inbox-sync jobs per minute).
+
+## 2026-11-04 Mac app: speed and Superhuman-style shell (in progress)
+
+- [x] Opening mail read the whole store on the main thread (translation cache check): `message(id:)` lookup. `f806e3e8b`
+- [x] List rows ran two SQLite queries each per render (Unmute menu entry). `f806e3e8b`
+- [x] IDLE woke on FETCH/RECENT, so real accounts synced every 2-5 s with no new mail and the app idled at 150-180% CPU. `df2bd956e`
+- [x] Shell: no toolbar band, 52pt icon rail, drawer behind ☰ (new pin key), large split tabs, header actions, airy avatar-free rows. `7da3536d9`
+- [x] Reader: centred 880pt column, flat messages, ← back (⌘[), window titled from the route, list scroll restore fixed. `cc66ef6f9`, `e8b29bf76`
+- Verification: full `PlainpostUITests` 4445 run, then the 255 touched tests pass; `AgentChatModelTests.testSuggestionsCarryIcons` and `MessageActionControllerTests.testAskMailsListStaysPerMessage` also fail on the pre-redesign commit.
+- Open: measure idle CPU and scrolling on the Release build with real mail (needs Keychain unlock); the SwiftUI `List` still re-measures rows while scrolling; compose, Settings and Calendar not restyled yet; `Scripts/package-app-bundle.sh` defaults to Debug.
+
+## 2026-10-31 Mac redesign Phase 3 verification
+
+- [x] Phase 3 (Remind Me, the Reminders view, returned reminders, Needs Plainpost Sync) verified on
+  `feat/mac-redesign-3` at `80129ae0f`. All automated gates pass; no flakes seen. The hand check found the
+  visual issues below, none of which blocks the gates.
+  - `rtk proxy python3 Scripts/verify-profile.py --profile ui --output /tmp/pp-3-verify-1793427671`: 3851
+    executed, 0 failures, 7 skipped (`AskMailLiveTests.testACleanupQuestionShowsTheStaleMailAndOffersNextSteps`
+    and six `ComposeMacSnapshotTests`, the same environment-gated seven as Phase 1c and 2). The profile ends
+    "failed: skipped tests require investigation" only because of them.
+  - `Scripts/swift-test-isolated.sh --filter 'PlainpostDBTests|PlainpostCoreTests|PlainpostNodeMailModeTests'`:
+    exit 0, 0 failures. DB 810, Core 584 (1 skip), NodeMailMode 366.
+  - `go test ./internal/node/snooze/... ./internal/node/clientapi/... ./internal/node/retention/... -count=1`
+    (Services/PlainpostGo): 700 passed in 3 packages.
+  - `Scripts/test-postgresql-18-live-matrix.sh --node-lifecycle --pass=normal` (postgres:18.6): PASS.
+  - `Scripts/test-ios-simulator-build.sh`: PlainpostUI and Plainpost build, both pass.
+  - Leftovers: `snoozeAvailable` has no matches. The `case .snoozed|.followUps` rg matches only the
+    `.followUps` cases of the feature enums in `NeedsPlainpostSyncModel.swift` and `RemindMeRoute.swift`
+    (follow-up reminder, not the old destination). The Snooze-wording rg matches only comments in
+    `SnoozedMailModel.swift` and one user-visible string, `PlainpostSyncCopy.eraseMessage` ("Snoozed mail
+    goes back to your inbox..."), which Phase 1/P1 owns and which should read "Reminders".
+- Visual check (seeded store, dark and light, own PID only; screens in `/tmp/pp-3-shots/verify-*.png`):
+  - Worked: H from the list and the reader (the popover anchors under the row or the header Remind button);
+    typing "fri 3pm" (Fri, 6 Nov 15:00) and "vendredi" (top row "Pick a date"); presets with weekday and
+    shortcut; Last used; Remove Reminder in red with "Comes back Mon 08:00" when one is set; the toast
+    "Reminder set for Sun 08:00" with Undo, and Z undoing it; ⌘K "Remind Me..." and "Go to Reminders" (G H);
+    G H opening Reminders with the "Coming back" section; Return opening the conversation from it; the
+    Reminder chip on the top Important row (dark and light); the Needs Plainpost Sync sheet for the Direct
+    account from H and from compose ⇧⌘H (follow-up wording) and ⇧⌘L (Send Later wording), "Not now" leaving
+    nothing behind; with `PLAINPOST_HOSTED_SYNC_BETA=1`, the Direct thread's sheet offers Turn on Plainpost
+    Sync / Use my own server / Not now, and Turn on opens the fake flow to the invite-code step.
+  - Off, to fix:
+    - "In 2 days" and "Next week" both read Mon 08:00 when run on a Saturday (31 Oct), so the picker shows the
+      same instant twice. Hide the duplicate, or note it.
+    - Trailing times mix formats: "18:00" (Later today), "Sun 08:00", then "Sat, 14 Nov at 08:00" (In 2 weeks).
+      Use one short format ("Sat 14 Nov 08:00") for dates beyond this week.
+    - In the picker "Last used" sits after "In 2 weeks" and takes the shortcut number 6, but the fixture's
+      Last used (Tue 09:00) is a day the presets don't cover; fine, but it reads as a sixth preset.
+    - The Reminders view is bare: plain text rows, no avatar, no selection highlight on first entry, a large
+      right margin, no section count; the "Waiting for reply" section is hidden when empty. It does not look
+      like the Inbox list. J (and the arrow keys) did not visibly move a selection with one row.
+    - After a reminder is set the thread stays in the Inbox list (the seeded stand-in doesn't move it), and
+      opening it from Reminders highlights "All Inboxes", not "Reminders", in the sidebar.
+    - The Turn on Plainpost Sync sheet leaves a tall empty area below the content (steps and invite field sit
+      in the top half of a fixed-height sheet).
+    - A returned-reminder row's layout moves between hover and rest (chip next to the star at rest, before
+      the hover buttons otherwise); the date column shifts.
+- Not run or not verified:
+  - The If no reply / Regardless group: no seeded Work thread whose newest message is the user's was found
+    (Q4 roadmap shows no group, correctly), so the group was not seen on screen.
+  - The date picker (Pick date & time...), the selection bar, the hover clock, the row "..." menu and Change
+    Time were not driven; Reminders view J/K, the "Waiting for reply" section and Remind Again were not seen.
+  - Turn on past the invite-code step (typing into the sheet's field did not register with synthetic keys).
+  - iOS: no iOS UI test references Snooze/Remind identifiers, and the Reminder chip on the iPhone simulator
+    was not captured (build only; generic simulator destination, no simulator used).
+  - Live Node end-to-end for reminders (needs the deployed Node).
+- Pending outside the branch: the Node needs deploying with migrations `0088_reminder_modes.sql` and
+  `0089_reminder_records.sql` (Phase 3 Tasks 2-3) before the apps' Remind Me modes and returned reminders
+  work. That needs the user's go-ahead; nothing was deployed or run against the user's Node.
+## 2026-10-31 Mac redesign Phase 5 verification
+
+- [x] Phase 5 (Calendar: week view, event form, guests, meeting links, B from a
+  conversation, Node-side create) verified on `feat/mac-redesign-5` at `eb788ebc5`.
+  Automated gates pass; the hand walk found the items under "Visual findings".
+  - `Scripts/verify-profile.py --profile ui` (`/tmp/pp-5-verify-1793418214`): 3865
+    executed, 0 failures, 7 skipped (the same environment-gated seven: `AskMailLiveTests` x1,
+    `ComposeMacSnapshotTests` x6); the profile ends "skipped tests require investigation".
+  - `Scripts/swift-test-isolated.sh --filter 'PlainpostDBTests|PlainpostCoreTests|PlainpostCalendarPresentationTests|PlainpostAITests'`:
+    DB 799, Core 550 (1 skipped: `EmailBodyRendererEquivalenceTests`, corpus-gated), CalendarPresentation 37,
+    AI 282; 0 failures.
+  - `go test -count=1 ./...` in `Services/PlainpostGo`: 66 packages ok, 0 failed; `go vet ./internal/node/...` clean.
+  - `generate-calendar-contract-vectors.py --check`: 1611 cases current.
+  - `Scripts/test-calendar-contract.sh`: protocol, go, parity and pg18 (PostgreSQL 18 live matrix, calendar
+    store/backup stages included) rc=0; the Swift owner rc=1, only on the two known
+    `PlainpostCLIHarnessTests.testCalendarOAuthPackagingRejectsReintroducedAssociatedDomainEntitlement` and
+    `testCalendarOAuthSignedPackagingNeedsNoAssociatedDomain` ("Structural fixture root must be a canonical
+    physical path", `Scripts/lib/plainpost-package-fixture-contract.sh`). The test, the script and
+    `package-app-bundle.sh` are byte-identical to `main`, so the same failure is on `main`; it is environmental
+    (macOS temp-dir path), not Phase 5. Every other Swift suite in that owner passes (NodeCalendar, CalendarWeek,
+    CalendarEventEditor, ThreadInvitation, CalendarOAuth, CalendarSettings, CalendarAcceptance).
+  - `bash Scripts/test-calendar-e2e.sh --fixture`: PASS, 25 cases pass, 5 live cases BLOCKED
+    (`requires-authorized-live-accounts`). An earlier run failed (lost-smtp-ack and others, sessions=2, no
+    mail): the code-port discovery probes counted as SMTP connections; fixed in `dd3d7279a`.
+  - `Scripts/test-ios-simulator-build.sh` (disk 891 GiB free): PlainpostUI and Plainpost schemes pass.
+  - Leftovers: `rg 'needs the Calendar scope|Calendar scope to Google consent' docs/superpowers/specs` no
+    matches; `rg '"Sync Node' Sources/PlainpostUI/Calendar*` no matches.
+  - Flakes: none in these runs (the Task 1 mark-read flake did not recur).
+- [x] Seeded visual walk (`Scripts/run-mac-seeded-store.sh`, own PID only, dark and light, shots
+  `/tmp/pp-5-shots/verify-*.png`). Checked by hand: Go to Calendar, slot click, slot drag (snaps to 14:00-15:45),
+  all-day row, C, T, J, Esc/discard, guest suggestions and chips, comma list typed (not pasted), meeting-link menu
+  (Google Meet; "Add Zoom link..." jumps to Settings), calendar menu opens, Cmd+Return save with the Saving
+  placeholder and "Saving event..." then "Event created . Open" toast, toast Open, B from the reader and from the
+  list, Cmd+K New Event / New Event from Conversation / Calendar Settings, event popover Open email (opens the
+  conversation) and Join (shown as `Join . meet.google.com`, not clicked), Settings > Calendars incl. Zoom link
+  validation and Save, discard prompt.
+  - Visual findings (none blocks the gates; to triage):
+    - The form popover re-positions as its content grows (guest suggestions, chips, meeting-link note); its top edge
+      jumps 20-35 pt each time, and from the all-day row it opens above the window top over the toolbar.
+    - With an uncommitted guest fragment in the field, Cmd+Shift+, did not discard, and clicking another event then
+      opened its popover over the still-open form (two popovers at once).
+    - Choosing Zoom with no link jumps to Settings and the form stays open behind it; the hint strip there still
+      says "Save event / Cancel". Coming back shows "Discard this event?" and the "Cached" banner shifts the grid by
+      35 pt, so a click on Keep Editing missed. The Zoom choice is not applied to the form afterwards.
+    - Zoom link: after an invalid link and Save, "That doesn't look like a Zoom meeting link." stays while a valid
+      link is typed, until Save; Save looks enabled for the invalid text.
+    - The Mail rail icon did not respond to a click while on Calendar (sidebar folders did); Cmd+K / the sidebar worked.
+    - B prefilled guests include the notification sender and its reply address (GitHub, reply@reply.github.example).
+    - A quoted `"Cy Dee" <cy@x.example>` shows as the bare address chip.
+    - The calendar grid jumps to 00:00 when a new event opens at "now"; the sidebar shows All Inboxes selected after
+      Open email from Smart Inbox; Settings shows "Your server has no Google Calendar client configured" beside a
+      connected Google calendar (seeded stand-in); Google Meet is pre-chosen after the first use (last used).
+  - Not driven by hand: paste of a guest list (would overwrite the shared clipboard), the T key with an open event
+    form, the calendar menu choice, the no-Sync Calendar page and sheet (the seeded store always has Sync; covered
+    by the unit tests), two windows, Join (would open a browser). Seeded Node adds no Meet link or guests, so
+    those are not checked end to end.
+  - Needs a Node deploy: yes. The Mac Phase 5 create path needs the Node's calendar create API (Go changes on
+    this branch, no migration); a Mac without the new Node cannot create events (refused, nothing recorded).
+  - Not run: real Google (Meet creation), real SMTP/Purelymail invitations, live CalDAV accounts (the e2e live cases
+    are BLOCKED without authorized accounts), Go live suites other than the PG18 matrix.
+## 2026-10-31 Mac redesign Phase 4 verification
+
+- [x] Phase 4 (signatures, Snippets rename, reply card, voice, summary line, Auto
+  Labels, Auto Drafts) verified on `feat/mac-redesign-4` after merging main
+  `be4a36eee` (merge `944a77b74`, gates at `86e70495c`). Gates pass apart from one
+  flake (below).
+  - `rtk proxy python3 Scripts/verify-profile.py --profile ui --output
+    /tmp/pp-4-verify-1793417760`: 3929 executed, 1 failure, 8 skipped. The failure was
+    `DebugSeededStoreTests.testTheCorpusFillsEveryDefaultSplit`, a stale list without the
+    built-in Auto Labels; the assertion is fixed and that suite passes on its own. The
+    whole profile wasn't run again. Skips are all env-gated: `AskMailLiveTests` (1) and
+    `ComposeMacSnapshotTests` (7).
+  - `Scripts/swift-test-isolated.sh --filter
+    'PlainpostDBTests|PlainpostCoreTests|PlainpostAITests|PlainpostOperationsTests|PlainpostServiceTests'`:
+    exit 0, 0 failures. DB 845, Core 568 (1 skip), AI 293, Operations 389, Service 148.
+  - `rtk proxy bash Scripts/test-package-login-item-contract.sh`: exit 0.
+    `Scripts/test-ios-simulator-build.sh`: pass for both schemes.
+  - Plan leftovers: the template strings are only the palette keyword, `template.v1`,
+    accessibility identifiers and the `synced-rules-templates` row ID; no old type names;
+    migrations are exactly v100-v103.
+  - Debug app: seeded store, own PID only, dark and light, screens in
+    `/tmp/pp-4-shots/verify-*.png`. Fine: reply card, discard + toast + Undo button and Z,
+    signatures Settings and picker, Snippets Settings and picker, Voice bar with the
+    stand-in, summary line, Auto Labels drawer, G L, label editor Auto Done, Auto Draft
+    card, R prefilled, list markers, Settings > AI privacy lines (Apple Intelligence).
+    The summary and Auto Draft rows were inserted into the temporary store.
+  - Send later and Remind me need Node features the seeded app doesn't have, so they
+    were seen in a build with a temporary, uncommitted patch to the feature gate.
+  - Found in the walk and fixed since (`5a8c54233`): Esc on a Send later or Remind me popover
+    closes only the popover; R resumes the conversation's saved reply, so 3 open and close
+    cycles leave one draft (a reply to a message with no Message-ID now keeps its thread when
+    reopened). Seen again in the seeded app. Still two Remind Me surfaces: Shift-Cmd-H opens the
+    time-preset picker until Phase 3's popover replaces it. The Settings sidebar row that stays
+    bold isn't ours: nothing in `SettingsRootList` sets a weight.
+  - Final review (`2945288d8`): OpenRouter privacy line, summaries without Trash and Spam, a
+    400 ms wait before the summary call, a 60 s dictation finish timeout, the row marker back
+    after a failed send, whitespace-only bodies read as empty in excerpts.
+  - After both, at `2945288d8`: UI profile `/tmp/pp-4-verify-1793427122`: 3945 executed, 1 failure,
+    8 env-gated skips. The failure is `PlainpostSyncFlowViewTests.testTheHookShowsTheBannerOncePerDateInOneWindow`
+    ("once per date", banner count 1): it passed in the earlier full run and 4 of 4 runs of its
+    suite alone, and its file matches main. A flake under load, cause not found.
+- [ ] Not verified by hand: confirming a Send later or a reminder; the card's Send;
+  Auto Done's tag and its effect on new mail; the Settings privacy line for a paid
+  provider; a real click on the footer buttons (they were pressed through accessibility);
+  the `PLAINPOST_SEEDED_VOICE` variants.
+- [ ] Needs a hand test: real microphone and speech model download; Shift-Cmd-comma on
+  Ukrainian and Russian layouts; real AI drafts and summaries; the one-time
+  reclassification of HTML-only mail on paid providers.
+
+## 2026-10-30 Row actions act on the conversation
+
+- [x] Trash, Spam, Move and Not done take the conversation from threaded lists and the
+      reader (`MailActionScope`, `MailConversationReach`); per-message lists stay per message.
+      Remind already moves the whole conversation on the Node. Not done has a batch path.
+
+## 2026-10-30 Mac redesign Phase 2 verification
+
+- [x] Phase 2 (onboarding and accounts: Welcome, Add your email with
+  provider detection, AI, splits, Plainpost Sync, devices, tutorial, Get Me To
+  Zero, Mac Settings regroup, jargon audit) verified on `feat/mac-redesign-2` at
+  `7ce773dd0` (2026-10-30). All automated gates pass. The hand check found two
+  things to fix (below); neither blocks the gates.
+  - `rtk proxy python3 Scripts/verify-profile.py --profile ui --output
+    /tmp/pp-2-verify-1793345644`: 3508 executed, 0 failures, 7 skipped, the
+    same seven environment-gated skips as Phase 1c (`AskMailLiveTests.testA
+    CleanupQuestionShowsTheStaleMailAndOffersNextSteps` and six
+    `ComposeMacSnapshotTests` cases). The profile reports "failed: skipped tests
+    require investigation" only because of them.
+  - `Scripts/swift-test-isolated.sh --filter
+    'PlainpostAccountsTests|PlainpostCoreTests|PlainpostDBTests|PlainpostServiceTests|PlainpostServiceIPCTests|PlainpostAccountRuntimeTests'`:
+    exit 0, 0 failures. Accounts 40, Core 542 (1 skip), DB 771, Service 143,
+    ServiceIPC 152, AccountRuntime 338 (3 skips). No flakes. The TLS harness
+    (needs `/opt/homebrew/bin/openssl`, absent here) and CLI harness tests are
+    not in this filter, so the known environment-only failures did not come up.
+  - `bash Scripts/test-package-login-item-contract.sh`: exit 0 (the "Killed: 9"
+    lines are the script's own fixture executables).
+  - `Scripts/test-ios-simulator-build.sh` (45+ GiB free first): PlainpostUI and
+    Plainpost schemes pass.
+  - Leftovers: `rg 'shouldPresentLegacyAccountSetup|isAccountSetupRequired|
+    "Connect an account"|Other IMAP account' Sources --glob '!**/Mobile/**'`
+    still matches `PlainpostRootView`, `PlainpostSettingsViews`, `InboxViewModel`,
+    `MailSession*` and `AccountSetupViewModel`. The two literals
+    ("Connect an account", "Other IMAP account") sit under `#if os(iOS)`; the
+    `shouldPresentLegacyAccountSetup` / `isAccountSetupRequired` property and
+    state names remain in shared code (Mac only reads them as false for
+    store-backed accounts). Task 12's `rg` checks: `Plainpost Account` is gone
+    from `Sources`; one iOS error string in `Apps/PlainpostiOS/PlainpostApp.swift`
+    and one iOS UI test remain. `"Sync Node"` literals remain in about 60
+    files by design: they are P1's lines (262 `P1` allowlist rows) and wait for
+    the P1 merge, so the plan's "only `PlainpostNodeWording`" outcome is not
+    reached yet.
+  - Debug app check: `Scripts/run-mac-seeded-store.sh` with
+    `PLAINPOST_SEEDED_ONBOARDING=1` (dark), then the built binary with
+    `-NSRequiresAquaSystemAppearance YES` (light). Own PID only (keys via
+    `CGEvent.postToPid`, clicks only after confirming the app is frontmost and
+    topmost at the point); the user's installed Plainpost (pid 84199) and
+    service were never targeted and are still running; mailto only through
+    `open -a <seeded .app>`; no real sign-in, no mail sent; both seeded
+    instances quit. Screenshots: `/tmp/pp-2-shots/verify-*.png`.
+    Walked: Welcome; Add your email (gmail.com: "Google sign-in isn't available
+    in this build." plus Server settings; outlook.com: "Outlook sign-in isn't
+    available in this build yet."; icloud.com: the app-password guide; an
+    unknown `.example` domain: Server settings with guessed imap/smtp hosts);
+    AI (Off hides the Write with AI demo, "Your own API key" shows it; Continue
+    stays disabled until a key is entered); splits (Important first, AI-only
+    rows greyed); Plainpost Sync ("Use my own server" / "Not now" only; the own
+    server sheet offers Set Up / Join with a Code); devices; the tutorial (E
+    with the Undo toast, S, ↩ to open, ↩ to reply, ⌘K, recap, Get started);
+    Get Me To Zero "Do this later"; Settings (new sidebar, General's Replay the
+    tour restarts the tour, Esc ends it, Advanced incl. Agent Approvals, G then
+    I returns to the inbox). Light: Welcome, Gmail, AI, splits, tutorial,
+    Settings General. Not seen: Outlook, iCloud and tutorial screens in light.
+  - What looked off:
+    1. **Tutorial can stall (real bug).** The tour opens the first row; in the
+       fixture that is GitHub (no usable reply address). The reader says "Reply
+       is unavailable because this message has no usable reply address", but the
+       coach still says "Hit ↩ to reply" with no Continue, and ⌘K / Esc do not
+       advance it. Only End Tour gets out. Fix: choose a thread that can be
+       replied to, or skip or auto-advance the reply step when ↩ is unavailable.
+       Opening a thread that can be replied to (Tom Okafor) continued fine.
+    2. The ↩ step's coach says "to reply" while the recap/footer bar says
+       "↩ Reply all", and the reply step says "Esc closes the reply" beside a
+       fixed "Esc End Tour" at the right edge.
+    3. Agent Approvals and AI Index Status in Settings > Advanced are plain
+       buttons, not navigation rows (the ledger's "Agent rows as navigation
+       rows" item).
+    4. Plainpost Sync page is a heading, one paragraph and two buttons at the
+       top-left of a mostly empty window; the devices page's segmented control
+       draws a divider only between "All mail" and "None".
+    5. Splits page: Receipts, Travel, Finance, Security and Social read
+       "Sorted by AI" while disabled because AI is Off (Clients and Family say
+       "Needs AI").
+    6. Outlook shows the unavailable message and, under it, an IMAP password
+       form for `outlook.office365.com` with an enabled-looking Connect.
+    7. The default OpenRouter model placeholder is `anthropic/claude-sonnet-4.5`.
+    8. Settings: "Sync Node" and "Via Sync Node" still show (P1 lines); General
+       and Advanced use a large icon header while the account page uses a small
+       one; the sidebar showed "General" in bold while Advanced was selected
+       (once); Advanced's Activity rows sit "Queued / Waiting for the background
+       worker" (the seeded stand-in has no service, expected).
+    9. In the seeded store, E then Undo returned the thread as a read older
+       message ("Q4 roadmap review / Hi all") instead of the unread reply, and
+       E on a reply left the original message in Important. This may be the
+       seeded in-process stand-in (it changes single messages, not threads);
+       not checked against a real store.
+  - The 280×168 window after two mailto links is not ours. Each
+    `open -a <seeded .app> 'mailto:...'` opened exactly one Compose window (760×680)
+    and no extra main window (the `handlesExternalEvents` fix holds), plus one
+    untitled 280×168 window owned by the same PID. Its screen capture contains
+    the round Writing Tools button at the composer's left edge; it is created
+    and destroyed with the focused composer text view (the first one vanished
+    when the second composer took focus, and both went when the composers were
+    closed), no source line in `Sources`/`Apps` has a 280 × 168 size, and its
+    title is empty. It is AppKit's Writing Tools affordance window, not a Plainpost window.
+  - Not verified: relaunch mid-flow resumes (the seeded mode resets the
+    onboarding keys on every launch; covered by `OnboardingModel` tests only);
+    Welcome through Sync with a real account; "Turn on" (hosted sync, absent
+    until the P1 merge); the iPhone side of onboarding on a device; VoiceOver.
+  - External blockers (not code): the Entra app registration needs the Mac
+    redirect `http://127.0.0.1/oauth/mail/microsoft` and
+    `PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID` set in the build; the iOS redirect
+    for Microsoft must be registered; Microsoft publisher verification is still
+    open. Until then Outlook shows "isn't available in this build yet". The
+    hosted "Turn on Plainpost Sync" button (Task 12 item 4) waits for the P1
+    merge into main.
+
+  - Polish round (2026-10-30), from the list above. Screenshots:
+    `/tmp/pp-2-shots/polish-*.png`, dark and light (Outlook, iCloud, tutorial,
+    AI, splits, Sync, devices, Settings). Own PID only, frontmost PID confirmed
+    before every key; pid 84199 was not touched.
+    1. Tutorial stall fixed: the open and reply steps focus the first
+       conversation in the list that can be replied to (seen on screen: GitHub
+       focused, the coach moves to Tom Okafor). If none can, ↩ still opens a row
+       and the tour goes on to ⌘K (coach test only; the fixture always has one).
+    2. The ↩ line says "reply" or "reply all" as ↩ does there, and the footer
+       follows it. In the composer the strip shows "Esc closes the reply" and a
+       keycap-less End Tour.
+    3. Agent Approvals and AI Index Status have chevrons.
+    4. Sync page centred. Devices: the divider gap is how the system draws a
+       segmented control next to the selected segment, so "Notify me about" is
+       now a horizontal radio group. Devices, AI and splits stay top-aligned.
+    5. Every disabled split row reads "Needs AI".
+    6. Outlook unavailable: message plus collapsed Server settings; Connect only
+       once opened. Google unchanged.
+    7. OpenRouter placeholder is `anthropic/claude-sonnet-5.5`.
+    8. Direct and Node account pages use the same large header and background as
+       the other Settings pages.
+    9. **Real bug, not the stand-in.** Rows are conversations, but E archived
+       only the row's message on both Direct (`client.move(uid:)`) and Node
+       (`.archive(messageIDs: [id])`), so the older Inbox message became the row.
+       Done now takes the conversation's Inbox messages, fixed as the action
+       starts (a reply arriving during the grace stays), the row's own last, for
+       single E, Mute, Send & Done and multi-select. With the wiring removed the
+       seeded runtime test fails on both accounts. Undo within the grace restored
+       the unread reply on screen; the old "older message after Undo" was not
+       reproduced on the old code. Trash, Spam, Move and Remind are still per
+       message; Not done moves one message back.
+    10. `PLAINPOST_SEEDED_KEEP_ONBOARDING=1` added. On screen: Continue from
+        splits to Sync, ⌘Q, relaunch, Sync again. This found a real bug: a
+        relaunch on Choose your splits read the list before the store connected,
+        showed nothing ticked with Continue enabled, and Continue would have
+        removed every split. The page now waits for the store.
+  - Polish gates: `Scripts/swift-test-isolated.sh
+    --filter 'PlainpostUITests|PlainpostAITests|DebugSeededStoreTests|InboxMessageIDsOlderThanTests'`:
+    UI 3491 (7 skipped, 0 failures), AI 282 (0 failures).
+    `Scripts/test-ios-simulator-build.sh`: PlainpostUI and Plainpost pass.
+
+  - Polish review follow-up (2026-10-30):
+    - **Critical, real: Sync Node accounts refused actions in an account's Inbox.**
+      The Mac's account-scope Inbox passes `sourceMailbox: INBOX`, and the service
+      (`d87c8672a`) refused any source mailbox on a Node-backed account, so Done,
+      Delete and Star there failed, as did Unsubscribe's and Get Me To Zero's Done
+      under 50. The service now accepts the copy the Node's intent acts on and
+      refuses any other. Red first: `testNodeBackedAccountAcceptsTheCopyTheNodeActsOn`.
+    - Done's reach is explicit (`MailDoneScope`): threaded lists and the reader
+      widen; per-message lists (an account's Inbox, an iPhone folder), Unsubscribe
+      and Ask Mail don't. A list row outside the Inbox takes nothing; the reader does.
+    - Siblings are read in one set query off the main thread and hidden with the
+      row, so acting on an older message hides the conversation's row for the
+      grace, and the split counts follow. Send & Done with no window widens too.
+    - Node-runtime lookup follows the store's rule. A failed read on Choose your
+      splits keeps Continue off and offers Try Again.
+
+## 2026-10-30 Mac redesign Phase 1c verification
+
+- [x] Phase 1c (inbox splits, Settings > Inbox, Move to Split, Get Me To Zero,
+  batched Done, new-mail alert policy) verified on `feat/mac-redesign-1c` at
+  `61e835ca0` (2026-10-30). All automated gates pass; the hand check of the
+  split UI could not be driven (see below).
+  - `rtk proxy python3 Scripts/verify-profile.py --profile ui --output
+    /tmp/pp-1c-verify-1793315505`: 3380 executed, 0 failures, 7 skipped (the
+    expected environment-gated skips: `AskMailLiveTests.testACleanupQuestion
+    ShowsTheStaleMailAndOffersNextSteps` and six `ComposeMacSnapshotTests`
+    cases - AttachmentStrip, CommandPaletteOpen, EmptyNewMessage,
+    InlineReplyInAThread, NewMessageAndSendOptions, SeveralPeopleBanner). The
+    profile reports "failed" only because it flags any skip for investigation.
+  - `Scripts/swift-test-isolated.sh --filter
+    'PlainpostNodeMailModeTests|PlainpostServiceTests|PlainpostServiceIPCTests|PlainpostDBTests|PlainpostCoreTests|PlainpostAccountRuntimeTests'`:
+    Service 139, ServiceIPC 151, NodeMailMode 347, DB 767, Core 530 (1 skip),
+    AccountRuntime 333 (3 skips). One flake:
+    `DeviceNodeMailBridgeTests.testAChangeToHeldMailGoesOnceTheMirrorLinksIt`
+    timed out (8 s) under the parallel load and passes alone in 0.09 s.
+  - `Scripts/test-ios-simulator-build.sh`: PlainpostUI and Plainpost schemes
+    pass.
+  - Leftovers: `rg 'InboxDisplayMode|SmartInboxTriage|smartInboxBundle|
+    selectedCategory|Plainpost.inbox.displayMode|Move to Other|Always Other|
+    SmartInboxCardModel|smartCards'` over `Sources` and `Tests` finds nothing;
+    the only hits are in historical `docs/superpowers/specs` files from earlier
+    phases (stage-50, 2026-07-14/25 toolbar specs, iOS mail core), which
+    describe code as it was then. `Plainpost.notifications.newMail` appears only
+    in `LocalNotificationScheduler.swift` (the iPhone toggle key; macOS reads
+    the new policy).
+  - Debug app check (built to `.build/compatible/mac-app-1c`, launched with
+    `PLAINPOST_MAILBOX_UI_ACCEPTANCE=1`, own PID only via `CGEvent.postToPid`,
+    frontmost PID verified before each key; the user's installed Plainpost
+    and PlainpostService were not touched; no defaults changed; the Debug
+    instance was quit). Screenshots are in `/tmp/pp-1c-shots/`.
+    Not drivable: the design-preview data is not store-backed, so the split
+    tabs, `+`/library, New Split, empty split, Move to Split, Get Me To Zero
+    and Command Center split commands are absent (the Smart Inbox header
+    shows only "Smart Inbox 12"; the Command Center, "split" search, finds only
+    "Search mail"), and Settings shows "Plainpost is unavailable". Those
+    surfaces are covered by the hosted tests in the UI profile but have not
+    been seen on screen; they need a manual pass on a real store-backed
+    install. The narrow-window More menu was likewise not seen.
+  - Seeded-store follow-up (2026-10-30, same branch): the store-backed
+    surfaces above were seen and driven in the new `PLAINPOST_SEEDED_STORE=1`
+    Debug mode (`Scripts/run-mac-seeded-store.sh`, `docs/testing.md`): a
+    temporary SQLite store seeded with a Direct "Personal" and a Sync Node
+    "Work" account (`DebugSeededMailFixture`), an in-process stand-in for
+    PlainpostService that applies Done, Delete, Move, read and star to the
+    store, a bundle renamed `com.marynavdovenko.Plainpost.debug-seeded` (own
+    defaults), and a temporary `CFFIXED_USER_HOME` (own Application Support).
+    Built to `.build/compatible/mac-app-1c-seeded`, driven by PID only (AX
+    press and `CGEvent.postToPid`, frontmost PID checked before each key);
+    the installed Plainpost (84199) and PlainpostService (84262) were never
+    touched and the installed app's defaults diff is empty. Screenshots:
+    `/tmp/pp-1c-shots/seeded-*.png`. Fixed on the way:
+    `SplitColumnThickness` moved a divider of a split view SwiftUI had
+    already taken out of the window (leaving in-window Settings for a
+    mailbox), an uncaught NSException that quit the app; it now checks the
+    split view is still in its window (5 Settings→mailbox round trips, no
+    crash). What looked off (not fixed):
+    - Selecting a split tab (Tab/⇧Tab, click, launch) selects its first row
+      and marks it read with no message open: Important 8→7, Notifications
+      5→4, Updates 3→2 just from tabbing through.
+    - The new-mail notification prompt banner covers the split tabs at
+      launch (`seeded-01-inbox.png`).
+    - Ten splits at the 900 pt minimum width all truncate ("Impo…",
+      "Clie…", "Secu…", "Notif…", "New…", "Fina…", "Upd…") while "Travel"
+      and "Social" stay whole; nothing moves to More (`seeded-27`, `-29`).
+      The More menu was never reached: the window can't go below 900 pt and
+      ⌥⌘0 doesn't open the right panel over a list.
+    - In-window Settings: the compose/Ask/⌘K capsule jumps to the top-left,
+      over the Settings sidebar (dark and light, `seeded-05`, `-31`); the Sync
+      Node "Work" account is listed as "IMAP" with its address truncated
+      ("sam@northwind.exa…"); Settings › Inbox "Notify me about" names
+      accounts by address, not by name.
+    - New Split filter editor: no title, "Name" label with a "Name"
+      placeholder on the same row, and a large empty area under the toggle
+      (`seeded-09`). The library's "New Split / Categories" subtitle reads as
+      part of the title; once 7 splits exist it says "More than 7 splits make
+      the Inbox harder to scan." (`seeded-27`).
+    - Contact pane: "Move to split…" shows no current choice (no checkmark,
+      the button doesn't change after choosing Newsletters); the Always
+      Important switch has no accessibility label; after Move to split the
+      open conversation loses its header actions (Done, Star, Label, Move,
+      More) until it is back in the current split (`seeded-23`).
+    - Toasts: the sender-override toasts ("tom@okafor.example →
+      Newsletters", "Always Important: …") are wide pills with left-aligned
+      text, no Undo, and stack under the Done/Undo toast in a different width
+      (`seeded-25`).
+    - Get Me To Zero: "Mark mail older than [1 week (most popular)] Done"
+      reads awkwardly; during the Undo window the Done toast says "9 Done"
+      while the sidebar Smart Inbox count stays 19. "Marking … Done…" was
+      not seen: the corpus's 9 conversations commit inside a poll interval
+      (the store shows all 9 archived across both accounts).
+    - Command Center: "split" finds the Move to Split commands, Split
+      Settings and New Split… but not "Go to <split>" (found by "go to" or
+      the split's name).
+    - The "Personal" category badge on a Work message collides with the
+      "Personal" account name.
+    - Seen fine: tab counts, Tab/⇧Tab wrap, Settings › Inbox list and
+      Notify menu, library Add, empty split "You're all done / Nothing in
+      Social", ⌘K Go to/Move to Split/Get Me To Zero…, Get Me To Zero sheet
+      and Done toast, E Done on an open message (store: Archive), light mode.
+    - Tests: `Scripts/swift-test-isolated.sh --filter
+      'PlainpostAppTests|MacShellHostedTests|MailStoreChangeMonitor'`:
+      PlainpostAppTests 39 (incl. 5 new `DebugSeededStoreTests`: switch,
+      per-split counts, both accounts' actions, the runtime's split tabs),
+      PlainpostUITests 6, 0 failures. Full PlainpostUITests: 3346 executed,
+      7 skipped, 0 failures. `Scripts/test-ios-simulator-build.sh`:
+      PlainpostUI and Plainpost pass.
+  - Polish round (2026-10-30, same branch), from the seeded-store check.
+    Fixed, each seen again in the seeded store (own PID only: AX press and
+    `CGEvent.postToPid`, frontmost PID checked before each key; installed
+    Plainpost 84199 and PlainpostService 84262 untouched; only the seeded
+    bundle's own defaults key `enablementCalloutDismissed` was reset to see
+    the prompt again). Screenshots `/tmp/pp-1c-shots/polish-*.png`:
+    - Tabbing or launching no longer reads mail: mark-read keys on the opened
+      conversation (`MailboxController.openedMessageID`), not the list's
+      focused row. Launch and a full Tab cycle keep Important 8 /
+      Notifications 5 / Newsletters 4 / Updates 3 (`polish-01`, `-02`).
+    - Split tabs keep full titles and overflow into "More ⌄" in order; the
+      selected tab is swapped in; a title truncates only if it can't fit
+      alone beside More. Ten splits at 900 pt: Important, Clients, Security,
+      Notifications, Newsletters, Receipts, then More (`polish-02c/d/e`).
+      More is now plain text with a trailing chevron (it rendered tinted,
+      chevron first, with a gap).
+    - Contact pane: "Split [Automatic ⌄]" names the current target, the menu
+      checks it and the button follows a pick; Always Important has its
+      accessibility label; after a move the conversation keeps Done, Star,
+      Label, Move and More (`polish-03b/c/d`).
+    - Sender moves show the Done toast's style ("tom@okafor.example →
+      Newsletters · Undo"); Undo (and Z) restores the previous pin through
+      `InboxSplitsModel`; E Done replaces it, one toast at a time
+      (`polish-04a/b/c`).
+    - Get Me To Zero: "Mark all email older than [1 week ⌄] as Done", menu
+      1 week (most popular), 2 weeks, 1 month, 3 months; spec §5.8 updated
+      (`polish-05a/b`).
+    - ⌘K "split" lists Go to Important/Notifications/Newsletters/… too
+      (`polish-06`).
+    - New Split editor titled "New Split" (an existing one "Edit Split"),
+      Name shows its placeholder alone, sheet sized to its fields; library
+      title above the form, "Categories" a section header, soft-limit note
+      under the title (`polish-07a/b/c`).
+    - Settings › Inbox "Notify me about": Personal / Work with the address
+      underneath (`polish-08`).
+    - The notification prompt is an inline strip under the split tabs
+      (`polish-09`).
+    - In-window Settings: the compose/Ask/⌘K capsule stays at the trailing
+      edge (`polish-10`; dark only re-checked).
+    - Tests: new/updated `MailSessionLifecycleTests` (list focus never reads),
+      `MailListHeaderTests` (fit rules), `PlainpostViewSmokeTests` (moved
+      conversation keeps actions), `ContactPaneModelTests`,
+      `MailRightPanelTests`, `SenderOverrideFlowTests` (Undo restores),
+      `GetMeToZeroTests`, `CommandCenterViewModelTests` (split keyword),
+      `InboxSettingsPageTests` (headings, account names),
+      `PlainpostDesignModelTests` (toolbar spacer). Full PlainpostUITests:
+      3352 executed, 7 skipped (the known environment-gated ones), 0
+      failures. `Scripts/test-ios-simulator-build.sh`: PlainpostUI and
+      Plainpost pass.
+    - Still open: the Get Me To Zero age menu's `getMeToZero.age` identifier
+      isn't exposed (the sheet's container id wins; pre-existing); the "9
+      Done" toast vs the sidebar count during the Undo window was not
+      revisited; "IMAP" on the Node account row and the "Personal" badge are
+      Phase 2's.
+  - Go check (read-only): a Node `archive` of a message already in Archive is
+    not short-circuited as `applied`. `ResolveClientMutationMessage`
+    (`postgres/client_mutation.go:18-60`) selects any membership of the
+    message in the account's logical mailbox (no filter on the Inbox), so an
+    already-archived message resolves to a ref in the Archive mailbox. The
+    resolver (`clientapi/mutation_resolver.go:101-132`) then builds a Move
+    from that ref to the archive destination, and nothing compares source and
+    destination (`provider/provider.go:546-547` only validates). The IMAP step
+    (`provider/runtime.go:1053-1075`) does UID MOVE Archive to Archive, so the
+    outcome is the server's: Gmail's `-X-GM-LABELS (\Inbox)` is a no-op
+    (applied), while a generic server that refuses a same-mailbox MOVE gives a
+    NO, which `definitiveProviderError` (`mutation/service.go:1029-1047`) maps
+    to conflicted/rejected. If the membership is gone (not yet re-synced), the
+    resolver returns `ErrNotFound`, which `mapResolverError`
+    (`mutation/service.go:606-613`) turns into `ErrConflict` (conflicted).
+    So a re-sent chunk after a partial apply is idempotent on Gmail, not
+    guaranteed on generic IMAP. No Go change was made.
+
+## 2026-10-28 Mac redesign Phase 1b-1 verification
+
+- [x] Phase 1b-1 (single-key mail commands, Done/Not done, bulk selection,
+  Command Center) verified on `feat/mac-redesign-1b` (17:22-17:35 CET). The
+  mailbox single keys now have hosted-window tests, one per focus context, that
+  send real key-down events through `MailKeyMonitor`: list focus E performs
+  Done; a text-field first responder, a `WKWebView` first responder, an open
+  Command Center, an attached sheet and VoiceOver running all pass the key
+  through (`MailKeyMonitor` gained injectable `voiceOverRunning` and `keyWindow`
+  seams, defaulting to the production values).
+  - `Scripts/swift-test-isolated.sh --filter MailKeyMonitorHostedTests`: 6
+    executed, 0 failures.
+  - `rtk proxy python3 Scripts/verify-profile.py --profile ui --output
+    /tmp/pp-1b1-verify-1793204603`: 3245 executed, 0 failures, 7 skipped (the
+    expected environment-gated skips; the profile reports "failed" only because
+    it flags any skip for investigation).
+  - `Scripts/test-ios-simulator-build.sh`: PlainpostUI and Plainpost schemes
+    pass.
+  - Debug app visual check (`PLAINPOST_MAILBOX_UI_ACCEPTANCE=1`, launched from
+    `.build/compatible/mac-app-1b1/Build/Products/Debug/Plainpost.app`, own
+    PID only; the user's installed Plainpost was not touched; shared defaults
+    unchanged): J selects, E marks Done and moves to the next conversation with
+    the "Done - Undo" toast, Z restores it, G then E opens the Done view, X and
+    two Shift+J show "2 selected" with the selection bar, Esc clears it, Cmd+K
+    "mkd" finds Mark Done / Mark Not done / Mark read or unread, ? lists the
+    shortcuts. Screenshots are in `/tmp/pp-1b1-shots/`.
+  - Looked off: with no row selected, E does nothing (no target); in the
+    design-preview data the Done view stays empty and the item returns to the
+    inbox after the undo window, so Shift+E in the Done view could not be
+    exercised by hand; the G then E chord only works when both keys arrive
+    within the chord window.
+  - Final review fixes (18:15 CET): Esc passes through without a selection
+    (the floating drawer's Close Folders gets it, and the open drawer blocks
+    single keys), Cyrillic layouts read letter keys by position, Z after a
+    reader Done reopens it, the list focuses its first row (so E no longer
+    does nothing), bulk actions act only on listed selected rows, batch
+    workers skip superseded rows, a toast commits only its own action, and the
+    selection bar keeps "Clear Esc" whole. UI profile
+    `/tmp/pp-1b1-fix-20261028-180722`: 3266 executed, 0 failures, 7 expected
+    skips; iOS simulator build passes; Debug app check (own PID, defaults
+    unchanged) confirmed Cmd-click/Shift-click selection, Esc clearing it, Esc
+    closing the floating drawer, the first row focused at launch and an
+    untruncated selection bar (`/tmp/pp-1b1-fix-shots/`).
+
 ## 2026-09-05 Reliability architecture repair boundary
 
 - [x] D5's approved production restore-construction cancellation repair and
@@ -3171,3 +3784,294 @@ What changed:
 Not checked: timings on a physical iPhone; the web view prewarm's gain (only visible on a device). An unread message still triggers a full list rebuild (~0.5 s, off the main actor) after the thread shows. The two COUNT queries behind it (170–330 ms each) are the next list-side cost.
 
 Follow-up the same night (branch `fix/open-marks-read`): on the iPhone a conversation's list row stayed unread after it was opened. The row stands for the whole conversation and is unread while any message in it is, but opening it marked only the newest message read (instrumented on the device: `changed=false` for a row whose two earlier replies were unread). This was not caused by the speed change. Opening a conversation now marks every message in it read (`PlainpostAppRuntime.openConversation`). Only the opened message's refusal fails the open.
+
+## Ask Mail agent — phase 1: real OpenRouter errors (2026-10-10)
+
+- [x] Summary, translate, draft reply and Ask Mail show why OpenRouter failed
+  (bad key, no credits, unknown model, rate limit, offline, refused request)
+  instead of "… unavailable. Try again.", on iPhone and Mac. Spec:
+  `docs/superpowers/specs/2026-10-10-ask-mail-agent-and-parley-design.md` §7;
+  plan: `docs/superpowers/plans/2026-10-10-ai-phase-1-provider-errors.md`.
+- [x] Permanent failures fail the job on the first attempt; rate limits,
+  network errors and upstream 5xx still retry.
+- [x] The reason crosses XPC as `AIProviderFailure` codes 101–110 (beside
+  `MailActionRefusal` 1–5). The whole-branch review found the service's
+  `LocalOperationClient` rethrew the raw provider error, losing it on Mac;
+  fixed and pinned by an end-to-end client test.
+- Verification (branch `feat/ai-provider-errors`): `swift test --filter` per
+  target — Core 286, AI 167, Operations 323, ServiceIPC 120, UI 1945, CLI 43
+  XCTest cases, 0 failures; iOS app build on the shared iPhone 17 Pro simulator
+  and macOS app build succeeded. Not run: the app on a device.
+- [ ] Manual check on devices: invalid key on iPhone and Mac shows "OpenRouter
+  rejected the API key…" within seconds; airplane mode shows "couldn't reach
+  OpenRouter…"; a valid key still summarizes, translates and drafts.
+
+## Ask Mail agent: body search, Parley, agent, actions (2026-10-10)
+
+Branch `feat/ai-agent-build`. This build replaces the old Ask Mail pane with
+a proper conversation chat and an agent that calls the app's own mail tools,
+and fixes mail body search so a word that only exists in an HTML body is
+found.
+
+- [x] Mail already stored, and HTML-only mail, becomes searchable by its
+  rendered text, not just its headers and plain-text part. The backfill that
+  makes old mail searchable runs in the background in small batches after
+  launch, not as part of the startup migration, so updating the app doesn't
+  stall the first launch.
+- [x] Parley: a reusable chat UI package — transcript model reduced from chat
+  events, user bubble, streaming assistant text, expandable tool rows,
+  confirmation/undo/error cards, a composer with a scope chip and Send/Stop,
+  and a gallery of every approved component state. Remote images in a reply
+  show their alt text and are never fetched.
+- [x] Agent module: JSON/tool/message types, a tool contract with ID
+  provenance and scope checks, an OpenRouter tool-calling loop over streamed
+  (and fragmented) tool calls, and the on-device Apple Intelligence model
+  running the same mail tools. One executor runs every tool call with limits,
+  Stop, and cancellation handled after a stream finishes (not mid-stream only
+  between chunks). A tool stopped mid-run shows "Stopped," not an error; a
+  failed or stopped turn keeps the tools it already ran; long chats are
+  trimmed before each request; Undo expires.
+- [x] The conversation chat replaces the old Ask Mail pane on iPhone, iPad and
+  Mac, with Summarize up front. It reads and shows the user's mail (search,
+  read body/attachments, list accounts); it marks, flags, archives, moves,
+  labels and deletes mail, adds calendar events and reminders, and starts
+  reply/new drafts, all behind an approval card — sending still needs
+  approval. Only one turn runs at a time; a stopped turn declines queued
+  confirmations. Undo reverts only what changed and keeps going past a
+  failure. Move-to-Trash asks like Delete; action cards name the messages
+  they affect; Stop ends a whole batch action. Chats are kept on this device
+  per conversation, with "New chat" to start over; they are never touched by
+  tests, and removing an account or starting over deletes them. A provider
+  change reaches the open chat; Retry asks the same chat's question again. A
+  remote draft opened in Compose leaves the chat; there's no card for an
+  event that can't be added. Chat drafts follow edits made in Compose and
+  refuse a draft that was already sent or deleted. The chat closes before
+  Settings, follows its own screen, and translates to the chosen language.
+  Closing Ask Mail stops it, so a pending card can't be approved later.
+- [x] Live OpenRouter smoke test added at
+  `Tests/PlainpostAgentTests/OpenRouterLiveTests.swift`: skipped unless
+  `PLAINPOST_OPENROUTER_LIVE=1`; reads the key/model from
+  `KeychainOpenRouterConfigurationStore.shared.load()` and never prints the
+  key. Sends "Hey" with no tools and expects a non-empty reply; sends "List
+  my accounts" with a stub `list_accounts` tool and expects the tool to be
+  called and the reply to mention `me@example.com`.
+
+Verification on this branch (HEAD `ee0aef77` plus this task's commit):
+`swift test --filter` per target, run one at a time —
+Parley 20/20, PlainpostAgentTests 41/41, PlainpostCoreTests 291 (285 XCTest +
+6 Swift Testing, 1 pre-existing skip), PlainpostAITests 199 (169 XCTest + 30
+Swift Testing), PlainpostOperationsTests 388 (323 XCTest + 65 Swift Testing),
+PlainpostServiceIPCTests 120 XCTest, PlainpostDBTests 554/554,
+PlainpostUITests 2065/2065, PlainpostCLITests 43/43 — all 0 failures. One CLI
+run (`testMailSearchAcceptsLeadingMinusQuerySyntax`, `SEARCH_UNAVAILABLE`)
+failed once inside the full `PlainpostCLITests` pass under load; it passed in
+isolation, passed on a clean retry of the whole target, and passes the same
+way on `main`, so it's a timing flake under load rather than a regression,
+most likely from the search backfill now starting in the background instead
+of at launch. Builds: the iOS app on the shared iPhone 17 Pro simulator, the
+macOS app (`xcodebuild … -destination 'platform=macOS' build`), and
+`swift build` (debug, all products) all succeeded; the release builds of
+`PlainpostService`, `PlainpostBackgroundAgent`, `PlainpostBrowserBridge` and
+`plainpost` all succeeded. The live OpenRouter test ran once with
+`PLAINPOST_OPENROUTER_LIVE=1 swift test --filter OpenRouterLiveTests`: not
+run — both cases skipped ("no OpenRouter configuration readable from the
+test process"); the Keychain item isn't reachable from this CLI test
+process in this environment.
+
+- [ ] Manual checks on devices (none of these have been exercised on a real
+  device or simulator by this task):
+  1. Ask Mail answers a plain "Hey" with a real reply.
+  2. "What came in from Slack this week?" shows tool-call rows and a
+     tappable message list.
+  3. A word that exists only in a newsletter's HTML body is found by search.
+  4. ✦ Summarize this conversation produces a summary.
+  5. An archive action followed by Undo restores the message.
+  6. A delete action asks for confirmation first and names which messages it
+     affects.
+  7. Draft reply, then Open in Compose, opens the draft for editing.
+  8. A bad OpenRouter key shows the error card with an "Open AI settings"
+     action.
+  9. On iPhone, ✦ chat's "Open AI settings" closes the chat sheet first, then
+     opens Settings.
+  10. The on-device (Apple Intelligence) model actually calls tools, not just
+      answers from its own knowledge.
+  11. First launch after updating isn't slow — the search body backfill runs
+      in the background, not blocking startup.
+
+## AI chat: follow-ups, Copy, source reader (2026-10-16)
+
+- What changed: follow-up chips and Copy under Ask Mail answers; rows whose mail moved say where it went; on iPhone a listed message opens in a reader sheet over the chat in both Ask Mail and the conversation chat (read-on-open, Flag, Mark as Unread, Move, Archive, Delete, Reply menu), with Show in Mailbox. Compose from either chat opens over that chat. One host, `MobileAgentChatSheetContent`, serves both sheets.
+- Swift per target (detached worktree at fb1d81ccb): PlainpostAgentTests and Parley pass. PlainpostUITests has 9 failing tests (CalendarAcceptanceTests x2, PlainpostViewSmokeTests x7) and PlainpostCoreTests has 1 (MailPreviewNormalizerTests.testPlainTextThatOnlyLooksAngledIsKept); the same 10 fail at 2552b74e3, before this work.
+- Builds: Mac app BUILD SUCCEEDED; `swift build -c release --target PlainpostUI` exit 0.
+- iOS (shared simulator): PlainpostTests 109/109. MobileMailUITests 72 run, 4 failures: testAccessibilityAuditPassesOnTheMainScreens, testEveryVisibleControlHasALabelAndA44PointTarget and testNoTextClipsAtAccessibilitySizes also fail at 2552b74e3; testInsertTemplateFillsTheRecipientsFirstName belongs to the templates work. Both failing-first source tests (Ask Mail and the conversation chat) now pass, with the Show in Mailbox, Reply and read-only tests.
+- Open item: the iPad popover still opens sources in the mailbox and closes itself to compose, by design.
+- Manual checks for the device: long-press Copy; reader over each chat and back at the same height; Reply from the reader opens Compose over the same chat; Show in Mailbox from the conversation chat selects in place; Archive from the reader leaves "Moved to Archive".
+
+## Mail client features program (2026-10-17)
+
+Twelve plans from the 2026-10-15/16 specs, on `feat/mail-client-features`, merged with main at 4da3a8182.
+
+- Sync Node platform: `/v1/capabilities` and per-account feature gating (hidden for Direct, disabled with a reason when the Node can't be reached); user records synced through the Node; a durable scheduler; ingest hooks; typed notifications.
+- Mail: AI chat sources and follow-up prompts; the compose AI writing menu; time presets; the message "…" menu (Bcc kept and shown, replies to your own mail go to the original recipients); templates and Quick Reply, synced through the Node; Move to Junk, Block/Unblock with Undo; rules that sync and run on the Node; Send Later and follow-up reminders; snooze, with a Snoozed mailbox.
+- Node features advertised: `follow_up.v1`, `rules.v1`, `scheduled_send.v1`, `scheduler.v1`, `snooze.v1`, `user_records.v1`. Node migrations 0044-0057; device SQLite v76-v85.
+- The Node's `*nodeClientAPI` now forwards held-draft reads and the notification recipient and policy routes. Without them a real Node answered these with 503. main still lacks the notification forwarders.
+- Go (merged tree, live Postgres, every package except backup): 58 ok. `TestMailModeLiveConcurrentFirstConfigurationsKeepOnePrimary` failed once with SQLSTATE 40001 while the Swift run was going; it passes 5/5 alone and predates this work.
+- Swift per target on the merged tree: every target passes except PlainpostUITests (CalendarAcceptanceTests x2, PlainpostViewSmokeTests x6, all failing before this work) and PlainpostAccountRuntimeTests. In the last one, `NotificationRegistrationTests.testOffPersistsGlobalNodePolicyBeforeDisablingLocalRegistration` failed under load and passes alone; the iOS assembly source check was updated in 535bca426. main fixed the MailPreviewNormalizer and markup-preview failures.
+- iOS: `Scripts/test-ios-simulator-build.sh` passes for both schemes on the merged tree. On the shared simulator, Send Later, the Scheduled toast's Undo, snooze, Block, and Block and Snooze from the Ask Mail reader pass.
+- Mac: every Node-only feature is hidden. No shipping Mac has Node-backed accounts until the Direct→Node handover is built; the Mac Sync Node page says these features work on iPhone. Mac UI changes are covered by compile and unit tests only.
+- Known limits:
+  - finished jobs, snoozes, rule actions and notification events have no retention;
+  - the first Node start after the update builds the 0053 indexes;
+  - the Snoozed folder stays visible on accounts whose folders show no single delimiter;
+  - snooze is refused for conversations without Message-IDs on generic IMAP;
+  - Go's Unicode 15 tables can disagree with the OS's for new characters in rules;
+  - a template's undecodable newer-version record stays editable.
+- Manual checks: see `.superpowers/sdd/_final/ui-fixes-report.md`. Key ones:
+  - Mac ⇧⌘D sends;
+  - toasts stack;
+  - Snoozed folder creation on Gmail, Purelymail and a Dovecot `INBOX.` server;
+  - notification registration on a real Node;
+  - a generic account gaining Junk at startup.
+
+## Phase 1a verification (2026-10-28)
+
+Branch `feat/mac-redesign-1a`, whole-branch checks run 2026-10-28 10:29 CET (CET).
+
+- `rtk proxy python3 Scripts/verify-profile.py --profile ui --output /tmp/pp-1a-verify-1793179062`: exit 1. 3067 tests, 7 skipped, 4 distinct tests failing (log: `/tmp/pp-1a-verify-1793179062/execution/command.log`):
+  - CalendarAcceptanceTests.testInvitationResponseShowInCalendarAndBackToThreadThroughRootView and testWeekNavigationFiltersTimezoneLayoutAndEditorThroughRootView: "missing sidebar outline" (the hosted RootView walk no longer finds a sidebar outline with the new rail and drawer; these 2 also failed before this branch).
+  - MailRightPanelTests.testPanelOnContactWithoutSenderShowsPlaceholderAndSwitch (MailRightPanelTests.swift:54, XCTAssertTrue).
+  - MailboxListLayoutTests.testMailboxHeaderPresentationUsesModeFilteredConversationCount (MailboxListLayoutTests.swift:96: conversationCount is Optional(2), the test expects nil).
+  - The known baseline PlainpostViewSmokeTests.testMailboxListToolbarKeepsGlobalActionsAtNativeTrailingEdge passed in this run.
+- `Scripts/test-ios-simulator-build.sh`: pass (PlainpostUI and Plainpost schemes).
+- Visual check: the DEBUG app (`.build/compatible/mac-app-*/Build/Products/Debug/Plainpost.app`, launched directly with `PLAINPOST_MAILBOX_UI_ACCEPTANCE=1`, design-preview data, light via `-NSRequiresAquaSystemAppearance YES`). `Scripts/package-app-bundle.sh` was not usable: it tried to stop the user's running packaged runtime ("Loaded LaunchAgent does not match"), so it was left alone. The user's Plainpost (pid 84199) was never touched; only the debug instances were quit.
+- Screenshots in `/tmp/pp-1a-shots/` (`dark-*` and `light-*`, 1440 and 900 variants: pinned list, reader, right panel Contact and Ask, floating drawer, hint strip in every shot).
+- Differences from spec 4.1 and 4.2:
+  - Rail, traffic lights, accent pill, dense one-line rows, accent selection bar, list header, hint strip and the warm neutrals all render as specified. The hint strip sits under the work area, right of the rail; with the floating drawer open it is covered on its left part.
+  - Reader header actions (Archive, Star, Label, Move, More) show at 1440 with no right panel, but disappear as soon as the right panel is open, and at 900 always. No overflow menu replaces them.
+  - At 900 the list switches to three-line rows that are too short: sender, subject and preview lines touch and overlap the row edges (dark-900-floating-list-contactpanel.png).
+  - ⌘⌥0 opens the right panel on the stored slot (Ask); Contact is reached through the segmented control, not a shortcut. The View menu entry reads "Show Right Panel", the drawer entry "Show Folders".
+  - ⌘R in the reader opened a Compose window with Re: subject and the recipient filled in (dark-1440-reader-after-cmdR.png); closed with ⌘W, nothing sent.
+  - Side effect: the checks toggled the stored `Plainpost.drawer.pinned` default, which was restored to 1 afterwards.
+- Correction and follow-up (2026-10-28): the final whole-branch review proved the two CalendarAcceptanceTests failures were regressions, not pre-existing (they pass on 1d137064). The fix wave (f1e130e5..fe1959db) fixed them plus the header actions under the right panel, the clipped narrow rows, two stale tests, Unstar, the View-menu hint toggle, Show/Hide menu titles, cached palette colours, and the floating drawer closing on an account change.
+- After merging local main (hosted Sync P0, 0d82cd5e) into the branch: UI profile 3073 tests, 0 failures, 7 env-gated skips (log `/tmp/pp-1a-merged-1793181651`); `Scripts/test-ios-simulator-build.sh` pass.
+
+## Phase 1b-2 verification (2026-10-29)
+
+Branch `feat/mac-redesign-1b2` at 836c54d6a, checks run 2026-10-29 00:20-00:35 CET.
+
+- `rtk proxy python3 Scripts/verify-profile.py --profile ui --output /tmp/pp-1b2-verify-1793229591`: 3341 executed, 1 failure, 7 skipped (the expected environment-gated skips: AskMailLiveTests and six ComposeMacSnapshotTests). The one failure was `HintStripTests.testSelectionBarReplacesTheStripWhileASelectionExists` (HintStripTests.swift:114): a source-text assertion that went stale when Task 4 gave the Done call `isMute:` and `onUndo:` arguments. The assertion now matches the current call; `--filter HintStripTests` passes (11 executed, 0 failures). No ProviderFixtureConformance or IMAPHarness failures. Log: `/tmp/pp-1b2-verify-1793229591/execution/command.log`.
+- `cd Services/PlainpostGo && go test -count=1 ./...`: 5295 tests passed, 0 failures, 926 skipped (live Postgres and related suites without `TEST_POSTGRES_URL`, mostly `node/postgres` 506, `node/secrets` 70, `cmd/plainpost-sync-node` 61, `clientapi` 48, `central/postgres` 37). The hosted session ran those green at 250ba1d67.
+- `Scripts/test-ios-simulator-build.sh`: PlainpostUI and Plainpost schemes pass.
+- Visual check: not done. The Debug app (`xcodebuild ... -derivedDataPath .build/compatible/mac-app-1b2`, launched directly with `PLAINPOST_MAILBOX_UI_ACCEPTANCE=1`) showed the design-preview inbox for a moment (`/tmp/pp-1b2-shots/00-launch.png`, Muted folder present in the drawer), then fell to the "Unlock Mail" Keychain gate (`01-shift-m-toast.png`, `03-relaunch-1.png`), also after a relaunch. Unlocking needs a Keychain prompt, which was left alone, so the mute toast, Muted view, contact pane, Unsubscribe link/sheet and the command palette entries were not checked by hand. The user's Plainpost (pid 84199) was untouched; the shared defaults are unchanged (before/after diff empty).
+- Final fix wave (93bf72a89): Contact-pane attachments now query Direct accounts only (a Node mirror's attachments no longer fill the limit), the fixture description typo is fixed, and `EmailAddress.normalized` is used for the Node snapshot sender compare and the unsubscribed sender key. Focused Swift tests (90 in the filter) pass, `go test -count=1 ./internal/node/rules/...` passes, `Scripts/test-ios-simulator-build.sh` passes.
+- Visual recheck (2026-10-29, own instance pid 42902 launched by binary with `PLAINPOST_MAILBOX_UI_ACCEPTANCE=1`, killed afterwards; user's pid 84199 not driven; defaults before/after diff empty; screenshots in `/tmp/pp-1b2-shots2/`): the design-preview inbox showed, no Unlock gate this time. System Events could not make the instance frontmost (the user's app stayed frontmost), so keys were posted straight to the pid with CGEvent. Only menu-level shortcuts reached the window: Cmd+K opened the Command Center (`02b`), typing "mute" listed "Go to Muted" (`03`), "unsub" listed only "Search mail" since nothing was selected (`04`). Single-key shortcuts (Shift+M, Z, G M), Cmd+Opt+0 and a posted click on Muted did nothing (`06`, `07`, `07b`, `08` are identical to the launch), because the window never became key and the preview inbox has no real mailbox. Not verified by hand: mute toast and Undo, Muted view, contact pane, Unsubscribe link and sheet.
+
+## Phase 5 baseline (2026-10-30)
+
+Branch `feat/mac-redesign-5` at 01efbe301, before the Phase 5 changes.
+
+- `go test -count=1 ./internal/node/calendar/... ./internal/node/clientapi/...`: all packages pass; live Postgres suites skipped (`TEST_POSTGRES_URL` unset).
+- `Scripts/swift-test-isolated.sh --filter 'Calendar'`: the only failures not caused by the wire change are `PlainpostCLIHarnessTests.testCalendarOAuthPackagingRejectsReintroducedAssociatedDomainEntitlement` and `.testCalendarOAuthSignedPackagingNeedsNoAssociatedDomain` (the CLI harness failures that pre-exist on main). This run overlapped the first schema edit, so the seven `NodeCalendar*` failures in its log were the wire red step, not baseline: they pass after the models.
+
+## Phase 6 baseline and design pass (2026-10-31)
+
+Branch `feat/mac-redesign-6` at 74b0e95b9, Xcode 27.2 (SDK iOS 27.2), shared simulator on iOS 26.5, Debug build.
+
+**iOS tests:** `PlainpostUITests` 149 run, 10 skipped, 6 failed. `PlainpostTests`: 2 failed; its other tests passed in a run that ended early because another session's app was installed over the gate build, so its total isn't recorded. On retry 7 of the 8 fail again:
+- `PlainpostTests.testUseSyncNodeNamesTheNodeProblemNotThePassword`: the test expects older copy.
+- `PlainpostTests.testUseSyncNodeSaysWhyTheMailServerFailed`: a reason has no `plainMessage`.
+- `MobileMailUITests.testComposeSemicolonInsertsASnippetAtTheCaret`, `testInsertSnippetFillsTheRecipientsFirstName`: the tests wait for a "Templates" title.
+- `MobileMailUITests.testInboxSplitRowsOpenTheirPageAndNothingRemovesWithoutAsking` (:604), `testRulesAndLabelsOpensOnTheListWithLabelsPresent` (:805), `PlainpostUITests.testWritingStyleEmptyStateExplainsAndOffersToLearn` (:828): not diagnosed.
+- `testPastingAListOfRecipientsMakesATokenOfEach` is the known flake: it passed on retry.
+
+**Accessibility audits pass at baseline.** `testAccessibilityAuditPassesOnTheMainScreens`, `testNoTextClipsAtAccessibilitySizes` and `testMailboxesLabelsGrowAtAccessibilitySizes` all passed. The three failures §12 expected don't reproduce on this toolchain.
+
+**Open speed** (`Scripts/measure-ios-open.sh` from `pp-6-gate` at 71dc5d1fb, 150 ms Node latency, medians; Task 17's budget is these +10%). D17101C9 only, with nothing else booted or installed over the app during the runs (monitored every 20 s). Load average 6.68 at the start, 2.73 at the end, falling; no retake was needed.
+
+| Scenario | Runs | Milestone | Median |
+|---|---|---|---|
+| `launch` | 5 | `mail_list_first_rows` | 669 ms |
+| `tap-cold` | 5 | `reader_appeared` / `reader_body_measured` | 987 / 1172 ms |
+| `tap-resume` | 5 | `reader_appeared` / `reader_body_measured` | 810 / 983 ms |
+
+**Footprint:** peak RSS 388 MB on the same device and build. Short of the planned measure: All Inboxes in this fixture offered about 9 rows, so 8 conversations opened, not 40, and the 1,500 bulk messages weren't reachable from that list. Task 17 needs a fixture path that reaches 40.
+
+**Design pass** (realistic fixture, light and dark, default and AX3 text; screens in `/tmp/pp-6-shots`, not committed):
+- Density: a row is about 120 pt, under 6 rows on screen, because of the two-line preview. Fix in Task 2: one-line preview.
+- Density: the trailing chevron adds noise in a list where every row opens. Fix in Task 2.
+- Dark mode: list, conversation, reply card and Ask Mail hold up; no contrast problem seen. Leave.
+- Floating clutter, list: the bottom glass row covers the last row, and text ghosts through it. Task 3 replaces it with the nav; check with the pill.
+- Floating clutter, conversation: reply pill plus action capsule take about 130 pt, and at AX3 body text blurs through both. Task 8 and Task 17 check.
+- Split chips at AX3: only about one and a half fit. Task 5 collapses them to the Menu form.
+- Label chips: rows show none, and `MessageRowModel` carries no titles. Fix in Task 2.
+- Reminder chip: missing at accessibility sizes, because that header has none. Fix in Task 2.
+- Thread action capsule on a Direct account: 4 slots, no Remind Me. Task 7.
+- Thread title reads "3 Messages" rather than naming the sender. Task 8 sender pill.
+- Compose: an empty band above To holds only the close button. Task 9 compares with `sh-new-message.png`.
+- Ask Mail opened with a saved chat from an earlier launch in the fixture, not an empty one. Leave: chat history is kept on purpose.
+- Settings: grouping is fine at this stage. Task 16.
+- Accessibility audits: no failures to fix at baseline. Leave; keep them as gates.
+
+**Task 2 results** (Plainpost Sim 2, no foreign install logged during the run): `PlainpostUITests` plus the hosted row tests: 140 passed, 10 skipped, 5 failed. `testContextMenuOffersTheRowActions` was a stale "Archive" and passes after the fix. `testInboxSplitRowsOpenTheirPageAndNothingRemovesWithoutAsking`, `testRulesAndLabelsOpensOnTheListWithLabelsPresent` and `testWritingStyleEmptyStateExplainsAndOffersToLearn` fail as at baseline. `testPastingAListOfRecipientsMakesATokenOfEach` is the known flake, and failed again on its retry here. The two snippet tests now pass: they waited for the old "Templates" title. Row height falls from about 120 pt to about 100 pt.
+
+**Tasks 3-5 results** (`3b02c6aa3`, Plainpost Sim 2, no foreign install logged): `-only-testing:PlainpostUITests` 155 passed, 10 skipped, 0 failed. `Scripts/swift-test-isolated.sh --filter PlainpostUITests` 4187 run, 8 skipped, 0 failed. `Scripts/test-ios-simulator-build.sh` passes. Open speed and footprint are not re-measured until Task 17.
+
+**Tasks 6-8 results** (Plainpost Sim 2): the last full `-only-testing:PlainpostUITests` run had 179 passed, 10 skipped, 3 failed, no foreign install. The three failures passed when rerun alone, after a fix for state one failed test left for the next: the account scope and action layout now reset for UI fixtures, and the collapsed-account tests open the account first. Not rerun in full after those test and fixture changes.
+
+
+**Task 9 results** (Compose parity and Auto Drafts, Plainpost Sim 2, no foreign install logged): the ten new `MobileMailUITests` (signature row, chevrons, Settings › Signatures, voice insert and Cancel, Auto Draft chips and Edit, Discard, the Auto Drafts toggle, Auto Done "Runs on your Mac", Discard Draft with Undo) failed first on their missing elements, then passed. `Scripts/swift-test-isolated.sh --filter 'AutoDraft|Signature|VoiceDraft|ComposeDiscardUndo'`: 187 passed, 0 failed. Changes from the plan: Settings › Signatures reuses the shared Signatures page and editor instead of a new `MobileSignaturesScreen`; Delete Draft on compose's ✕ became Discard Draft with Undo. Auto Drafts (Q1) is per device and off by default; the iPhone writes drafts only while the app is in the foreground. The live microphone, a call interrupting a recording and headphones changing are device checks at install.
+
+**Task 10 results** (Bulk select and Get Me To Zero, Plainpost Sim 2, no foreign install logged): the six new `MobileMailUITests` failed first on the missing Select and Get Me To Zero entries, then passed. `Scripts/swift-test-isolated.sh --filter 'InboxStatusLineTests|GetMeToZero|HintStrip|MobileActionLayout|MobileTriage'`: 56 passed, 0 failed. Change from the plan: selecting doesn't use `List(selection:)` in edit mode, because the row's own button still opened the conversation there; a tap toggles the row and a check mark shows over its avatar, with swipes and the long-press menu off while selecting. `testStatusLineWhileCommitting` first passed by luck and then failed 3 of 3 alone: the fixture's 60 Done commits settle before the line can draw. The phone's line now stays at least two seconds once a commit status appears, so it can be read; the test then passed 3 of 3. The text rule is also covered by `InboxStatusLineTests.testStatusLineWhileCommitting`.
+
+**Review fixes for Tasks 9-10** (one commit): the selection bar resolves each row as its own swipe would (`MobileSelectionPlan`). Trash moves each row to Trash, Gmail too, in one batch per action, and never erases for good: Trash in the Trash folder is gone from the bar, and rows already in Trash drop out. Done and archive lists offer Not done; elsewhere Done skips rows already Done. Label and Move need one account, and a label's Undo puts back only the rows it changed. Auto Drafts and signatures run on the Mac and the iPhone only (`hasComposeParity`), and the iPad has no Settings › Signatures. Jobs still queued when the iPhone app goes to the background are cancelled and queued again on return. Dictation for a closed composer shows a "Dictation saved" toast with Copy (44 pt targets) instead of writing the clipboard. A failed recording start gives the audio session back. Select is disabled on read-only mail. A pushed conversation clears only its own Auto Draft card. `NSSpeechRecognitionUsageDescription` isn't added: in the iOS 27.2 SDK only `SFSpeechRecognizer.requestAuthorization` (SFSpeechRecognizer.h) names it, the Speech Swift interface and its docs for `SpeechAnalyzer` and `SpeechTranscriber` don't, and the app never calls `requestAuthorization`. The live microphone remains a device check.
+
+**Task 17 design pass** (2026-11-01, `c4b42a8cd`, Plainpost Sim 2, realistic fixture with the second account, the seeded calendar, an Auto Draft and signatures; light and dark, default and AX3; 89 screens in `/tmp/pp-6-shots/final-*`, the first pass kept in `/tmp/pp-6-shots/before-fix/`). Screens: list with nav and pill, the pill scrolled, toast + pill + nav stacked, the drawer with 2 accounts and its folders, conversation, reply card over the keyboard, compose, Ask Mail, Calendar's agenda, day and week, Settings and Settings › Inbox, Customize Actions, and the onboarding pages.
+- Auto Draft card: the mail showed through its glass, light and dark. Fixed: an opaque grouped-background card with a hairline and shadow.
+- Auto Draft card at AX3: the header wrapped to two lines and the card covered the conversation. Fixed: at accessibility sizes the provider caption goes (it's in Settings › AI); the body stays capped at about six lines and scrolls.
+- Reply card: a "No signature" line made it three rows. Fixed: the card shows the signature only when one goes out; the page keeps the line and its chevrons (`testReplyCardHidesNoSignature`).
+- Drawer at AX3: addresses hyphenated across lines ("reader@exam-ple.test"). Fixed: one line, cut in the middle.
+- Onboarding › Plainpost Sync at AX3: "Use my own ser…" was cut off. Fixed: the buttons stack once both don't fit side by side, and their labels wrap.
+- Toast, pill and nav stack with even gaps, light and dark; the pill collapses to its menu at AX3. Leave.
+- Calendar agenda, day and week, Settings, Settings › Inbox and Customize Actions read well in both modes and at AX3; week view's event titles stay small at AX3, as the grid needs. Leave.
+- Onboarding › Add your email and › Notifications at AX3: the field, Continue and the privacy line run under the bottom edge, inside scroll views, and are reached by scrolling. Leave.
+- Compose page at AX3: To, Subject and the body keep their fixed 17 pt (measured on the screenshots: the same height at default and AX3). Leave for now: `ComposeStyle`'s fixed sizes are shared with the Mac composer and set the token field's metrics, so scaling them is a compose-wide change, not a design-pass fix.
+- Dark mode: no contrast problems on any screen walked. Leave.
+
+**Task 17 open speed** (`Scripts/measure-ios-open.sh` seed, launch 5, tap-cold 5, tap-resume 5; 150 ms Node latency, 1,500-message bulk; medians in ms). The Task 1 baseline was taken on D17101C9, which this lane can't use, so the baseline commit `71dc5d1fb` was measured again on Plainpost Sim 2 in the same session, just before each Phase 6 build, with its own database.
+
+| Scenario, milestone | Task 1 ledger (D17101C9) | `71dc5d1fb` on Sim 2 | `1334dc6bb` on Sim 2 (after lane B's last merge) | vs ledger | vs Sim 2 baseline |
+|---|---|---|---|---|---|
+| launch, `mail_list_first_rows` | 669 | 691 | 719 | +7.5% | +4.1% |
+| tap-cold, `reader_appeared` | 987 | 969 | 970 | −1.7% | +0.1% |
+| tap-cold, `reader_body_measured` | 1172 | 1170 | 1169 | −0.3% | −0.1% |
+| tap-resume, `reader_appeared` | 810 | 853 | 882 | +8.9% | +3.4% |
+| tap-resume, `reader_body_measured` | 983 | 1007 | 1048 | +6.6% | +4.1% |
+
+Everything is within 10% of both baselines. Before lane B's last merge, `0840ba517` against `71dc5d1fb` (same session) was launch 728 vs 718, tap-cold 951/1159 vs 999/1171, tap-resume 901/1052 vs 854/1036. A first pass of `0840ba517` alone, at load average 4-5, read launch 789 and tap-resume 956/1119, over the ledger's budget; measured back to back with the baseline commit on the same simulator, the difference was within 6%, so that was the machine, not the app.
+
+**Task 17 memory** (`0840ba517`, Sim 2, the perf fixture with 1,500 messages, RSS from `ps` every 10 s): about 455 MB settled after launch; 464 MB after opening 40 conversations from grace's Inbox (Task 1 reached only 8, from the Smart Inbox: the bulk mail is in grace's own Inbox, reached from the drawer); 5 minutes switching Calendar, the drawer and conversations (22 cycles) held at 465-468 MB and fell to 462 MB after. No growth without a plateau. Task 1's 388 MB was on D17101C9 with 8 conversations and an app without Calendar, onboarding and the Phase 6 screens, so the two aren't a like-for-like pair. Not re-measured after lane B's last merge, whose changes are the push filter, its keychain writer, the push-tap wait and setup minors.
+
+**Flake `testNotificationOutsideTheScopeSetsItAsideUntilBack`** (failed about 1 run in 10): a test problem, not an app one. With navigation traced, the failing run had no scope change at all: the tap on the avatar menu's account was lost while the menu was still opening, so the list stayed on All accounts, which the test then read as the scope not coming back. The trace also showed the test never set the scope aside: it took the menu's first account, grace's, which is the account of the message the push opens. The test now chooses ada's account, presses again if the tap didn't take, and checks the list is scoped before the push; over 10 traced runs the scope was set aside and restored every time, 10 of 10 passing (`0113a705e`).
+
+## Phase 6 verification (Task 18, 2026-11-02)
+
+Tree `3ab79c28c` (Phase 6 with lane B's final merge and main at `865fba862`), from the detached gate `.worktrees/pp-6-gate2` unless named otherwise. Simulator runs on Plainpost Sim 2 through `sim-lock`; no foreign install logged in any.
+
+- **iOS tests** (`-only-testing:PlainpostTests -only-testing:PlainpostUITests`): `PlainpostTests` 117 passed, 0 failed. `PlainpostUITests` 256 run, 11 skipped, 1 failed: `MobileMailUITests.testDirectComposePlusShowsSendLaterSheet` (the Needs Plainpost Sync sheet didn't appear within 5 s while the Swift UI profile and the calendar contract loaded the machine); alone it passed 3 of 3. None of Task 1's baseline failures recur. The 11 skips are the environment-gated UI tests (no Plainpost Account on the iPhone, no live provider, no real device).
+- **Swift UI profile** (`rtk proxy python3 Scripts/verify-profile.py --profile ui --output /tmp/pp-6-verify-1793582806`): `PlainpostUITests` 4231 run, 8 skipped, 1 failed; `PlainpostAppTests` 44 passed. The 8 skips are environment-gated: `AskMailLiveTests` and seven `ComposeMacSnapshotTests` (`PLAINPOST_COMPOSE_SNAPSHOT_DIR`; the class has a seventh case, `testNarrowFooter`, since the earlier count of six). The failure is `DeviceWideNodeRuntimeTests.testAPushTapWaitsOutOnlyThePassRunningAtTheDeadline` (lane B's wall-clock bound of 1.3 s read 2.17 s with the iOS suite and the calendar contract running at the same time); alone, 3 runs of the class passed 47 of 47, that test in 2.52 s each. The profile ended "test command failed" for that one test, not the usual "skipped tests require investigation" line. The profile doesn't include `PlainpostCLIHarnessTests`.
+- **Per target** (worktree, `Scripts/swift-test-isolated.sh --filter '^<Target>\.' --skip PlainpostCLIHarnessTests`): `PlainpostCoreTests` 613 passed, 1 skipped (`EmailBodyRendererEquivalenceTests.testMatchesTheOriginalRendererOnACorpus`, gated on `PP_RENDER_CORPUS`); `PlainpostDBTests` 894 passed; `PlainpostAccountProtocolTests` 81 passed; `PlainpostAITests` 293 passed; 0 failed in each.
+- **Go** (`Services/PlainpostGo`, `go test ./internal/node/notification/... ./internal/node/clientapi/...`): both packages ok.
+- **Calendar contract** (worktree): every owner passed (protocol, go, swift, parity, pg18; the PostgreSQL 18 matrix focused and race-enabled). Run from an untracked copy of `Scripts/test-calendar-contract.sh` whose only change added `--skip PlainpostCLIHarnessTests` to the Swift owner, because its filter's `CalendarOAuth` also matches the harness's `testCalendarOAuth…` packaging tests (known failures on main). The copy was removed after.
+- **Builds**: `Scripts/test-ios-simulator-build.sh` (worktree, no edits during it) passes, PlainpostUI and Plainpost (iPhone and iPad). The first attempt failed only its artifact check because a file was added to the worktree mid-build; rerun untouched, it passed. The macOS build ran through the UI profile.
+- **Standalone e2e** (`Scripts/test-ios-standalone-mail-e2e.sh` on Plainpost Sim 2): `testStandaloneDirectMailCleanInstallToRestart` pass; `testTwoAccountsAddedInOnboardingBothArrive` pass.
+- **Leftovers** (`rg 'MobileMailBottomBar|MobileMailboxesScreen|MobileAccountSetupScreen|shouldPresentLegacyAccountSetup|"Archived"|"Snooze…"|"Snoozed"' Sources Apps Tests`): no matches in Sources or Apps. Three in Tests, all test data, not words a user sees: `SnoozeTests` parses IMAP folder paths named "Snoozed", and two agent test stubs (`AgentConversationTests`, `AskMailReviewTests`) return a fake tool summary "Archived". Left as they are.
+- **Design pass, open speed and memory**: Task 17 above (open speed within 10% of the Task 1 medians and of the baseline commit on the same simulator; memory plateaus at 465-468 MB).
+- **Free disk**: 141-149 GB throughout.
+
+**Device checks for the combined hand test** (the simulator can't prove these):
+- Live microphone: dictation into compose, the first permission prompt, a phone call interrupting a recording, headphones connecting or disconnecting mid-recording.
+- Empty-alert suppression under real APNs with a deployed Node: Important / All / None per account, a newsletter from an unpinned sender silent under Important, a pinned sender alerting.
+- Apple Intelligence on this iPhone: Auto Drafts turned on (off by default), the summary line, AI dictation.
+- Real Google and Microsoft sign-in on the phone, through onboarding's Add your email and Settings › Add Account.
+- A real full swipe on a row, both sides, including a side whose first action is absent (XCUITest can't drive a long drag).
+- Auto Drafts pausing in Low Power Mode with a real provider, and Auto Draft jobs cancelled when the app goes to the background.

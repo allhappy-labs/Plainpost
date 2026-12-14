@@ -1,0 +1,368 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The source fences (Spec A phase 6, P6-e; phase 6 plan, decision 7): SaveDraft and RecordRuleActions take expectedSourceGeneration, SetMessageLabel and MailLabelWrite take expectedSource {accountID, generation}; the core checks the account's account_mail_sources row in the write's own transaction and refuses a write whose source moved (store_refused, storeRefusal generationConflict) without writing anything. On an empty store every fenced write is refused (no source row); the flips themselves and the sourceChanged change they log are pinned by core/store/sqlite's TestFencedWritesAreCheckedInTheirTransaction and TestEverySourceWriteLogsItsFlip, and the Swift side by CoreSourceFenceTests. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "save-draft-fenced-without-a-source-row",
+      "doc": "A draft saved under a source generation needs the account's source row at that generation, checked in the save's transaction: an account with none is refused (generationConflict) and nothing is saved.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_fence",
+              "accountID": "acc_fence",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi",
+              "createdBy": "user",
+              "aiGenerated": false
+            },
+            "expectedSourceGeneration": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_refused"
+      }
+    },
+    {
+      "id": "save-draft-unfenced-still-saves",
+      "doc": "Without expectedSourceGeneration a draft saves as before P6-e.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_fence",
+              "accountID": "acc_fence",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi",
+              "createdBy": "user",
+              "aiGenerated": false
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftSaved",
+          "draftID": "drf_fence",
+          "contentHash": "any",
+          "revision": 1
+        },
+        "events": [
+          "MailboxChanged"
+        ],
+        "anyStrings": [
+          "contentHash"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-negative-generation",
+      "doc": "A generation is never negative.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_fence",
+              "accountID": "acc_fence",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi",
+              "createdBy": "user",
+              "aiGenerated": false
+            },
+            "expectedSourceGeneration": -1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "record-rule-actions-fenced-without-a-source-row",
+      "doc": "Rule actions decided under a source generation are refused when the account's source row isn't at it (the fence runs first in the transaction).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RecordRuleActions",
+            "messageID": "msg_fence",
+            "accountID": "acc_fence",
+            "actions": [
+              "markAsRead"
+            ],
+            "sourceRuleIDs": [
+              "rule"
+            ],
+            "junkAvailable": true,
+            "expectedSourceGeneration": 3
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_refused"
+      }
+    },
+    {
+      "id": "record-rule-actions-negative-generation",
+      "doc": "A generation is never negative.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RecordRuleActions",
+            "messageID": "msg_fence",
+            "accountID": "acc_fence",
+            "actions": [
+              "markAsRead"
+            ],
+            "sourceRuleIDs": [],
+            "junkAvailable": true,
+            "expectedSourceGeneration": -2
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "set-message-label-fenced-without-a-source-row",
+      "doc": "A label set under a source is refused by the fence (store_refused) before the message is looked up (unfenced: mail_refused, the message isn't there).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetMessageLabel",
+            "messageID": "msg_fence",
+            "labelID": "lbl_fence",
+            "add": true,
+            "expectedSource": {
+              "accountID": "acc_fence",
+              "generation": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_refused"
+      }
+    },
+    {
+      "id": "set-message-label-unfenced-misses-the-message",
+      "doc": "Without expectedSource the missing message is mail_refused, as before P6-e.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetMessageLabel",
+            "messageID": "msg_fence",
+            "labelID": "lbl_fence",
+            "add": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "mail-label-write-fenced-without-a-source-row",
+      "doc": "A label batch decided under a source is refused as a whole when the account's source row isn't at that generation.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": [
+              {
+                "kind": "UpsertMailLabel",
+                "label": {
+                  "id": "lbl_fence",
+                  "title": "Fence",
+                  "normalizedTitle": "fence",
+                  "description": "",
+                  "smartInboxEnabled": false,
+                  "autoDone": false,
+                  "createdAt": 0,
+                  "updatedAt": 0
+                }
+              }
+            ],
+            "expectedSource": {
+              "accountID": "acc_fence",
+              "generation": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_refused"
+      }
+    },
+    {
+      "id": "mail-label-write-unfenced-writes",
+      "doc": "Without expectedSource the same batch writes, as before P6-e.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": [
+              {
+                "kind": "UpsertMailLabel",
+                "label": {
+                  "id": "lbl_fence",
+                  "title": "Fence",
+                  "normalizedTitle": "fence",
+                  "description": "",
+                  "smartInboxEnabled": false,
+                  "autoDone": false,
+                  "createdAt": 0,
+                  "updatedAt": 0
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        }
+      }
+    },
+    {
+      "id": "mail-label-write-expected-source-needs-its-account",
+      "doc": "expectedSource names its account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": [
+              {
+                "kind": "UpsertMailLabel",
+                "label": {
+                  "id": "lbl_fence",
+                  "title": "Fence",
+                  "normalizedTitle": "fence",
+                  "description": "",
+                  "smartInboxEnabled": false,
+                  "autoDone": false,
+                  "createdAt": 0,
+                  "updatedAt": 0
+                }
+              }
+            ],
+            "expectedSource": {
+              "accountID": "",
+              "generation": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mail-label-write-expected-source-negative-generation",
+      "doc": "A generation is never negative.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": [
+              {
+                "kind": "UpsertMailLabel",
+                "label": {
+                  "id": "lbl_fence",
+                  "title": "Fence",
+                  "normalizedTitle": "fence",
+                  "description": "",
+                  "smartInboxEnabled": false,
+                  "autoDone": false,
+                  "createdAt": 0,
+                  "updatedAt": 0
+                }
+              }
+            ],
+            "expectedSource": {
+              "accountID": "acc_fence",
+              "generation": -1
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

@@ -1,0 +1,449 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/autoconfig-v1/vectors.schema.json",
+  "title": "autoconfig-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. xml-parse.json, detection.json, consumer-domains.json and transport-security.json each have their own shapes. A profile is the Go autoconfig.Profile's JSON (what DetectProvider will return).",
+  "$defs": {
+    "security": {
+      "enum": [
+        "ssl",
+        "startTLS",
+        "onThisMac"
+      ]
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "port",
+        "security"
+      ],
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "security": {
+          "$ref": "#/$defs/security"
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "imap",
+        "smtp",
+        "username"
+      ],
+      "properties": {
+        "imap": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "smtp": {
+          "$ref": "#/$defs/endpoint"
+        },
+        "username": {
+          "enum": [
+            "emailAddress",
+            "localPart"
+          ]
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "route",
+        "settings"
+      ],
+      "properties": {
+        "route": {
+          "enum": [
+            "google",
+            "microsoft",
+            "appPassword",
+            "password",
+            "serverSettings"
+          ]
+        },
+        "provider": {
+          "enum": [
+            "gmail",
+            "microsoft",
+            "icloud",
+            "yahoo",
+            "aol",
+            "fastmail",
+            "proton",
+            "purelymail"
+          ]
+        },
+        "workspace": {
+          "type": "boolean"
+        },
+        "business": {
+          "type": "boolean"
+        },
+        "asksForICloudAddress": {
+          "type": "boolean"
+        },
+        "providerName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "settings": {
+          "$ref": "#/$defs/settings"
+        },
+        "sentMailbox": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 30
+    },
+    "mxAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "records"
+      ],
+      "properties": {
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "preference",
+              "host"
+            ],
+            "properties": {
+              "preference": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "host": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "delaySeconds": {
+          "$ref": "#/$defs/seconds"
+        },
+        "hang": {
+          "const": true
+        },
+        "fail": {
+          "const": true
+        }
+      },
+      "$comment": "records answer after delaySeconds; hang never answers (the lookup is cut by its budget); fail is a lookup error."
+    },
+    "srvAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "records"
+      ],
+      "properties": {
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "priority",
+              "weight",
+              "port",
+              "target"
+            ],
+            "properties": {
+              "priority": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "weight": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "target": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "delaySeconds": {
+          "$ref": "#/$defs/seconds"
+        },
+        "hang": {
+          "const": true
+        },
+        "fail": {
+          "const": true
+        }
+      }
+    },
+    "httpAnswer": {
+      "$comment": "A URL missing from the world is a 404. status defaults to 200, body to empty; padBytes appends that many spaces to body; redirectTo answers with a 302 to that URL, which is followed only to HTTPS and then answered from the world.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "body": {
+          "type": "string"
+        },
+        "padBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "redirectTo": {
+          "type": "string",
+          "minLength": 1
+        },
+        "delaySeconds": {
+          "$ref": "#/$defs/seconds"
+        },
+        "hang": {
+          "const": true
+        }
+      }
+    },
+    "sortedStrings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "xml-parse.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "xml"
+      ],
+      "properties": {
+        "xml": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "xml-parse.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pairs"
+      ],
+      "properties": {
+        "pairs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "settings"
+            ],
+            "properties": {
+              "settings": {
+                "$ref": "#/$defs/settings"
+              },
+              "providerName": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "detection.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "email",
+        "world"
+      ],
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "budgets": {
+          "$comment": "Overrides of the 8 s overall and 3 s stage budgets, in abstract seconds.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "overallSeconds",
+            "stageSeconds"
+          ],
+          "properties": {
+            "overallSeconds": {
+              "$ref": "#/$defs/seconds"
+            },
+            "stageSeconds": {
+              "$ref": "#/$defs/seconds"
+            }
+          }
+        },
+        "world": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mx": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/mxAnswer"
+              }
+            },
+            "srv": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/srvAnswer"
+              }
+            },
+            "http": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/httpAnswer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "detection.expect": {
+      "$comment": "found false: nothing knew the domain and profile is the Server settings guess. dnsQueries/httpRequests, when present, are every name and URL asked for, sorted (only in cases where every source is asked).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "found",
+        "profile"
+      ],
+      "properties": {
+        "found": {
+          "type": "boolean"
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        },
+        "dnsQueries": {
+          "$ref": "#/$defs/sortedStrings"
+        },
+        "httpRequests": {
+          "$ref": "#/$defs/sortedStrings"
+        }
+      }
+    },
+    "consumer-domains.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "enum": [
+            "google",
+            "microsoft",
+            "none"
+          ]
+        }
+      }
+    },
+    "consumer-domains.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "domains"
+      ],
+      "properties": {
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "transport-security.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "host",
+        "port"
+      ],
+      "properties": {
+        "protocol": {
+          "enum": [
+            "imap",
+            "smtp"
+          ]
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
+    "transport-security.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "security",
+        "normalizedHost",
+        "known"
+      ],
+      "properties": {
+        "security": {
+          "enum": [
+            "ssl",
+            "startTLS",
+            "onThisMac",
+            "implicitTLS"
+          ]
+        },
+        "normalizedHost": {
+          "type": "string"
+        },
+        "known": {
+          "type": "boolean",
+          "$comment": "false: the port rule didn't decide (SMTP on a port other than 465 or 587), and implicit TLS is the guess"
+        }
+      }
+    }
+  }
+}

@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import PlainpostAccounts
 import PlainpostCore
+import PlainpostTestSupport
 import PlainpostDB
 import PlainpostSecrets
 
@@ -11,8 +12,7 @@ func makeGoogleAccountStore(
     method: AccountAuthenticationMethod = .googleOAuth
 ) throws -> (SQLiteMailStore, URL, Account) {
     let safeName = testName.filter { $0.isLetter || $0.isNumber }
-    let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("plainpost-google-oauth-\(safeName)-\(UUID().uuidString).sqlite")
+    let url = SQLiteTestFiles.databaseURL("plainpost-google-oauth-\(safeName)")
     let store = try SQLiteMailStore(path: url.path)
     try store.migrate()
     let account = Account(
@@ -36,7 +36,7 @@ let fixtureDesktopClient = GoogleOAuthDesktopClient(
 
 /// Scripted Google HTTP endpoint. It records only redacted request metadata:
 /// the method, path and form keys, never values or headers.
-actor ScriptedGoogleOAuthHTTP: GoogleOAuthHTTP {
+actor ScriptedGoogleOAuthHTTP: ProviderHTTPScript {
     struct RecordedRequest: Equatable, Sendable {
         let method: String
         let path: String
@@ -126,7 +126,7 @@ func tokenResponse(access: String, expiresIn: Int = 3599, refresh: String? = nil
 /// refresh interleavings are ordered by the test instead of by timing. After
 /// `failFurtherRequests()` every unreleased and later request fails at once,
 /// so a regression that sends an unexpected request fails instead of hanging.
-actor GatedGoogleOAuthHTTP: GoogleOAuthHTTP {
+actor GatedGoogleOAuthHTTP: ProviderHTTPScript {
     private var pending: [CheckedContinuation<(Int, String), Never>] = []
     private var failsFurtherRequests = false
     private(set) var requestCount = 0

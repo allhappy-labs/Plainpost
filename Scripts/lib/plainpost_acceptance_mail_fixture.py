@@ -285,6 +285,20 @@ def search_message_uids(state: dict, mailbox: str, argument: str) -> list[int]:
     messages = selected_messages(state, mailbox)
     if not fields or fields[0].upper() == "ALL":
         return [int(message["uid"]) for message in messages]
+    if len(fields) == 2 and fields[0].upper() == "UID":
+        # "UID n:*" is how a steady-state sync finds new mail; "*" is the
+        # highest UID, so a range past it still names that message.
+        highest = max((int(message["uid"]) for message in messages), default=0)
+        spans = []
+        for part in fields[1].split(","):
+            low, _, high = part.partition(":")
+            try:
+                first = highest if low == "*" else int(low)
+                last = first if not high else (highest if high == "*" else int(high))
+            except ValueError:
+                return []
+            spans.append((min(first, last), max(first, last)))
+        return [int(message["uid"]) for message in messages if any(first <= int(message["uid"]) <= last for first, last in spans)]
     if len(fields) == 3 and fields[0].upper() == "HEADER" and fields[1].upper() == "MESSAGE-ID":
         return [
             int(message["uid"])
@@ -694,12 +708,40 @@ async def _imap_session(reader: asyncio.StreamReader, writer: asyncio.StreamWrit
                 uid_text, _, items = rest.partition(" ")
                 state = read_state()
                 message = message_for(state, int(uid_text)) if uid_text.isdigit() else None
-                if message:
+                if items.strip().upper() == "(UID FLAGS)":
+                    # A steady-state flag sweep: flags only, for a UID set.
+                    wanted = set(search_message_uids(state, selected, "UID " + uid_text))
+                    rows = "".join(
+                        f"* {item['uid']} FETCH (UID {item['uid']} FLAGS ({' '.join(item.get('flags', []))}))\r\n"
+                        for item in selected_messages(state, selected)
+                        if int(item["uid"]) in wanted
+                    )
+                    writer.write(f"{rows}{tag} OK UID FETCH\r\n".encode())
+                elif message:
                     raw = message["raw"]
                     upper_items = items.upper()
                     if "BODYSTRUCTURE" in upper_items:
                         structure = bodystructure_for(raw)
                         writer.write(f"* {message['uid']} FETCH (UID {message['uid']} FLAGS ({' '.join(message.get('flags', []))}) INTERNALDATE \"10-Aug-2026 12:34:56 +0000\" BODYSTRUCTURE {structure})\r\n{tag} OK UID FETCH\r\n".encode())
+                    elif "INTERNALDATE" in upper_items:
+                        # The minimal metadata a sync keeps for a message past
+                        # a per-message bound: identity and flags, no structure.
+                        writer.write(f"* {message['uid']} FETCH (UID {message['uid']} FLAGS ({' '.join(message.get('flags', []))}) INTERNALDATE \"10-Aug-2026 12:34:56 +0000\")\r\n{tag} OK UID FETCH\r\n".encode())
+                    elif "BODY.PEEK[HEADER.FIELDS (" in upper_items:
+                        names = upper_items.split("BODY.PEEK[HEADER.FIELDS (", 1)[1].split(")", 1)[0].split()
+                        headers, _ = message_sections(raw)
+                        kept, keep = [], False
+                        for line in headers.splitlines(keepends=True):
+                            if line.strip() == "":
+                                break
+                            if not line[:1].isspace():
+                                keep = line.split(":", 1)[0].strip().upper() in names
+                            if keep:
+                                kept.append(line)
+                        section = f"HEADER.FIELDS ({' '.join(names)})"
+                        await write_literal_fetch(writer, tag, message["uid"], section, ("".join(kept) + "\r\n").encode("utf-8"), "header-fetch", "imap-header-fetch")
+                        if writer.is_closing():
+                            return
                     elif "BODY.PEEK[HEADER]" in upper_items:
                         headers, _ = message_sections(raw)
                         await write_literal_fetch(writer, tag, message["uid"], "HEADER", headers.encode("utf-8"), "header-fetch", "imap-header-fetch")

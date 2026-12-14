@@ -39,7 +39,13 @@
           "minItems": 1,
           "items": {"$ref": "#/$defs/headerBoundary"}
         },
-        "expected": {"$ref": "#/$defs/expected"}
+        "expected": {"$ref": "#/$defs/expected"},
+        "pending": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {"go": {"type": "string", "minLength": 1}, "swift": {"type": "string", "minLength": 1}}
+        }
       },
       "oneOf": [
         {"required": ["inputBase64"]},
@@ -131,7 +137,7 @@
     "normalized": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["subject", "rfcMessageID", "date", "from", "sender", "replyTo", "to", "cc", "bcc", "inReplyTo", "references", "textBody", "htmlBody", "parts"],
+      "required": ["subject", "rfcMessageID", "date", "from", "sender", "replyTo", "to", "cc", "bcc", "inReplyTo", "references", "textBody", "htmlBody", "parts", "calendarParts"],
       "properties": {
         "subject": {"type": "string"},
         "rfcMessageID": {"type": "string"},
@@ -146,8 +152,15 @@
         "references": {"type": "array", "items": {"type": "string"}},
         "textBody": {"$ref": "#/$defs/body"},
         "htmlBody": {"$ref": "#/$defs/body"},
-        "parts": {"type": "array", "items": {"$ref": "#/$defs/part"}}
+        "parts": {"type": "array", "items": {"$ref": "#/$defs/part"}},
+        "calendarParts": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/calendarPart"}}
       }
+    },
+    "calendarPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "method"],
+      "properties": {"path": {"type": "string"}, "method": {"type": "string"}}
     },
     "address": {
       "type": "object",

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostCore
 @testable import PlainpostDB
 import PlainpostOperations
@@ -131,48 +132,10 @@ final class MailRuleStoreTests: XCTestCase {
             try fixture.store.mailboxListMessageCount(inMailboxPath: "INBOX", query: ""),
             0
         )
-        XCTAssertEqual(
-            try fixture.store.jobs().filter { $0.state == .queued }
-                .map(\.kind).sorted { $0.rawValue < $1.rawValue },
-            [.mailboxArchive, .mailboxFlag]
+        XCTAssertTrue(
+            try fixture.store.jobs().filter { $0.state == .queued }.isEmpty,
+            "the core's journal carries the rule's actions out: no Swift job is queued"
         )
-    }
-
-    func testSelectedDirectRuleActionsKeepEnqueueGenerationForFlagAndArchive() throws {
-        let fixture = try StoreFixture()
-        let account = fixture.work
-        _ = try fixture.store.replaceMailSource(AccountMailSource(
-            accountID: account.id, kind: .direct, mode: nil,
-            nodeID: nil, logicalMailboxID: nil,
-            providerIdentity: nil, generation: 1
-        ), expectedGeneration: 0)
-        try fixture.store.cacheMailboxes([
-            Mailbox(id: MailboxID("rule-inbox"), accountID: account.id,
-                    name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
-            Mailbox(id: MailboxID("rule-archive"), accountID: account.id,
-                    name: "Archive", path: "Archive", specialUse: "\\Archive")
-        ])
-        try fixture.insertInboxMessage(id: "rule-versioned", account: account, uid: 17)
-
-        let records = try fixture.store.enqueueMailRuleActions(
-            messageID: MessageID("rule-versioned"), accountID: account.id,
-            actions: [.markAsRead, .skipInbox], sourceRuleIDs: ["rule"],
-            expectedDirectSourceGeneration: 1
-        )
-        let jobs = try records.flatMap(\.durableJobIDs).map { try fixture.store.job(id: $0) }
-        XCTAssertEqual(jobs.count, 2)
-        for job in jobs {
-            let payload = Data(job.payloadJSON.utf8)
-            if job.kind == .mailboxFlag {
-                XCTAssertEqual(try JSONDecoder().decode(
-                    PlainpostMailboxFlagInput.self, from: payload
-                ).expectedDirectSourceGeneration, 1)
-            } else {
-                XCTAssertEqual(try JSONDecoder().decode(
-                    PlainpostMailboxArchiveInput.self, from: payload
-                ).expectedDirectSourceGeneration, 1)
-            }
-        }
     }
 
     private func rule(id: String, name: String, scope: MailRuleScope) throws -> MailRule {
@@ -207,15 +170,14 @@ private final class StoreFixture {
     )
 
     init() throws {
-        url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mail-rules-\(UUID().uuidString).sqlite")
+        url = SQLiteTestFiles.databaseURL("plainpost-mail-rules")
         store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         try store.cacheAccounts([work, personal])
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: url)
+        FileManager.default.removeSQLiteDatabase(at: url)
     }
 
     func insertInboxMessage(id: String, account: Account, uid: Int) throws {

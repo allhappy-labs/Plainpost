@@ -1,0 +1,140 @@
+{
+  "kind": "snooze-v1.vectors",
+  "schemaVersion": 1,
+  "description": "ScheduleMail's targets for snooze and Remind Me (core-account-registry design §3, CR-7): the core builds the snooze_return payload a Node job carries (payload-v1's canonical bytes: manual false, the mode's wire name, conversation_key only when set) and picks the device job kind (directSnooze for a snooze, directRemind for a Remind Me). A snooze's mode is standard or absent; a Remind Me's is if_no_reply or regardless, never absent; anything else is refused (invalid_request) before any route. Go only: Services/PlainpostGo/core/nodeclient/router/target_vector_test.go (TestVectorScheduleTargets). The apps have no twin (they ask the core).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "target-snooze",
+      "doc": "A snooze without a mode is standard.",
+      "input": {
+        "kind": "snooze",
+        "target": {
+          "snooze": {
+            "messageID": "m2",
+            "subject": "Plans",
+            "sender": "Ada"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "snooze_return",
+        "deviceJobKind": "directSnooze",
+        "payload": "{\"manual\":false,\"message_id\":\"m2\",\"mode\":\"standard\",\"sender\":\"Ada\",\"subject\":\"Plans\"}"
+      }
+    },
+    {
+      "id": "target-snooze-with-conversation-key",
+      "doc": "A conversation key sorts first in the payload.",
+      "input": {
+        "kind": "snooze",
+        "target": {
+          "snooze": {
+            "messageID": "m2",
+            "subject": "Plans",
+            "sender": "Ada",
+            "mode": "standard",
+            "conversationKey": "thread:abc"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "snooze_return",
+        "deviceJobKind": "directSnooze",
+        "payload": "{\"conversation_key\":\"thread:abc\",\"manual\":false,\"message_id\":\"m2\",\"mode\":\"standard\",\"sender\":\"Ada\",\"subject\":\"Plans\"}"
+      }
+    },
+    {
+      "id": "target-remind-if-no-reply",
+      "doc": "A Remind Me if nobody replies carries if_no_reply.",
+      "input": {
+        "kind": "remind",
+        "target": {
+          "snooze": {
+            "messageID": "m2",
+            "subject": "Plans",
+            "sender": "Ada",
+            "mode": "if_no_reply"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "snooze_return",
+        "deviceJobKind": "directRemind",
+        "payload": "{\"manual\":false,\"message_id\":\"m2\",\"mode\":\"if_no_reply\",\"sender\":\"Ada\",\"subject\":\"Plans\"}"
+      }
+    },
+    {
+      "id": "target-remind-regardless",
+      "doc": "A Remind Me regardless carries regardless; slashes and non-ASCII text stay as they are.",
+      "input": {
+        "kind": "remind",
+        "target": {
+          "snooze": {
+            "messageID": "m2",
+            "subject": "Q3/Q4 — résumé",
+            "sender": "Zoë <zoe@x.test>",
+            "mode": "regardless"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "snooze_return",
+        "deviceJobKind": "directRemind",
+        "payload": "{\"manual\":false,\"message_id\":\"m2\",\"mode\":\"regardless\",\"sender\":\"Zoë <zoe@x.test>\",\"subject\":\"Q3/Q4 — résumé\"}"
+      }
+    },
+    {
+      "id": "target-remind-without-a-mode",
+      "doc": "A Remind Me needs its mode: absent is refused (it would read as a plain snooze).",
+      "input": {
+        "kind": "remind",
+        "target": {
+          "snooze": {
+            "messageID": "m2",
+            "subject": "Plans",
+            "sender": "Ada"
+          }
+        }
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "target-snooze-with-a-remind-mode",
+      "doc": "A snooze with a Remind Me's mode is refused: the kind decides the mode's family.",
+      "input": {
+        "kind": "snooze",
+        "target": {
+          "snooze": {
+            "messageID": "m2",
+            "subject": "Plans",
+            "sender": "Ada",
+            "mode": "if_no_reply"
+          }
+        }
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "target-snooze-without-a-message",
+      "doc": "A snooze names its message.",
+      "input": {
+        "kind": "snooze",
+        "target": {
+          "snooze": {
+            "messageID": "",
+            "subject": "Plans",
+            "sender": "Ada"
+          }
+        }
+      },
+      "expect": {
+        "refused": true
+      }
+    }
+  ]
+}

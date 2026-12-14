@@ -7,12 +7,16 @@ public struct InlineImagePart: Equatable, Sendable {
     public let filename: String
     public let mimeType: String
     public let data: Data
+    /// The image waits for its download (issue #60: a Direct account's part over 1 MB arrives when its message is
+    /// opened): no bytes yet. The body shows `InlineImageResolver.placeholderURL` in its place.
+    public let isPending: Bool
 
-    public init(contentID: String?, filename: String, mimeType: String, data: Data) {
+    public init(contentID: String?, filename: String, mimeType: String, data: Data, isPending: Bool = false) {
         self.contentID = contentID
         self.filename = filename
         self.mimeType = mimeType
         self.data = data
+        self.isPending = isPending
     }
 }
 
@@ -33,6 +37,16 @@ public enum InlineImageResolver {
         return trimmed.removingPercentEncoding ?? trimmed
     }
 
+    /// What a body shows where an image that waits for its download goes: a plain grey box, 4:3, that scales with
+    /// the width the message gives the image.
+    public static let placeholderURL: String = {
+        let svg = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="320" height="240" viewBox="0 0 320 240">\
+            <rect width="320" height="240" rx="8" fill="#808080" fill-opacity="0.18"/></svg>
+            """
+        return "data:image/svg+xml;base64," + Data(svg.utf8).base64EncodedString()
+    }()
+
     public static func references(in html: String) -> Bool {
         html.range(of: "cid:", options: .caseInsensitive) != nil
     }
@@ -52,6 +66,7 @@ public enum InlineImageResolver {
         func dataURL(for index: Int) -> String? {
             if let url = dataURLs[index] { return url }
             let image = images[index]
+            if image.isPending { return placeholderURL }
             guard totalBytes + image.data.count <= maximumTotalBytes else { return nil }
             totalBytes += image.data.count
             let url = "data:\(image.mimeType);base64,\(image.data.base64EncodedString())"

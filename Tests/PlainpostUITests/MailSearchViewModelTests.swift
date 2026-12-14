@@ -1,13 +1,40 @@
+import Combine
 import Foundation
 import XCTest
 import PlainpostCore
+import PlainpostCoreTestSupport
 @testable import PlainpostUI
+import PlainpostDB
 
 @MainActor
 final class MailSearchViewModelTests: XCTestCase {
+    /// §7.1's search budget (#36): the last keystroke's interval ends once its first results show; the keystrokes
+    /// before it end as superseded, so they never count against it.
+    func testTypingEndsTheSearchSignpostWhenItsResultsShow() async throws {
+        InteractionSignposts.resetForTesting()
+        try await Task.sleep(for: .milliseconds(20))
+        var ended: [(InteractionSignposts.Interaction, String)] = []
+        InteractionSignposts.finished = { interaction, _, outcome in ended.append((interaction, outcome)) }
+        defer { InteractionSignposts.finished = nil }
+        let probe = MailSearchServiceProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
+
+        model.query = "proj"
+        model.query = "project"
+        XCTAssertEqual(ended.map(\.1), ["superseded"])
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixtureConversation(id: "t1"))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ended.count < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+
+        XCTAssertEqual(ended.map(\.0), [.searchResults, .searchResults])
+        XCTAssertEqual(ended.map(\.1), ["superseded", "shown"])
+    }
+
     func testDefaultsToConversationsAndRetainsRowsDuringReplacementSearch() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
 
         XCTAssertEqual(model.mode, .conversations)
         model.query = "project"
@@ -25,9 +52,69 @@ final class MailSearchViewModelTests: XCTestCase {
         XCTAssertEqual(model.state, .searching(retainingResults: true))
     }
 
+    /// The Mac window observes only whether results show and the selected one (#47): typing and a search under way
+    /// don't re-run it, results showing and the selection do, and it re-runs far less often than search publishes.
+    func testWindowObservationPublishesOnlyWhatTheWindowDraws() async {
+        let probe = MailSearchServiceProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
+        let window = MailSearchWindowObservation(model)
+        var windowPublishes = 0
+        var searchPublishes = 0
+        let subscriptions = [
+            window.objectWillChange.sink { windowPublishes += 1 },
+            model.objectWillChange.sink { searchPublishes += 1 },
+        ]
+        defer { subscriptions.forEach { $0.cancel() } }
+
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        XCTAssertGreaterThan(searchPublishes, 0)
+        XCTAssertEqual(windowPublishes, 0, "typing and a search under way show no results yet")
+
+        await probe.completeSearch(0, with: .fixtureConversation(id: "t1"))
+        await waitUntil { model.rows.map(\.id) == ["thread:t1"] }
+        // The Mac preselects the first result; the iPhone doesn't (`preselectFirstHit`), so select it here.
+        model.selectedHitID = "thread:t1"
+        XCTAssertTrue(window.showsResults)
+        XCTAssertEqual(window.selectedMessageID, MessageID("best"))
+        let shown = windowPublishes
+        XCTAssertGreaterThan(shown, 0)
+
+        model.selectedHitID = "thread:t1"
+        XCTAssertEqual(windowPublishes, shown, "the same selection again changes nothing the window draws")
+
+        model.query = "budget"
+        model.submit()
+        await probe.waitForSearchRequests(2)
+        XCTAssertTrue(window.showsResults, "the results stay up while the next search runs")
+        XCTAssertNil(window.selectedMessageID)
+        XCTAssertLessThan(windowPublishes, searchPublishes)
+    }
+
+    /// The count line names what the rows are: "1 conversation", not "1 loaded result".
+    func testResultCountNamesWhatTheRowsAre() async {
+        let probe = MailSearchServiceProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixtureConversation(id: "t1"))
+        await waitUntil { model.rows.map(\.id) == ["thread:t1"] }
+
+        XCTAssertEqual(model.resultCountLabel, "1 conversation")
+
+        model.mode = .messages
+        await probe.waitForSearchRequests(2)
+        await probe.completeSearch(1, with: .fixtureMessage(id: "m1"))
+        await waitUntil { model.rows.map(\.id) == ["message:m1"] }
+
+        XCTAssertEqual(model.resultCountLabel, "1 message")
+    }
+
     func testReturnDoesNotOpenRetainedResultsFromPreviousRequest() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.query = "project"
         model.submit()
         await probe.waitForSearchRequests(1)
@@ -49,7 +136,7 @@ final class MailSearchViewModelTests: XCTestCase {
     func testTypingDebouncesForExactly250Milliseconds() async {
         let probe = MailSearchServiceProbe()
         let sleeper = SearchSleepProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe, sleep: sleeper.sleep)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, sleep: sleeper.sleep)
 
         model.query = "project"
 
@@ -70,7 +157,7 @@ final class MailSearchViewModelTests: XCTestCase {
         let session = MailSearchSession()
         let model = MailSearchViewModel(
             accounts: [.fixture],
-            service: probe,
+            service: probe, queryParser: grammar,
             session: session,
             sleep: sleeper.sleep
         )
@@ -99,7 +186,7 @@ final class MailSearchViewModelTests: XCTestCase {
             insertion: "participants:notifications@post.ch", replacementRange: nil
         )
         await probe.enqueueSuggestion(.success([.init(kind: .people, items: [contact])]))
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe, sleep: sleeper.sleep)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, sleep: sleeper.sleep)
         model.query = "Post"
         await sleeper.waitForRequests(1)
         await sleeper.resume(0)
@@ -119,7 +206,7 @@ final class MailSearchViewModelTests: XCTestCase {
         let session = MailSearchSession()
         let model = MailSearchViewModel(
             accounts: [.fixture],
-            service: probe,
+            service: probe, queryParser: grammar,
             session: session
         )
         model.scope = MailSearchSelectionScope(accountIDs: [AccountID("account")])
@@ -141,7 +228,7 @@ final class MailSearchViewModelTests: XCTestCase {
         let session = MailSearchSession()
         let model = MailSearchViewModel(
             accounts: [.fixture],
-            service: probe,
+            service: probe, queryParser: grammar,
             session: session,
             sleep: sleeper.sleep
         )
@@ -170,7 +257,7 @@ final class MailSearchViewModelTests: XCTestCase {
         ]))
         let model = MailSearchViewModel(
             accounts: [.fixture],
-            service: probe,
+            service: probe, queryParser: grammar,
             session: session
         )
 
@@ -203,7 +290,7 @@ final class MailSearchViewModelTests: XCTestCase {
         ]))
         let model = MailSearchViewModel(
             accounts: [.fixture],
-            service: probe,
+            service: probe, queryParser: grammar,
             session: session
         )
         model.query = "project"
@@ -227,7 +314,7 @@ final class MailSearchViewModelTests: XCTestCase {
     func testBareOneCharacterOnlySuggestsButStructuredOneCharacterSearches() async {
         let probe = MailSearchServiceProbe()
         let sleeper = SearchSleepProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe, sleep: sleeper.sleep)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, sleep: sleeper.sleep)
         model.query = "a"
         await sleeper.waitForRequests(1)
         await sleeper.resume(0)
@@ -249,7 +336,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
     func testChangingQueryCancelsInFlightServiceCallAndIgnoresLateCompletion() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.query = "first"
         model.submit()
         await probe.waitForSearchRequests(1)
@@ -268,7 +355,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
     func testModeAndScopeArePreservedAcrossRequests() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.mode = .messages
         model.scope = MailSearchSelectionScope(
             accountIDs: [AccountID("account")],
@@ -295,7 +382,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
         for (index, value) in cases.enumerated() {
             let probe = MailSearchServiceProbe()
-            let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+            let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
             model.query = "query-\(index)"
             model.submit()
             await probe.waitForSearchRequests(1)
@@ -308,7 +395,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
     func testKnownInvalidQueryReasonExplainsAccountScopeMismatch() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.query = "Post"
         model.submit()
         await probe.waitForSearchRequests(1)
@@ -328,7 +415,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
     func testStaleCursorRestartDrainsDuplicateOnlyContinuationAndRetainsPreviouslyVisibleRows() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.query = "project"
         model.submit()
         await probe.waitForSearchRequests(1)
@@ -403,7 +490,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
     func testDuplicateOnlyPageWithRepeatedCursorStopsUnavailableWithoutLooping() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.query = "project"
         model.submit()
         await probe.waitForSearchRequests(1)
@@ -430,7 +517,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
     func testNextPageStaleCursorRestartsAtMostOncePerGeneration() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.query = "project"
         model.submit()
         await probe.waitForSearchRequests(1)
@@ -458,8 +545,47 @@ final class MailSearchViewModelTests: XCTestCase {
         XCTAssertEqual(model.rows.map(\.id), ["message:m1"])
     }
 
+    /// A cursor the core never signed (INVALID_CURSOR) is an error, not a stale one: no restart from page 1, the rows
+    /// shown stay, and Try Again repeats that page (P5-S2a; a store reset answers STALE_CURSOR, the restart above).
+    func testNextPageInvalidCursorIsAnErrorWithoutARestart() async {
+        let probe = MailSearchServiceProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: [.fixtureMessage(id: "m1")], nextCursor: "next"))
+        await waitUntil { model.rows.count == 1 }
+        model.loadNextPageIfNeeded(after: "message:m1")
+        await probe.waitForSearchRequests(2)
+        await probe.failSearch(1, with: MailSearchError.invalidCursor)
+        await waitUntil { model.state == .unavailable }
+
+        let requests = await probe.requestCount()
+        XCTAssertEqual(requests, 2, "no restart")
+        XCTAssertEqual(model.rows.map(\.id), ["message:m1"])
+        model.retry()
+        await probe.waitForSearchRequests(3)
+        let retried = await probe.request(at: 2)
+        XCTAssertEqual(retried.cursor?.rawValue, "next")
+    }
+
+    /// The field's suggestion context and chips come from the parser the app passes (the core's).
+    func testTheFieldsGrammarComesFromTheGivenParser() async {
+        let parser = RecordingQueryParser()
+        let model = MailSearchViewModel(
+            accounts: [.fixture], service: MailSearchServiceProbe(), queryParser: parser,
+            sleep: { _ in try await Task.sleep(for: .seconds(3600)) }
+        )
+        model.query = "from:alex"
+        model.updateTextSelection(.init(location: 2, length: 0))
+        XCTAssertEqual(model.editableTokens.map(\.text), ["from:alex"])
+        XCTAssertEqual(model.editableTokens.map(\.text), ["from:alex"])
+        XCTAssertEqual(parser.contextQueries(), ["from:alex", "from:alex"])
+        XCTAssertEqual(parser.tokenQueries(), ["from:alex"], "remembered for the query")
+    }
+
     func testMessageToOpenUsesBestConversationMessageOrMessageHit() throws {
-        let model = MailSearchViewModel(accounts: [.fixture], service: MailSearchServiceProbe())
+        let model = MailSearchViewModel(accounts: [.fixture], service: MailSearchServiceProbe(), queryParser: grammar)
         let conversation = MailSearchHit.fixtureConversation(id: "thread", bestMessageID: "best")
         let message = MailSearchHit.fixtureMessage(id: "direct")
 
@@ -469,7 +595,7 @@ final class MailSearchViewModelTests: XCTestCase {
 
     func testRetryRepeatsFailedRequest() async {
         let probe = MailSearchServiceProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
         model.query = "project"
         model.submit()
         await probe.waitForSearchRequests(1)
@@ -487,7 +613,7 @@ final class MailSearchViewModelTests: XCTestCase {
     func testCaretSelectionRequestsRawQuotedValueWithoutRerunningSearch() async {
         let probe = MailSearchServiceProbe()
         let sleeper = SearchSleepProbe()
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe, sleep: sleeper.sleep)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, sleep: sleeper.sleep)
         let query = #"  project from:"Alex Ri" next"#
         let valueRange = (query as NSString).range(of: "Alex Ri")
 
@@ -578,7 +704,7 @@ final class MailSearchViewModelTests: XCTestCase {
             let sleeper = SearchSleepProbe()
             let model = MailSearchViewModel(
                 accounts: [.fixture],
-                service: probe,
+                service: probe, queryParser: grammar,
                 sleep: sleeper.sleep
             )
             model.query = query
@@ -612,7 +738,7 @@ final class MailSearchViewModelTests: XCTestCase {
         await probe.enqueueSuggestion(.success([
             .init(kind: .people, items: [item]),
         ]))
-        let model = MailSearchViewModel(accounts: [.fixture], service: probe, sleep: sleeper.sleep)
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, sleep: sleeper.sleep)
         model.query = "al"
         await sleeper.waitForRequests(1)
         await sleeper.resume(0)
@@ -641,7 +767,7 @@ final class MailSearchViewModelTests: XCTestCase {
             await probe.enqueueSuggestion(.success([
                 .init(kind: .fields, items: [item]),
             ]))
-            let model = MailSearchViewModel(accounts: [.fixture], service: probe, sleep: sleeper.sleep)
+            let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, sleep: sleeper.sleep)
             model.query = "a"
             await sleeper.waitForRequests(1)
             await sleeper.resume(0)
@@ -683,14 +809,14 @@ final class MailSearchViewModelTests: XCTestCase {
         let bounded = MailSearchViewModel(
             accounts: [.fixture],
             mailboxes: oversized,
-            service: MailSearchServiceProbe()
+            service: MailSearchServiceProbe(), queryParser: grammar
         )
         XCTAssertEqual(bounded.mailboxes.count, MailSearchMailbox.maximumMetadataCount)
 
         let model = MailSearchViewModel(
             accounts: [.fixture],
             mailboxes: [inbox, archive],
-            service: MailSearchServiceProbe()
+            service: MailSearchServiceProbe(), queryParser: grammar
         )
         model.scope = .init(mailboxIDs: [inbox.id, archive.id])
 
@@ -714,97 +840,346 @@ final class MailSearchViewModelTests: XCTestCase {
         XCTAssertEqual(model.validatedSuggestionForApplication(item), item)
     }
 
-    func testSearchIndexControllerLoadsRealStateAndRefreshesAfterRebuild() async {
-        let probe = MailSearchIndexStateProbe(states: [.preparing, .ready])
-        let controller = MailSearchIndexRebuildController(
-            indexState: { await probe.nextState() },
-            rebuild: { try await probe.rebuild() }
-        )
+    // MARK: - Search v2: the provider phase and the body-search note
 
-        XCTAssertEqual(
-            MailSearchIndexRebuildPresentation.confirmationMessage,
-            "Plainpost will rebuild its local search index. Your mail is retained and never deleted. Search is unavailable until rebuilding finishes."
-        )
+    func testTheProviderPhaseComesAfterTheDeviceIndex() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: [.fixtureConversation(id: "l1")], nextCursor: "c1"))
+        await waitUntil { model.state == .results(hasMore: true) }
+        let before = await phase.pageCount()
+        XCTAssertEqual(before, 0, "no phase before the index's last page")
 
-        XCTAssertEqual(controller.state, .loading)
-        await controller.refresh()
-        XCTAssertEqual(controller.state, .preparing)
-
-        await controller.rebuild()
-
-        let rebuildRequestCount = await probe.rebuildCount()
-        let stateRequestCount = await probe.stateCount()
-        XCTAssertEqual(rebuildRequestCount, 1)
-        XCTAssertEqual(stateRequestCount, 2)
-        XCTAssertEqual(controller.state, .ready)
-        XCTAssertEqual(controller.accessibilityAnnouncement, "Search index rebuild completed.")
+        model.loadNextPageIfNeeded(after: "thread:l1")
+        await probe.waitForSearchRequests(2)
+        await probe.completeSearch(1, with: .fixture(hits: [.fixtureConversation(id: "l2")]))
+        await phase.waitForPages(1)
+        XCTAssertEqual(model.state, .results(hasMore: true), "the footer shows while the phase runs")
+        let first = await phase.request(at: 0)
+        XCTAssertNil(first.cursor)
+        XCTAssertEqual(first.query, "project")
+        await phase.complete(0, with: .fixture(
+            hits: [.fixtureConversation(id: "p1"), .fixtureConversation(id: "l2")],
+            bodySearch: .init(bodySearched: true, startsChain: true, accountIDs: [AccountID("account")], atProvider: false)
+        ))
+        await waitUntil { model.state == .results(hasMore: false) }
+        XCTAssertEqual(model.rows.map(\.id), ["thread:l1", "thread:l2", "thread:p1"])
+        XCTAssertEqual(model.bodySearchNote?.kind, .searched)
     }
 
-    func testSearchIndexControllerPresentsUnavailableAndRebuildFailureTruthfully() async {
-        let unavailable = MailSearchIndexRebuildController(
-            indexState: { .unavailable },
-            rebuild: {}
-        )
-        await unavailable.refresh()
-        XCTAssertEqual(unavailable.state, .unavailable)
-
-        let failed = MailSearchIndexRebuildController(
-            indexState: { .ready },
-            rebuild: { throw MailSearchError.unavailable }
-        )
-        await failed.refresh()
-        await failed.rebuild()
-        XCTAssertEqual(failed.state, .failed)
-        XCTAssertEqual(failed.accessibilityAnnouncement, "Search index rebuild failed. Try again.")
+    func testTheProviderPhaseShowsTheSpinnerWithoutRowsAndEndsEmpty() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        await phase.waitForPages(1)
+        XCTAssertEqual(model.state, .searching(retainingResults: false))
+        XCTAssertNil(model.bodySearchNote, "the device's index says nothing about bodies")
+        await phase.complete(0, with: .fixture(hits: [], bodySearch: .gmail(searched: true)))
+        await waitUntil { model.state == .empty }
+        XCTAssertEqual(model.bodySearchNote?.kind, .searched)
     }
 
-    func testSelectedDirectSearchDoesNotOfferOrRunStoreWideRebuild() async {
-        let probe = MailSearchIndexStateProbe(states: [.ready])
-        let controller = MailSearchIndexRebuildController(
-            indexState: { await probe.nextState() },
-            rebuild: { try await probe.rebuild() },
-            allowsRebuild: false
-        )
-
-        await controller.refresh()
-        XCTAssertFalse(controller.allowsRebuild)
-        await controller.rebuild()
-        let rebuildCount = await probe.rebuildCount()
-        XCTAssertEqual(rebuildCount, 0)
-        XCTAssertEqual(controller.state, .ready)
-        XCTAssertNil(controller.accessibilityAnnouncement)
+    /// The Node's index answers first, so provider pages often repeat the device's own hits:
+    /// that is no broken cursor, however many pages in a row.
+    func testAProviderPhaseOfOnlyDuplicatePagesEndsNormally() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: [.fixtureConversation(id: "l1"), .fixtureConversation(id: "l2")]))
+        let duplicates: [MailSearchHit] = [.fixtureConversation(id: "l1"), .fixtureConversation(id: "l2")]
+        for index in 0 ..< 12 {
+            await phase.waitForPages(index + 1)
+            XCTAssertEqual(model.state, .results(hasMore: true), "page \(index): the footer, never unavailable")
+            await phase.complete(index, with: .fixture(
+                hits: duplicates, nextCursor: index < 11 ? "c\(index + 1)" : nil,
+                bodySearch: .gmail(searched: true, starts: index == 0)
+            ))
+        }
+        await waitUntil { model.state == .results(hasMore: false) }
+        XCTAssertEqual(model.rows.map(\.id), ["thread:l1", "thread:l2"], "results intact")
+        XCTAssertEqual(model.bodySearchNote?.kind, .searched)
+        let pages = await phase.pageCount()
+        XCTAssertEqual(pages, 12)
     }
 
-    func testSearchIndexControllerPostsOneTerminalAnnouncementWithoutViewObservers() async {
-        var successAnnouncements: [String] = []
-        let success = MailSearchIndexRebuildController(
-            indexState: { .ready },
-            rebuild: {},
-            announce: { successAnnouncements.append($0) }
+    func testNoProviderAccountsMeansNoPhase() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe(accounts: [])
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixtureConversation(id: "l1"))
+        await waitUntil { model.state == .results(hasMore: false) }
+        let calls = await phase.accountCalls()
+        let pages = await phase.pageCount()
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(pages, 0)
+        XCTAssertNil(model.bodySearchNote)
+    }
+
+    /// The Mac's Node search answers `bodySearch` itself: the model AND-s it over the chain.
+    func testBodySearchedIsAndedOverTheChain() async {
+        let probe = MailSearchServiceProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: [.fixtureConversation(id: "a")], nextCursor: "c1", bodySearch: .gmail(searched: true, starts: true)))
+        await waitUntil { model.state == .results(hasMore: true) }
+        model.loadNextPageIfNeeded(after: "thread:a")
+        await probe.waitForSearchRequests(2)
+        await probe.completeSearch(1, with: .fixture(hits: [.fixtureConversation(id: "b")], nextCursor: "c2", bodySearch: .gmail(searched: false)))
+        await waitUntil { model.rows.count == 2 && model.state == .results(hasMore: true) }
+        XCTAssertNil(model.bodySearchNote, "no note before the last page")
+        model.loadNextPageIfNeeded(after: "thread:b")
+        await probe.waitForSearchRequests(3)
+        await probe.completeSearch(2, with: .fixture(hits: [.fixtureConversation(id: "c")], bodySearch: .gmail(searched: true)))
+        await waitUntil { model.state == .results(hasMore: false) }
+        XCTAssertEqual(model.bodySearchNote?.kind, .notSearched)
+
+        model.query = "budget"
+        model.submit()
+        XCTAssertNil(model.bodySearchNote, "a new search clears the note")
+        await probe.waitForSearchRequests(4)
+        await probe.completeSearch(3, with: .fixture(hits: [.fixtureConversation(id: "d")], nextCursor: "c1", bodySearch: .gmail(searched: true, starts: true)))
+        await waitUntil { model.state == .results(hasMore: true) }
+        model.loadNextPageIfNeeded(after: "thread:d")
+        await probe.waitForSearchRequests(5)
+        await probe.completeSearch(4, with: .fixture(hits: [.fixtureConversation(id: "e")], bodySearch: .gmail(searched: true)))
+        await waitUntil { model.state == .results(hasMore: false) }
+        XCTAssertEqual(model.bodySearchNote?.kind, .searched)
+    }
+
+    func testAStaleCursorRestartsTheChainOnceAndResetsTheAnd() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        await phase.waitForPages(1)
+        await phase.complete(0, with: .fixture(hits: [.fixtureConversation(id: "p1")], nextCursor: "c1", bodySearch: .gmail(searched: false, starts: true)))
+        await waitUntil { model.state == .results(hasMore: true) }
+        model.loadNextPageIfNeeded(after: "thread:p1")
+        await phase.waitForPages(2)
+        let next = await phase.request(at: 1)
+        XCTAssertEqual(next.cursor, MailSearchCursor(rawValue: "c1"))
+        // The phase restarted the chain inside itself: a first page again.
+        await phase.complete(1, with: .fixture(
+            hits: [.fixtureConversation(id: "p1"), .fixtureConversation(id: "p2")],
+            bodySearch: .gmail(searched: true, starts: true)
+        ))
+        await waitUntil { model.state == .results(hasMore: false) }
+        XCTAssertEqual(model.rows.map(\.id), ["thread:p1", "thread:p2"], "rows already shown are kept")
+        XCTAssertEqual(model.bodySearchNote?.kind, .searched)
+    }
+
+    func testTypingCancelsTheSupersededChain() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "inv"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        await phase.waitForPages(1)
+
+        model.query = "invoice"
+        model.submit()
+        await phase.waitForCancelled(1)
+        await phase.complete(0, with: .fixture(hits: [.fixtureConversation(id: "late")], bodySearch: .gmail(searched: true)))
+        await probe.waitForSearchRequests(2)
+        let local = await probe.request(at: 1)
+        XCTAssertEqual(local.query, "invoice")
+        XCTAssertTrue(model.rows.isEmpty, "the late answer is ignored")
+        XCTAssertNil(model.bodySearchNote)
+        await probe.completeSearch(1, with: .fixture(hits: []))
+        await phase.waitForPages(2)
+        let queries = await phase.queries()
+        XCTAssertEqual(queries, ["inv", "invoice"], "one phase call for \"invoice\"")
+    }
+
+    func testANotSearchedChainIsNotRetriedAutomatically() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        await phase.waitForPages(1)
+        await phase.complete(0, with: .fixture(hits: [], bodySearch: .gmail(searched: false)))
+        await waitUntil { model.bodySearchNote?.kind == .notSearched }
+        for _ in 0 ..< 2_000 { await Task.yield() }
+        let pages = await phase.pageCount()
+        let localRequests = await probe.requestCount()
+        XCTAssertEqual(pages, 1)
+        XCTAssertEqual(localRequests, 1)
+
+        model.submit()
+        await probe.waitForSearchRequests(2)
+        let again = await probe.request(at: 1)
+        XCTAssertNil(again.cursor, "Search again starts a new first page")
+    }
+
+    func testTheNoteNamesTheProviders() async {
+        let gmail = AccountID("gmail"), other = AccountID("other")
+        let names: [AccountID: String] = [gmail: "Gmail"]
+        let one = await noteAfterOnePhasePage(.init(bodySearched: true, startsChain: true, accountIDs: [gmail], atProvider: true), names: names)
+        XCTAssertEqual(one, MailSearchBodySearchNote(kind: .searched, text: "Searched inside messages at Gmail"))
+        let two = await noteAfterOnePhasePage(.init(bodySearched: true, startsChain: true, accountIDs: [gmail, other], atProvider: true), names: names)
+        XCTAssertEqual(two?.text, "Searched inside messages at Gmail and your mail server")
+        let index = await noteAfterOnePhasePage(.init(bodySearched: true, startsChain: true, accountIDs: [gmail], atProvider: false), names: names)
+        XCTAssertEqual(index?.text, "Searched inside messages")
+    }
+
+    func testTheNotSearchedNoteSaysToSearchAgainLater() async {
+        let note = await noteAfterOnePhasePage(.gmail(searched: false), names: [AccountID("account"): "Gmail"])
+        XCTAssertEqual(note, MailSearchBodySearchNote(
+            kind: .notSearched, text: "Couldn\u{2019}t search inside messages at Gmail. Search again later to find more."
+        ))
+    }
+
+    func testANewPresentationClearsTheNote() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase)
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        await phase.waitForPages(1)
+        await phase.complete(0, with: .fixture(hits: [], bodySearch: .gmail(searched: true)))
+        await waitUntil { model.bodySearchNote != nil }
+
+        model.reset(query: "invoice", accounts: [.fixture])
+        XCTAssertNil(model.bodySearchNote)
+        await probe.waitForSearchRequests(2)
+        let fresh = await probe.request(at: 1)
+        XCTAssertEqual(fresh.query, "invoice")
+        XCTAssertNil(fresh.cursor)
+    }
+
+    func testDirectSearchNotesPartialHistoryAndCompleteDirectSearch() async {
+        let gmail = AccountID("acc-gmail")
+        let partial = await noteAfterOnePhasePage(
+            MailSearchBodySearch(
+                bodySearched: false, startsChain: true, accountIDs: [gmail], atProvider: true,
+                partialHistoryAccountIDs: [gmail]
+            ),
+            names: [gmail: "Gmail"]
         )
+        XCTAssertEqual(partial?.kind, .partialHistory)
+        XCTAssertEqual(partial?.text, "Only downloaded mail was searched. Older messages on Gmail may not appear.")
+        XCTAssertEqual(partial?.settingsAccountIDs, [gmail])
 
-        await success.refresh()
-        await success.rebuild()
-
-        XCTAssertEqual(
-            successAnnouncements.filter { $0 == "Search index rebuild completed." },
-            ["Search index rebuild completed."]
+        let complete = await noteAfterOnePhasePage(
+            MailSearchBodySearch(
+                bodySearched: true, startsChain: true, accountIDs: [gmail], atProvider: true,
+                directSearchedAccountIDs: [gmail]
+            ),
+            names: [gmail: "Gmail"]
         )
+        XCTAssertEqual(complete?.kind, .searched)
+        XCTAssertEqual(complete?.text, "Searched older mail on Gmail.")
+        XCTAssertEqual(complete?.settingsAccountIDs, [])
 
-        var failureAnnouncements: [String] = []
-        let failure = MailSearchIndexRebuildController(
-            indexState: { .ready },
-            rebuild: { throw MailSearchError.unavailable },
-            announce: { failureAnnouncements.append($0) }
+        // M7: Truncated Direct search uses distinct copy ("Showing the newest matches…") with Sync Settings link.
+        let truncated = await noteAfterOnePhasePage(
+            MailSearchBodySearch(
+                bodySearched: false, startsChain: true, accountIDs: [gmail], atProvider: true,
+                truncatedAccountIDs: [gmail]
+            ),
+            names: [gmail: "Gmail"]
         )
+        XCTAssertEqual(truncated?.kind, .partialHistory)
+        XCTAssertEqual(truncated?.text, "Showing the newest matches. Older messages on Gmail may not appear.")
+        XCTAssertEqual(truncated?.settingsAccountIDs, [gmail])
+    }
 
-        await failure.refresh()
-        await failure.rebuild()
-
-        XCTAssertEqual(
-            failureAnnouncements.filter { $0 == "Search index rebuild failed. Try again." },
-            ["Search index rebuild failed. Try again."]
+    func testShortTypedQuerySkipsAutomaticProviderSearchWhileSubmitRunsIt() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let sleepProbe = SearchSleepProbe()
+        let model = MailSearchViewModel(
+            accounts: [.fixture],
+            service: probe,
+            queryParser: grammar,
+            sleep: { try await sleepProbe.sleep($0) },
+            providerPhase: phase,
+            providerPhaseDelay: .milliseconds(1200)
         )
+        // H6: 2-character typed query does not automatically hit IMAP/provider search while typing.
+        model.query = "in"
+        await sleepProbe.waitForRequests(1)
+        await sleepProbe.resume(0)
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        await waitUntil { model.state == .empty }
+        let autoPages = await phase.pageCount()
+        XCTAssertEqual(autoPages, 0)
+
+        // Explicit submit runs provider search immediately even for a 2-character query.
+        model.submit()
+        await probe.waitForSearchRequests(2)
+        await probe.completeSearch(1, with: .fixture(hits: []))
+        await phase.waitForPages(1)
+        await phase.complete(0, with: .fixture(hits: [], bodySearch: .gmail(searched: true)))
+        await waitUntil { model.bodySearchNote?.kind == .searched }
+    }
+
+    func testDebouncedTypingWaitsProviderPhaseDelayWhileSubmitRunsImmediately() async {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let sleepProbe = SearchSleepProbe()
+        let model = MailSearchViewModel(
+            accounts: [.fixture],
+            service: probe,
+            queryParser: grammar,
+            sleep: { try await sleepProbe.sleep($0) },
+            providerPhase: phase,
+            providerPhaseDelay: .milliseconds(550)
+        )
+        model.query = "foletti"
+        await sleepProbe.waitForRequests(1)
+        await sleepProbe.resume(0)
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        // Debounced typing waits the extra providerPhaseDelay before asking the server.
+        await sleepProbe.waitForRequests(2)
+        let durations = await sleepProbe.requestedDurations()
+        XCTAssertEqual(durations, [.milliseconds(250), .milliseconds(550)])
+        await sleepProbe.resume(1)
+        await phase.waitForPages(1)
+        await phase.complete(0, with: .fixture(hits: [], bodySearch: .gmail(searched: true)))
+        await waitUntil { model.state == .empty }
+    }
+
+    private func noteAfterOnePhasePage(_ bodySearch: MailSearchBodySearch, names: [AccountID: String]) async -> MailSearchBodySearchNote? {
+        let probe = MailSearchServiceProbe()
+        let phase = ProviderPhaseProbe()
+        let model = MailSearchViewModel(accounts: [.fixture], service: probe, queryParser: grammar, providerPhase: phase, providerName: { names[$0] })
+        model.query = "project"
+        model.submit()
+        await probe.waitForSearchRequests(1)
+        await probe.completeSearch(0, with: .fixture(hits: []))
+        await phase.waitForPages(1)
+        await phase.complete(0, with: .fixture(hits: [], bodySearch: bodySearch))
+        await waitUntil { model.state == .empty }
+        return model.bodySearchNote
     }
 
     private func waitUntil(_ condition: @escaping @MainActor () async -> Bool) async {
@@ -863,7 +1238,6 @@ private actor MailSearchServiceProbe: MailSearchService {
     private(set) var suggestionRequests: [MailSearchSuggestionRequest] = []
     private var searchContinuations: [Int: CheckedContinuation<MailSearchResponse, Error>] = [:]
     private(set) var cancelledSearches: Set<Int> = []
-    private var rebuildRequests = 0
     private var queuedSuggestions: [Result<[MailSearchSuggestionSection], MailSearchError>] = []
 
     func requestCount() -> Int { searchRequests.count }
@@ -898,10 +1272,8 @@ private actor MailSearchServiceProbe: MailSearchService {
     }
 
     func indexState() async -> MailSearchIndexState { .ready }
-    func rebuildIndex() async throws { rebuildRequests += 1 }
+    func rebuildIndex() async throws {}
     func performMaintenanceIfDue(now _: Date) async throws {}
-
-    func rebuildRequestCount() -> Int { rebuildRequests }
 
     func waitForSearchRequests(_ count: Int) async {
         while searchRequests.count < count { await Task.yield() }
@@ -926,25 +1298,6 @@ private actor MailSearchServiceProbe: MailSearchService {
     private func cancelSearch(_ index: Int) {
         cancelledSearches.insert(index)
     }
-}
-
-private actor MailSearchIndexStateProbe {
-    private var states: [MailSearchIndexState]
-    private var rebuilds = 0
-    private var stateRequests = 0
-
-    init(states: [MailSearchIndexState]) {
-        self.states = states
-    }
-
-    func nextState() -> MailSearchIndexState {
-        stateRequests += 1
-        return states.isEmpty ? .unavailable : states.removeFirst()
-    }
-
-    func rebuild() throws { rebuilds += 1 }
-    func rebuildCount() -> Int { rebuilds }
-    func stateCount() -> Int { stateRequests }
 }
 
 private extension MailSearchAccount {
@@ -1010,7 +1363,8 @@ private extension MailSearchResponse {
 
     static func fixture(
         hits: [MailSearchHit],
-        nextCursor: String? = nil
+        nextCursor: String? = nil,
+        bodySearch: MailSearchBodySearch? = nil
     ) -> MailSearchResponse {
         MailSearchResponse(
             parsedQuery: .init(
@@ -1025,7 +1379,80 @@ private extension MailSearchResponse {
             scope: .init(),
             hits: hits,
             nextCursor: nextCursor.map(MailSearchCursor.init(rawValue:)),
-            indexRevision: "1"
+            indexRevision: "1",
+            bodySearch: bodySearch
         )
     }
+}
+
+private extension MailSearchBodySearch {
+    /// One account at its provider (`hosted.v1`).
+    static func gmail(searched: Bool, starts: Bool = false) -> MailSearchBodySearch {
+        MailSearchBodySearch(bodySearched: searched, startsChain: starts, accountIDs: [AccountID("account")], atProvider: true)
+    }
+}
+
+/// A provider phase scripted per page call; each call waits until the test completes it.
+private actor ProviderPhaseProbe: MailProviderPhaseSearching {
+    private let accounts: [AccountID]
+    private var accountRequests = 0
+    private var requests: [MailSearchRequest] = []
+    private var continuations: [Int: CheckedContinuation<MailSearchResponse, Error>] = [:]
+    private var cancelled: Set<Int> = []
+
+    init(accounts: [AccountID] = [AccountID("account")]) { self.accounts = accounts }
+
+    func providerAccounts(in scope: MailSearchSelectionScope) async -> [AccountID] {
+        accountRequests += 1
+        return accounts
+    }
+
+    func page(_ request: MailSearchRequest) async throws -> MailSearchResponse {
+        let index = requests.count
+        requests.append(request)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuations[index] = $0 }
+        } onCancel: {
+            Task { await self.cancel(index) }
+        }
+    }
+
+    func accountCalls() -> Int { accountRequests }
+    func pageCount() -> Int { requests.count }
+    func request(at index: Int) -> MailSearchRequest { requests[index] }
+    func queries() -> [String] { requests.map(\.query) }
+    func waitForPages(_ count: Int) async { while requests.count < count { await Task.yield() } }
+    func waitForCancelled(_ count: Int) async { while cancelled.count < count { await Task.yield() } }
+    func complete(_ index: Int, with response: MailSearchResponse) {
+        continuations.removeValue(forKey: index)?.resume(returning: response)
+    }
+
+    private func cancel(_ index: Int) { cancelled.insert(index) }
+}
+
+/// The core's field grammar (`TestCoreGrammar`), which every view model here parses with.
+private let grammar = TestCoreGrammar.searchQueryParser()
+
+/// A field grammar that answers as the core's and records what it was asked.
+private final class RecordingQueryParser: MailSearchQueryParsing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var contexts: [String] = []
+    private var tokens: [String] = []
+
+    func suggestionContext(in query: String, selection: MailSearchTextRange) -> MailSearchSuggestionContext? {
+        lock.withLock { contexts.append(query) }
+        return grammar.suggestionContext(in: query, selection: selection)
+    }
+
+    func presentationTokens(in query: String) -> [MailSearchPresentationToken]? {
+        lock.withLock { tokens.append(query) }
+        return grammar.presentationTokens(in: query)
+    }
+
+    func parse(_ query: String) throws -> MailSearchParsedQuery {
+        try grammar.parse(query)
+    }
+
+    func contextQueries() -> [String] { lock.withLock { contexts } }
+    func tokenQueries() -> [String] { lock.withLock { tokens } }
 }

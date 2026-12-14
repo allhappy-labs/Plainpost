@@ -30,6 +30,8 @@ enum ProviderFixtureDocumentDecoder {
         let schemaVersion: Int
         let cases: [FixtureCase]
         let operations: [Operation]
+        /// SMTP only: the stateless SubmitSMTP transcripts (`submitCases`), which have no operation.
+        let submitCases: [SubmitCase]
 
         var caseIDs: Set<String> { Set(cases.map(\.id)) }
         var operationIDs: Set<String> { Set(operations.map(\.id)) }
@@ -46,6 +48,21 @@ enum ProviderFixtureDocumentDecoder {
         let hasNormalizedExpectation: Bool
         let boundarySources: [HeaderBoundarySource]
         let mime: MIMEFixture?
+    }
+
+    /// One `submitCases` transcript: a request, its byte script, and the normalized outcome both replays observe (the
+    /// Go reader also checks `expected.facts`, which today's Swift client doesn't report).
+    struct SubmitCase {
+        let id: String
+        /// What the Swift side waits on (`pending` as a string, or its `swift` key); nil when Swift meets the case.
+        let swiftPending: String?
+        let security: String
+        let mechanism: String
+        /// The secret the auth step carries (`synthetic-v1`, `long-token-v1`, `angle-password-v1`).
+        let credential: String
+        let smtpUTF8Required: Bool
+        let script: [[String: Any]]
+        let normalized: [String: Any]
     }
 
     struct TranscriptStep {
@@ -116,6 +133,11 @@ enum ProviderFixtureDocumentDecoder {
         let expectation: MIMEExpectation?
         let result: String
         let error: String?
+        /// The sides this case waits on (`{"go": "P3-a-1"}`, Protocol/README.md);
+        /// a reader skips a case pending for its own side.
+        var pending: [String: String] = [:]
+
+        var isPendingForSwift: Bool { pending["swift"] != nil }
     }
 
     struct MIMEExpectation: Equatable {
@@ -142,8 +164,7 @@ enum ProviderFixtureDocumentDecoder {
     }
 
     static func load(_ name: String) throws -> Document {
-        let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("Protocol/provider-fixtures/\(name)")
+        let url = ProtocolVectors.protocolDirectory.appendingPathComponent("provider-fixtures/\(name)")
         return try decode(Data(contentsOf: url), named: name)
     }
 
@@ -184,7 +205,81 @@ enum ProviderFixtureDocumentDecoder {
             }
             guard seenOperationIDs == seenCaseIDs else { throw DecodingError.invalid }
         }
-        return Document(kind: kind, schemaVersion: 1, cases: cases, operations: operations)
+        var submitCases: [SubmitCase] = []
+        if kind == .smtp {
+            guard let rawSubmitCases = root["submitCases"] as? [[String: Any]], !rawSubmitCases.isEmpty else {
+                throw DecodingError.invalid
+            }
+            var seenSubmitIDs = seenCaseIDs
+            submitCases = try rawSubmitCases.map { raw in
+                let submitCase = try submitCase(raw)
+                guard seenSubmitIDs.insert(submitCase.id).inserted else { throw DecodingError.invalid }
+                return submitCase
+            }
+        }
+        return Document(kind: kind, schemaVersion: 1, cases: cases, operations: operations, submitCases: submitCases)
+    }
+
+    private static func submitCase(_ raw: [String: Any]) throws -> SubmitCase {
+        guard Set(raw.keys).isSubset(of: ["id", "doc", "pending", "request", "script", "expected"]),
+              let id = raw["id"] as? String, validID(id),
+              let doc = raw["doc"] as? String, !doc.isEmpty,
+              let request = raw["request"] as? [String: Any],
+              Set(request.keys).isSubset(of: ["security", "mechanism", "smtpUTF8Required", "credential"]),
+              let security = request["security"] as? String, ["implicitTLS", "startTLS", "onThisMac"].contains(security),
+              let mechanism = request["mechanism"] as? String, ["plain", "xoauth2"].contains(mechanism),
+              let script = raw["script"] as? [[String: Any]], script.count >= 3,
+              let expected = raw["expected"] as? [String: Any],
+              Set(expected.keys).isSubset(of: ["normalized", "facts"]),
+              let normalized = expected["normalized"] as? [String: Any],
+              normalized["result"] is String
+        else { throw DecodingError.invalid }
+        let credential: String
+        switch request["credential"] {
+        case nil: credential = "synthetic-v1"
+        case let value as String where ["synthetic-v1", "long-token-v1", "angle-password-v1"].contains(value): credential = value
+        default: throw DecodingError.invalid
+        }
+        let smtpUTF8Required: Bool
+        switch request["smtpUTF8Required"] {
+        case nil: smtpUTF8Required = false
+        case let value as Bool: smtpUTF8Required = value
+        default: throw DecodingError.invalid
+        }
+        for step in script {
+            guard let kind = step["kind"] as? String,
+                  ["wire", "auth", "tls", "message", "data", "disconnect"].contains(kind)
+            else { throw DecodingError.invalid }
+        }
+        if let facts = expected["facts"] {
+            guard let facts = facts as? [String: Any],
+                  Set(facts.keys).isSubset(of: ["phase", "smtpCode", "enhancedCode", "address"]),
+                  facts["phase"] is String
+            else { throw DecodingError.invalid }
+        }
+        return SubmitCase(
+            id: id, swiftPending: try swiftPending(raw["pending"]), security: security, mechanism: mechanism,
+            credential: credential, smtpUTF8Required: smtpUTF8Required, script: script, normalized: normalized
+        )
+    }
+
+    /// The Swift side of a `pending` marker (Protocol/README.md): a string skips both sides, `{"go"|"swift": …}` only
+    /// the named ones. An empty or unknown marker is refused.
+    private static func swiftPending(_ value: Any?) throws -> String? {
+        switch value {
+        case nil:
+            return nil
+        case let reason as String:
+            guard !reason.isEmpty else { throw DecodingError.invalid }
+            return reason
+        case let sides as [String: Any]:
+            guard !sides.isEmpty, Set(sides.keys).isSubset(of: ["go", "swift"]),
+                  sides.values.allSatisfy({ ($0 as? String)?.isEmpty == false })
+            else { throw DecodingError.invalid }
+            return sides["swift"] as? String
+        default:
+            throw DecodingError.invalid
+        }
     }
 
     private static func fixtureCase(_ raw: [String: Any], kind: Kind) throws -> FixtureCase {
@@ -195,7 +290,7 @@ enum ProviderFixtureDocumentDecoder {
         case .mime:
             allowedKeys = [
                 "id", "provider", "transport", "authentication", "script", "expected",
-                "inputBase64", "generator", "boundarySources",
+                "inputBase64", "generator", "boundarySources", "pending",
             ]
         }
         guard Set(raw.keys).isSubset(of: allowedKeys),
@@ -245,13 +340,21 @@ enum ProviderFixtureDocumentDecoder {
             guard rawScript.count == 1,
                   rawScript[0]["kind"] as? String == (input == nil ? "generator" : "message")
             else { throw DecodingError.invalid }
-            mime = try mimeFixture(
+            var fixture = try mimeFixture(
                 id: id,
                 input: input,
                 generator: parsedGenerator,
                 boundarySources: sources,
                 expected: expected
             )
+            if raw.keys.contains("pending") {
+                guard let pending = raw["pending"] as? [String: String], !pending.isEmpty,
+                      Set(pending.keys).isSubset(of: ["go", "swift"]),
+                      pending.values.allSatisfy({ !$0.isEmpty })
+                else { throw DecodingError.invalid }
+                fixture.pending = pending
+            }
+            mime = fixture
         } else if inputBase64 != nil || parsedGenerator != nil || !sources.isEmpty {
             throw DecodingError.invalid
         } else {
@@ -358,7 +461,7 @@ enum ProviderFixtureDocumentDecoder {
     private static func mimeExpectation(_ raw: [String: Any]) throws -> MIMEExpectation {
         let keys: Set<String> = [
             "subject", "rfcMessageID", "date", "from", "sender", "replyTo", "to", "cc", "bcc",
-            "inReplyTo", "references", "textBody", "htmlBody", "parts",
+            "inReplyTo", "references", "textBody", "htmlBody", "parts", "calendarParts",
         ]
         guard Set(raw.keys) == keys,
               let subject = raw["subject"] as? String,
@@ -374,6 +477,7 @@ enum ProviderFixtureDocumentDecoder {
               let textBody = raw["textBody"] as? [String: Any],
               let htmlBody = raw["htmlBody"] as? [String: Any],
               let parts = raw["parts"] as? [[String: Any]],
+              let rawCalendarParts = raw["calendarParts"] as? [[String: Any]], rawCalendarParts.count <= 256,
               from.count <= 256, replyTo.count <= 256, to.count <= 256, cc.count <= 256, bcc.count <= 256,
               inReplyTo.count <= 256, references.count <= 256, parts.count <= 4_096
         else { throw DecodingError.invalid }
@@ -385,6 +489,13 @@ enum ProviderFixtureDocumentDecoder {
             sender = try mimeAddress(rawSender)
         }
         let attachments = try parts.map(mimeAttachment)
+        let calendarParts = try rawCalendarParts.map { raw -> MIMEProviderProjection.CalendarPart in
+            guard Set(raw.keys) == ["path", "method"],
+                  let path = raw["path"] as? String, canonicalPartPath(path),
+                  let method = raw["method"] as? String, method.utf8.count <= 256
+            else { throw DecodingError.invalid }
+            return .init(path: path, method: method)
+        }
         return .init(
             projection: .init(
                 subject: subject,
@@ -400,7 +511,8 @@ enum ProviderFixtureDocumentDecoder {
                 references: try mimeMessageIDs(references),
                 textBody: try mimeBody(textBody),
                 htmlBody: try mimeBody(htmlBody),
-                parts: attachments.map(\.part)
+                parts: attachments.map(\.part),
+                calendarParts: calendarParts
             ),
             attachments: attachments
         )
@@ -637,7 +749,8 @@ enum ProviderFixtureDocumentDecoder {
 
     private static func rootKeys(_ kind: Kind) -> Set<String> {
         switch kind {
-        case .imap, .smtp: ["schemaVersion", "operations", "cases"]
+        case .imap: ["schemaVersion", "operations", "cases"]
+        case .smtp: ["schemaVersion", "operations", "cases", "submitCases"]
         case .mime: ["schemaVersion", "cases"]
         }
     }
@@ -903,8 +1016,17 @@ enum ProviderFixtureDocumentDecoder {
             else { throw DecodingError.invalid }
             return value
         }
+        /// Optional `duplicateRawIDs`: 1 to 32 canonical UIDs, distinct from `rawID` and each other; `[]` when absent.
+        func duplicateRawIDs(of rawID: String) throws -> [String] {
+            guard let raw = input["duplicateRawIDs"] else { return [] }
+            guard let values = raw as? [String], (1 ... 32).contains(values.count),
+                  values.allSatisfy(canonicalPositiveInteger),
+                  Set(values + [rawID]).count == values.count + 1
+            else { throw DecodingError.invalid }
+            return values
+        }
 
-        let parsed: (input: ProviderFixtureSemanticOperation.Input, appendAttempts: Int)
+        let parsed:(input: ProviderFixtureSemanticOperation.Input, appendAttempts: Int)
         switch action {
         case .discover:
             guard exact([]) else { throw DecodingError.invalid }
@@ -985,13 +1107,17 @@ enum ProviderFixtureDocumentDecoder {
                 removeLabels: parsedRemoveLabels
             ), 0)
         case .move:
-            guard exact(["mailbox", "rawID", "destination"]),
+            let parsedRawID = try rawID()
+            let duplicates = try duplicateRawIDs(of: parsedRawID)
+            guard exact(duplicates.isEmpty ? ["mailbox", "rawID", "destination"] : ["mailbox", "rawID", "destination", "duplicateRawIDs"]),
                   let value = input["destination"] as? String, !value.isEmpty, value.utf8.count <= 512
             else { throw DecodingError.invalid }
-            parsed = (.move(shared, mailbox: try mailbox(), rawID: try rawID(), destination: value), 0)
+            parsed = (.move(shared, mailbox: try mailbox(), rawID: parsedRawID, destination: value, duplicateRawIDs: duplicates), 0)
         case .delete:
-            guard exact(["mailbox", "rawID"]) else { throw DecodingError.invalid }
-            parsed = (.delete(shared, mailbox: try mailbox(), rawID: try rawID()), 0)
+            let parsedRawID = try rawID()
+            let duplicates = try duplicateRawIDs(of: parsedRawID)
+            guard exact(duplicates.isEmpty ? ["mailbox", "rawID"] : ["mailbox", "rawID", "duplicateRawIDs"]) else { throw DecodingError.invalid }
+            parsed = (.delete(shared, mailbox: try mailbox(), rawID: parsedRawID, duplicateRawIDs: duplicates), 0)
         case .append:
             guard exact(["mailbox", "destination", "flags", "messageID", "appendPurpose", "appendAttempts"]),
                   let parsedFlags = input["flags"] as? [String], validFlags(parsedFlags),
@@ -1435,7 +1561,7 @@ enum ProviderFixtureDocumentDecoder {
               let disconnect = peer["disconnect"] as? String, ["none", "metadata"].contains(disconnect),
               let catalogBehavior = peer["catalogBehavior"] as? String, ["normal", "oversized"].contains(catalogBehavior),
               let metadataBehavior = peer["metadataBehavior"] as? String,
-              ["normal", "oversized_gmail_labels_literal"].contains(metadataBehavior),
+              ["normal", "oversized_gmail_labels_literal", "stray_expunge"].contains(metadataBehavior),
               let security = peer["security"] as? String,
               ["verified", "invalid_certificate", "cleartext_nonloopback"].contains(security),
               let oauthBehavior = peer["oauthBehavior"] as? String,

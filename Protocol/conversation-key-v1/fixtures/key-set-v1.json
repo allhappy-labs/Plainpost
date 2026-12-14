@@ -1,0 +1,978 @@
+{
+  "kind": "conversation-key-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A mailbox's stored messages → conversations (the existing thread rule) with each one's anchor and key set, per the design's §2.3. The result must be the same for every arrival order. Expects are computed from the formulas with the grouping stated by hand. Go reader: core/policy/convkey TestVectorConversationKeySets.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "late-root-same-key",
+      "doc": "Root and reply: one thread, one key; the root's own key is the one the reply named.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "m1",
+            "messageID": "<r@x.example>",
+            "date": "2026-01-01T09:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Plan"
+          },
+          {
+            "key": "m2",
+            "messageID": "<a@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-01T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "m1",
+              "m2"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "reply-before-root",
+      "doc": "Only the reply has arrived: its key set is the late-root-same-key one, so nothing re-keys when the root comes.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "m2",
+            "messageID": "<a@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-01T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "m2"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "broken-chain-two-keys",
+      "doc": "A reply naming only its direct parent joins through it; the thread's key set holds the root's key and the parent's.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "m1",
+            "messageID": "<r@x.example>",
+            "date": "2026-01-01T09:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Plan"
+          },
+          {
+            "key": "m2",
+            "messageID": "<a@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-01T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan"
+          },
+          {
+            "key": "m3",
+            "messageID": "<b@x.example>",
+            "inReplyTo": [
+              "<a@x.example>"
+            ],
+            "date": "2026-01-01T11:00:00Z",
+            "from": "cid@x.example",
+            "subject": "Re: Plan"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "m1",
+              "m2",
+              "m3"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+              "cv1_cd7041f556c895dd134d7dbeab70a263ffe16499"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "broken-chain-without-root",
+      "doc": "Without the root, the anchor is still the root's key (the top's References root); the set is broken-chain-two-keys'.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "m2",
+            "messageID": "<a@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-01T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan"
+          },
+          {
+            "key": "m3",
+            "messageID": "<b@x.example>",
+            "inReplyTo": [
+              "<a@x.example>"
+            ],
+            "date": "2026-01-01T11:00:00Z",
+            "from": "cid@x.example",
+            "subject": "Re: Plan"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "m2",
+              "m3"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+              "cv1_cd7041f556c895dd134d7dbeab70a263ffe16499"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "merge-before-root",
+      "doc": "Two chains the stored set doesn't link: two threads, each with its own key.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "x1",
+            "messageID": "<x1@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-02T09:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Re: Plan"
+          },
+          {
+            "key": "y1",
+            "messageID": "<y1@x.example>",
+            "inReplyTo": [
+              "<p@x.example>"
+            ],
+            "date": "2026-01-02T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "x1"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579"
+            ]
+          },
+          {
+            "messages": [
+              "y1"
+            ],
+            "anchor": "cv1_816c4b8088c46b625352da6e8e2fc341617c5e4d",
+            "keys": [
+              "cv1_816c4b8088c46b625352da6e8e2fc341617c5e4d"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "merge-unions-key-sets",
+      "doc": "A late message links the chains of merge-before-root: one thread whose key set is the union of theirs.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "x1",
+            "messageID": "<x1@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-02T09:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Re: Plan"
+          },
+          {
+            "key": "y1",
+            "messageID": "<y1@x.example>",
+            "inReplyTo": [
+              "<p@x.example>"
+            ],
+            "date": "2026-01-02T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan"
+          },
+          {
+            "key": "p1",
+            "messageID": "<p@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-02T08:00:00Z",
+            "from": "cid@x.example",
+            "subject": "Re: Plan"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "p1",
+              "x1",
+              "y1"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+              "cv1_816c4b8088c46b625352da6e8e2fc341617c5e4d"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "gmail-split-keeps-own-alias",
+      "doc": "Gmail split a reply off: two threads, each with its own gmt1_ alias; the reply still names the root, so both sets hold the root's key.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "accountAddress": "alice@gmail.com",
+        "messages": [
+          {
+            "key": "m1",
+            "messageID": "<r@x.example>",
+            "date": "2026-01-01T09:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Plan",
+            "gmailThreadID": "1001"
+          },
+          {
+            "key": "m2",
+            "messageID": "<a@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-01T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan",
+            "gmailThreadID": "1002"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "m1"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+              "gmt1_c2bb1cf0fcedd6f3f363d5099c855c4c8074067c"
+            ]
+          },
+          {
+            "messages": [
+              "m2"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+              "gmt1_20220ab519e83f5647746fabc02e7174fcbb7b27"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "gmail-alias-joins-unlinked",
+      "doc": "Messages Gmail threads together without header links: one thread holding both keys and the alias.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "accountAddress": "alice@gmail.com",
+        "messages": [
+          {
+            "key": "g1",
+            "messageID": "<g1@x.example>",
+            "date": "2026-01-03T09:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Invoice",
+            "gmailThreadID": "2001"
+          },
+          {
+            "key": "g2",
+            "messageID": "<g2@x.example>",
+            "date": "2026-01-03T10:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Invoice",
+            "gmailThreadID": "2001"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "g1",
+              "g2"
+            ],
+            "anchor": "cv1_c2802d9f1f15c753dabf3a39e3e11f95c4cd4608",
+            "keys": [
+              "cv1_c2802d9f1f15c753dabf3a39e3e11f95c4cd4608",
+              "cv1_39d9b5ccd9595e5aeb514a6a6c961dc109738868",
+              "gmt1_7cce936751fe95bdee2d893bed6935ab7c29117f"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-fallback-carries-both-keys",
+      "doc": "Two messages without IDs group by sender and subject; the set holds both synthetic keys, the earliest's first.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "s2",
+            "date": "2026-01-04T10:00:00Z",
+            "from": "billing@shop.example",
+            "subject": "Your receipt"
+          },
+          {
+            "key": "s1",
+            "date": "2026-01-04T09:00:00Z",
+            "from": "billing@shop.example",
+            "subject": "Re: Your receipt"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "s1",
+              "s2"
+            ],
+            "anchor": "cv1s_6a19d7bb523fdac71247589673d0c8089334371e",
+            "keys": [
+              "cv1s_6a19d7bb523fdac71247589673d0c8089334371e",
+              "cv1s_b2f253cca6b48f30e2a8d3d01c4ae7b039a2dda6"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "local-key-message",
+      "doc": "A message with no root, Date or From has its local key (from the case's account ID) as its whole set.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "l1",
+            "subject": "?",
+            "providerStableID": "imap:INBOX:1700000000:42"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "l1"
+            ],
+            "anchor": "cvl_8a107b537a4bb71b3c8ab109dd29da136c883871",
+            "keys": [
+              "cvl_8a107b537a4bb71b3c8ab109dd29da136c883871"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "same-messages-other-account-same-keys",
+      "doc": "The broken-chain-two-keys messages in another account: the same anchor and key set.",
+      "input": {
+        "accountID": "acc2_00112233445566778899aabbccddeeff",
+        "messages": [
+          {
+            "key": "m1",
+            "messageID": "<r@x.example>",
+            "date": "2026-01-01T09:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Plan"
+          },
+          {
+            "key": "m2",
+            "messageID": "<a@x.example>",
+            "inReplyTo": [
+              "<r@x.example>"
+            ],
+            "references": [
+              "<r@x.example>"
+            ],
+            "date": "2026-01-01T10:00:00Z",
+            "from": "bob@x.example",
+            "subject": "Re: Plan"
+          },
+          {
+            "key": "m3",
+            "messageID": "<b@x.example>",
+            "inReplyTo": [
+              "<a@x.example>"
+            ],
+            "date": "2026-01-01T11:00:00Z",
+            "from": "cid@x.example",
+            "subject": "Re: Plan"
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "m1",
+              "m2",
+              "m3"
+            ],
+            "anchor": "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+            "keys": [
+              "cv1_71fe3f85c536e4b1c8208a7fee7561cb59443579",
+              "cv1_cd7041f556c895dd134d7dbeab70a263ffe16499"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "key-set-capped-at-32",
+      "doc": "A chain of 34 messages, each naming only its parent, has 33 keys: the set keeps the anchor and the 31 smallest others.",
+      "input": {
+        "accountID": "acc_alice_example_com",
+        "messages": [
+          {
+            "key": "c00",
+            "messageID": "<c00@x.example>",
+            "date": "2026-02-01T00:00:00Z",
+            "from": "ann@x.example",
+            "subject": "Long"
+          },
+          {
+            "key": "c01",
+            "messageID": "<c01@x.example>",
+            "date": "2026-02-01T00:01:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c00@x.example>"
+            ]
+          },
+          {
+            "key": "c02",
+            "messageID": "<c02@x.example>",
+            "date": "2026-02-01T00:02:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c01@x.example>"
+            ]
+          },
+          {
+            "key": "c03",
+            "messageID": "<c03@x.example>",
+            "date": "2026-02-01T00:03:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c02@x.example>"
+            ]
+          },
+          {
+            "key": "c04",
+            "messageID": "<c04@x.example>",
+            "date": "2026-02-01T00:04:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c03@x.example>"
+            ]
+          },
+          {
+            "key": "c05",
+            "messageID": "<c05@x.example>",
+            "date": "2026-02-01T00:05:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c04@x.example>"
+            ]
+          },
+          {
+            "key": "c06",
+            "messageID": "<c06@x.example>",
+            "date": "2026-02-01T00:06:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c05@x.example>"
+            ]
+          },
+          {
+            "key": "c07",
+            "messageID": "<c07@x.example>",
+            "date": "2026-02-01T00:07:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c06@x.example>"
+            ]
+          },
+          {
+            "key": "c08",
+            "messageID": "<c08@x.example>",
+            "date": "2026-02-01T00:08:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c07@x.example>"
+            ]
+          },
+          {
+            "key": "c09",
+            "messageID": "<c09@x.example>",
+            "date": "2026-02-01T00:09:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c08@x.example>"
+            ]
+          },
+          {
+            "key": "c10",
+            "messageID": "<c10@x.example>",
+            "date": "2026-02-01T00:10:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c09@x.example>"
+            ]
+          },
+          {
+            "key": "c11",
+            "messageID": "<c11@x.example>",
+            "date": "2026-02-01T00:11:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c10@x.example>"
+            ]
+          },
+          {
+            "key": "c12",
+            "messageID": "<c12@x.example>",
+            "date": "2026-02-01T00:12:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c11@x.example>"
+            ]
+          },
+          {
+            "key": "c13",
+            "messageID": "<c13@x.example>",
+            "date": "2026-02-01T00:13:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c12@x.example>"
+            ]
+          },
+          {
+            "key": "c14",
+            "messageID": "<c14@x.example>",
+            "date": "2026-02-01T00:14:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c13@x.example>"
+            ]
+          },
+          {
+            "key": "c15",
+            "messageID": "<c15@x.example>",
+            "date": "2026-02-01T00:15:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c14@x.example>"
+            ]
+          },
+          {
+            "key": "c16",
+            "messageID": "<c16@x.example>",
+            "date": "2026-02-01T00:16:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c15@x.example>"
+            ]
+          },
+          {
+            "key": "c17",
+            "messageID": "<c17@x.example>",
+            "date": "2026-02-01T00:17:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c16@x.example>"
+            ]
+          },
+          {
+            "key": "c18",
+            "messageID": "<c18@x.example>",
+            "date": "2026-02-01T00:18:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c17@x.example>"
+            ]
+          },
+          {
+            "key": "c19",
+            "messageID": "<c19@x.example>",
+            "date": "2026-02-01T00:19:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c18@x.example>"
+            ]
+          },
+          {
+            "key": "c20",
+            "messageID": "<c20@x.example>",
+            "date": "2026-02-01T00:20:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c19@x.example>"
+            ]
+          },
+          {
+            "key": "c21",
+            "messageID": "<c21@x.example>",
+            "date": "2026-02-01T00:21:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c20@x.example>"
+            ]
+          },
+          {
+            "key": "c22",
+            "messageID": "<c22@x.example>",
+            "date": "2026-02-01T00:22:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c21@x.example>"
+            ]
+          },
+          {
+            "key": "c23",
+            "messageID": "<c23@x.example>",
+            "date": "2026-02-01T00:23:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c22@x.example>"
+            ]
+          },
+          {
+            "key": "c24",
+            "messageID": "<c24@x.example>",
+            "date": "2026-02-01T00:24:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c23@x.example>"
+            ]
+          },
+          {
+            "key": "c25",
+            "messageID": "<c25@x.example>",
+            "date": "2026-02-01T00:25:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c24@x.example>"
+            ]
+          },
+          {
+            "key": "c26",
+            "messageID": "<c26@x.example>",
+            "date": "2026-02-01T00:26:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c25@x.example>"
+            ]
+          },
+          {
+            "key": "c27",
+            "messageID": "<c27@x.example>",
+            "date": "2026-02-01T00:27:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c26@x.example>"
+            ]
+          },
+          {
+            "key": "c28",
+            "messageID": "<c28@x.example>",
+            "date": "2026-02-01T00:28:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c27@x.example>"
+            ]
+          },
+          {
+            "key": "c29",
+            "messageID": "<c29@x.example>",
+            "date": "2026-02-01T00:29:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c28@x.example>"
+            ]
+          },
+          {
+            "key": "c30",
+            "messageID": "<c30@x.example>",
+            "date": "2026-02-01T00:30:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c29@x.example>"
+            ]
+          },
+          {
+            "key": "c31",
+            "messageID": "<c31@x.example>",
+            "date": "2026-02-01T00:31:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c30@x.example>"
+            ]
+          },
+          {
+            "key": "c32",
+            "messageID": "<c32@x.example>",
+            "date": "2026-02-01T00:32:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c31@x.example>"
+            ]
+          },
+          {
+            "key": "c33",
+            "messageID": "<c33@x.example>",
+            "date": "2026-02-01T00:33:00Z",
+            "from": "ann@x.example",
+            "subject": "Long",
+            "inReplyTo": [
+              "<c32@x.example>"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "conversations": [
+          {
+            "messages": [
+              "c00",
+              "c01",
+              "c02",
+              "c03",
+              "c04",
+              "c05",
+              "c06",
+              "c07",
+              "c08",
+              "c09",
+              "c10",
+              "c11",
+              "c12",
+              "c13",
+              "c14",
+              "c15",
+              "c16",
+              "c17",
+              "c18",
+              "c19",
+              "c20",
+              "c21",
+              "c22",
+              "c23",
+              "c24",
+              "c25",
+              "c26",
+              "c27",
+              "c28",
+              "c29",
+              "c30",
+              "c31",
+              "c32",
+              "c33"
+            ],
+            "anchor": "cv1_7bf198e47e683c217470a843d022329545bff313",
+            "keys": [
+              "cv1_7bf198e47e683c217470a843d022329545bff313",
+              "cv1_017ad14f82ddc3b42b49129f8c8b70932adbb76e",
+              "cv1_022a8c42562bca81969cc9527081f22e89861dc8",
+              "cv1_074b87eac02d1982769b2e1400486b4e08048b9b",
+              "cv1_0a437fbfbc26c93e9baeb74b7930005364844bbd",
+              "cv1_1534ccb06b1ed6f6013cdebfb7be46918754a9a9",
+              "cv1_207e40c6cfcfb530ad2434eaeefdc0ccd797eb00",
+              "cv1_25012d2bd49ee4f6c4330ee9b992464d52c67eeb",
+              "cv1_301617342e0223d10fc13057d34c78fb7228173d",
+              "cv1_40e2b316ca62189cbaa8a10897fa8af5405f073b",
+              "cv1_46c3851c2d966181ea2abd5793ab061c963813f4",
+              "cv1_4b9cef0b5e15b1ef7784c6ee6034aafa6b03fc30",
+              "cv1_656814e123c0fc96cf54c6f17262c8d85d6f8762",
+              "cv1_6a788a96e60c942b8aff92398f402b026259ba7e",
+              "cv1_745a22ad5e89478316bfe581301f797e42fcae85",
+              "cv1_748b8cb48df5d4b3d0e61ecaae73fa57fe2d63ce",
+              "cv1_8070fbccd1a8fc4475c527e3e61b53908a317d10",
+              "cv1_8d6a621cf15e05f0e910105d592e407c56e7a37f",
+              "cv1_9d6ee98ca2246733d256003918378801e188fd64",
+              "cv1_9edb1b045528b6335c6bb22b524ffc2af812b5f2",
+              "cv1_a14270150e599075661227099e10d16c743efdce",
+              "cv1_a887f7243c225273feff585bf956aee1a3fd7236",
+              "cv1_a8d6401d808ef64ba47915bb27c9b0ae78b21010",
+              "cv1_ac06970ac9313f9ad7757c1168fcf9ab885ab872",
+              "cv1_b2d0fc981a12dcdf23bb03a7bab51886c64e5b82",
+              "cv1_b712b6039607c01bfda809c1768b3d844f3dc38a",
+              "cv1_c029b44352981d1bb834c444bbbc9d6833ed58f4",
+              "cv1_dad60b6a1e4302b66db77fa583001957ab3a27dc",
+              "cv1_dc474d4d425f116bdcd9d3f2ff0eceadbf7177f0",
+              "cv1_e655472f0d16b51ced9d46868787aa704e5f4bbd",
+              "cv1_ecb9f365417af22773682308efc22e80f2dfb9dc",
+              "cv1_f5f8698cbceae889e65319ccf69dba3d5500b65f"
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    }
+  ]
+}

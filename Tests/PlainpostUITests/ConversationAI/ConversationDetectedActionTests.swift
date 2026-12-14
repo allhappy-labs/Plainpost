@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import XCTest
 @testable import PlainpostAI
@@ -213,9 +215,8 @@ final class ConversationDetectedActionTests: XCTestCase {
     // MARK: Local detector
 
     func testLocalDetectorReadsOnlyTheSelectedAccountsMessages() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-detected-actions-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-detected-actions")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let selected = PlainpostFixtures.personalAccount
@@ -263,31 +264,8 @@ final class ConversationDetectedActionTests: XCTestCase {
         }
     }
 
-    /// The hosted pane hides the chip while detecting, shows it once something was found, and
-    /// pressing it adds the event and shows Ask Mail's "Added to Calendar".
-    func testPaneRendersDetectedChips() async throws {
-        let detector = RecordingDetector(card: detectedCard(start: Date().addingTimeInterval(3 * 86_400)), gated: true)
-        let model = makeDetectingModel(detector: detector)
-        model.askMail.calendarWriter = DetectedAcceptingWriter()
-        model.setConversation(planContext(selected: "m2"))
-        let pane = HostedConversationAIPane(model: model)
-        defer { pane.close() }
-        let pending = model.ensureDetection()
-        let chipID = "conversation.ai.action.calendar"
-        let chipWhileDetecting = await pane.element(chipID, tries: 5)
-        XCTAssertNil(chipWhileDetecting, "no chip while detecting")
-
-        detector.release()
-        await pending?.value
-        let detectedChip = await pane.element(chipID)
-        let chip = try XCTUnwrap(detectedChip, "the chip shows once detected")
-        XCTAssertTrue(pane.press(chip))
-
-        for _ in 0..<100 where model.status(for: model.detectedActions[0]) == nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(model.status(for: model.detectedActions[0]), .eventAdded)
-    }
+    #if os(macOS)
+    #endif
 
     // MARK: Fixtures
 

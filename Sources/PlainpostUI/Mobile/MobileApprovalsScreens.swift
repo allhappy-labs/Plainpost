@@ -1,53 +1,21 @@
 #if os(iOS)
 import SwiftUI
 
-/// Agent Approvals on iPhone: it opens on the list; a request pushes its review.
+/// Agent Approvals on iPhone: it opens on the list, the held changes' cards at its top; a request pushes its review.
 struct MobileApprovalsScreen: View {
     @ObservedObject var approvalQueue: ApprovalQueueViewModel
+    let heldChanges: HeldChangesModel
     @State private var filter: ApprovalQueueFilter = .pending
 
-    private var items: [ApprovalQueueItemModel] {
-        approvalQueue.items.filter { filter.matches($0) }
-    }
-
     var body: some View {
-        List {
-            if let refreshFailure = approvalQueue.refreshFailure {
-                // Pull to refresh failed: say so, or the stale list looks current.
-                Label(refreshFailure, systemImage: "exclamationmark.triangle")
-                    .font(.footnote)
-                    .accessibilityIdentifier("approvals.refresh-failure")
-            }
-            Section {
-                Picker("Filter", selection: $filter) {
-                    ForEach(ApprovalQueueFilter.defaultFilters) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
-            Section {
-                if items.isEmpty {
-                    ContentUnavailableView(
-                        "No requests",
-                        systemImage: "checkmark.seal",
-                        description: Text("Messages your agents want to send wait here for your review.")
-                    )
-                }
-                ForEach(items) { item in
-                    NavigationLink(value: MobileRoute.approval(requestID: item.id)) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(item.subject).font(.headline)
-                            Text(item.recipientSummary).font(.subheadline).foregroundStyle(.secondary)
-                            Text("\(item.agentName) · \(item.status.capitalized)").font(.footnote).foregroundStyle(.secondary)
-                        }
-                        .frame(minHeight: 44)
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .navigationTitle("Agent Approvals")
+        ApprovalsListBody(approvalQueue: approvalQueue, heldChanges: heldChanges, filter: $filter, selection: nil)
+        .navigationTitle(ApprovalsCopy.title)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { try? await approvalQueue.refresh() }
+        .refreshable {
+            try? await approvalQueue.refresh()
+            await heldChanges.refresh()
+        }
+        .task { await heldChanges.refresh() }
     }
 }
 

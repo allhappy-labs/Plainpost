@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import GRDB
 import PlainpostCore
@@ -37,6 +38,9 @@ package struct SQLiteMailSearchRetainedMetadata: Sendable {
 }
 
 package enum SQLiteMailSearchProjectionWriter {
+    #if DEBUG
+    /// Test seeding only (DEBUG): production search documents are the core's, written with the mail (P4-f1b,
+    /// P4-f2), and the core's search reads them (P5-S2b). Release builds keep only the app DB's v22 migration.
     package static func upsert(
         messageID: MessageID,
         metadata: IncomingMessageSearchMetadata?,
@@ -51,6 +55,9 @@ package enum SQLiteMailSearchProjectionWriter {
             database: database
         )
     }
+    #endif
+
+    /// The app DB's v22 migration (allow-listed with it): the only release caller of the row writer.
 
     package static func upsertV22Migration(
         messageID: MessageID,
@@ -66,13 +73,80 @@ package enum SQLiteMailSearchProjectionWriter {
         )
     }
 
+    /// HTML-only mail stores no plain body (sync keeps the canonical body honest), so search
+    /// reads the text a person would see in the HTML instead. The plain part always wins.
+    static func searchableBodyText(bodyText: String, bodyHTML: String?) -> String {
+        guard bodyText.isEmpty, let bodyHTML, !bodyHTML.isEmpty else { return bodyText }
+        htmlSearchText.countRender()
+        // Rendering autoreleases a lot; inside a long write nothing else would drain it.
+        return autoreleasepool { EmailBodyRenderer.render(.html(bodyHTML)).safeText }
+    }
+
+    static let htmlSearchText = HTMLSearchTextCache()
+
+    /// A message's search text, and the fingerprint of the HTML it was derived from: nil when
+    /// the text is the plain part.
+    private struct SearchableBody {
+        let text: String
+        let sourceFingerprint: String?
+    }
+
+    /// The search text of a stored message, rendering its HTML only when no earlier render of
+    /// that same HTML can be reused. A refresh of a whole mailbox runs in one write, so a
+    /// render per refresh cost gigabytes on a real mailbox.
+    private static func searchableBody(
+        messageID: String,
+        bodyText: String,
+        bodyHTML: String?,
+        precomputedText: String?,
+        reusesEarlierRender: Bool,
+        savedText: (_ fingerprint: String) throws -> String?
+    ) throws -> SearchableBody {
+        guard bodyText.isEmpty, let bodyHTML, !bodyHTML.isEmpty else {
+            return SearchableBody(text: precomputedText ?? bodyText, sourceFingerprint: nil)
+        }
+        let fingerprint = HTMLSearchTextCache.fingerprint(of: bodyHTML)
+        if let precomputedText {
+            htmlSearchText.store(precomputedText, messageID: messageID, fingerprint: fingerprint)
+            return SearchableBody(text: precomputedText, sourceFingerprint: fingerprint)
+        }
+        let remembered = reusesEarlierRender
+            ? htmlSearchText.lookup(messageID: messageID, fingerprint: fingerprint)
+            : .htmlChanged
+        switch remembered {
+        case .text(let text):
+            return SearchableBody(text: text, sourceFingerprint: fingerprint)
+        case .unknown:
+            // Nothing in memory (a new launch): the saved text holds only if it was derived
+            // from this same HTML. Text saved with no fingerprint is of unknown origin.
+            if let saved = try savedText(fingerprint) {
+                htmlSearchText.store(saved, messageID: messageID, fingerprint: fingerprint)
+                return SearchableBody(text: saved, sourceFingerprint: fingerprint)
+            }
+        case .htmlChanged:
+            break
+        }
+        let rendered = searchableBodyText(bodyText: bodyText, bodyHTML: bodyHTML)
+        htmlSearchText.store(rendered, messageID: messageID, fingerprint: fingerprint)
+        return SearchableBody(text: rendered, sourceFingerprint: fingerprint)
+    }
+
     private static func upsert(
         messageID: MessageID,
         metadata: IncomingMessageSearchMetadata?,
         retainedMetadata: SQLiteMailSearchRetainedMetadata?,
         persistsAttachmentMetadata: Bool,
+        searchableBodyText precomputedBodyText: String? = nil,
+        reusesEarlierRender: Bool = true,
         database: Database
     ) throws {
+        // In a release build only the app DB's own migration reaches this, and its `messages` holds the bodies;
+        // a DEBUG seeding store's are in the core's `message_bodies`.
+        #if DEBUG
+        let bodyColumns = try SQLiteMailStore.messageBodyColumnsSQL(database, of: "m")
+        #else
+        let bodyColumns = "m.body_text, m.body_html"
+        #endif
         guard let message = try Row.fetchOne(
             database,
             sql: """
@@ -89,7 +163,9 @@ package enum SQLiteMailSearchProjectionWriter {
                 )
                 SELECT
                     m.id, m.account_id, m.thread_id, m.from_email, m.from_display_name,
-                    m.subject, m.preview, m.body_text, m.labels_json, m.is_seen,
+                    m.subject, m.preview,
+                    \(bodyColumns),
+                    m.labels_json, m.is_seen,
                     m.is_deleted, m.sent_at, m.to_emails, m.cc_emails,
                     m.resolved_account_id,
                     COALESCE(
@@ -168,11 +244,19 @@ package enum SQLiteMailSearchProjectionWriter {
             isDelegated = isDelegated || flagTokens.contains("delegated")
         }
 
-        let retained = try currentProjectionMetadata(
-            messageID: messageID.rawValue,
-            persistsAttachmentMetadata: persistsAttachmentMetadata,
-            database: database
-        ) ?? retainedMetadata ?? .empty
+        // The document's own lists win over the caller's (a refresh keeps what the message's commit wrote).
+        let attachmentSelection = persistsAttachmentMetadata ? ", attachment_metadata_json" : ""
+        let current = try Row.fetchOne(
+            database,
+            sql: """
+                SELECT to_value, cc_value, bcc_value, filenames, identifiers\(attachmentSelection)
+                FROM mail_search_documents WHERE message_id = ?
+                """,
+            arguments: [messageID.rawValue]
+        )
+        let retained = try current.map {
+            try Self.storedRetainedMetadata(from: $0, persistsAttachmentMetadata: persistsAttachmentMetadata)
+        } ?? retainedMetadata ?? .empty
         let canonicalTo: String = message["to_emails"]
         let canonicalCC: String = message["cc_emails"]
         let toValue = metadata.map { joinedAddresses($0.to) } ?? nonempty(canonicalTo) ?? retained.to
@@ -210,6 +294,35 @@ package enum SQLiteMailSearchProjectionWriter {
         let attachmentDifference = persistsAttachmentMetadata
             ? "\n                   OR mail_search_documents.attachment_metadata_json IS NOT excluded.attachment_metadata_json"
             : ""
+        // `body_source_fingerprint` arrives with v73; migrations before it write the projection too.
+        let savesSourceFingerprint = try database.columns(in: "mail_search_documents")
+            .contains { $0.name == "body_source_fingerprint" }
+        let fingerprintColumn = savesSourceFingerprint ? ", body_source_fingerprint" : ""
+        let fingerprintUpdate = savesSourceFingerprint
+            ? ",\n                    body_source_fingerprint = excluded.body_source_fingerprint"
+            : ""
+        let fingerprintDifference = savesSourceFingerprint
+            ? "\n                   OR mail_search_documents.body_source_fingerprint IS NOT excluded.body_source_fingerprint"
+            : ""
+        let body = try searchableBody(
+            messageID: messageID.rawValue,
+            bodyText: message["body_text"] as String,
+            bodyHTML: message["body_html"] as String?,
+            precomputedText: precomputedBodyText,
+            reusesEarlierRender: reusesEarlierRender,
+            savedText: { fingerprint in
+                // Text saved with the HTML's fingerprint (v73+); text saved with none is of unknown origin.
+                guard savesSourceFingerprint else { return nil }
+                return try String.fetchOne(
+                    database,
+                    sql: """
+                        SELECT body_text FROM mail_search_documents
+                        WHERE message_id = ? AND body_source_fingerprint = ?
+                        """,
+                    arguments: [messageID.rawValue, fingerprint]
+                )
+            }
+        )
         var arguments: [(any DatabaseValueConvertible)?] = [
             messageID.rawValue,
             message["thread_id"] as String?,
@@ -224,9 +337,10 @@ package enum SQLiteMailSearchProjectionWriter {
             bccValue,
             message["subject"] as String,
             message["preview"] as String,
-            message["body_text"] as String,
-            filenames,
+            body.text,
         ]
+        if savesSourceFingerprint { arguments.append(body.sourceFingerprint) }
+        arguments.append(filenames)
         if persistsAttachmentMetadata { arguments.append(attachmentMetadataJSON) }
         let trailingArguments: [(any DatabaseValueConvertible)?] = [
             identifiers,
@@ -252,7 +366,7 @@ package enum SQLiteMailSearchProjectionWriter {
                 INSERT INTO mail_search_documents (
                     message_id, thread_id, account_id, sent_at, sort_date,
                     sender, sender_email, sender_display_name, to_value, cc_value, bcc_value,
-                    subject, preview, body_text, filenames\(attachmentColumn), identifiers, labels,
+                    subject, preview, body_text\(fingerprintColumn), filenames\(attachmentColumn), identifiers, labels,
                     mailbox_ids, mailbox_names, is_seen, is_flagged, is_delegated, is_deleted,
                     is_trash, is_inbox, is_sent, has_attachments, has_documents
                 ) VALUES (
@@ -271,7 +385,7 @@ package enum SQLiteMailSearchProjectionWriter {
                     bcc_value = excluded.bcc_value,
                     subject = excluded.subject,
                     preview = excluded.preview,
-                    body_text = excluded.body_text,
+                    body_text = excluded.body_text\(fingerprintUpdate),
                     filenames = excluded.filenames\(attachmentUpdate),
                     identifiers = excluded.identifiers,
                     labels = excluded.labels,
@@ -298,7 +412,7 @@ package enum SQLiteMailSearchProjectionWriter {
                    OR mail_search_documents.bcc_value IS NOT excluded.bcc_value
                    OR mail_search_documents.subject IS NOT excluded.subject
                    OR mail_search_documents.preview IS NOT excluded.preview
-                   OR mail_search_documents.body_text IS NOT excluded.body_text
+                   OR mail_search_documents.body_text IS NOT excluded.body_text\(fingerprintDifference)
                    OR mail_search_documents.filenames IS NOT excluded.filenames\(attachmentDifference)
                    OR mail_search_documents.identifiers IS NOT excluded.identifiers
                    OR mail_search_documents.labels IS NOT excluded.labels
@@ -318,6 +432,8 @@ package enum SQLiteMailSearchProjectionWriter {
         )
     }
 
+    #if DEBUG
+    /// Test seeding only (DEBUG), as `upsert` is.
     package static func refresh(
         messageID: MessageID,
         retainedMetadata: SQLiteMailSearchRetainedMetadata? = nil,
@@ -331,12 +447,45 @@ package enum SQLiteMailSearchProjectionWriter {
         )
     }
 
+    /// Refreshes a message with search text already rendered from its current body, so the
+    /// HTML backfill can render outside its write transaction. Test seeding only (DEBUG).
+    package static func refresh(
+        messageID: MessageID,
+        searchableBodyText: String,
+        database: Database
+    ) throws {
+        try upsert(
+            messageID: messageID,
+            metadata: nil,
+            retainedMetadata: nil,
+            persistsAttachmentMetadata: true,
+            searchableBodyText: searchableBodyText,
+            database: database
+        )
+    }
+
+    /// Refreshes a message for an index rebuild: its HTML search text is derived again, whatever
+    /// was saved or remembered for it, since the rebuild is the repair for a wrong index.
+    /// DEBUG only, as the Swift rebuild is (P4-f3).
+    package static func refreshForRebuild(messageID: MessageID, database: Database) throws {
+        try upsert(
+            messageID: messageID,
+            metadata: nil,
+            retainedMetadata: nil,
+            persistsAttachmentMetadata: true,
+            reusesEarlierRender: false,
+            database: database
+        )
+    }
+
+    /// Test seeding only (DEBUG), as `upsert` is.
     package static func remove(messageID: MessageID, database: Database) throws {
         try database.execute(
             sql: "DELETE FROM mail_search_documents WHERE message_id = ?",
             arguments: [messageID.rawValue]
         )
     }
+    #endif
 
     private static let flagSeparators = CharacterSet.whitespacesAndNewlines.union(
         CharacterSet(charactersIn: ",()[]")
@@ -412,33 +561,81 @@ package enum SQLiteMailSearchProjectionWriter {
         )
     }
 
-    private static func currentProjectionMetadata(
-        messageID: String,
-        persistsAttachmentMetadata: Bool,
-        database: Database
-    ) throws -> SQLiteMailSearchRetainedMetadata? {
-        let attachmentSelection = persistsAttachmentMetadata
-            ? ", attachment_metadata_json"
-            : ""
-        if let row = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT to_value, cc_value, bcc_value, filenames, identifiers\(attachmentSelection)
-                FROM mail_search_documents WHERE message_id = ?
-                """,
-            arguments: [messageID]
-        ) {
-            return SQLiteMailSearchRetainedMetadata(
-                to: row["to_value"],
-                cc: row["cc_value"],
-                bcc: row["bcc_value"],
-                filenames: row["filenames"],
-                attachments: persistsAttachmentMetadata
-                    ? try decodedAttachmentMetadata(row["attachment_metadata_json"])
-                    : [],
-                identifiers: row["identifiers"]
-            )
-        }
-        return nil
+    private static func storedRetainedMetadata(
+        from row: Row,
+        persistsAttachmentMetadata: Bool
+    ) throws -> SQLiteMailSearchRetainedMetadata {
+        SQLiteMailSearchRetainedMetadata(
+            to: row["to_value"],
+            cc: row["cc_value"],
+            bcc: row["bcc_value"],
+            filenames: row["filenames"],
+            attachments: persistsAttachmentMetadata
+                ? try decodedAttachmentMetadata(row["attachment_metadata_json"])
+                : [],
+            identifiers: row["identifiers"]
+        )
     }
+}
+
+/// Remembers, for this process, the search text rendered from each message's HTML, so a
+/// refresh neither renders it again nor reads it back from the projection. Bounded: entries
+/// are dropped past the limits and under memory pressure; a dropped one is found again by the
+/// fingerprint saved with the projection's text.
+final class HTMLSearchTextCache: @unchecked Sendable {
+    /// Identifies the HTML a search text came from, the same in every process (it is saved
+    /// with the text): the UTF-8 byte count, then the first 8 bytes of the HTML's SHA-256.
+    static func fingerprint(of html: String) -> String {
+        var html = html
+        let digest = html.withUTF8 { SHA256.hash(data: UnsafeRawBufferPointer($0)) }
+        return "\(html.utf8.count):" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    enum Lookup: Equatable {
+        /// The text rendered from this HTML.
+        case text(String)
+        /// A text is remembered for this message, but from different HTML.
+        case htmlChanged
+        case unknown
+    }
+
+    private final class Entry {
+        let fingerprint: String
+        let text: String
+
+        init(fingerprint: String, text: String) {
+            self.fingerprint = fingerprint
+            self.text = text
+        }
+    }
+
+    private let entries: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 20_000
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
+    private let lock = NSLock()
+    private var renders = 0
+
+    func lookup(messageID: String, fingerprint: String) -> Lookup {
+        guard let entry = entries.object(forKey: messageID as NSString) else { return .unknown }
+        return entry.fingerprint == fingerprint ? .text(entry.text) : .htmlChanged
+    }
+
+    func store(_ text: String, messageID: String, fingerprint: String) {
+        entries.setObject(
+            Entry(fingerprint: fingerprint, text: text),
+            forKey: messageID as NSString,
+            cost: text.utf8.count
+        )
+    }
+
+    func removeAll() { entries.removeAllObjects() }
+
+    /// How many HTML bodies this process has rendered for search: on a refresh, in a rebuild
+    /// and in the backfill. A render the backfill is handed by its caller is not counted.
+    var renderCount: Int { lock.withLock { renders } }
+
+    func countRender() { lock.withLock { renders += 1 } }
 }

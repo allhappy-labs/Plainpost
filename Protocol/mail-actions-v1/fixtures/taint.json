@@ -1,0 +1,594 @@
+{
+  "kind": "mail-actions-v1.vectors",
+  "schemaVersion": 1,
+  "description": "ResultUntrusted and RunTainted over a run: each result's untrusted and the run's taint after it (agent-actions design, section 4.3). entry is a catalogue ID, or an entry of a later slice written out. Go reader: core/policy/actionpolicy TestVectorMailActionTaint. Swift reader: MailActionsBridgeVectorTests (PlainpostCoreBridgeTests), through the core (DebugMailActionVector) on macOS and iOS.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "clean-run-stays-clean",
+      "doc": "Changes and an account list carry no third-party text.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": "mail.archive",
+            "status": "done"
+          },
+          {
+            "entry": {
+              "id": "read.accounts",
+              "toolName": "list_accounts",
+              "capability": "read",
+              "effect": "core",
+              "targets": {
+                "kind": "none"
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": false
+            },
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "search-taints-the-run",
+      "doc": "A search result carries snippets: untrusted, and the run stays tainted.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": "mail.archive",
+            "status": "done"
+          },
+          {
+            "entry": {
+              "id": "read.search",
+              "toolName": "search_mail",
+              "capability": "read",
+              "effect": "core",
+              "targets": {
+                "kind": "none"
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": true
+            },
+            "status": "done"
+          },
+          {
+            "entry": "mail.archive",
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": true,
+            "tainted": true
+          },
+          {
+            "untrusted": false,
+            "tainted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "read-message-taints",
+      "doc": "A message read carries its body.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "read.message",
+              "toolName": "read_message",
+              "capability": "read",
+              "qualifiers": [
+                "body"
+              ],
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 1
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": true
+            },
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": true,
+            "tainted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "partial-read-taints",
+      "doc": "A partial result carried some mail.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "read.message",
+              "toolName": "read_message",
+              "capability": "read",
+              "qualifiers": [
+                "body"
+              ],
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 1
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": true
+            },
+            "status": "partial"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": true,
+            "tainted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "denied-read-is-clean",
+      "doc": "A denied read returned no mail.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "read.search",
+              "toolName": "search_mail",
+              "capability": "read",
+              "effect": "core",
+              "targets": {
+                "kind": "none"
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": true
+            },
+            "status": "denied"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "unconfirmed-read-is-clean",
+      "doc": "A read waiting for a card returned no mail.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "read.message",
+              "toolName": "read_message",
+              "capability": "read",
+              "qualifiers": [
+                "body"
+              ],
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 1
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": true
+            },
+            "status": "needsConfirmation"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "queued-read-is-clean",
+      "doc": "A queued read returned no mail yet.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "read.search",
+              "toolName": "search_mail",
+              "capability": "read",
+              "effect": "core",
+              "targets": {
+                "kind": "none"
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": true
+            },
+            "status": "queued"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "prior-taint-stays",
+      "doc": "A run that came in tainted stays tainted.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": "mail.flag",
+            "status": "done"
+          }
+        ],
+        "tainted": true
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "external-always-tainted",
+      "doc": "An external agent's run is tainted from its first call: the core can't see its context.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "read.accounts",
+              "toolName": "list_accounts",
+              "capability": "read",
+              "effect": "core",
+              "targets": {
+                "kind": "none"
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": false
+            },
+            "status": "done"
+          },
+          {
+            "entry": "mail.archive",
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": true
+          },
+          {
+            "untrusted": false,
+            "tainted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "external-cli-always-tainted",
+      "doc": "So is an agent at the CLI.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "surface": "cli"
+        },
+        "steps": [
+          {
+            "entry": "mail.flag",
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "human-read-is-untrusted",
+      "doc": "A person's read result is untrusted too; Decide doesn't apply taint to people.",
+      "input": {
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "read.search",
+              "toolName": "search_mail",
+              "capability": "read",
+              "effect": "core",
+              "targets": {
+                "kind": "none"
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": true
+            },
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": true,
+            "tainted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "shell-action-is-clean",
+      "doc": "A shell action's result carries no mail text.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": {
+              "id": "ui.show_messages",
+              "toolName": "show_messages",
+              "capability": "read",
+              "effect": "shell",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "none"
+              },
+              "readsUntrusted": false
+            },
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "catalogue-changes-are-clean",
+      "doc": "No change action of this catalogue reads untrusted text.",
+      "input": {
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "steps": [
+          {
+            "entry": "mail.mark_read",
+            "status": "done"
+          },
+          {
+            "entry": "mail.mark_unread",
+            "status": "done"
+          },
+          {
+            "entry": "mail.flag",
+            "status": "done"
+          },
+          {
+            "entry": "mail.unflag",
+            "status": "done"
+          },
+          {
+            "entry": "mail.archive",
+            "status": "done"
+          },
+          {
+            "entry": "mail.unarchive",
+            "status": "done"
+          },
+          {
+            "entry": "mail.move",
+            "status": "done"
+          },
+          {
+            "entry": "mail.trash",
+            "status": "done"
+          },
+          {
+            "entry": "mail.spam",
+            "status": "done"
+          },
+          {
+            "entry": "mail.not_spam",
+            "status": "done"
+          },
+          {
+            "entry": "mail.label_add",
+            "status": "done"
+          },
+          {
+            "entry": "mail.label_remove",
+            "status": "done"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          },
+          {
+            "untrusted": false,
+            "tainted": false
+          }
+        ]
+      }
+    }
+  ]
+}

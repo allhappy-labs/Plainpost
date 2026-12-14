@@ -6,15 +6,29 @@ struct MailSearchInsertionRequest: Equatable {
     let id: UUID
     let text: String
     let replacementRange: MailSearchTextRange?
+    /// A suggestion to apply (`MailSearchSuggestions.applying`) instead of `text`.
+    let suggestion: MailSearchSuggestionItem?
 
     init(
         id: UUID,
         text: String,
-        replacementRange: MailSearchTextRange? = nil
+        replacementRange: MailSearchTextRange? = nil,
+        suggestion: MailSearchSuggestionItem? = nil
     ) {
         self.id = id
         self.text = text
         self.replacementRange = replacementRange
+        self.suggestion = suggestion
+    }
+
+    init(id: UUID, suggestion: MailSearchSuggestionItem) {
+        self.init(id: id, text: suggestion.insertion, replacementRange: suggestion.replacementRange, suggestion: suggestion)
+    }
+
+    /// The field's text after this request, with `selection` its caret.
+    func applied(to source: String, selection: NSRange) -> MailSearchTextInsertionResult {
+        if let suggestion { return MailSearchSuggestions.applying(suggestion, to: source, selection: selection) }
+        return MailSearchTextInsertion.apply(text, to: source, selectedRange: selection, replacementRange: replacementRange)
     }
 }
 
@@ -126,6 +140,17 @@ enum MailSearchKeyboardCommand: Equatable, Sendable {
 #if os(macOS)
 import AppKit
 
+/// The search field, telling its coordinator about a value set through accessibility: AppKit sets the string then
+/// but sends no text-change notification, so the query would otherwise not follow.
+private final class AccessibleValueTextField: NSTextField {
+    var onAccessibilityValue: ((String) -> Void)?
+
+    override func setAccessibilityValue(_ accessibilityValue: Any?) {
+        super.setAccessibilityValue(accessibilityValue)
+        if let value = accessibilityValue as? String { onAccessibilityValue?(value) }
+    }
+}
+
 struct MailSearchTextField: NSViewRepresentable {
     @Binding var text: String
     let focusGeneration: Int
@@ -140,7 +165,11 @@ struct MailSearchTextField: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSTextField {
-        let textField = NSTextField()
+        let textField = AccessibleValueTextField()
+        // A value set through accessibility (Voice Control, automation) is the query, as typing is.
+        textField.onAccessibilityValue = { [weak coordinator = context.coordinator] value in
+            coordinator?.accessibilityValueDidChange(value)
+        }
         textField.delegate = context.coordinator
         textField.target = context.coordinator
         textField.action = #selector(Coordinator.submit)
@@ -150,7 +179,7 @@ struct MailSearchTextField: NSViewRepresentable {
         textField.focusRingType = .none
         textField.usesSingleLineMode = true
         textField.lineBreakMode = .byTruncatingTail
-        textField.font = .systemFont(ofSize: 17, weight: .medium)
+        textField.font = .systemFont(ofSize: 15, weight: .regular)
         textField.textColor = .labelColor
         textField.setAccessibilityLabel("Search emails")
         return textField
@@ -205,6 +234,11 @@ struct MailSearchTextField: NSViewRepresentable {
 
         @objc func submit() {
             parent.onSubmit()
+        }
+
+        func accessibilityValueDidChange(_ value: String) {
+            text = value
+            parent.onSelectionChange(MailSearchTextRange(location: value.utf16.count, length: 0))
         }
 
         func controlTextDidBeginEditing(_ notification: Notification) {
@@ -299,12 +333,7 @@ struct MailSearchTextField: NSViewRepresentable {
             let editor = textField.currentEditor()
             let proposedRange = editor?.selectedRange
                 ?? NSRange(location: textField.stringValue.utf16.count, length: 0)
-            let result = MailSearchTextInsertion.apply(
-                request.text,
-                to: textField.stringValue,
-                selectedRange: proposedRange,
-                replacementRange: request.replacementRange
-            )
+            let result = request.applied(to: textField.stringValue, selection: proposedRange)
 
             lastHandledInsertionID = request.id
             textField.stringValue = result.text
@@ -330,7 +359,7 @@ struct MailSearchTextField: View {
     var body: some View {
         TextField("Search emails…", text: $text)
             .textFieldStyle(.plain)
-            .font(.system(size: 17, weight: .medium))
+            .font(PlainpostTokens.Typography.sheetTitle.weight(.medium))
             .focused($isFocused)
             .onSubmit(onSubmit)
             .onChange(of: focusGeneration) { _, _ in isFocused = true }
@@ -338,12 +367,7 @@ struct MailSearchTextField: View {
             .onChange(of: insertionRequest) { _, request in
                 guard let request, request.id != lastHandledInsertionID else { return }
                 lastHandledInsertionID = request.id
-                let result = MailSearchTextInsertion.apply(
-                    request.text,
-                    to: text,
-                    selectedRange: NSRange(location: text.utf16.count, length: 0),
-                    replacementRange: request.replacementRange
-                )
+                let result = request.applied(to: text, selection: NSRange(location: text.utf16.count, length: 0))
                 text = result.text
                 onSelectionChange(.init(location: result.selectedRange.location, length: 0))
                 isFocused = true

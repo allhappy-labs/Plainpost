@@ -1,0 +1,172 @@
+{
+  "kind": "scheduled-mail-v1.vectors",
+  "schemaVersion": 1,
+  "description": "ScheduleMail's targets for Send Later and follow-ups (core-account-registry design §3, CR-7): the core builds the job from the target, so the shells encode no payload. For the Node route, the job kind and the exact payload bytes (payload-v1's canonical form: sorted keys, no HTML or slash escaping, to always present, undo_send only when true, the pin's draft_digest with draft_revision; a follow-up's follow_up_id is the job ID when the target names none, and due is false from a device); for the device route, the job kind (directSendLater, directFollowUp). A target that isn't its kind's, or misses what it needs, is refused (invalid_request) before any route. Go only: Services/PlainpostGo/core/nodeclient/router/target_vector_test.go (TestVectorScheduleTargets). The apps have no twin (they ask the core).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "target-send-later",
+      "doc": "A Send Later's target becomes the scheduled_send payload the Node sends.",
+      "input": {
+        "kind": "sendLater",
+        "jobID": "sl-1",
+        "target": {
+          "send": {
+            "draftID": "drf_a",
+            "to": [
+              "Ada Lovelace <ada@x.test>",
+              "grace@x.test"
+            ],
+            "subject": "Plans"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "scheduled_send",
+        "deviceJobKind": "directSendLater",
+        "payload": "{\"draft_id\":\"drf_a\",\"subject\":\"Plans\",\"to\":[\"Ada Lovelace <ada@x.test>\",\"grace@x.test\"]}"
+      }
+    },
+    {
+      "id": "target-send-later-with-pin",
+      "doc": "The Node save's pin (digest with revision) and an Undo Send's flag go into the payload.",
+      "input": {
+        "kind": "sendLater",
+        "jobID": "sl-1",
+        "target": {
+          "send": {
+            "draftID": "drf_a",
+            "to": [
+              "ada@x.test"
+            ],
+            "subject": "Plans",
+            "undoSend": true,
+            "draftDigest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+            "draftRevision": "12"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "scheduled_send",
+        "deviceJobKind": "directSendLater",
+        "payload": "{\"draft_digest\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\",\"draft_id\":\"drf_a\",\"draft_revision\":\"12\",\"subject\":\"Plans\",\"to\":[\"ada@x.test\"],\"undo_send\":true}"
+      }
+    },
+    {
+      "id": "target-send-later-keeps-slashes-and-unicode",
+      "doc": "Slashes, angle brackets and non-ASCII text stay as they are; recipients absent are an empty list.",
+      "input": {
+        "kind": "sendLater",
+        "jobID": "sl-1",
+        "target": {
+          "send": {
+            "draftID": "drf_a",
+            "subject": "Q3/Q4 plans — <résumé>"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "scheduled_send",
+        "deviceJobKind": "directSendLater",
+        "payload": "{\"draft_id\":\"drf_a\",\"subject\":\"Q3/Q4 plans — <résumé>\",\"to\":[]}"
+      }
+    },
+    {
+      "id": "target-send-later-half-a-pin",
+      "doc": "A digest without its revision is refused: the Node sends only a pinned revision.",
+      "input": {
+        "kind": "sendLater",
+        "jobID": "sl-1",
+        "target": {
+          "send": {
+            "draftID": "drf_a",
+            "draftDigest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+          }
+        }
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "target-follow-up",
+      "doc": "A follow-up's target becomes the follow_up payload, due false; follow_up_id is the job ID when the target names none.",
+      "input": {
+        "kind": "followUp",
+        "jobID": "fu-1",
+        "target": {
+          "followUp": {
+            "draftID": "drf_a",
+            "alerts": true,
+            "to": [
+              "ada@x.test"
+            ],
+            "subject": "Plans"
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "follow_up",
+        "deviceJobKind": "directFollowUp",
+        "payload": "{\"alerts\":true,\"draft_id\":\"drf_a\",\"due\":false,\"follow_up_id\":\"fu-1\",\"sent\":false,\"subject\":\"Plans\",\"to\":[\"ada@x.test\"]}"
+      }
+    },
+    {
+      "id": "target-follow-up-named-and-sent",
+      "doc": "A follow-up that names its ID and whose message already went out keeps both; an empty display stays empty.",
+      "input": {
+        "kind": "followUp",
+        "jobID": "fu-2",
+        "target": {
+          "followUp": {
+            "draftID": "drf_a",
+            "followUpID": "f1",
+            "alerts": false,
+            "sent": true
+          }
+        }
+      },
+      "expect": {
+        "nodeJobKind": "follow_up",
+        "deviceJobKind": "directFollowUp",
+        "payload": "{\"alerts\":false,\"draft_id\":\"drf_a\",\"due\":false,\"follow_up_id\":\"f1\",\"sent\":true,\"subject\":\"\",\"to\":[]}"
+      }
+    },
+    {
+      "id": "target-follow-up-with-a-send-target",
+      "doc": "A follow-up given a Send Later's target is refused.",
+      "input": {
+        "kind": "followUp",
+        "jobID": "fu-1",
+        "target": {
+          "send": {
+            "draftID": "drf_a"
+          }
+        }
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "target-send-later-with-two-targets",
+      "doc": "A target naming two members is refused, even when one is its kind's.",
+      "input": {
+        "kind": "sendLater",
+        "jobID": "sl-1",
+        "target": {
+          "send": {
+            "draftID": "drf_a"
+          },
+          "followUp": {
+            "draftID": "drf_a",
+            "alerts": true
+          }
+        }
+      },
+      "expect": {
+        "refused": true
+      }
+    }
+  ]
+}

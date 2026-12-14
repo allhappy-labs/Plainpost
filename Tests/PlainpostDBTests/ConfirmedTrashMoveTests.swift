@@ -1,7 +1,9 @@
 import Foundation
 import XCTest
 import PlainpostCore
+import PlainpostTestSupport
 @testable import PlainpostDB
+import GRDB
 
 final class ConfirmedTrashMoveTests: XCTestCase {
     private var url: URL!
@@ -10,7 +12,7 @@ final class ConfirmedTrashMoveTests: XCTestCase {
     private let actor = Actor(id: "local-user", kind: .user, displayName: "Local User", permissions: .guiUser)
 
     override func setUpWithError() throws {
-        url = FileManager.default.temporaryDirectory.appendingPathComponent("trash-move-\(UUID().uuidString).sqlite")
+        url = SQLiteTestFiles.databaseURL("trash-move")
         store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = Account(
@@ -27,7 +29,7 @@ final class ConfirmedTrashMoveTests: XCTestCase {
 
     override func tearDownWithError() throws {
         store = nil
-        try? FileManager.default.removeItem(at: url)
+        FileManager.default.removeSQLiteDatabase(at: url)
     }
 
     private func add(_ id: String, mailbox: String = "INBOX", uidValidity: Int = 10, uid: Int) throws -> MessageID {
@@ -44,6 +46,16 @@ final class ConfirmedTrashMoveTests: XCTestCase {
         return MessageID(id)
     }
 
+    /// A sync found the Inbox empty (the provider expunged the copies): their memberships go.
+    private func removeInboxCopiesAsASyncWould() throws {
+        try store.databasePool.write {
+            try $0.execute(
+                sql: "DELETE FROM mailbox_messages WHERE account_id = ? AND mailbox_path = 'INBOX' AND uid_validity = 10",
+                arguments: [accountID.rawValue]
+            )
+        }
+    }
+
     private func trash(_ id: MessageID, uidValidity: Int?, uid: Int?) throws -> MessageSummary {
         try store.applyConfirmedMailboxAction(
             .trash(to: "Trash", uidValidity: uidValidity, uid: uid),
@@ -51,6 +63,69 @@ final class ConfirmedTrashMoveTests: XCTestCase {
             sourceSnapshot: .direct(generation: 1),
             actor: actor
         )
+    }
+
+    /// The move expunged the Inbox copy, and a sync reconciled it away before the confirmed
+    /// action landed: the store already shows what the provider did, so that is no conflict.
+    func testConfirmedActionOnACopySyncAlreadyRemovedIsNoError() throws {
+        let id = try add("m1", uid: 7)
+        let membership = try store.membership(for: id)
+        try removeInboxCopiesAsASyncWould()
+
+        let result = try store.applyConfirmedMailboxAction(
+            .trash(to: "Trash", uidValidity: 44, uid: 501),
+            membership: membership, sourceSnapshot: .direct(generation: 1), actor: actor
+        )
+
+        XCTAssertEqual(result.id, id)
+        XCTAssertEqual(result.mailboxPath, "Trash", "the message is where the provider put it")
+        XCTAssertFalse(result.isDeleted)
+        XCTAssertEqual(try store.cachedUIDs(accountID: accountID, mailboxPath: "INBOX", uidValidity: 10), [])
+        XCTAssertEqual(try store.cachedUIDs(accountID: accountID, mailboxPath: "Trash", uidValidity: 44), [501],
+                       "the Trash copy under the provider's key, before Trash syncs")
+    }
+
+    /// After that race, Undo (a move back from Trash) works on the copy the action left.
+    func testUndoAfterARemovedCopyWorks() throws {
+        let id = try add("m1", uid: 7)
+        let membership = try store.membership(for: id)
+        try removeInboxCopiesAsASyncWould()
+        _ = try store.applyConfirmedMailboxAction(
+            .trash(to: "Trash", uidValidity: 44, uid: 501),
+            membership: membership, sourceSnapshot: .direct(generation: 1), actor: actor
+        )
+
+        let restored = try store.applyConfirmedMailboxAction(
+            .archive(to: "INBOX", uidValidity: 10, uid: 9),
+            membership: try store.membership(for: id), sourceSnapshot: .direct(generation: 1), actor: actor
+        )
+
+        XCTAssertEqual(restored.mailboxPath, "INBOX")
+        XCTAssertEqual(try store.cachedUIDs(accountID: accountID, mailboxPath: "INBOX", uidValidity: 10), [9])
+    }
+
+    /// A star on a copy that's gone isn't something the store can show: still a conflict.
+    func testFlagOnARemovedCopyStillConflicts() throws {
+        let id = try add("m1", uid: 7)
+        let membership = try store.membership(for: id)
+        try removeInboxCopiesAsASyncWould()
+
+        XCTAssertThrowsError(try store.applyConfirmedMailboxAction(
+            .flag(true), membership: membership, sourceSnapshot: .direct(generation: 1), actor: actor
+        )) { XCTAssertEqual($0 as? ConfirmedMailboxActionConflict, .membershipChanged) }
+    }
+
+    /// A new copy under the same message in that mailbox is a real change: still a conflict.
+    func testConfirmedActionWhoseCopyWasReplacedStillConflicts() throws {
+        let id = try add("m1", uid: 7)
+        let membership = try store.membership(for: id)
+        try removeInboxCopiesAsASyncWould()
+        _ = try add("m1", uidValidity: 11, uid: 8)
+
+        XCTAssertThrowsError(try store.applyConfirmedMailboxAction(
+            .trash(to: "Trash", uidValidity: 44, uid: 501),
+            membership: membership, sourceSnapshot: .direct(generation: 1), actor: actor
+        )) { XCTAssertEqual($0 as? ConfirmedMailboxActionConflict, .membershipChanged) }
     }
 
     func testTrashMoveTakesTheProviderKeyFromCOPYUID() throws {
@@ -118,6 +193,15 @@ final class ConfirmedTrashMoveTests: XCTestCase {
             metadata: IncomingMessageSearchMetadata(to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
             accountID: accountID, mailboxPath: mailbox, uidValidity: 10, uid: uid, notificationEligible: false
         )
+    }
+
+    /// Gmail: a message in INBOX also has an All Mail copy, and the stored folder can be the
+    /// last one synced. Every copy is listed, so the Mac doesn't take it for Done.
+    func testMailboxPathsListEveryCopyWhateverTheStoredFolder() throws {
+        let id = try add("m1", uid: 7)
+        try addCopy(id, mailbox: "[Gmail]/All Mail", uid: 90)
+        XCTAssertEqual(try store.mailboxPaths(forMessage: id), ["INBOX", "[Gmail]/All Mail"])
+        XCTAssertEqual(try store.mailboxPaths(forMessage: MessageID("missing")), [])
     }
 
     func testDisplayedMembershipIsTheCopyInTheMessagesOwnMailbox() throws {

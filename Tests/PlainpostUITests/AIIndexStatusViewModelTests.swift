@@ -40,4 +40,9 @@ final class AIIndexStatusViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.aiIndexStatus.detail, "3 messages indexed")
         XCTAssertTrue(viewModel.aiIndexStatus.needsAttention)
     }
+
+    func testIndexedCountIsGroupedInEnglish() {
+        XCTAssertEqual(AIIndexStatusModel.indexedDetail(152_834), "152,834 messages indexed")
+        XCTAssertEqual(AIIndexStatusModel.indexedDetail(1), "1 message indexed")
+    }
 }

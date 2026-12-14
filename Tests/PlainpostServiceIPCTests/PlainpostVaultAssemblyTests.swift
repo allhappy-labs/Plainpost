@@ -186,6 +186,15 @@ final class PlainpostVaultAssemblyTests: XCTestCase {
         XCTAssertEqual(googleAuthentication.state, .reauthorizationRequired)
         XCTAssertEqual(untouchedAuthentication.state, .ready)
         XCTAssertEqual(try fixture.store.reauthorizationRequiredAccountIDs(), [password, google].sorted { $0.rawValue < $1.rawValue })
+
+        // Signing in again stores a new record: the account is ready once more (CR-6: derived from the vault, the
+        // core's registry never saw the loss).
+        try await fixture.repository.save(
+            SealedCredential(combined: Data([1, 0x03])),
+            for: CredentialRecordKey(rawValue: "account:acc:password:imap-password")
+        )
+        XCTAssertEqual(try fixture.store.accountAuthentication(accountID: password).state, .ready)
+        XCTAssertEqual(try fixture.store.reauthorizationRequiredAccountIDs(), [google])
     }
 
     func testStartOverIsAllOrNothing() async throws {

@@ -1,0 +1,9 @@
+To: <me@example.test>
+From: <me@example.test>
+Subject: Plainpost account verification
+Message-ID: <plainpost-account-verification-0f8a6c2e-3b1d-4e5f-9a7b-2c4d6e8f0a1b@local.plainpost>
+X-Plainpost-Account-Verification: v1
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Testing local SMTP credentials.

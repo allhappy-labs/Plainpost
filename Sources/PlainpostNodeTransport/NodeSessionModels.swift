@@ -1,57 +1,54 @@
 import Foundation
+import PlainpostProtocolTypes
 
 public enum NodeSessionLimits {
-    public static let maximumRequestBodyBytes = 1_048_576
+    public static let maximumRequestBodyBytes = NodeSessionV1Schema.rootRequestBodyLimitValue
 }
 
 public enum NodeSessionError: Error, Equatable, Sendable {
     case invalidValue
     case authenticationRejected
+    /// The Node refused the signature (`node-auth-rejected`) and its `Date` is more than 4 minutes off this device's
+    /// clock (ENG-4, `NodeSessionClockReading`): the device clock is wrong. Still a refused request, but reconnecting
+    /// can't fix it and it says nothing about this device's membership.
+    case clockSkew
     case transportFailure
     case transportFailureAfterDispatch
     case transportCancellationAfterDispatch
     case applicationResultUncertain
-}
+    /// The request never left this device: the Node's host couldn't be found or connected to.
+    case nodeUnreachable
 
-public struct EndpointEnvelopeV1: Equatable, Sendable {
-    public let ciphertext: Data
-    public init(ciphertext: Data) throws {
-        guard !ciphertext.isEmpty else { throw NodeSessionError.invalidValue }
-        self.ciphertext = ciphertext
+    /// Requests the Node serves without side effects: every GET, and the mail reads that
+    /// carry their parameters in a POST body. Asking one again changes nothing.
+    public static func isRead(method: String, path: String) -> Bool {
+        method == "GET" || (method == "POST" && readPOSTPaths.contains(path))
     }
-}
 
-public struct ActivationRequestV1: Equatable, Sendable {
-    public let resultWire, refreshWire, leaseWire, trustCommitWire, claimProofSignature: Data
-    public init(resultWire: Data, refreshWire: Data, leaseWire: Data, trustCommitWire: Data, claimProofSignature: Data) throws {
-        guard !resultWire.isEmpty, !refreshWire.isEmpty, !leaseWire.isEmpty, !trustCommitWire.isEmpty, claimProofSignature.count == 64 else { throw NodeSessionError.invalidValue }
-        self.resultWire = resultWire; self.refreshWire = refreshWire; self.leaseWire = leaseWire; self.trustCommitWire = trustCommitWire; self.claimProofSignature = claimProofSignature
+    /// Draft upload pieces count too: sending one again changes nothing on the Node.
+    static let readPOSTPaths: Set<String> = [
+        "/v1/mail/deltas", "/v1/mail/snapshot", "/v1/mail/mirror/coordinates",
+        "/v1/draft-uploads/read", "/v1/draft-uploads/chunk", "/v1/held-drafts/chunk",
+    ]
+
+    /// Failures that prove a request never reached the Node: its host wasn't found, or no
+    /// connection to it was made. Anything later (a dropped connection, a timeout) may have
+    /// been delivered.
+    public static func provesNotSent(_ error: Error) -> Bool {
+        if let error = error as? NodeSessionError { return error == .nodeUnreachable }
+        guard let error = error as? URLError else { return false }
+        switch error.code {
+        case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .notConnectedToInternet,
+             .dataNotAllowed, .internationalRoamingOff, .callIsActive:
+            return true
+        default:
+            return false
+        }
     }
 }
 
 // V1 remains a frozen historical decoder shape. New Node activation is v2 so
 // its transcript carries the evidence used to recompute operation digests.
-public struct ActivationRequestV2: Equatable, Sendable {
-    public let resultWire, refreshWire, leaseWire, trustCommitWire, admissionEvidenceWire, claimProofSignature: Data
-    public init(resultWire: Data, refreshWire: Data, leaseWire: Data, trustCommitWire: Data, admissionEvidenceWire: Data, claimProofSignature: Data) throws {
-        let fields = [resultWire, refreshWire, leaseWire, trustCommitWire, admissionEvidenceWire, claimProofSignature]
-        guard fields.allSatisfy({ !$0.isEmpty && $0.count <= 64 * 1024 }), fields.reduce(0, { $0 + $1.count }) <= 128 * 1024, claimProofSignature.count == 64 else { throw NodeSessionError.invalidValue }
-        self.resultWire = resultWire; self.refreshWire = refreshWire; self.leaseWire = leaseWire; self.trustCommitWire = trustCommitWire; self.admissionEvidenceWire = admissionEvidenceWire; self.claimProofSignature = claimProofSignature
-    }
-}
-
-/// V3 is the only activation form permitted to establish a new production
-/// installation. Its cleanup capability is Central-issued and digest-bound by
-/// the three signed session documents.
-public struct ActivationRequestV3: Equatable, Sendable {
-    public let resultWire, refreshWire, leaseWire, trustCommitWire, admissionEvidenceWire, cleanupCapabilityWire, claimProofSignature: Data
-    public init(resultWire: Data, refreshWire: Data, leaseWire: Data, trustCommitWire: Data, admissionEvidenceWire: Data, cleanupCapabilityWire: Data, claimProofSignature: Data) throws {
-        let fields = [resultWire, refreshWire, leaseWire, trustCommitWire, admissionEvidenceWire, cleanupCapabilityWire, claimProofSignature]
-        guard fields.allSatisfy({ !$0.isEmpty && $0.count <= 64 * 1024 }), fields.reduce(0, { $0 + $1.count }) <= 128 * 1024, claimProofSignature.count == 64 else { throw NodeSessionError.invalidValue }
-        self.resultWire = resultWire; self.refreshWire = refreshWire; self.leaseWire = leaseWire; self.trustCommitWire = trustCommitWire
-        self.admissionEvidenceWire = admissionEvidenceWire; self.cleanupCapabilityWire = cleanupCapabilityWire; self.claimProofSignature = claimProofSignature
-    }
-}
 
 public struct SignedRequestV1: Equatable, Sendable {
     public let accountID, clientID, nodeID: String
@@ -67,10 +64,6 @@ public struct SignedRequestV1: Equatable, Sendable {
 }
 
 public enum NodeSessionTranscript {
-    public static func endpoint(_ value: EndpointEnvelopeV1) throws -> Data { parts([Data("Plainpost.NodeEndpoint.v1".utf8), u16(1), value.ciphertext]) }
-    public static func activation(_ value: ActivationRequestV1) throws -> Data { parts([Data("Plainpost.NodeActivation.v1".utf8), u16(1), value.resultWire, value.refreshWire, value.leaseWire, value.trustCommitWire, value.claimProofSignature]) }
-    public static func activationV2(_ value: ActivationRequestV2) throws -> Data { parts([Data("Plainpost.NodeActivation.v2".utf8), u16(2), value.resultWire, value.refreshWire, value.leaseWire, value.trustCommitWire, value.admissionEvidenceWire, value.claimProofSignature]) }
-    public static func activationV3(_ value: ActivationRequestV3) throws -> Data { parts([Data("Plainpost.NodeActivation.v3".utf8), u16(3), value.resultWire, value.refreshWire, value.leaseWire, value.trustCommitWire, value.admissionEvidenceWire, value.cleanupCapabilityWire, value.claimProofSignature]) }
     public static func request(_ value: SignedRequestV1) throws -> Data { parts([Data("Plainpost.NodeRequest.v1".utf8), u16(1), try NodeSessionWire.uuid(value.accountID), try NodeSessionWire.uuid(value.clientID), try NodeSessionWire.uuid(value.nodeID), u64(value.trustEpoch), Data(value.audience.utf8), u64(value.sequence), Data(value.method.utf8), Data(value.path.utf8), value.bodySHA256, Data(value.issuedAt.utf8)]) }
     private static func parts(_ values: [Data]) -> Data { values.reduce(into: Data()) { result, value in result += part(value) } }
     private static func part(_ value: Data) -> Data { var count = UInt32(value.count).bigEndian; return Data(bytes: &count, count: 4) + value }
@@ -93,14 +86,14 @@ public enum NodeSessionWire {
     }
     static func uuid(_ value: String) throws -> Data { guard let uuid = UUID(uuidString: value) else { throw NodeSessionError.invalidValue }; var raw = uuid.uuid; return withUnsafeBytes(of: &raw) { Data($0) } }
     static func validAudience(_ value: String) -> Bool {
-        let bytes = Array(value.utf8); guard !bytes.isEmpty, bytes.count <= 255, bytes.filter({ $0 == 58 }).count <= 1 else { return false }
+        let bytes = Array(value.utf8); guard bytes.count >= NodeSessionV1Schema.requestAudienceMinLength, bytes.count <= NodeSessionV1Schema.requestAudienceMaxLength, bytes.filter({ $0 == 58 }).count <= 1 else { return false }
         let colon = bytes.lastIndex(of: 58), host = Array(bytes[..<(colon ?? bytes.endIndex)]), port = colon.map { Array(bytes[bytes.index(after: $0)...]) }
         guard let first = host.first, let last = host.last, asciiAlphaNumeric(first), asciiAlphaNumeric(last), host.allSatisfy({ asciiAlphaNumeric($0) || $0 == 46 || $0 == 45 }) else { return false }
         guard let port else { return true }
         return !port.isEmpty && port.count <= 5 && (49...57).contains(port[0]) && port.allSatisfy({ (48...57).contains($0) })
     }
-    public static func validMethod(_ value: String) -> Bool { let bytes = Array(value.utf8); return !bytes.isEmpty && bytes.count <= 16 && bytes.allSatisfy({ (65...90).contains($0) }) }
-    public static func validPath(_ value: String) -> Bool { let bytes = Array(value.utf8); guard !bytes.isEmpty && bytes.count <= 2_048 && bytes[0] == 47 && bytes.filter({ $0 == 63 }).count <= 1 else { return false }; let parts = bytes.split(separator: 63, maxSplits: 1, omittingEmptySubsequences: false); guard parts[0].allSatisfy(pathByte) else { return false }; guard parts.count == 2 else { return true }; return !parts[1].isEmpty && parts[1].split(separator: 38, omittingEmptySubsequences: false).allSatisfy { pair in let fields = pair.split(separator: 61, maxSplits: 1, omittingEmptySubsequences: false); return fields.count == 2 && validQueryKey(Array(fields[0])) && validQueryValue(Array(fields[1])) } }
+    public static func validMethod(_ value: String) -> Bool { let bytes = Array(value.utf8); return bytes.count >= NodeSessionV1Schema.requestMethodMinLength && bytes.count <= NodeSessionV1Schema.requestMethodMaxLength && bytes.allSatisfy({ (65...90).contains($0) }) }
+    public static func validPath(_ value: String) -> Bool { let bytes = Array(value.utf8); guard bytes.count >= NodeSessionV1Schema.requestPathMinLength && bytes.count <= NodeSessionV1Schema.requestPathMaxLength && bytes[0] == 47 && bytes.filter({ $0 == 63 }).count <= 1 else { return false }; let parts = bytes.split(separator: 63, maxSplits: 1, omittingEmptySubsequences: false); guard parts[0].allSatisfy(pathByte) else { return false }; guard parts.count == 2 else { return true }; return !parts[1].isEmpty && parts[1].split(separator: 38, omittingEmptySubsequences: false).allSatisfy { pair in let fields = pair.split(separator: 61, maxSplits: 1, omittingEmptySubsequences: false); return fields.count == 2 && validQueryKey(Array(fields[0])) && validQueryValue(Array(fields[1])) } }
     public static func validateRequestBody(_ value: Data) throws { guard value.count <= NodeSessionLimits.maximumRequestBodyBytes else { throw NodeSessionError.invalidValue } }
     public static func parseWholeSecondTimestamp(_ value: String) -> Date? {
         guard value.utf8.count == 20, value.utf8.enumerated().allSatisfy({ index, byte in [4, 7].contains(index) ? byte == 45 : index == 10 ? byte == 84 : [13, 16].contains(index) ? byte == 58 : index == 19 ? byte == 90 : byte >= 48 && byte <= 57 }) else { return nil }

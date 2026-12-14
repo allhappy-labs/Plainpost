@@ -6,6 +6,15 @@ import PlainpostUI
 
 @MainActor
 final class PlainpostApplicationDelegateTests: XCTestCase {
+    /// Quitting is never held for mail (client-runtime A5): the core holds a change from the moment it is made,
+    /// inside its undo window too, so the app has nothing to commit first.
+    func testQuitIsNeverHeldForMailActions() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/PlainpostApp/PlainpostApp.swift"), encoding: .utf8)
+        XCTAssertFalse(source.contains("applicationShouldTerminate("), "no quit hook commits mail actions any more")
+    }
+
     func testOnlyMainMailboxWindowHidesItsNativeTitle() {
         XCTAssertFalse(PlainpostWindowToolbarConfiguration.mailboxShowsTitle)
         XCTAssertTrue(PlainpostWindowToolbarConfiguration.composeShowsTitle)
@@ -73,37 +82,6 @@ final class PlainpostApplicationDelegateTests: XCTestCase {
             PlainpostDebugMailboxUIAcceptance.composerPresentationPolicy,
             .snapshotWindow
         )
-    }
-
-    func testMailboxUIAcceptanceForcesFocusedModeDespitePersistedPreference() throws {
-        let defaults = UserDefaults.standard
-        let key = "Plainpost.inbox.displayMode"
-        let priorValue = defaults.object(forKey: key)
-        defer {
-            if let priorValue {
-                defaults.set(priorValue, forKey: key)
-            } else {
-                defaults.removeObject(forKey: key)
-            }
-        }
-
-        for persistedMode in [
-            InboxDisplayMode.simpleList,
-            .unreadCards,
-        ] {
-            defaults.set(
-                persistedMode.rawValue,
-                forKey: key
-            )
-
-            XCTAssertEqual(
-                PlainpostDebugMailboxUIAcceptance.initialInboxMode,
-                .focusedList
-            )
-            XCTAssertNil(
-                PlainpostDebugMailboxUIAcceptance.initialSmartInboxBundle
-            )
-        }
     }
 
     func testDebugAcceptancePresentationDependenciesDoNotConstructSystemModels() async throws {

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-import type { UnreadMessage } from '../api/contracts';
+import type { PairingCode, UnreadMessage } from '../api/contracts';
 import { PopupController, type PopupState, type ReplyState } from '../state/popup-controller';
 
 export interface AppProps {
@@ -181,6 +181,11 @@ function renderState(
         </div>
       </CenteredState>
     );
+  case 'notApproved':
+    return <ApprovalState pairing={state.pairing} onCheckAgain={() => {
+      if (onRetryConnection) void onRetryConnection();
+      else void controller.retry();
+    }} />;
   case 'versionMismatch':
     return (
       <CenteredState eyebrow="Update required" title="Versions don’t match">
@@ -325,6 +330,40 @@ function NavigationHeader({
       </button>
       <p class="eyebrow">{eyebrow}</p>
     </header>
+  );
+}
+
+/** The extension isn't approved in Plainpost yet: its pairing code with a copy button, and where to paste it (#81). */
+function ApprovalState({ pairing, onCheckAgain }: { pairing: PairingCode; onCheckAgain: () => void }) {
+  const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(pairing.code);
+      setCopied('copied');
+    } catch {
+      setCopied('failed');
+    }
+  };
+  return (
+    <CenteredState eyebrow="Approval needed" title="Approve this extension in Plainpost">
+      <p class="state-detail">
+        In Plainpost on your Mac, open Settings › Privacy › Connected clients, choose Approve Client…, and paste this
+        pairing code.
+      </p>
+      <code class="pairing-code" aria-label="Pairing code">{pairing.code}</code>
+      <p class="pairing-fingerprint">Key fingerprint {pairing.fingerprint}</p>
+      <div class="stacked-actions">
+        <button class="primary-action" type="button" onClick={() => void copy()}>
+          {copied === 'copied' ? 'Copied' : 'Copy pairing code'}
+        </button>
+        <button class="secondary-action" type="button" onClick={onCheckAgain}>
+          I've approved it
+        </button>
+      </div>
+      <p class="pairing-status" role="status">
+        {copied === 'copied' ? 'Pairing code copied.' : copied === 'failed' ? 'Couldn’t copy. Select the code and copy it.' : ''}
+      </p>
+    </CenteredState>
   );
 }
 

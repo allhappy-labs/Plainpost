@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import GRDB
 import PlainpostCore
+import PlainpostProtocolTypes
 import PlainpostOperations
 import PlainpostSecrets
 
@@ -53,31 +54,11 @@ public struct AccountDeletionCleanupPendingError: Error, Sendable, CustomStringC
     }
 }
 
-public struct AccountDeletionCompensationError: Error, Sendable, CustomStringConvertible
-{
-    public let operationError: any Error
-    public let compensationError: any Error
-
-    init(operationError: Error, compensationError: Error) {
-        self.operationError = operationError
-        self.compensationError = compensationError
-    }
-
-    public var operationDescription: String {
-        String(describing: operationError)
-    }
-
-    public var compensationDescription: String {
-        String(describing: compensationError)
-    }
-
-    public var description: String {
-        "Account deletion failed: \(operationDescription); credential restoration also failed: \(compensationDescription)"
-    }
-}
-
 enum AccountDeletionFailpoint: Equatable, Sendable {
-    case afterCredentialRemovalBeforeSQLiteCommit
+    /// The plan is made; the core's part hasn't run.
+    case afterPlanBeforeCorePart
+    /// The core's part (`PurgeAccountMail`, `DeleteAccount`) committed; the app DB's part hasn't run.
+    case afterCorePurgeBeforeSQLiteCommit
 }
 
 public struct SmartInboxClassificationCacheRecord: Equatable, Sendable {
@@ -94,7 +75,7 @@ public struct SmartInboxClassificationCacheRecord: Equatable, Sendable {
     public let classifiedAt: Date
 }
 
-private struct SmartInboxCatalogFingerprintEntry: Codable {
+struct SmartInboxCatalogFingerprintEntry: Codable {
     let id: String
     let scope: String
     let title: String
@@ -205,19 +186,29 @@ public struct SQLiteIncomingAttachmentMetadata: Equatable, Sendable {
     public let mimeType: String?
     public let byteCount: Int
     public let sha256: String
+    /// The part's Content-ID: an image the HTML body shows by `cid:`, not a file.
+    public let contentID: String?
+    /// The part's bytes are not on this device yet (issue #60): a Direct account's sync leaves a part over 1 MB
+    /// for when it is opened. `byteCount` is then the size the server declares and `sha256` is empty;
+    /// `CoreMailStoreWriting.downloadAttachments` fetches it.
+    public let isPending: Bool
 
     public init(
         partPath: String,
         filename: String,
         mimeType: String?,
         byteCount: Int,
-        sha256: String
+        sha256: String,
+        contentID: String? = nil,
+        isPending: Bool = false
     ) {
         self.partPath = partPath
         self.filename = filename
         self.mimeType = mimeType
         self.byteCount = byteCount
         self.sha256 = sha256
+        self.contentID = contentID
+        self.isPending = isPending
     }
 }
 
@@ -325,11 +316,15 @@ public struct Correspondent: Equatable, Sendable {
     public let displayName: String?
     /// When the newest message with them was sent.
     public let lastSeen: Date?
+    /// How many of the scanned messages were with them, for ranking suggestions by how often
+    /// the account mails them as well as how lately. At least 1.
+    public let messageCount: Int
 
-    public init(address: String, displayName: String?, lastSeen: Date?) {
+    public init(address: String, displayName: String?, lastSeen: Date?, messageCount: Int = 1) {
         self.address = address
         self.displayName = displayName
         self.lastSeen = lastSeen
+        self.messageCount = max(1, messageCount)
     }
 
     /// Recent correspondents taken from `messages` by the rules
@@ -340,6 +335,14 @@ public struct Correspondent: Equatable, Sendable {
         ownAddresses: Set<String>,
         limit: Int = 200
     ) -> [Correspondent] {
+        CorrespondentHistory.recent(in: messages, ownAddresses: ownAddresses, limit: limit).correspondents
+    }
+
+    /// The messages `recent(in:ownAddresses:limit:)` reads, collected newest first.
+    fileprivate static func collect(
+        in messages: [MessageSummary],
+        ownAddresses: Set<String>
+    ) -> Collector {
         var collector = Collector(ownAddresses: ownAddresses)
         let newestFirst = messages.enumerated().sorted { lhs, rhs in
             switch (lhs.element.sentAt, rhs.element.sentAt) {
@@ -357,11 +360,11 @@ public struct Correspondent: Equatable, Sendable {
                 sentAt: message.sentAt
             )
         }
-        return collector.correspondents(limit: limit)
+        return collector
     }
 
     /// Several accounts' correspondents as one list, newest first; the first address to
-    /// appear wins, keeping any name another list knows for it.
+    /// appear wins, keeping any name another list knows for it. Message counts add up.
     public static func merged(_ lists: [[Correspondent]], limit: Int = 200) -> [Correspondent] {
         let newestFirst = lists.joined().enumerated().sorted { lhs, rhs in
             switch (lhs.element.lastSeen, rhs.element.lastSeen) {
@@ -373,57 +376,219 @@ public struct Correspondent: Equatable, Sendable {
         }
         var collector = Collector(ownAddresses: [])
         for correspondent in newestFirst.map(\.element) {
-            collector.add(correspondent.address, name: correspondent.displayName, sentAt: correspondent.lastSeen)
+            collector.add(correspondent.address, name: correspondent.displayName, sentAt: correspondent.lastSeen,
+                          count: correspondent.messageCount)
         }
         return collector.correspondents(limit: limit)
     }
 
-    /// Distinct addresses in the order they're first seen, compared ignoring case.
+    /// Distinct addresses in the order they're first seen, compared ignoring case, each with
+    /// how many messages it was on.
+    ///
+    /// It also keeps the groups of people messages went between (`ParticipantSet`), so the
+    /// composer can tell a group the account has mailed together from strangers it is about
+    /// to introduce to each other. Like the counts, they're worked out from the scanned
+    /// messages each time and never stored.
     struct Collector {
+        /// How many distinct groups are kept, newest first. Enough for every group a person
+        /// mails in a normal stretch of mail, and small enough to check on every chip commit.
+        static let participantSetLimit = 500
+
         private let ownAddresses: Set<String>
         private var order: [String] = []
         private var byKey: [String: Correspondent] = [:]
+        private var participantSets: [ParticipantSet] = []
+        private var seenParticipantSets = Set<Set<String>>()
 
         init(ownAddresses: Set<String>) {
             self.ownAddresses = Set(ownAddresses.map(Self.key))
         }
 
-        /// One message, no newer than any message noted before it.
+        /// One message, no newer than any message noted before it. A person listed twice on
+        /// it (in To and Cc) counts once.
         mutating func note(from: String, name: String?, recipients: [String], sentAt: Date?) {
+            noteParticipants([from] + recipients, sentAt: sentAt)
             if ownAddresses.contains(Self.key(from)) {
-                for recipient in recipients { add(recipient, name: nil, sentAt: sentAt) }
+                var seen = Set<String>()
+                for recipient in recipients where seen.insert(Self.key(recipient)).inserted {
+                    add(recipient, name: nil, sentAt: sentAt)
+                }
             } else {
                 add(from, name: name, sentAt: sentAt)
             }
         }
 
-        mutating func add(_ address: String, name: String?, sentAt: Date?) {
+        mutating func add(_ address: String, name: String?, sentAt: Date?, count: Int = 1) {
             let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
             let key = Self.key(address)
             guard key.contains("@"), !ownAddresses.contains(key) else { return }
             let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
             let knownName = name?.isEmpty == false ? name : nil
             if let existing = byKey[key] {
-                if existing.displayName == nil, let knownName {
-                    byKey[key] = Correspondent(address: existing.address, displayName: knownName, lastSeen: existing.lastSeen)
-                }
+                byKey[key] = Correspondent(
+                    address: existing.address, displayName: existing.displayName ?? knownName,
+                    lastSeen: existing.lastSeen, messageCount: existing.messageCount + count
+                )
                 return
             }
             order.append(key)
-            byKey[key] = Correspondent(address: address, displayName: knownName, lastSeen: sentAt)
+            byKey[key] = Correspondent(address: address, displayName: knownName, lastSeen: sentAt, messageCount: count)
         }
 
         func correspondents(limit: Int) -> [Correspondent] {
             order.prefix(max(0, limit)).compactMap { byKey[$0] }
         }
 
-        private static func key(_ address: String) -> String {
+        /// The message's people other than the account (sender, To and Cc, lowercased), kept
+        /// as a group when there are at least two of them: one other person is a plain
+        /// conversation and tells nothing about who knows whom. A group seen before keeps its
+        /// newer place.
+        mutating func noteParticipants(_ addresses: [String], sentAt: Date?) {
+            let people = Set(addresses.map(Self.key).filter { $0.contains("@") && !ownAddresses.contains($0) })
+            addParticipantSet(ParticipantSet(addresses: people, lastSeen: sentAt))
+        }
+
+        /// A group from another list, no newer than any noted before it.
+        mutating func addParticipantSet(_ set: ParticipantSet) {
+            guard set.addresses.count >= 2,
+                  participantSets.count < Self.participantSetLimit,
+                  seenParticipantSets.insert(set.addresses).inserted else { return }
+            participantSets.append(set)
+        }
+
+        func history(limit: Int) -> CorrespondentHistory {
+            CorrespondentHistory(correspondents: correspondents(limit: limit), participantSets: participantSets)
+        }
+
+        static func key(_ address: String) -> String {
             address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
     }
 }
 
-public final class SQLiteMailStore: AccountRepository, MailboxRepository, MessageRepository, MailboxMembershipRepository, ThreadRepository, MailCache, ThreadMailCache, AtomicIncomingAttachmentCache, MailboxStateReconciliationCache, MailboxSyncCheckpointCache, MissingSentDateRepairCache, MisreadSenderRepairCache, DraftRepository, SendRequestRepository, AuditRepository, MessageMetadataRepository, MailRuleRepository, MailLabelDefinitionRepository, MessageLabelAssignmentRepository, MessageLabelActionSnapshotRepository, ApprovalSendStore, SentMailRecordingStore, SendWarningRecordingStore, LocalAIStore, MailKnowledgeRepository, DurableOperationArtifactRepository, DurableJobRepository, MailSyncPreferenceRepository, NotificationPublicationStore, @unchecked Sendable {
+/// People a message went between, other than the account: its sender, To and Cc, lowercased.
+public struct ParticipantSet: Hashable, Sendable {
+    public let addresses: Set<String>
+    /// When the newest message between them was sent.
+    public let lastSeen: Date?
+
+    public init(addresses: Set<String>, lastSeen: Date?) {
+        self.addresses = Set(addresses.map(Correspondent.Collector.key))
+        self.lastSeen = lastSeen
+    }
+}
+
+/// What an account's recent mail says about the people it mails: who they are
+/// (`correspondents`) and which of them were on the same messages (`participantSets`, at most
+/// 500 distinct groups of two or more, newest first).
+public struct CorrespondentHistory: Equatable, Sendable {
+    public var correspondents: [Correspondent]
+    public var participantSets: [ParticipantSet]
+    /// Whether `participantSets` covers the recent mail, so a group missing from it really
+    /// hasn't mailed together. False when the mail couldn't be read (or only a sliver of it),
+    /// and then nobody is flagged as strangers.
+    public var knowsParticipantSets: Bool
+
+    public static let empty = CorrespondentHistory(correspondents: [], participantSets: [])
+    /// Nothing could be read: no suggestions, and no group is known either way.
+    public static let unknown = CorrespondentHistory(correspondents: [], participantSets: [], knowsParticipantSets: false)
+
+    public init(correspondents: [Correspondent], participantSets: [ParticipantSet] = [], knowsParticipantSets: Bool = true) {
+        self.correspondents = correspondents
+        self.participantSets = participantSets
+        self.knowsParticipantSets = knowsParticipantSets
+    }
+
+    /// Recent correspondents and groups taken from `messages` by the rules
+    /// `SQLiteMailStore.correspondentHistory` uses. Mail from any of `ownAddresses` counts as
+    /// sent.
+    public static func recent(
+        in messages: [MessageSummary],
+        ownAddresses: Set<String>,
+        limit: Int = 200
+    ) -> CorrespondentHistory {
+        Correspondent.collect(in: messages, ownAddresses: ownAddresses).history(limit: limit)
+    }
+
+    /// Several accounts' histories as one: correspondents as `Correspondent.merged` merges
+    /// them, and the groups newest first, each once, up to the cap.
+    public static func merged(_ histories: [CorrespondentHistory], limit: Int = 200) -> CorrespondentHistory {
+        let sets = histories.flatMap(\.participantSets).enumerated().sorted { lhs, rhs in
+            switch (lhs.element.lastSeen, rhs.element.lastSeen) {
+            case let (left?, right?) where left != right: return left > right
+            case (.some, nil): return true
+            case (nil, .some): return false
+            default: return lhs.offset < rhs.offset
+            }
+        }
+        var collector = Correspondent.Collector(ownAddresses: [])
+        for set in sets.map(\.element) { collector.addParticipantSet(set) }
+        return CorrespondentHistory(
+            correspondents: Correspondent.merged(histories.map(\.correspondents), limit: limit),
+            participantSets: collector.history(limit: 0).participantSets,
+            knowsParticipantSets: histories.allSatisfy(\.knowsParticipantSets)
+        )
+    }
+}
+
+/// What cancelling a deferred existing-mail run did: messages shown in the Inbox again, and
+/// messages whose move had already started or finished, so it could not be taken back.
+/// `mayHaveMoved`: Sync Node messages whose request may already have reached the Node; its
+/// delete follows, and the Node may or may not have moved them by then.
+public struct MailRuleRunCancellation: Equatable, Sendable {
+    public let restored: Int
+    public let alreadyMoved: Int
+    public let mayHaveMoved: Int
+
+    public init(restored: Int, alreadyMoved: Int, mayHaveMoved: Int = 0) {
+        self.restored = restored
+        self.alreadyMoved = alreadyMoved
+        self.mayHaveMoved = mayHaveMoved
+    }
+}
+
+/// An existing-mail run the core started or found (`MailRuleRunResult`, #82).
+public struct MailRuleRunOutcome: Sendable {
+    public let run: MailRuleRun
+    /// The rule revision's run was already there: nothing new was written.
+    public let existing: Bool
+    /// The scope's accounts whose existing mail nobody runs the rule on now, with their route's reason.
+    public let skipped: [(accountID: AccountID, reason: String)]
+}
+
+/// Why the core wouldn't start an existing-mail run (`MailRuleRunResult.refusal`, #82); the shells word it.
+public enum MailRuleRunRefusal: Error, Equatable, Sendable {
+    /// The rule shown isn't the stored one: another device changed or deleted it.
+    case ruleChanged
+    /// The matches are on accounts of two Sync Nodes: one request goes to one Node.
+    case differentNodes
+    /// A Sync Node account names no Node.
+    case nodeUnnamed
+    /// A newer core's reason.
+    case other(String)
+
+    init(_ refusal: CoreAPIV1.MailRuleRunResultRefusal) {
+        switch refusal {
+        case .ruleChanged: self = .ruleChanged
+        case .differentNodes: self = .differentNodes
+        case .nodeUnnamed: self = .nodeUnnamed
+        case .unknown(let value): self = .other(value)
+        }
+    }
+}
+
+/// Whether a DEBUG seeding store's new connections attach the core's file (`SQLiteMailStore.migrate()` turns it
+/// off). Release connections never attach it (phase 6 plan, decision 8; P6-f).
+final class CoreAttachSwitch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var suspended: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+public final class SQLiteMailStore: AccountRepository, MailboxRepository, MessageRepository, MailboxMembershipRepository, ThreadRepository, DraftRepository, SendRequestRepository, AuditRepository, MessageMetadataRepository, MailRuleRepository, MailLabelDefinitionRepository, MessageLabelAssignmentRepository, MessageLabelActionSnapshotRepository, ApprovalSendStore, SentMailRecordingStore, SendWarningRecordingStore, LocalAIStore, MailKnowledgeRepository, DurableOperationArtifactRepository, DurableJobRepository, MailSyncPreferenceRepository, @unchecked Sendable {
     private struct CompiledMailSearch {
         var joins: [String] = []
         var predicates: [String] = ["m.is_deleted = 0"]
@@ -450,29 +615,121 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     private let accountDeletionDatabaseIdentity: String
     private let approvalLock = NSRecursiveLock()
     private let onTransientContention: (@Sendable () throws -> Void)?
-    private let onSmartInboxClassificationInputRead: (@Sendable () -> Void)?
-    private let onSmartInboxReclassificationPreviewCountRead: (@Sendable () -> Void)?
+    let onSmartInboxClassificationInputRead: (@Sendable () -> Void)?
+    let onSmartInboxReclassificationPreviewCountRead: (@Sendable () -> Void)?
     private let onJobCancellationBeforeUpdate: (@Sendable () throws -> Void)?
     private let accountDeletionFailpoint: (@Sendable (AccountDeletionFailpoint) throws -> Void)?
     /// Whether the guarded Node-mode schema is usable; see `SQLiteMailStore+NodeMailMode.swift`.
     let nodeModeSchemaState = NodeModeSchemaState()
     let nodeModeMigrationFailpoint: (@Sendable () throws -> Void)?
     let nodeModeMigrationBodyFailpoint: (@Sendable () throws -> Void)?
+    /// The core's `core-mail.sqlite`; nil when there is none (see `CoreStoreAttachment`). Release connections
+    /// don't attach it (phase 6 plan, decision 8; P6-f): the store reads it through its core reader
+    /// (`coreReads()`, and `coreReads(attachedTo:)` inside a transaction, which finds this path through the
+    /// connection's `plainpost_core_store_path()`), and only ImportPending and v109 attach it, on a scoped
+    /// attach of their own (`withImportAttach`). A DEBUG seeding store's connections still attach it.
+    public let coreStorePath: String?
+    /// Whether this store is the core file's writer store: its `migrate()` may run ImportPending and
+    /// v109 (through a read-write attach of their own).
+    public let coreStoreSplits: Bool
+    /// DEBUG test configuration only (`CoreStoreSeeding`): every connection attaches the core's file (the
+    /// writer's read-write, the readers' read-only) and the store's write methods seed moved tables there.
+    /// Always false in production.
+    public let coreStoreSeeding: Bool
+    /// The schema name the core's file is attached under.
+    public static let coreSchemaName = "core"
+    /// Off while `migrate()` runs, so a DEBUG seeding store's connections opened meanwhile don't attach the
+    /// core's file.
+    let coreAttach: CoreAttachSwitch
+    let readOnly: Bool
+    let storeSplitState = StoreSplitState()
+    /// Whether this store's one-time definitions import ran or was found done (P6-u3).
+    let definitionsImportState = DefinitionsImportState()
+    /// The definition ops committed label changes left waiting (`pending_definition_ops`; P6-u3).
+    let pendingDefinitionOps = PendingDefinitionOpsState()
+    let storeSplitFailpoint: (@Sendable () throws -> Void)?
+    #if DEBUG
+    let migrationStopForTesting = MigrationStop()
+    #endif
 
+    /// The app's migrations see the app DB alone: GRDB's `tableExists` and friends look in every
+    /// attached schema, and the core's file has tables of the same names (decision 5). Release
+    /// connections never attach it (P6-f), so this only concerns a DEBUG seeding store: its
+    /// connections opened until the returned closure runs don't attach it either; the closure
+    /// attaches it again.
+    private func detachCoreStoreForMigration() throws -> () -> Void {
+        #if DEBUG
+        guard let coreStorePath, coreStoreSeeding else { return {} }
+        coreAttach.suspended = true
+        databasePool.invalidateReadOnlyConnections()
+        try databasePool.writeWithoutTransaction { try Self.detachCore($0) }
+        return { [self] in
+            coreAttach.suspended = false
+            try? databasePool.writeWithoutTransaction { database in
+                try Self.attachCore(database, path: coreStorePath, seeding: true)
+            }
+            databasePool.invalidateReadOnlyConnections()
+        }
+        #else
+        return {}
+        #endif
+    }
+
+    /// The core's file was started over (`StoreReset`, decision 11). Release connections don't attach it (P6-f):
+    /// the store reads the new file through its core reader, which the host reopens. A DEBUG seeding store's
+    /// connections attach the new file (an open connection still reads the old one, deleted): readers reopen; the
+    /// writer detaches and attaches again.
+    public func coreStoreDidReset() throws {
+        #if DEBUG
+        guard let coreStorePath, coreStoreSeeding else { return }
+        try databasePool.writeWithoutTransaction { database in
+            try Self.detachCore(database)
+            try Self.attachCore(database, path: coreStorePath, seeding: true)
+        }
+        databasePool.invalidateReadOnlyConnections()
+        #endif
+    }
+
+    /// `coreStore` is where the Go core's `core-mail.sqlite` is (phase 4 plan, decisions 4 and 5;
+    /// `CoreStoreAttachment`): the store reads the tables that moved to the core once v109 dropped them
+    /// from the app DB through the core's reader for that file (decision 5); release connections don't
+    /// attach it (P6-f). The writer
+    /// core creates the file before the app DB opens (the Mac app waits for its service). A split
+    /// app DB without its core file doesn't open (`CoreStoreAttachError.coreStoreMissing`).
     public convenience init(
         path: String,
         busyTimeout: TimeInterval = 5,
-        readOnly: Bool = false
+        readOnly: Bool = false,
+        coreStore: CoreStoreAttachment = .automatic
     ) throws {
         try self.init(
             path: path,
             busyTimeout: busyTimeout,
             readOnly: readOnly,
+            coreStore: coreStore,
             onTransientContention: nil,
             onSmartInboxClassificationInputRead: nil,
             onSmartInboxReclassificationPreviewCountRead: nil,
             onJobCancellationBeforeUpdate: nil
         )
+    }
+
+    /// The P4-e1 form: `coreStorePath` is the store's core file, read-only (decision 5), so the
+    /// store never splits; nil has none.
+    public convenience init(
+        path: String,
+        busyTimeout: TimeInterval = 5,
+        readOnly: Bool = false,
+        coreStorePath: String?
+    ) throws {
+        try self.init(
+            path: path, busyTimeout: busyTimeout, readOnly: readOnly,
+            coreStore: coreStorePath.map { .file($0, writable: false) } ?? .none
+        )
+    }
+
+    convenience init(path: String, storeSplitFailpoint: @escaping @Sendable () throws -> Void) throws {
+        try self.init(path: path, busyTimeout: 5, onTransientContention: nil, storeSplitFailpoint: storeSplitFailpoint)
     }
 
     convenience init(
@@ -492,11 +749,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
 
     convenience init(
         path: String,
+        coreStore: CoreStoreAttachment = .automatic,
         accountDeletionFailpoint: @escaping @Sendable (AccountDeletionFailpoint) throws -> Void
     ) throws {
         try self.init(
             path: path,
             busyTimeout: 5,
+            coreStore: coreStore,
             onTransientContention: nil,
             onSmartInboxClassificationInputRead: nil,
             onSmartInboxReclassificationPreviewCountRead: nil,
@@ -507,11 +766,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
 
     convenience init(
         path: String,
+        coreStore: CoreStoreAttachment = .automatic,
         nodeModeMigrationFailpoint: @escaping @Sendable () throws -> Void
     ) throws {
         try self.init(
             path: path,
             busyTimeout: 5,
+            coreStore: coreStore,
             onTransientContention: nil,
             nodeModeMigrationFailpoint: nodeModeMigrationFailpoint
         )
@@ -519,11 +780,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
 
     convenience init(
         path: String,
+        coreStore: CoreStoreAttachment = .automatic,
         nodeModeMigrationBodyFailpoint: @escaping @Sendable () throws -> Void
     ) throws {
         try self.init(
             path: path,
             busyTimeout: 5,
+            coreStore: coreStore,
             onTransientContention: nil,
             nodeModeMigrationBodyFailpoint: nodeModeMigrationBodyFailpoint
         )
@@ -533,6 +796,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         path: String,
         busyTimeout: TimeInterval,
         readOnly: Bool = false,
+        coreStore: CoreStoreAttachment = .automatic,
         onTransientContention: (@Sendable () throws -> Void)?,
         onSmartInboxClassificationInputRead: (@Sendable () -> Void)? = nil,
         onSmartInboxReclassificationPreviewCountRead: (@Sendable () -> Void)? = nil,
@@ -540,7 +804,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         auditRedactionFailpoint: (@Sendable (AuditRedactionFailpoint) throws -> Void)? = nil,
         accountDeletionFailpoint: (@Sendable (AccountDeletionFailpoint) throws -> Void)? = nil,
         nodeModeMigrationFailpoint: (@Sendable () throws -> Void)? = nil,
-        nodeModeMigrationBodyFailpoint: (@Sendable () throws -> Void)? = nil
+        nodeModeMigrationBodyFailpoint: (@Sendable () throws -> Void)? = nil,
+        storeSplitFailpoint: (@Sendable () throws -> Void)? = nil
     ) throws {
         let auditLog = try RotatingAuditLog(
             databaseURL: URL(fileURLWithPath: path),
@@ -557,6 +822,14 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         self.accountDeletionFailpoint = accountDeletionFailpoint
         self.nodeModeMigrationFailpoint = nodeModeMigrationFailpoint
         self.nodeModeMigrationBodyFailpoint = nodeModeMigrationBodyFailpoint
+        self.storeSplitFailpoint = storeSplitFailpoint
+        self.readOnly = readOnly
+        let resolvedCore = try Self.resolveCoreStore(coreStore, databasePath: path, readOnly: readOnly)
+        self.coreStorePath = resolvedCore?.path
+        self.coreStoreSplits = resolvedCore?.splits ?? false
+        self.coreStoreSeeding = resolvedCore?.seeding ?? false
+        let coreAttach = CoreAttachSwitch()
+        self.coreAttach = coreAttach
         var configuration = Configuration()
         configuration.label = "Plainpost"
         configuration.maximumReaderCount = 4
@@ -581,6 +854,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                       let normalized = String.fromDatabaseValue(values[1]) else { return false }
                 return MailThreading.normalizedSubject(subject) == normalized
             })
+            // The Muted view's match: the same normalization the Mute rule wrote.
+            database.add(function: DatabaseFunction(
+                "plainpost_normalized_message_id", argumentCount: 1, pure: true
+            ) { values in
+                guard let id = String.fromDatabaseValue(values[0]) else { return nil }
+                return MailRule.normalizedMessageID(id)
+            })
             database.add(function: DatabaseFunction(
                 "plainpost_mailbox_is_trash_or_junk", argumentCount: 3, pure: true
             ) { values in
@@ -590,14 +870,51 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     accountHasMarkedTrash: Bool.fromDatabaseValue(values[2]) ?? false
                 )
             })
+            // The store's core file, named on every connection (P6-f): a static read inside an app-DB
+            // transaction finds the store's core reader through it (`coreReads(attachedTo:)`), with no attach.
+            let corePath = resolvedCore?.path
+            database.add(function: DatabaseFunction(
+                Self.coreStorePathFunction, argumentCount: 0, pure: true
+            ) { _ in corePath })
+            // Release connections don't attach the core's file (phase 6 plan, decision 8; P6-f): every read
+            // of a table the core owns goes through the core, and only ImportPending and v109 attach it, on
+            // a scoped attach of their own (`withImportAttach`). A DEBUG seeding store's connections still
+            // attach it (`CoreStoreSeeding`): the writer's read-write for the seeding writers, the readers'
+            // read-only for the DEBUG reads (`allow-debug`).
+            #if DEBUG
+            if let resolvedCore, resolvedCore.seeding, !coreAttach.suspended {
+                try Self.attachCore(database, path: resolvedCore.path, seeding: true)
+            }
+            #endif
         }
         databasePool = try DatabasePool(path: path, configuration: configuration)
+        if resolvedCore == nil {
+            // A split app DB has no mail tables of its own: without its core file nothing may
+            // read or write it.
+            let split = try databasePool.read { try Self.storeSplitApplied($0) }
+            if split { throw CoreStoreAttachError.coreStoreMissing(databasePath: path) }
+        }
         accountDeletionDatabaseIdentity = URL(fileURLWithPath: path)
             .standardizedFileURL
             .resolvingSymlinksInPath()
             .path
     }
 
+    /// `migrate()`, splitting the store only with `splitsStore` (the writer: the iPhone app, the Mac
+    /// service). The Mac app passes false and reads the service's outcome with `storeSplitStatus()`.
+    public func migrate(splitsStore: Bool) throws {
+        storeSplitState.splitsOnMigrate = splitsStore
+        defer { storeSplitState.splitsOnMigrate = true }
+        try migrate()
+    }
+
+    /// Migrates the app DB. With the core's file attached read-write, v1–v108 are followed by
+    /// ImportPending and v109, the store split (P4-f0; `storeSplitOutcome` says what happened).
+    ///
+    /// One process migrates a database at a time (`MigrationLock`, taken before the first migration
+    /// runs): GRDB reads the applied migrations outside each migration's transaction, so two
+    /// processes (the Mac app and its service on an upgrade, R4 M8) or two stores of one process
+    /// could otherwise both run a migration, and the second's `ALTER TABLE … ADD COLUMN` would throw.
     public func migrate() throws {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1-existing-mail-store") { database in
@@ -3060,21 +3377,102 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         Self.registerAccountAuthenticationV60(on: &migrator)
         Self.registerMicrosoftAccountAuthenticationV61(on: &migrator)
+        let migrationLock = try MigrationLock.acquire(besideDatabaseAt: databasePool.path)
+        defer { migrationLock.release() }
+        #if DEBUG
+        let stop = migrationStopForTesting.value
+        #else
+        let stop: String? = nil
+        #endif
+        let restoreCoreAttach = try detachCoreStoreForMigration()
+        var coreAttachRestored = false
+        defer { if !coreAttachRestored { restoreCoreAttach() } }
+        if let stop, migrator.migrations.contains(stop) {
+            try migrator.migrate(databasePool, upTo: stop)
+            return
+        }
         try migrator.migrate(databasePool)
+        // Whether `stop` (tests only) is applied: the steps below each register migrations of their own.
+        let reachedStop = { [databasePool] () throws -> Bool in
+            guard let stop else { return false }
+            return try databasePool.read {
+                try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM grdb_migrations WHERE identifier = ?)", arguments: [stop])
+            } ?? false
+        }
         // Guarded and never rethrown: a failure before the schema exists
         // leaves every account Direct; one after it changes nothing.
         let nodeModeSchemaMigrated = migrateNodeMode()
-        try migrateDirectSendIntent()
-        try migrateDirectAccountDeletionIntentSource()
-        try migrateRecentCorrespondentsIndex()
-        try migrateSmartInboxPolicy()
-        try migrateForegroundInboxRefresh()
-        try migrateMessageFlagged()
-        try migrateIncomingAttachmentContentID()
-        try migrateCredentialCiphertextArchive()
+        if try reachedStop() { return }
+        let steps: [() throws -> Void] = [
+            migrateMailIntentSendLater,
+            migrateDirectSendIntent,
+            migrateDirectAccountDeletionIntentSource,
+            migrateAccountDeletionCorePurge,
+            migrateRecentCorrespondentsIndex,
+            migrateSmartInboxPolicy,
+            migrateForegroundInboxRefresh,
+            migrateMessageFlagged,
+            migrateIncomingAttachmentContentID,
+            migrateCredentialCiphertextArchive,
+            migrateHTMLBodySearchText,
+            migrateSearchBodySourceFingerprint,
+            migrateMarkupPreviews,
+            migrateStylesheetPreviews,
+            migrateMailTemplates,
+            migrateMessageBcc,
+            migrateRuleMoveCompletion,
+            migrateMailRuleSync,
+            migrateWritingStyle,
+            migrateRemoveDirectNotificationProducer,
+            migrateListUnsubscribe,
+            migrateSenderIndex,
+            migrateInboxSplits,
+            migrateUserRecordSync,
+            migratePreviewLinks,
+            migrateInboxNotificationPolicy,
+            migrateWriterProfile,
+            migrateReminderReturns,
+            migrateCalendarPreferences,
+            migrateSignatures,
+            migrateThreadSummaries,
+            migrateAutoLabels,
+            migrateAutoDrafts,
+            migrateQueuedMailChanges,
+            migrateMailboxSelectable,
+        ]
+        for step in steps {
+            try step()
+            if try reachedStop() { return }
+        }
+        // ImportPending and v109 (P4-f0) attach the core's file themselves, read-write on the writer, for
+        // the copy only (`withImportAttach`). Every later step is the app DB's alone (P6-f's
+        // classification); only a DEBUG seeding store's connections attach it again here.
+        restoreCoreAttach()
+        coreAttachRestored = true
+        if storeSplitState.splitsOnMigrate, storeSplitState.value != .alreadySplit {
+            storeSplitState.value = splitStoreIfReady()
+        }
+        try migrateCoreChangeAcks()
+        // The post-split hook (P6-u3): a writer store whose core writer is already installed copies the app DB's
+        // definitions into the core once. Hosts that install their writer after `migrate()` call it then; any
+        // store does before its first definitions read or write.
+        if storeSplitState.splitsOnMigrate, coreMailWriter != nil { _ = try? importDefinitionsIfNeeded() }
+        // Accounts older than `account_mail_sources` get their explicit Direct source here too, before any Direct
+        // action reads it (`adoptImplicitDirectSources`); hosts that install their writer later call it then.
+        if storeSplitState.splitsOnMigrate, coreMailWriter != nil { adoptImplicitDirectSourcesLoggingFailure() }
+        // After the split: it writes only the app DB's job tables (P4-g).
+        try migrateRetireSwiftMailJobs()
+        try migrateSourceFenceGenerations()
+        try migratePendingDefinitionOps()
+        // A label change's definition ops a crash left waiting (P6-u3).
+        if storeSplitState.splitsOnMigrate, coreMailWriter != nil { try? replayPendingDefinitionOps() }
+        // The app DB without `accounts` (CR-10), once the store is split: an unsplit store's mail tables still key on it.
+        try migrateAppDatabaseWithoutAccounts()
+        // v118 (#82, CR-10): the existing-mail runs go to the core and the old rule sync's tables are dropped, once a
+        // writer can take them (else at the writer's prepare); empty tables are dropped at once.
+        _ = try? importMailRuleRunsHoldingMigrationLock(installedWriterOnly: true)
         try databasePool.write { database in
             try SQLiteMailSearchSchema.prepareDatabase(database)
-            try Self.repairCredentialBlockedSyncJobs(database)
             try Self.ensureApprovedDeliveryRequestIndex(database)
         }
         try recoverAuditRedactionJournal()
@@ -3110,12 +3508,255 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try? flushAuditOutbox()
     }
 
+    /// The Mac's Direct push producer went with the Central account: its
+    /// configuration and publication outbox (v52-v56) are no longer read or
+    /// written. The local new-mail alerts (`mac_new_mail_*`) stay.
+    private func migrateRemoveDirectNotificationProducer() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v87-remove-direct-notification-producer", foreignKeyChecks: .immediate) { database in
+            try database.execute(sql: """
+                DROP TABLE IF EXISTS local_notification_deliveries;
+                DROP TABLE IF EXISTS local_notification_publications;
+                DROP TABLE IF EXISTS local_notification_watermarks;
+                DROP TABLE IF EXISTS local_notification_mailboxes;
+                """)
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// v108: `mailboxes.is_selectable`, false for a LIST entry marked \\Noselect or
+    /// \\NonExistent (`Mailbox.isSelectable`). Rows from before read as selectable until the
+    /// next sync caches the folder list again, which rewrites the column.
+    private func migrateMailboxSelectable() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v108-mailbox-selectable") { database in
+            try Self.addColumnIfMissing(
+                database: database, table: "mailboxes", column: "is_selectable", definition: "INTEGER NOT NULL DEFAULT 1"
+            )
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// v88: `messages.list_unsubscribe_json`, the message's `ListUnsubscribe` as JSON (NULL
+    /// when it has none), and `unsubscribed_senders`, the addresses the user unsubscribed from
+    /// on this device, so the link isn't offered for them again.
+    private func migrateListUnsubscribe() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v88-list-unsubscribe", foreignKeyChecks: .immediate) { database in
+            try Self.addColumnIfMissing(
+                database: database, table: "messages", column: "list_unsubscribe_json", definition: "TEXT"
+            )
+            try database.execute(sql: """
+                CREATE TABLE IF NOT EXISTS unsubscribed_senders (
+                    address TEXT PRIMARY KEY,
+                    unsubscribed_at REAL NOT NULL,
+                    method TEXT NOT NULL
+                );
+                """)
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// v89: lets the Contact pane read one sender's mail (`conversationsWith`,
+    /// `recentAttachmentMessages`) without walking every message of the accounts.
+    private func migrateSenderIndex() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v89-messages-from-email-index") { database in
+            try database.execute(sql: """
+                CREATE INDEX IF NOT EXISTS messages_from_email
+                    ON messages (from_email COLLATE NOCASE)
+                    WHERE is_deleted = 0
+                """)
+        }
+        try migrator.migrate(databasePool)
+    }
+
     private func migrateDirectAccountDeletionIntentSource() throws {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v64-direct-account-deletion-intent-source") { database in
             try database.execute(sql: "ALTER TABLE account_deletion_intents ADD COLUMN direct_source_generation INTEGER")
         }
         try migrator.migrate(databasePool)
+    }
+
+    /// The deletion's core result (P4-f2): what `PurgeAccountMail` removed and the Node mailbox the
+    /// source named, kept until the Swift part commits (`StoredCorePurge`).
+    private func migrateAccountDeletionCorePurge() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v111-account-deletion-core-purge") { database in
+            try database.execute(sql: "ALTER TABLE account_deletion_intents ADD COLUMN core_purge_json TEXT")
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// The Swift mail jobs (inbox and history sync, flag and archive write-back, search rebuild)
+    /// ended with the Swift engine (phase 4, P4-g): the core's sync, seen intents and held rule rows
+    /// cover what they did. Their rows and schedules go (cascading to their scopes and events), and a
+    /// Smart Inbox run paused for a Swift sync runs again.
+    private func migrateRetireSwiftMailJobs() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v113-retire-swift-mail-jobs") { database in
+            let kinds = PlainpostOperationKind.legacyMailJobKinds
+            let placeholders = Array(repeating: "?", count: kinds.count).joined(separator: ", ")
+            // GRDB runs a migration with foreign keys off and checks them when it ends, so ON DELETE CASCADE never
+            // fires here: a Swift sync's leftover sync_job_scopes row would fail that check and the store would never
+            // open (a real Mac upgraded from before P4-g). Remove every row that points at a retired job first.
+            let tables = try String.fetchAll(
+                database, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+            )
+            for table in tables {
+                let columns = try String.fetchAll(
+                    database,
+                    sql: "SELECT \"from\" FROM pragma_foreign_key_list(?) WHERE \"table\" = 'durable_jobs'",
+                    arguments: [table]
+                )
+                for column in columns {
+                    try database.execute(
+                        sql: """
+                            DELETE FROM \(table.quotedDatabaseIdentifier) WHERE \(column.quotedDatabaseIdentifier) IN
+                                (SELECT id FROM durable_jobs WHERE kind IN (\(placeholders)))
+                            """,
+                        arguments: StatementArguments(kinds)
+                    )
+                }
+            }
+            try database.execute(
+                sql: "DELETE FROM durable_jobs WHERE kind IN (\(placeholders))", arguments: StatementArguments(kinds)
+            )
+            try database.execute(
+                sql: "DELETE FROM operation_schedules WHERE kind IN (\(placeholders))", arguments: StatementArguments(kinds)
+            )
+            try database.execute(
+                sql: """
+                    UPDATE durable_jobs SET state = 'queued', pause_reason = NULL,
+                        attempt = MAX(0, attempt - 1), available_at = ?, updated_at = ?
+                    WHERE kind = 'ai-operation' AND state = 'paused'
+                      AND pause_reason IN ('mail-sync', 'mail-sync-failed')
+                    """,
+                arguments: [Date().timeIntervalSince1970, Date().timeIntervalSince1970]
+            )
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// The source generation an app-DB-only AI result was kept under (phase 6 plan, decision 7; P6-e): a cached
+    /// translation's account and generation, an operation artifact's generation (its account is its owner). Each
+    /// is checked when the row is read, so a row a source flip left behind is never used. NULL: kept with no
+    /// fence (before v115, or by a caller that names none).
+    private func migrateSourceFenceGenerations() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v115-source-fence-generations") { database in
+            try Self.addColumnIfMissing(
+                database: database, table: "message_translations", column: "source_account_id", definition: "TEXT"
+            )
+            try Self.addColumnIfMissing(
+                database: database, table: "message_translations", column: "source_generation", definition: "INTEGER"
+            )
+            try Self.addColumnIfMissing(
+                database: database, table: "durable_operation_artifacts", column: "source_generation", definition: "INTEGER"
+            )
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// v60 and v61: the app DB's sign-in method and state, the registry's since CR-6; v117 drops the table (CR-10).
+    /// Kept as shipped: a fresh install still runs them before the split.
+    static func registerAccountAuthenticationV60(on migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("v60-account-authentication") { database in
+            try database.execute(sql: """
+                CREATE TABLE account_authentication (
+                    account_id TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                    method TEXT NOT NULL CHECK (method IN ('password', 'google_oauth')),
+                    state TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('ready', 'reauthorization_required')),
+                    updated_at REAL NOT NULL
+                );
+                """)
+        }
+    }
+
+    static func registerMicrosoftAccountAuthenticationV61(on migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("v61-microsoft-account-authentication") { database in
+            // SQLite cannot widen a CHECK in place. Keep the shipped v60
+            // migration unchanged and copy every existing row, including its
+            // original state and timestamp, into the widened table.
+            try database.execute(sql: """
+                CREATE TABLE account_authentication_v61 (
+                    account_id TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+                    method TEXT NOT NULL CHECK (method IN ('password', 'google_oauth', 'microsoft_oauth')),
+                    state TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('ready', 'reauthorization_required')),
+                    updated_at REAL NOT NULL
+                );
+                INSERT INTO account_authentication_v61 (account_id, method, state, updated_at)
+                SELECT account_id, method, state, updated_at FROM account_authentication;
+                DROP TABLE account_authentication;
+                ALTER TABLE account_authentication_v61 RENAME TO account_authentication;
+                """)
+        }
+    }
+
+    /// The migration that drops the app DB's account table (core-account-registry design §2.5, CR-10, Q1 b).
+    public static let appDatabaseWithoutAccountsMigration = "v117-app-db-without-accounts"
+
+    /// The tables v117 drops: the account registry's (`accounts`, `account_authentication`, the deletion intents the
+    /// core's `core_account_deletions` replaced), the user records the core imported once and keeps (`schema.go`'s
+    /// `core_*` copies: the rules with their condition, action and label tables, the reminder returns, the new-mail
+    /// alert policies), and the v46 orphan-owner list nothing reads (`AccountJanitor` finds orphans itself).
+    /// Children before parents.
+    public static let tablesDroppedWithAccounts: [String] = [
+        "account_authentication", "account_deletion_intents", "local_account_orphan_owner_queue",
+        "mail_rule_actions", "mail_rule_conditions", "mail_rule_label_actions", "mail_rule_unresolved_labels", "mail_rules",
+        "reminder_return_messages", "reminder_returns", "reminder_removed_mailboxes",
+        "inbox_notification_policies",
+    ]
+
+    /// The caches v117 recreates empty without their key to `accounts` (children first): every row belongs to an
+    /// account of the pre-cutover registry, which the new one never has (§2.6). Summaries are written again, and the
+    /// Mac's new-mail bookkeeping starts over behind the core's new-mail window (owner follow-up 4).
+    public static let cachesRecreatedWithoutAccounts: [String] = [
+        "mac_new_mail_events", "mac_new_mail_deliveries", "thread_summaries",
+    ]
+
+    /// v117 (CR-10): the app DB keeps no account table. Runs only on a split store (after v109): before the split the
+    /// app DB's mail tables still key on `accounts`, and an unsplit store (DEBUG fixtures, or a split a send in flight
+    /// holds back) keeps it until it splits. Never copies a row: the cutover build's registry starts empty (§2.6).
+    /// Every statement tolerates a table that is already gone, so a partly hand-edited or older DB opens too.
+    private func migrateAppDatabaseWithoutAccounts() throws {
+        guard try databasePool.read({ try Self.storeSplitApplied($0) }) else { return }
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration(Self.appDatabaseWithoutAccountsMigration) { database in
+            try Self.dropAccountTables(database)
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// v117's statements, on `database` (GRDB runs a migration with foreign keys off and checks them at its end).
+    static func dropAccountTables(_ database: Database) throws {
+        // Each cache's table, indexes and triggers as they are now (v109 already took their keys to moved tables).
+        var recreated: [(create: String, others: [String])] = []
+        for table in cachesRecreatedWithoutAccounts.reversed() {
+            let schema = try Row.fetchAll(
+                database,
+                sql: "SELECT type, sql FROM main.sqlite_master WHERE tbl_name = ? AND sql IS NOT NULL ORDER BY rowid",
+                arguments: [table]
+            )
+            guard let create: String = schema.first(where: { $0["type"] == "table" })?["sql"] else { continue }
+            recreated.append((strippingKeys(from: create, to: ["accounts"]), schema.filter { $0["type"] != "table" }.map { $0["sql"] }))
+        }
+        for table in cachesRecreatedWithoutAccounts + tablesDroppedWithAccounts + ["accounts"] {
+            try database.execute(sql: "DROP TABLE IF EXISTS main.\(quoted(table))")
+        }
+        for table in recreated {
+            try database.execute(sql: table.create)
+            for sql in table.others { try database.execute(sql: sql) }
+        }
+        // Nothing left may name the dropped table: a key to it would fail every write of its table.
+        let keyed = try String.fetchAll(database, sql: """
+            SELECT DISTINCT t.name FROM main.sqlite_master t, pragma_foreign_key_list(t.name, 'main') fk
+            WHERE t.type = 'table' AND fk."table" = 'accounts'
+            """)
+        guard keyed.isEmpty else {
+            throw PlainpostError.validationFailed("These tables still key on accounts: \(keyed.sorted().joined(separator: ", ")).")
+        }
     }
 
     /// Lets `recentCorrespondents` read one account's newest messages in order and stop at its
@@ -3221,6 +3862,278 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try migrator.migrate(databasePool)
     }
 
+    /// HTML-only mail stored before search read HTML text gets its search text once. The
+    /// migration only recorded that; the Swift backfill rendered it later in batches (the core writes search text since P4-g),
+    /// because rendering every message at launch froze the main thread (13 s for 2,183).
+    private func migrateHTMLBodySearchText() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v72-search-html-body-backfill") { database in
+            try SQLiteMailSearchSchema.scheduleHTMLOnlyBodiesBackfill(database)
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// Search text derived from HTML is saved with a fingerprint of that HTML, so text from
+    /// HTML that has since been replaced is never reused.
+    private func migrateSearchBodySourceFingerprint() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v73-search-body-source-fingerprint") { database in
+            try SQLiteMailSearchSchema.addBodySourceFingerprint(database)
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// Mail whose plain-text part is HTML was stored with that markup as its list preview.
+    /// Those previews are made again from the stored body, which holds the whole text.
+    private func migrateMarkupPreviews() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v74-markup-previews") { database in
+            let rows = try Row.fetchAll(database, sql: "SELECT id, preview, body_text FROM messages WHERE preview LIKE '<%'")
+            for row in rows {
+                let stored: String = row["preview"]
+                let preview = MailPreviewNormalizer.normalized(row["body_text"])
+                guard preview != stored else { continue }
+                try database.execute(sql: "UPDATE messages SET preview = ? WHERE id = ?", arguments: [preview, row["id"] as String])
+            }
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// Mail whose plain-text part opens with its HTML page's stylesheet was stored with
+    /// that stylesheet as its list preview. Those previews are made again from the stored body.
+    private func migrateStylesheetPreviews() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v75-stylesheet-previews") { database in
+            let rows = try Row.fetchAll(database, sql: "SELECT id, preview, body_text FROM messages WHERE preview LIKE '%{%'")
+            for row in rows {
+                let stored: String = row["preview"]
+                let preview = MailPreviewNormalizer.normalized(row["body_text"])
+                guard preview != stored else { continue }
+                try database.execute(sql: "UPDATE messages SET preview = ? WHERE id = ?", arguments: [preview, row["id"] as String])
+            }
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// Previews kept links (with their tracking queries) and a newsletter's opening "View in
+    /// browser" line, and the Node mirror's hydration didn't normalise them at all. Those
+    /// previews are made again from the stored body; one without a body (a Node message's
+    /// preview may be its subject) is left as it is.
+    private func migratePreviewLinks() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v92-preview-links") { database in
+            // Pages by rowid, each body read only as far as a preview needs (the normaliser
+            // reads no further), so a large mailbox is neither held in memory nor read whole.
+            var after: Int64 = 0
+            while true {
+                let rows = try Row.fetchAll(database, sql: """
+                    SELECT rowid, id, preview, substr(body_text, 1, 65536) AS body FROM messages
+                    WHERE rowid > ?
+                      AND (preview LIKE '%http%' OR preview LIKE '%www.%' OR preview LIKE 'view %')
+                      AND body_text <> ''
+                    ORDER BY rowid LIMIT 500
+                    """, arguments: [after])
+                guard let last = rows.last else { break }
+                after = last["rowid"]
+                for row in rows {
+                    let stored: String = row["preview"]
+                    let preview = MailPreviewNormalizer.normalized(row["body"])
+                    guard preview != stored else { continue }
+                    try database.execute(sql: "UPDATE messages SET preview = ? WHERE id = ?", arguments: [preview, row["id"] as String])
+                }
+            }
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// `messages.bcc_emails`: who a message was blind-copied to. Until now only the search index
+    /// kept it, so existing rows take it from there.
+    private func migrateMessageBcc() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v78-message-bcc", foreignKeyChecks: .immediate) { database in
+            try Self.addColumnIfMissing(
+                database: database, table: "messages", column: "bcc_emails", definition: "TEXT NOT NULL DEFAULT ''"
+            )
+            // A fresh database has no search index yet, and nothing to backfill.
+            guard try database.tableExists("mail_search_documents") else { return }
+            // The index keeps the addresses space-joined as written ("Big Boss <boss@x>"), so each
+            // is read back as the tokens that hold an "@".
+            let rows = try Row.fetchAll(database, sql: """
+                SELECT messages.id AS id, document.bcc_value AS bcc FROM messages
+                JOIN mail_search_documents AS document ON document.message_id = messages.id
+                WHERE messages.bcc_emails = '' AND trim(document.bcc_value) != ''
+                """)
+            for row in rows {
+                let value: String = row["bcc"]
+                var seen = Set<String>()
+                let addresses = value.split(whereSeparator: \.isWhitespace)
+                    .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "<>,;\"'")) }
+                    .filter { $0.contains("@") && seen.insert($0.lowercased()).inserted }
+                guard !addresses.isEmpty else { continue }
+                try database.execute(
+                    sql: "UPDATE messages SET bcc_emails = ? WHERE id = ?",
+                    arguments: [addresses.joined(separator: "\n"), row["id"] as String]
+                )
+            }
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// A rule's hold on a message (`mail_rule_message_actions` rows for `skipInbox` and
+    /// `moveToJunk`) hides it from the Inbox while the rule's move is pending or done. Each
+    /// row is also the marker that the rule has been applied to that message, so it is never
+    /// deleted to un-hide: it is released (`released_at`), and the Inbox queries ignore
+    /// released rows while `INSERT OR IGNORE` still sees them, so no rule re-applies to a
+    /// message the user, another client or a failure has put back.
+    /// - `moved_uid_validity/moved_uid` (v79): the Inbox copy the completed move took the
+    ///   message from. A message later seen in the Inbox under another key was rescued
+    ///   elsewhere (say in webmail).
+    /// - `released_at` (v80), with a backfill of rows written by builds before the release
+    ///   state existed: a row whose move can no longer happen (no queued or running archive
+    ///   job for the message) is released when the message is still in the Inbox, and stamped
+    ///   with a placeholder move (0, 0) when it is not, so a later rescue releases it.
+    private func migrateRuleMoveCompletion() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v79-mail-rule-move-completion", foreignKeyChecks: .immediate) { database in
+            try Self.addColumnIfMissing(
+                database: database, table: "mail_rule_message_actions", column: "moved_uid_validity",
+                definition: "INTEGER"
+            )
+            try Self.addColumnIfMissing(
+                database: database, table: "mail_rule_message_actions", column: "moved_uid",
+                definition: "INTEGER"
+            )
+        }
+        migrator.registerMigration("v80-mail-rule-hold-release", foreignKeyChecks: .immediate) { database in
+            try Self.addColumnIfMissing(
+                database: database, table: "mail_rule_message_actions", column: "released_at",
+                definition: "REAL"
+            )
+            let noPendingMove = """
+                moved_uid IS NULL AND released_at IS NULL
+                AND action IN ('skipInbox', 'moveToJunk')
+                AND NOT EXISTS (
+                    SELECT 1 FROM durable_jobs j
+                    WHERE j.kind = 'mailbox-archive'
+                      AND j.state NOT IN ('completed', 'failed', 'cancelled')
+                      AND substr(j.idempotency_key, 1, length('mailbox-archive:' || mail_rule_message_actions.message_id || ':'))
+                          = 'mailbox-archive:' || mail_rule_message_actions.message_id || ':'
+                )
+                """
+            let inInbox = """
+                EXISTS (
+                    SELECT 1 FROM mailbox_messages mm
+                    WHERE mm.message_id = mail_rule_message_actions.message_id
+                      AND (mm.mailbox_path = 'INBOX' COLLATE NOCASE OR EXISTS (
+                          SELECT 1 FROM mailboxes mb
+                          WHERE mb.account_id = mm.account_id AND mb.path = mm.mailbox_path COLLATE NOCASE
+                            AND mb.special_use = '\\Inbox' COLLATE NOCASE
+                      ))
+                )
+                """
+            try database.execute(
+                sql: "UPDATE mail_rule_message_actions SET released_at = ? WHERE \(noPendingMove) AND \(inInbox)",
+                arguments: [Date().timeIntervalSince1970]
+            )
+            try database.execute(
+                sql: "UPDATE mail_rule_message_actions SET moved_uid_validity = 0, moved_uid = 0 WHERE \(noPendingMove) AND NOT \(inInbox)"
+            )
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// v81: a Send Later save journals how it is signed, so a save redone after a restart
+    /// still expects its base revision and carries the Markdown source:
+    /// `send_later_base_revision` (TEXT, NULL for the Node's current revision) and
+    /// `send_later_carries_markdown` (0/1). The journal belongs to the guarded Node-mode
+    /// schema and may be created on a later launch, so the columns are also added then
+    /// (every launch, when missing). A migration step (`allow-migration`, P6-f): it runs on
+    /// each launch inside `migrate`'s step list, before ImportPending, with nothing attached,
+    /// so it reads only the app DB's own journal, which an unsplit store still holds; after
+    /// the split the app DB has none and it reads nothing.
+    private func migrateMailIntentSendLater() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v81-mail-intent-send-later", foreignKeyChecks: .immediate) { database in
+            try Self.addMailIntentSendLaterColumns(database)
+        }
+        migrator.registerMigration("v82-node-bulk-hidden", foreignKeyChecks: .immediate) { database in
+            try Self.createNodeBulkHiddenTables(database)
+        }
+        try migrator.migrate(databasePool)
+        let missing = try databasePool.read { database in
+            try database.tableExists("mail_intent_journal")
+                && !(try database.columns(in: "mail_intent_journal").contains { $0.name == "send_later_carries_markdown" })
+        }
+        // Idempotent: adds nothing until the journal is in its final (v4) shape.
+        if missing { try databasePool.write { try Self.addMailIntentSendLaterColumns($0) } }
+    }
+
+    /// Only on the journal's final shape: the v4 rebuild copies rows with `SELECT *`, so the
+    /// columns must never be added to an older table that v4 will still rebuild.
+    private static func addMailIntentSendLaterColumns(_ database: Database) throws {
+        guard try database.tableExists("mail_intent_journal"),
+              try Bool.fetchOne(database, sql: "SELECT EXISTS(SELECT 1 FROM grdb_migrations WHERE identifier = ?)",
+                                arguments: [nodeModeMailIntentFolderActionsMigration]) == true
+        else { return }
+        try addColumnIfMissing(
+            database: database, table: "mail_intent_journal", column: "send_later_base_revision",
+            definition: "TEXT CHECK (send_later_base_revision IS NULL OR (kind = 'save_draft' AND length(send_later_base_revision) BETWEEN 1 AND 20))"
+        )
+        try addColumnIfMissing(
+            database: database, table: "mail_intent_journal", column: "send_later_carries_markdown",
+            definition: "INTEGER NOT NULL DEFAULT 0 CHECK (send_later_carries_markdown IN (0, 1))"
+        )
+    }
+
+    #if DEBUG
+    /// Ends a rule's hold on a message (see `migrateRuleMoveCompletion`). The row stays, so
+    /// no rule applies to the message again.
+    @discardableResult
+    private static func releaseRuleHolds(messageID: MessageID, database: Database) throws -> Bool {
+        try database.execute(
+            sql: """
+                UPDATE mail_rule_message_actions SET released_at = ?
+                WHERE message_id = ? AND action IN ('skipInbox', 'moveToJunk') AND released_at IS NULL
+                """,
+            arguments: [Date().timeIntervalSince1970, messageID.rawValue]
+        )
+        return database.changesCount > 0
+    }
+    #endif
+
+    #if DEBUG
+    /// A sync that stores a message in the Inbox releases a rule's hold on it once the rule's
+    /// move has completed and the copy is not the one that was moved (a stale listing of the
+    /// old copy must not un-hide it). A move still queued keeps its hold.
+    private static func releaseCompletedRuleHolds(
+        messageID: MessageID, accountID: AccountID, mailboxPath: String,
+        uidValidity: Int, uid: Int, database: Database
+    ) throws {
+        guard try isInboxPath(accountID: accountID, path: mailboxPath, database: database) else { return }
+        try database.execute(
+            sql: """
+                UPDATE mail_rule_message_actions SET released_at = ?
+                WHERE message_id = ? AND action IN ('skipInbox', 'moveToJunk') AND released_at IS NULL
+                  AND moved_uid IS NOT NULL
+                  AND NOT (moved_uid_validity = ? AND moved_uid = ?)
+                """,
+            arguments: [Date().timeIntervalSince1970, messageID.rawValue, uidValidity, uid]
+        )
+    }
+    #endif
+
+    #if DEBUG
+    /// Records a message's Bcc. A copy that doesn't name one (an Archive copy whose server
+    /// dropped the header) never erases what another copy recorded.
+    static func recordBcc(_ bcc: [EmailAddress], messageID: MessageID, database: Database) throws {
+        guard !bcc.isEmpty else { return }
+        try database.execute(
+            sql: "UPDATE messages SET bcc_emails = ? WHERE id = ?",
+            arguments: [bcc.map(\.rawValue).joined(separator: "\n"), messageID.rawValue]
+        )
+    }
+    #endif
+
     static func registerLegacyPairingRemovalV51(on migrator: inout DatabaseMigrator) {
         migrator.registerMigration("v51-remove-legacy-device-pairing-state") { database in
             // Triggers attached to ordinary mail tables must be removed before their
@@ -3276,21 +4189,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             CREATE INDEX IF NOT EXISTS \(approvedDeliveryRequestIndex)
                 ON durable_jobs (json_extract(payload_json, '$.requestID'))
                 WHERE kind = 'approved-delivery'
-            """)
-    }
-
-    private static func repairCredentialBlockedSyncJobs(_ database: Database) throws {
-        try database.execute(sql: """
-            UPDATE durable_jobs
-            SET state = 'paused', attempt = 0, pause_reason = 'credentials-unavailable',
-                progress_phase = 'paused', progress_label = 'Waiting for Mail Keychain',
-                lease_token = NULL, lease_expires_at = NULL,
-                error_code = NULL, error_message = NULL,
-                updated_at = CAST(strftime('%s', 'now') AS REAL)
-            WHERE kind IN ('inbox-sync', 'historical-sync')
-              AND state = 'failed'
-              AND error_code = 'VALIDATION_FAILED'
-              AND error_message = 'IMAP credentials are not available.'
             """)
     }
 
@@ -3363,140 +4261,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         (try? readAccounts()) ?? []
     }
 
-    public var mailboxes: [Mailbox] {
-        (try? readMailboxes()) ?? []
-    }
-
-    public func mailboxes(limit: Int, accountID: AccountID? = nil) throws -> [Mailbox] {
-        try mailboxes(limit: limit, accountFilter: MailboxAccountFilter(accountID))
-    }
-
-    /// Up to `limit` mailboxes of the filter's accounts, by id.
-    public func mailboxes(limit: Int, accountFilter: MailboxAccountFilter) throws -> [Mailbox] {
-        let boundedLimit = max(0, limit)
-        guard boundedLimit > 0 else { return [] }
-        let (clause, values) = accountFilter.sql(column: "account_id")
-        return try databasePool.read { database in
-            try Row.fetchAll(
-                database,
-                sql: "SELECT id, account_id, name, path, special_use FROM mailboxes WHERE 1 \(clause) ORDER BY id LIMIT ?",
-                arguments: StatementArguments(values + [String(boundedLimit)])
-            ).map { row in
-                Mailbox(
-                    id: MailboxID(row["id"]),
-                    accountID: AccountID(row["account_id"]),
-                    name: row["name"],
-                    path: row["path"],
-                    specialUse: row["special_use"]
-                )
-            }
-        }
-    }
-
-    public func mailboxPaths(accountID: AccountID) throws -> [String] {
-        try databasePool.read { database in
-            try String.fetchAll(
-                database,
-                sql: "SELECT DISTINCT path FROM mailboxes WHERE account_id = ? ORDER BY path COLLATE NOCASE, path",
-                arguments: [accountID.rawValue]
-            )
-        }
-    }
-
-    public var messages: [MessageSummary] {
-        (try? readMessages()) ?? []
-    }
-
-    /// Reads one account in a single SQL query. Old cached rows may lack
-    /// messages.account_id, so ownership falls back to membership, then thread.
-    public func messages(accountID: AccountID? = nil) -> [MessageSummary] {
-        guard let accountID else { return messages }
-        let rows = try? fetchRows(
-            """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name,
-                m.subject, m.preview, m.body_text, m.body_html, m.smart_category,
-                m.labels_json, m.is_seen, m.is_flagged, m.mailbox_path, m.is_deleted, m.sent_at,
-                m.rfc_message_id, m.in_reply_to, m.references_json, m.reply_to_email,
-                m.to_emails, m.cc_emails
-            FROM messages m
-            LEFT JOIN threads t ON t.id = m.thread_id
-            WHERE m.account_id = ?
-               OR (m.account_id IS NULL
-                   AND EXISTS (SELECT 1 FROM mailbox_messages mm
-                               WHERE mm.message_id = m.id AND mm.account_id = ?)
-                   AND NOT EXISTS (SELECT 1 FROM mailbox_messages other
-                                   WHERE other.message_id = m.id AND other.account_id <> ?))
-               OR (m.account_id IS NULL AND t.account_id = ?
-                   AND NOT EXISTS (SELECT 1 FROM mailbox_messages mm
-                                   WHERE mm.message_id = m.id))
-            ORDER BY m.id
-            """,
-            [accountID.rawValue, accountID.rawValue, accountID.rawValue, accountID.rawValue]
-        )
-        return rows?.map(decodeMessage) ?? []
-    }
-
-    /// Body-free keyset batches for opaque notification token resolution. Keep the
-    /// same explicit/membership/thread ownership precedence as `messages(accountID:)`.
-    /// A caller cannot accidentally materialize an entire mailbox with Int.max.
-    package func notificationMessageIDs(
-        accountFilter: MailboxAccountFilter, after: MessageID?, limit: Int = 256
-    ) throws -> [MessageID] {
-        switch accountFilter {
-        case .all:
-            return try notificationMessageIDs(accountID: nil, after: after, limit: limit)
-        case .accounts(let ids):
-            // Each account's own keyset batch, merged in id order: the ownership precedence
-            // stays the single-account query's.
-            let merged = try ids.flatMap { try notificationMessageIDs(accountID: $0, after: after, limit: limit) }
-            return Array(Set(merged)).sorted { $0.rawValue < $1.rawValue }.prefix(min(limit, 256)).map { $0 }
-        }
-    }
-
-    package func notificationMessageIDs(
-        accountID: AccountID?, after: MessageID?, limit: Int = 256
-    ) throws -> [MessageID] {
-        guard limit > 0 else { return [] }
-        var predicates = ["m.is_deleted = 0"]
-        var arguments: [String?] = []
-        if let after {
-            predicates.append("m.id > ?")
-            arguments.append(after.rawValue)
-        }
-        if let accountID {
-            predicates.append("""
-                (m.account_id = ?
-                 OR (m.account_id IS NULL
-                     AND EXISTS (SELECT 1 FROM mailbox_messages mm
-                                 WHERE mm.message_id = m.id AND mm.account_id = ?)
-                     AND NOT EXISTS (SELECT 1 FROM mailbox_messages other
-                                     WHERE other.message_id = m.id AND other.account_id <> ?))
-                 OR (m.account_id IS NULL AND t.account_id = ?
-                     AND NOT EXISTS (SELECT 1 FROM mailbox_messages mm WHERE mm.message_id = m.id)))
-                """)
-            arguments += Array(repeating: accountID.rawValue, count: 4)
-        }
-        arguments.append(String(min(limit, 256)))
-        return try fetchRows("""
-            SELECT m.id FROM messages m
-            \(accountID == nil ? "" : "LEFT JOIN threads t ON t.id = m.thread_id")
-            WHERE \(predicates.joined(separator: " AND "))
-            ORDER BY m.id LIMIT ?
-            """, arguments).map { MessageID($0["id"]) }
-    }
-
-    /// Notification resolver ownership without the legacy full-message fallback.
-    package func notificationMessageAccountID(_ messageID: MessageID) throws -> AccountID? {
-        if let owner: String = try fetchRows(
-            "SELECT account_id FROM mailbox_messages WHERE message_id = ? LIMIT 1", [messageID.rawValue]
-        ).first?["account_id"] { return AccountID(owner) }
-        let owner: String? = try fetchRows("""
-            SELECT t.account_id FROM messages m JOIN threads t ON t.id = m.thread_id
-            WHERE m.id = ? LIMIT 1
-            """, [messageID.rawValue]).first?["account_id"]
-        return owner.map { AccountID($0) }
-    }
-
     public func smartInboxClassificationCache() throws -> [MessageID: SmartInboxClassificationCacheRecord] {
         let rows = try fetchRows("SELECT * FROM smart_inbox_classification_cache ORDER BY message_id")
         return Dictionary(uniqueKeysWithValues: try rows.map { row in
@@ -3527,12 +4291,19 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         guard let row = try fetchRows(
             """
             SELECT message_id, target_language_id, source_fingerprint, provider_id, model_id,
-                contract_version, body_kind, translated_body, created_at, updated_at
+                contract_version, body_kind, translated_body, created_at, updated_at,
+                source_account_id, source_generation
             FROM message_translations
             WHERE message_id = ? AND target_language_id = ?
             """,
             [messageID.rawValue, targetLanguageID]
         ).first else {
+            return nil
+        }
+        // A translation kept under a source generation is used only while the account is still at it (P6-e,
+        // decision 7's check at use): one a source flip left behind reads as absent.
+        if let account = row["source_account_id"] as String?, let generation = row["source_generation"] as Int64?,
+           try sourceFence().generation(accountID: AccountID(account)) != generation {
             return nil
         }
         guard let bodyKind = EmailBodyKind(rawValue: row["body_kind"]) else {
@@ -3581,42 +4352,34 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         guard translation.sourceFingerprint == expectedSourceFingerprint else {
             return .sourceChanged
         }
+        // The body the translation read, from the core: a message with no text part (an HTML-only newsletter) shows
+        // its preview as its text, and an empty HTML body is none, as `MessageSummary` has them.
+        let source = try coreReads().messages(ids: [translation.messageID]).first
+        // The source the translation started under, Direct or Sync Node: a translation reads only the local body
+        // and writes only this cache, so a Sync Node account's message is kept like a Direct one's. A source change
+        // since (a switch moves the generation) refuses it: read before the write and kept on the row, checked
+        // again after the commit and when the cache is read (P6-e, decision 7).
+        var fenced: (fence: CoreSourceFence, accountID: AccountID, generation: Int64)?
+        if let expectedDirectSourceGeneration {
+            let ownership = try databasePool.read { database in
+                try Self.messageRelationOwnership(
+                    messageID: translation.messageID.rawValue, explicitAccountID: nil, database: database
+                )
+            }
+            guard ownership.kind == .account, let owner = ownership.owner else {
+                throw NodeMailModeStoreError.generationConflict
+            }
+            let fence = try sourceFence()
+            try fence.require(.unchanged, accountID: AccountID(owner), generation: expectedDirectSourceGeneration)
+            fenced = (fence, AccountID(owner), expectedDirectSourceGeneration)
+        }
         do {
-            return try databasePool.write { database in
-                if let expectedDirectSourceGeneration {
-                    let ownership = try Self.messageRelationOwnership(
-                        messageID: translation.messageID.rawValue,
-                        explicitAccountID: nil,
-                        database: database
-                    )
-                    guard ownership.kind == .account, let accountID = ownership.owner else {
-                        throw NodeMailModeStoreError.generationConflict
-                    }
-                    try Self.requireDirectSource(
-                        accountID: AccountID(accountID),
-                        generation: expectedDirectSourceGeneration,
-                        database: database
-                    )
-                }
-                guard let row = try Row.fetchOne(
-                    database,
-                    sql: """
-                        SELECT body_text, body_html, is_deleted
-                        FROM messages
-                        WHERE id = ?
-                        """,
-                    arguments: [translation.messageID.rawValue]
-                ) else {
-                    return .sourceChanged
-                }
-                let plainBody: String = row["body_text"]
-                let htmlBody: String? = row["body_html"]
-                let isDeleted: Bool = row["is_deleted"]
-                guard !isDeleted,
+            let saved: MailTranslationCacheSaveResult = try databasePool.write { database in
+                guard let source, !source.isDeleted,
                       MailTranslationFingerprint.source(
                           messageID: translation.messageID,
-                          plainBody: plainBody,
-                          htmlBody: htmlBody
+                          plainBody: source.body,
+                          htmlBody: source.bodyHTML
                       ) == expectedSourceFingerprint
                 else {
                     return .sourceChanged
@@ -3626,8 +4389,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     sql: """
                         INSERT INTO message_translations (
                             message_id, target_language_id, source_fingerprint, provider_id, model_id,
-                            contract_version, body_kind, translated_body, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            contract_version, body_kind, translated_body, created_at, updated_at,
+                            source_account_id, source_generation
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(message_id, target_language_id) DO UPDATE SET
                             source_fingerprint = excluded.source_fingerprint,
                             provider_id = excluded.provider_id,
@@ -3635,7 +4399,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                             contract_version = excluded.contract_version,
                             body_kind = excluded.body_kind,
                             translated_body = excluded.translated_body,
-                            updated_at = excluded.updated_at
+                            updated_at = excluded.updated_at,
+                            source_account_id = excluded.source_account_id,
+                            source_generation = excluded.source_generation
                         """,
                     arguments: [
                         translation.messageID.rawValue,
@@ -3648,10 +4414,28 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         translation.translatedBody,
                         translation.createdAt.timeIntervalSince1970,
                         translation.updatedAt.timeIntervalSince1970,
+                        fenced?.accountID.rawValue,
+                        fenced?.generation,
                     ]
                 )
                 return .saved
             }
+            // A flip that landed between the read and the commit: the row just written goes (by its key and
+            // generation, so a newer one written meanwhile stays), and the save is refused.
+            if saved == .saved, let fenced,
+               try !fenced.fence.isCurrent(accountID: fenced.accountID, generation: fenced.generation) {
+                try databasePool.write { database in
+                    try database.execute(
+                        sql: """
+                            DELETE FROM message_translations
+                            WHERE message_id = ? AND target_language_id = ? AND source_generation = ?
+                            """,
+                        arguments: [translation.messageID.rawValue, translation.targetLanguageID, fenced.generation]
+                    )
+                }
+                throw NodeMailModeStoreError.generationConflict
+            }
+            return saved
         } catch let error as NodeMailModeStoreError {
             throw error
         } catch {
@@ -3836,12 +4620,16 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 sql: "UPDATE messages SET labels_json = ? WHERE id = ?",
                 arguments: [labelsJSON(titles), messageID]
             )
+            // The search row's label text: DEBUG only (P4-f3), as Swift writes no search row in a
+            // release build; the core indexes the message again when it next writes it.
+            #if DEBUG
             if try database.tableExists("mail_search_documents") {
                 try Self.refreshSearchProjectionIfIndexable(
                     messageID: MessageID(messageID),
                     database: database
                 )
             }
+            #endif
         }
     }
 
@@ -3865,486 +4653,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         "legacy-label-\(legacyMailLabelDigest(normalizedTitle))"
     }
 
-    public func messageSummary(id: MessageID) throws -> MessageSummary? {
-        try fetchRows(
-            """
-            SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text, body_html,
-                smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted, sent_at, rfc_message_id,
-                in_reply_to, references_json, reply_to_email, to_emails, cc_emails
-            FROM messages WHERE id = ?
-            """,
-            [id.rawValue]
-        ).first.map(decodeMessage)
-    }
-
-    /// The people one account has mailed with, newest first: the sender of each received
-    /// message and the To and Cc recipients of each sent one, where mail from any of
-    /// `ownAddresses` counts as sent. Reads the account's newest `scanLimit` messages that
-    /// aren't deleted or in a junk folder. Addresses compare ignoring case, own addresses
-    /// never appear, and an address keeps the newest name any scanned message gives it.
-    /// Legacy rows without an account belong to their thread's account.
-    public func recentCorrespondents(
-        accountID: AccountID,
-        ownAddresses: Set<String>,
-        scanLimit: Int = 2000,
-        limit: Int = 200
-    ) throws -> [Correspondent] {
-        let scanLimit = String(max(0, scanLimit))
-        let rows = try fetchRows(
-            Self.recentCorrespondentsSQL,
-            [accountID.rawValue, scanLimit, accountID.rawValue, scanLimit, scanLimit]
-        )
-        var collector = Correspondent.Collector(ownAddresses: ownAddresses)
-        for row in rows {
-            let mailboxPath: String = row["mailbox_path"]
-            guard !Self.isJunkMailboxPath(mailboxPath) else { continue }
-            let toEmails: String = row["to_emails"]
-            let ccEmails: String = row["cc_emails"]
-            let sentAt: Double? = row["sent_at"]
-            collector.note(
-                from: row["from_email"],
-                name: row["from_display_name"],
-                recipients: (toEmails.split(separator: "\n") + ccEmails.split(separator: "\n")).map(String.init),
-                sentAt: sentAt.map(Date.init(timeIntervalSince1970:))
-            )
-        }
-        return collector.correspondents(limit: limit)
-    }
-
-    /// The account's newest rows are read in two index-ordered branches, each stopping at the
-    /// scan limit: rows the account owns (`messages_account_sent_at`), and legacy rows without
-    /// an account that belong to one of the account's threads. The merged rows keep the newest
-    /// `scanLimit`. A single `COALESCE(m.account_id, t.account_id)` filter can't use an index,
-    /// so it walked every message in the store.
-    static let recentCorrespondentsSQL = """
-        SELECT from_email, from_display_name, to_emails, cc_emails, sent_at, mailbox_path
-        FROM (
-            SELECT * FROM (
-                SELECT m.from_email, m.from_display_name, m.to_emails, m.cc_emails, m.sent_at, m.mailbox_path
-                FROM messages m
-                WHERE m.account_id = ? AND m.is_deleted = 0
-                ORDER BY m.sent_at DESC
-                LIMIT ?
-            )
-            UNION ALL
-            SELECT * FROM (
-                SELECT m.from_email, m.from_display_name, m.to_emails, m.cc_emails, m.sent_at, m.mailbox_path
-                FROM messages m
-                JOIN threads t ON t.id = m.thread_id
-                WHERE m.account_id IS NULL AND t.account_id = ? AND m.is_deleted = 0
-                ORDER BY m.sent_at DESC
-                LIMIT ?
-            )
-        )
-        ORDER BY sent_at DESC
-        LIMIT ?
-        """
-
-    /// Whether a folder's last path component names it junk ("Junk", "[Gmail]/Spam").
-    private static func isJunkMailboxPath(_ path: String) -> Bool {
-        let name = path.split(whereSeparator: { $0 == "/" || $0 == "." }).last.map(String.init) ?? path
-        return ["junk", "spam", "junk e-mail", "junk email", "bulk mail"].contains(name.lowercased())
-    }
-
-    /// The message's image parts that its HTML can show inline, within the resolver's limits.
-    public func inlineImageParts(messageID: MessageID) throws -> [InlineImagePart] {
-        do {
-            return try databasePool.read { database in
-                try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT filename, mime_type, content_id, payload
-                        FROM incoming_message_attachments
-                        WHERE message_id = ? AND lower(mime_type) LIKE 'image/%' AND byte_count <= ?
-                        ORDER BY ordinal, part_path
-                        """,
-                    arguments: [messageID.rawValue, InlineImageResolver.maximumImageBytes]
-                ).map { row in
-                    InlineImagePart(
-                        contentID: row["content_id"], filename: row["filename"],
-                        mimeType: row["mime_type"], data: row["payload"]
-                    )
-                }
-            }
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func incomingMessageAttachments(
-        messageID: MessageID
-    ) throws -> [IncomingMessageAttachmentPayload] {
-        do {
-            return try databasePool.read { database in
-                let metadataRows = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT part_path, ordinal, filename, mime_type, byte_count, sha256,
-                            length(payload) AS payload_byte_count, content_id
-                        FROM incoming_message_attachments
-                        WHERE message_id = ?
-                        ORDER BY ordinal, part_path
-                        """,
-                    arguments: [messageID.rawValue]
-                )
-                guard metadataRows.count <=
-                    IncomingMessageAttachmentPayload.maximumAttachmentCount
-                else {
-                    throw PlainpostError.validationFailed(
-                        "Stored incoming attachment collection is invalid."
-                    )
-                }
-
-                var aggregateByteCount = 0
-                var partPaths = Set<String>()
-                for (expectedOrdinal, row) in metadataRows.enumerated() {
-                    let partPath: String = row["part_path"]
-                    let ordinal: Int = row["ordinal"]
-                    let filename: String = row["filename"]
-                    let mimeType: String? = row["mime_type"]
-                    let byteCount: Int = row["byte_count"]
-                    let sha256: String = row["sha256"]
-                    let payloadByteCount: Int = row["payload_byte_count"]
-                    let (nextAggregate, overflow) =
-                        aggregateByteCount.addingReportingOverflow(byteCount)
-                    guard ordinal == expectedOrdinal,
-                          partPaths.insert(partPath).inserted,
-                          Self.validStoredIncomingAttachmentMetadata(
-                              partPath: partPath,
-                              filename: filename,
-                              mimeType: mimeType,
-                              byteCount: byteCount,
-                              sha256: sha256
-                          ),
-                          byteCount >= 0,
-                          byteCount <=
-                            IncomingMessageAttachmentPayload.maximumDecodedBytesPerAttachment,
-                          payloadByteCount == byteCount,
-                          !overflow,
-                          nextAggregate <=
-                            IncomingMessageAttachmentPayload.maximumAggregateDecodedBytes
-                    else {
-                        throw PlainpostError.validationFailed(
-                            "Stored incoming attachment collection is invalid."
-                        )
-                    }
-                    aggregateByteCount = nextAggregate
-                }
-
-                let payloadRows = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT payload
-                        FROM incoming_message_attachments
-                        WHERE message_id = ?
-                        ORDER BY ordinal, part_path
-                        """,
-                    arguments: [messageID.rawValue]
-                )
-                guard payloadRows.count == metadataRows.count else {
-                    throw PlainpostError.validationFailed(
-                        "Stored incoming attachment collection changed during read."
-                    )
-                }
-                return try zip(metadataRows, payloadRows).map { metadataRow, payloadRow in
-                    let partPath: String = metadataRow["part_path"]
-                    let filename: String = metadataRow["filename"]
-                    let mimeType: String? = metadataRow["mime_type"]
-                    let data: Data = payloadRow["payload"]
-                    let payload = IncomingMessageAttachmentPayload(
-                        partPath: partPath,
-                        filename: filename,
-                        mimeType: mimeType,
-                        data: data,
-                        contentID: metadataRow["content_id"]
-                    )
-                    let byteCount: Int = metadataRow["byte_count"]
-                    let sha256: String = metadataRow["sha256"]
-                    guard payload.byteCount == byteCount,
-                          payload.sha256 == sha256,
-                          payload.partPath == partPath,
-                          payload.filename == filename,
-                          payload.mimeType == mimeType,
-                          Self.validIncomingAttachment(payload)
-                    else {
-                        throw PlainpostError.validationFailed(
-                            "Stored incoming attachment payload is invalid."
-                        )
-                    }
-                    return payload
-                }
-            }
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func incomingMessageClaimsAttachments(messageID: MessageID) throws -> Bool {
-        do {
-            return try databasePool.read { database in
-                guard try database.tableExists("mail_search_documents") else {
-                    return false
-                }
-                return try Bool.fetchOne(
-                    database,
-                    sql: """
-                        SELECT has_attachments
-                        FROM mail_search_documents
-                        WHERE message_id = ?
-                        """,
-                    arguments: [messageID.rawValue]
-                ) ?? false
-            }
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func incomingMessageAttachmentMetadata(
-        messageID: MessageID
-    ) throws -> [SQLiteIncomingAttachmentMetadata] {
-        do {
-            return try databasePool.read { database in
-                let rows = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT part_path, ordinal, filename, mime_type, byte_count, sha256,
-                            length(payload) AS payload_byte_count
-                        FROM incoming_message_attachments
-                        WHERE message_id = ?
-                        ORDER BY ordinal, part_path
-                        """,
-                    arguments: [messageID.rawValue]
-                )
-                guard rows.count <= IncomingMessageAttachmentPayload.maximumAttachmentCount else {
-                    throw PlainpostError.validationFailed(
-                        "Stored incoming attachment collection is invalid."
-                    )
-                }
-                var aggregate = 0
-                var partPaths = Set<String>()
-                return try rows.enumerated().map { expectedOrdinal, row in
-                    let partPath: String = row["part_path"]
-                    let ordinal: Int = row["ordinal"]
-                    let filename: String = row["filename"]
-                    let mimeType: String? = row["mime_type"]
-                    let byteCount: Int = row["byte_count"]
-                    let sha256: String = row["sha256"]
-                    let payloadByteCount: Int = row["payload_byte_count"]
-                    let (nextAggregate, overflow) = aggregate.addingReportingOverflow(byteCount)
-                    guard ordinal == expectedOrdinal,
-                          partPaths.insert(partPath).inserted,
-                          Self.validStoredIncomingAttachmentMetadata(
-                              partPath: partPath,
-                              filename: filename,
-                              mimeType: mimeType,
-                              byteCount: byteCount,
-                              sha256: sha256
-                          ),
-                          payloadByteCount == byteCount,
-                          !overflow,
-                          nextAggregate <=
-                            IncomingMessageAttachmentPayload.maximumAggregateDecodedBytes else {
-                        throw PlainpostError.validationFailed(
-                            "Stored incoming attachment collection is invalid."
-                        )
-                    }
-                    aggregate = nextAggregate
-                    return SQLiteIncomingAttachmentMetadata(
-                        partPath: partPath,
-                        filename: filename,
-                        mimeType: mimeType,
-                        byteCount: byteCount,
-                        sha256: sha256
-                    )
-                }
-            }
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func incomingMessageAttachmentChunk(
-        messageID: MessageID,
-        partPath: String,
-        offset: Int,
-        length: Int
-    ) throws -> SQLiteIncomingAttachmentChunk? {
-        guard offset >= 0,
-              offset <= IncomingMessageAttachmentPayload.maximumDecodedBytesPerAttachment,
-              (1 ... 512 * 1_024).contains(length),
-              let metadata = try incomingMessageAttachmentMetadata(messageID: messageID)
-                .first(where: { $0.partPath == partPath }),
-              offset <= metadata.byteCount else {
-            return nil
-        }
-        do {
-            return try databasePool.read { database in
-                guard let data = try Data.fetchOne(
-                    database,
-                    sql: """
-                        SELECT substr(payload, ?, ?)
-                        FROM incoming_message_attachments
-                        WHERE message_id = ? AND part_path = ?
-                        """,
-                    arguments: [offset + 1, length, messageID.rawValue, partPath]
-                ) else {
-                    return nil
-                }
-                let (end, overflow) = offset.addingReportingOverflow(data.count)
-                guard data.count <= length,
-                      !overflow,
-                      end <= metadata.byteCount else {
-                    throw PlainpostError.validationFailed(
-                        "Stored incoming attachment chunk is invalid."
-                    )
-                }
-                return SQLiteIncomingAttachmentChunk(
-                    metadata: metadata,
-                    offset: offset,
-                    data: data
-                )
-            }
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func publishHydratedIncomingAttachments(
-        expectedMembership: MailboxMessageMembership,
-        attachments: [IncomingMessageAttachmentPayload]
-    ) throws -> Bool {
-        guard !attachments.isEmpty,
-              attachments.count <= IncomingMessageAttachmentPayload.maximumAttachmentCount,
-              Set(attachments.map(\.partPath)).count == attachments.count,
-              attachments.allSatisfy(Self.validIncomingAttachment),
-              Self.validIncomingAttachmentAggregate(attachments) else {
-            throw PlainpostError.validationFailed(
-                "Hydrated incoming attachment payloads are invalid."
-            )
-        }
-        do {
-            return try databasePool.write { database in
-                let identityMatches = try Bool.fetchOne(
-                    database,
-                    sql: """
-                        SELECT EXISTS(
-                            SELECT 1
-                            FROM mailbox_messages
-                            WHERE account_id = ?
-                              AND mailbox_path = ?
-                              AND uid_validity = ?
-                              AND uid = ?
-                              AND message_id = ?
-                        )
-                        """,
-                    arguments: [
-                        expectedMembership.accountID.rawValue,
-                        expectedMembership.mailboxPath,
-                        expectedMembership.uidValidity,
-                        expectedMembership.uid,
-                        expectedMembership.messageID.rawValue
-                    ]
-                ) ?? false
-                guard identityMatches else { return false }
-
-                let existingCount = try Int.fetchOne(
-                    database,
-                    sql: """
-                        SELECT COUNT(*)
-                        FROM incoming_message_attachments
-                        WHERE message_id = ?
-                        """,
-                    arguments: [expectedMembership.messageID.rawValue]
-                ) ?? 0
-                guard existingCount == 0 else { return true }
-
-                for (ordinal, attachment) in attachments.enumerated() {
-                    try database.execute(
-                        sql: """
-                            INSERT INTO incoming_message_attachments (
-                                message_id, part_path, ordinal, filename, mime_type,
-                                byte_count, sha256, payload, content_id
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                        arguments: [
-                            expectedMembership.messageID.rawValue,
-                            attachment.partPath,
-                            ordinal,
-                            attachment.filename,
-                            attachment.mimeType,
-                            attachment.byteCount,
-                            attachment.sha256,
-                            attachment.data,
-                            attachment.contentID
-                        ]
-                    )
-                }
-                return true
-            }
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func messageSummaries(ids: [MessageID]) throws -> [MessageSummary] {
-        guard !ids.isEmpty else { return [] }
-        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
-        return try fetchRows(
-            """
-            SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text, body_html,
-                smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted, sent_at, rfc_message_id,
-                in_reply_to, references_json, reply_to_email, to_emails, cc_emails
-            FROM messages
-            WHERE id IN (\(placeholders))
-            ORDER BY COALESCE(sent_at, 0) ASC, id ASC
-            """,
-            ids.map(\.rawValue)
-        ).map(decodeMessage)
-    }
-
-    public func messageSummaries(threadID: ThreadID) throws -> [MessageSummary] {
-        try fetchRows(
-            """
-            SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text, body_html,
-                smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted, sent_at, rfc_message_id,
-                in_reply_to, references_json, reply_to_email, to_emails, cc_emails
-            FROM messages
-            WHERE thread_id = ? AND is_deleted = 0
-            ORDER BY COALESCE(sent_at, 0) ASC, id ASC
-            """,
-            [threadID.rawValue]
-        ).map(decodeMessage)
-    }
-
-    public func messageSummaries(threadID: ThreadID, accountID: AccountID) throws -> [MessageSummary] {
-        try fetchRows(
-            """
-            SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text, body_html,
-                smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted, sent_at, rfc_message_id,
-                in_reply_to, references_json, reply_to_email, to_emails, cc_emails
-            FROM messages
-            WHERE thread_id = ? AND account_id = ? AND is_deleted = 0
-            ORDER BY COALESCE(sent_at, 0) ASC, id ASC
-            """,
-            [threadID.rawValue, accountID.rawValue]
-        ).map(decodeMessage)
-    }
-
-    public func desiredSeenState(messageID: MessageID) throws -> Bool? {
-        try databasePool.read { database in
-            try desiredSeenState(messageID: messageID, database: database)
-        }
-    }
-
-    private func desiredSeenState(messageID: MessageID, database: Database) throws -> Bool? {
-        try Bool.fetchOne(
-            database,
-            sql: "SELECT desired_seen FROM message_seen_intents WHERE message_id = ?",
-            arguments: [messageID.rawValue]
-        )
-    }
-
+    #if DEBUG
     private func acknowledgeDesiredSeenIfObserved(
         messageID: MessageID,
         observedSeen: Bool,
@@ -4358,1121 +4667,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             arguments: [messageID.rawValue]
         )
     }
-
-    public func enqueueMailboxFlagRecoveryIfSuperseded(
-        completedInput: PlainpostMailboxFlagInput,
-        sourceJobID: String,
-        beganWithDurableIntent: Bool
-    ) throws -> PlainpostDurableJob? {
-        let now = Date()
-        let recoveryJob: PlainpostDurableJob? = try databasePool.write { database in
-            let durableDesiredSeen = try desiredSeenState(
-                messageID: completedInput.messageID,
-                database: database
-            )
-            let localSeen = try Bool.fetchOne(
-                database,
-                sql: "SELECT is_seen FROM messages WHERE id = ?",
-                arguments: [completedInput.messageID.rawValue]
-            )
-            guard let localSeen else {
-                throw PlainpostError.notFound("Message not found.")
-            }
-
-            let recoveryDesiredSeen: Bool
-            if let durableDesiredSeen {
-                guard durableDesiredSeen != completedInput.desiredSeen else { return nil }
-                recoveryDesiredSeen = durableDesiredSeen
-            } else {
-                guard beganWithDurableIntent,
-                      localSeen != completedInput.desiredSeen else {
-                    return nil
-                }
-                recoveryDesiredSeen = localSeen
-            }
-            guard let completedAccountID = completedInput.accountID,
-                  let mailboxPath = completedInput.mailboxPath,
-                  let uidValidity = completedInput.uidValidity,
-                  let uid = completedInput.uid else {
-                throw PlainpostError.validationFailed("A mailbox flag requires an exact mailbox membership.")
-            }
-
-            let recoveryInput = PlainpostMailboxFlagInput(
-                messageID: completedInput.messageID,
-                accountID: completedAccountID,
-                mailboxPath: mailboxPath,
-                uidValidity: uidValidity,
-                uid: uid,
-                desiredSeen: recoveryDesiredSeen,
-                expectedDirectSourceGeneration: completedInput.expectedDirectSourceGeneration
-            )
-            if let generation = completedInput.expectedDirectSourceGeneration {
-                try Self.requireDirectSource(
-                    accountID: completedAccountID, generation: generation, allowNodeFallback: true, database: database
-                )
-            }
-            let payload = try JSONEncoder().encode(recoveryInput)
-            try database.execute(
-                sql: "UPDATE messages SET is_seen = ? WHERE id = ?",
-                arguments: [recoveryDesiredSeen ? 1 : 0, completedInput.messageID.rawValue]
-            )
-            try Self.refreshSearchProjectionIfIndexable(
-                messageID: completedInput.messageID,
-                database: database
-            )
-            try database.execute(
-                sql: """
-                    INSERT INTO message_seen_intents (message_id, desired_seen, updated_at)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(message_id) DO UPDATE SET
-                        desired_seen = excluded.desired_seen,
-                        updated_at = excluded.updated_at
-                    """,
-                arguments: [
-                    completedInput.messageID.rawValue,
-                    recoveryDesiredSeen ? 1 : 0,
-                    now.timeIntervalSince1970,
-                ]
-            )
-            return try enqueueJob(
-                PlainpostJobRequest(
-                    kind: .mailboxFlag,
-                    payloadJSON: String(decoding: payload, as: UTF8.self),
-                    priority: 100,
-                    idempotencyKey: "mailbox-flag-recovery:\(completedInput.messageID.rawValue):\(recoveryDesiredSeen):after:\(sourceJobID)",
-                    replaceTerminalDuplicate: true
-                ),
-                database: database,
-                now: now
-            )
-        }
-        if recoveryJob != nil {
-            MailStoreChangeSignal.post(scope: .operations)
-        }
-        return recoveryJob
-    }
-
-    public func messages(inMailboxPath mailboxPath: String, accountID: AccountID? = nil) -> [MessageSummary] {
-        let membershipAccountClause = accountID == nil
-            ? "" : "AND mm.account_id = ? AND (m.account_id IS NULL OR m.account_id = mm.account_id)"
-        let accountValues = accountID.map { [$0.rawValue] } ?? []
-        guard let rows = try? fetchRows(
-            """
-            SELECT DISTINCT m.id, m.thread_id, m.from_email, m.from_display_name,
-                m.subject, m.preview, m.body_text, m.body_html, m.smart_category,
-                m.labels_json, m.is_seen, m.is_flagged, m.mailbox_path, m.is_deleted, m.sent_at,
-                m.rfc_message_id, m.in_reply_to, m.references_json, m.reply_to_email,
-                m.to_emails, m.cc_emails
-            FROM messages m
-            JOIN mailbox_messages mm ON mm.message_id = m.id
-            WHERE mm.mailbox_path = ? COLLATE NOCASE AND m.is_deleted = 0
-            \(membershipAccountClause)
-            ORDER BY m.id
-            """,
-            [mailboxPath] + accountValues
-        ) else {
-            return []
-        }
-        if !rows.isEmpty {
-            return rows.map(decodeMessage)
-        }
-
-        // Pre-membership stores and unit fixtures only persisted messages.mailbox_path.
-        // Use that legacy projection solely while no mailbox membership exists at all;
-        // once membership data exists, unlinked rows are stale and must stay hidden.
-        let hasAnyMembership = ((try? fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")) ?? []).isEmpty == false
-        guard !hasAnyMembership else { return [] }
-        let legacyAccountClause = accountID == nil ? "" : "AND COALESCE(m.account_id, t.account_id) = ?"
-        let legacyRows = try? fetchRows(
-            """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name,
-                m.subject, m.preview, m.body_text, m.body_html, m.smart_category,
-                m.labels_json, m.is_seen, m.is_flagged, m.mailbox_path, m.is_deleted, m.sent_at,
-                m.rfc_message_id, m.in_reply_to, m.references_json, m.reply_to_email,
-                m.to_emails, m.cc_emails
-            FROM messages m
-            LEFT JOIN threads t ON t.id = m.thread_id
-            WHERE m.mailbox_path = ? COLLATE NOCASE AND m.is_deleted = 0
-            \(legacyAccountClause)
-            ORDER BY m.id
-            """,
-            [mailboxPath] + accountValues
-        )
-        return legacyRows?.map(decodeMessage) ?? []
-    }
-
-    public func mailboxListMessages(inMailboxPath mailboxPath: String) throws -> [MailboxListMessage] {
-        try mailboxListMessages(
-            inMailboxPath: mailboxPath,
-            limit: Int.max,
-            query: ""
-        )
-    }
-
-    public func mailboxListMessageIDs(inMailboxPath mailboxPath: String) throws -> [MessageID] {
-        let hasAnyMembership = !(try fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")).isEmpty
-        let ruleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-            ? """
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-              )
-              """
-            : ""
-        let rows: [Row]
-        if hasAnyMembership {
-            rows = try fetchRows(
-                """
-                SELECT DISTINCT m.id
-                FROM messages m
-                JOIN mailbox_messages mm ON mm.message_id = m.id
-                WHERE mm.mailbox_path = ? COLLATE NOCASE AND m.is_deleted = 0
-                \(ruleActionExclusion)
-                """,
-                [mailboxPath]
-            )
-        } else {
-            let legacyRuleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-                ? """
-                  AND NOT EXISTS (
-                      SELECT 1 FROM mail_rule_message_actions ra
-                      WHERE ra.message_id = messages.id AND ra.action = 'skipInbox'
-                  )
-                  """
-                : ""
-            rows = try fetchRows(
-                """
-                SELECT id
-                FROM messages
-                WHERE mailbox_path = ? COLLATE NOCASE AND is_deleted = 0
-                \(legacyRuleActionExclusion)
-                """,
-                [mailboxPath]
-            )
-        }
-        return rows.map { MessageID($0["id"] as String) }
-    }
-
-    public func mailboxListMessageIDs(
-        accountID: AccountID,
-        inMailboxPath mailboxPath: String
-    ) throws -> [MessageID] {
-        let ruleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-            ? """
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-              )
-              """
-            : ""
-        let rows = try fetchRows(
-            """
-            SELECT DISTINCT m.id
-            FROM messages m
-            JOIN mailbox_messages mm ON mm.message_id = m.id
-            WHERE mm.account_id = ?
-              AND mm.mailbox_path = ? COLLATE NOCASE
-              AND m.is_deleted = 0
-              \(ruleActionExclusion)
-            ORDER BY m.id
-            """,
-            [accountID.rawValue, mailboxPath]
-        )
-        return rows.map { MessageID($0["id"] as String) }
-    }
-
-    /// A legacy UID conversation includes every matching Inbox subject, even
-    /// when another member has a native thread ID or no thread. Subject matching
-    /// still visits account candidates; only matching identities are materialized.
-    package func legacyInboxConversationMessageIDs(
-        accountID: AccountID,
-        normalizedSubject: String
-    ) throws -> [MessageID] {
-        let hasAnyMembership = !(try fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")).isEmpty
-        let inboxClause = hasAnyMembership
-            ? """
-              AND EXISTS (
-                  SELECT 1 FROM mailbox_messages mm
-                  WHERE mm.message_id = m.id AND mm.account_id = m.account_id
-                    AND mm.mailbox_path = 'INBOX' COLLATE NOCASE
-              )
-              """
-            : "AND m.mailbox_path = 'INBOX' COLLATE NOCASE"
-        return try fetchRows(
-            """
-            SELECT m.id FROM messages m
-            WHERE m.account_id = ? AND m.is_deleted = 0
-              AND plainpost_subject_matches(m.subject, ?)
-              \(inboxClause)
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-              )
-            """,
-            [accountID.rawValue, normalizedSubject]
-        ).map { MessageID($0["id"] as String) }
-    }
-
-    public func mailboxListMessages(
-        inMailboxPath mailboxPath: String,
-        accountID: AccountID? = nil,
-        limit: Int,
-        query: String
-    ) throws -> [MailboxListMessage] {
-        try mailboxListMessages(
-            inMailboxPath: mailboxPath, accountFilter: MailboxAccountFilter(accountID), limit: limit, query: query
-        )
-    }
-
-    public func mailboxListMessages(
-        inMailboxPath mailboxPath: String,
-        accountFilter: MailboxAccountFilter,
-        limit: Int,
-        query: String
-    ) throws -> [MailboxListMessage] {
-        let boundedLimit = max(limit, 1)
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ruleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-            ? """
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-              )
-              """
-            : ""
-        let searchClause = normalizedQuery.isEmpty ? "" : """
-            AND (
-                m.from_email LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                COALESCE(m.from_display_name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                m.subject LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                m.preview LIKE ? ESCAPE '\\' COLLATE NOCASE
-            )
-            """
-        let searchValues = normalizedQuery.isEmpty
-            ? []
-            : Array(repeating: Self.mailboxSearchPattern(normalizedQuery), count: 4)
-        let (membershipAccountClause, accountValues) = accountFilter.sql(column: "mm.account_id")
-        let canonicalAccountClause = accountFilter.isAll ? "" : "AND m.account_id = mm.account_id"
-        let legacyAccountClause = accountFilter.sql(column: "account_id").clause
-        let hasAnyMembership = !(try fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")).isEmpty
-        if hasAnyMembership {
-            return try fetchRows(
-            """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name,
-                m.subject, m.preview, m.smart_category, m.smart_priority,
-                m.smart_requires_action, m.smart_confidence, m.labels_json, m.is_seen, m.is_flagged,
-                m.mailbox_path, m.is_deleted, m.sent_at, m.account_id AS owner_account_id
-            FROM messages m
-            WHERE m.is_deleted = 0
-              AND EXISTS (
-                  SELECT 1
-                  FROM mailbox_messages mm
-                  WHERE mm.message_id = m.id
-                    AND mm.mailbox_path = ? COLLATE NOCASE
-                    \(membershipAccountClause)
-                    \(canonicalAccountClause)
-              )
-            \(ruleActionExclusion)
-            \(searchClause)
-            ORDER BY m.sent_at DESC, m.id DESC
-            LIMIT ?
-            """,
-                [mailboxPath] + accountValues + searchValues + [String(boundedLimit)]
-            ).map(decodeMailboxListMessage)
-        }
-
-        let legacySearchClause = normalizedQuery.isEmpty ? "" : """
-            AND (
-                from_email LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                COALESCE(from_display_name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                subject LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                preview LIKE ? ESCAPE '\\' COLLATE NOCASE
-            )
-            """
-        let legacyRuleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-            ? """
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = messages.id AND ra.action = 'skipInbox'
-              )
-              """
-            : ""
-        return try fetchRows(
-            """
-            SELECT id, thread_id, from_email, from_display_name, subject, preview,
-                smart_category, smart_priority, smart_requires_action, smart_confidence,
-                labels_json, is_seen, is_flagged, mailbox_path, is_deleted, sent_at, account_id AS owner_account_id
-            FROM messages
-            WHERE mailbox_path = ? COLLATE NOCASE AND is_deleted = 0
-            \(legacyAccountClause)
-            \(legacyRuleActionExclusion)
-            \(legacySearchClause)
-            ORDER BY COALESCE(sent_at, 0) DESC, id DESC
-            LIMIT ?
-            """,
-            [mailboxPath] + accountValues + searchValues + [String(boundedLimit)]
-        ).map(decodeMailboxListMessage)
-    }
-
-    /// One account folder's messages, newest first: the rows
-    /// `mailboxListMessages(inMailboxPath:accountID:limit:query: "")` returns. That query walks
-    /// every message by date until it has `limit` of the folder's, so a folder holding a few of
-    /// a big store's messages (or none) scans the whole store. A folder with fewer than
-    /// `sparseFolderFactor` × `limit` memberships is read from them instead, through the
-    /// memberships' primary key, and sorted; a fuller folder fills its page early in the scan.
-    public func folderListMessages(accountID: AccountID, mailboxPath: String, limit: Int) throws -> [MailboxListMessage] {
-        let boundedLimit = max(limit, 1)
-        let (product, overflow) = boundedLimit.multipliedReportingOverflow(by: Self.sparseFolderFactor)
-        let sparseBound = overflow ? Int.max : product
-        let members = try fetchRows(
-            Self.folderMembershipCountSQL,
-            [accountID.rawValue, mailboxPath, String(sparseBound)]
-        ).first.map { $0["member_count"] as Int } ?? 0
-        guard members < sparseBound else {
-            return try mailboxListMessages(inMailboxPath: mailboxPath, accountID: accountID, limit: boundedLimit, query: "")
-        }
-        if members == 0 {
-            // No membership anywhere means a store from before memberships; its folders
-            // come from the messages' own paths.
-            let hasAnyMembership = !(try fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")).isEmpty
-            return hasAnyMembership
-                ? []
-                : try mailboxListMessages(inMailboxPath: mailboxPath, accountID: accountID, limit: boundedLimit, query: "")
-        }
-        let isInbox = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-        return try fetchRows(
-            isInbox ? Self.sparseInboxListSQL : Self.sparseFolderListSQL,
-            [accountID.rawValue, mailboxPath, accountID.rawValue, String(boundedLimit)]
-        ).map(decodeMailboxListMessage)
-    }
-
-    static let sparseFolderFactor = 20
-
-    static let folderMembershipCountSQL = """
-        SELECT COUNT(*) AS member_count FROM (
-            SELECT 1 FROM mailbox_messages
-            WHERE account_id = ? AND mailbox_path = ? COLLATE NOCASE
-            LIMIT ?
-        )
-        """
-
-    static let sparseFolderListSQL = sparseFolderListSQL(excludingSkippedInbox: false)
-    static let sparseInboxListSQL = sparseFolderListSQL(excludingSkippedInbox: true)
-
-    /// A folder's messages from its memberships. CROSS JOIN keeps the memberships as the
-    /// outer loop, so the planner never swaps back to the date scan.
-    private static func sparseFolderListSQL(excludingSkippedInbox: Bool) -> String {
-        let ruleActionExclusion = excludingSkippedInbox
-            ? """
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-              )
-              """
-            : ""
-        return """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name,
-                m.subject, m.preview, m.smart_category, m.smart_priority,
-                m.smart_requires_action, m.smart_confidence, m.labels_json, m.is_seen, m.is_flagged,
-                m.mailbox_path, m.is_deleted, m.sent_at, m.account_id AS owner_account_id
-            FROM (
-                SELECT DISTINCT message_id FROM mailbox_messages
-                WHERE account_id = ? AND mailbox_path = ? COLLATE NOCASE
-            ) folder
-            CROSS JOIN messages m ON m.id = folder.message_id
-            WHERE m.is_deleted = 0 AND m.account_id = ?
-            \(ruleActionExclusion)
-            ORDER BY m.sent_at DESC, m.id DESC
-            LIMIT ?
-            """
-    }
-
-    /// A Sent row belongs to the account whose configured Sent mailbox owns
-    /// its membership. Matching a path alone can cross accounts or display a
-    /// local copy after that account has moved to Node ownership.
-    public func sentMailboxListMessages(
-        accountID: AccountID? = nil,
-        limit: Int,
-        query: String
-    ) throws -> [MailboxListMessage] {
-        try sentMailboxListMessages(accountFilter: MailboxAccountFilter(accountID), limit: limit, query: query)
-    }
-
-    public func sentMailboxListMessages(
-        accountFilter: MailboxAccountFilter,
-        limit: Int,
-        query: String
-    ) throws -> [MailboxListMessage] {
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let (accountClause, accountValues) = accountFilter.sql(column: "a.id")
-        let searchClause = normalizedQuery.isEmpty ? "" : """
-            AND (m.from_email LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                 COALESCE(m.from_display_name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                 m.subject LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                 m.preview LIKE ? ESCAPE '\\' COLLATE NOCASE)
-            """
-        let searchValues = normalizedQuery.isEmpty
-            ? [] : Array(repeating: Self.mailboxSearchPattern(normalizedQuery), count: 4)
-        let arguments = accountValues + searchValues + [String(max(limit, 1))]
-        return try fetchRows(
-            """
-            SELECT DISTINCT m.id, m.thread_id, m.from_email, m.from_display_name,
-                m.subject, m.preview, m.smart_category, m.smart_priority,
-                m.smart_requires_action, m.smart_confidence, m.labels_json, m.is_seen, m.is_flagged,
-                m.mailbox_path, m.is_deleted, m.sent_at, a.id AS owner_account_id
-            FROM accounts a
-            JOIN messages m ON m.account_id = a.id
-            JOIN mailbox_messages mm ON mm.message_id = m.id
-                AND mm.account_id = a.id
-                AND mm.mailbox_path = a.sent_mailbox COLLATE NOCASE
-            LEFT JOIN account_mail_sources source ON source.account_id = a.id
-            WHERE m.is_deleted = 0 AND (source.kind IS NULL OR source.kind = 'direct')
-              AND NOT EXISTS (
-                  SELECT 1 FROM direct_send_intents intent
-                  WHERE intent.account_id = a.id
-                    AND m.rfc_message_id = '<' || intent.draft_id || '@plainpost.local>'
-                    AND intent.state <> 'sent'
-                    AND NOT EXISTS (
-                        SELECT 1 FROM mailbox_messages remote
-                        WHERE remote.message_id = m.id AND remote.account_id = a.id
-                          AND remote.mailbox_path = a.sent_mailbox COLLATE NOCASE
-                          AND remote.uid_validity > 0 AND remote.uid > 0
-                    )
-              )
-              \(accountClause)
-              \(searchClause)
-            ORDER BY m.sent_at DESC, m.id DESC
-            LIMIT ?
-            """,
-            arguments
-        ).map(decodeMailboxListMessage)
-    }
-
-    public func sentMailboxListMessageCount(accountID: AccountID? = nil, query: String) throws -> Int {
-        try sentMailboxListMessageCount(accountFilter: MailboxAccountFilter(accountID), query: query)
-    }
-
-    public func sentMailboxListMessageCount(accountFilter: MailboxAccountFilter, query: String) throws -> Int {
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let (accountClause, accountValues) = accountFilter.sql(column: "a.id")
-        let searchClause = normalizedQuery.isEmpty ? "" : """
-            AND (m.from_email LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                 COALESCE(m.from_display_name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                 m.subject LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                 m.preview LIKE ? ESCAPE '\\' COLLATE NOCASE)
-            """
-        let searchValues = normalizedQuery.isEmpty
-            ? [] : Array(repeating: Self.mailboxSearchPattern(normalizedQuery), count: 4)
-        let row = try fetchRows(
-            """
-            SELECT COUNT(DISTINCT m.id) AS message_count
-            FROM accounts a
-            JOIN messages m ON m.account_id = a.id
-            JOIN mailbox_messages mm ON mm.message_id = m.id
-                AND mm.account_id = a.id
-                AND mm.mailbox_path = a.sent_mailbox COLLATE NOCASE
-            LEFT JOIN account_mail_sources source ON source.account_id = a.id
-            WHERE m.is_deleted = 0 AND (source.kind IS NULL OR source.kind = 'direct')
-              AND NOT EXISTS (
-                  SELECT 1 FROM direct_send_intents intent
-                  WHERE intent.account_id = a.id
-                    AND m.rfc_message_id = '<' || intent.draft_id || '@plainpost.local>'
-                    AND intent.state <> 'sent'
-                    AND NOT EXISTS (
-                        SELECT 1 FROM mailbox_messages remote
-                        WHERE remote.message_id = m.id AND remote.account_id = a.id
-                          AND remote.mailbox_path = a.sent_mailbox COLLATE NOCASE
-                          AND remote.uid_validity > 0 AND remote.uid > 0
-                    )
-              )
-              \(accountClause)
-              \(searchClause)
-            """,
-            accountValues + searchValues
-        ).first
-        return row?["message_count"] ?? 0
-    }
-
-    public func mailboxListMessageCount(
-        inMailboxPath mailboxPath: String,
-        accountID: AccountID? = nil,
-        query: String
-    ) throws -> Int {
-        try mailboxListMessageCount(inMailboxPath: mailboxPath, accountFilter: MailboxAccountFilter(accountID), query: query)
-    }
-
-    public func mailboxListMessageCount(
-        inMailboxPath mailboxPath: String,
-        accountFilter: MailboxAccountFilter,
-        query: String
-    ) throws -> Int {
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ruleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-            ? """
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-              )
-              """
-            : ""
-        let searchClause = normalizedQuery.isEmpty ? "" : """
-            AND (
-                m.from_email LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                COALESCE(m.from_display_name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                m.subject LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                m.preview LIKE ? ESCAPE '\\' COLLATE NOCASE
-            )
-            """
-        let searchValues = normalizedQuery.isEmpty
-            ? []
-            : Array(repeating: Self.mailboxSearchPattern(normalizedQuery), count: 4)
-        let (membershipAccountClause, accountValues) = accountFilter.sql(column: "mm.account_id")
-        let canonicalAccountClause = accountFilter.isAll ? "" : "AND m.account_id = mm.account_id"
-        let legacyAccountClause = accountFilter.sql(column: "account_id").clause
-        let hasAnyMembership = !(try fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")).isEmpty
-        let row: Row?
-        if hasAnyMembership {
-            row = try fetchRows(
-                """
-                SELECT COUNT(DISTINCT m.id) AS message_count
-                FROM messages m
-                JOIN mailbox_messages mm ON mm.message_id = m.id
-                WHERE mm.mailbox_path = ? COLLATE NOCASE AND m.is_deleted = 0
-                \(membershipAccountClause)
-                \(canonicalAccountClause)
-                \(ruleActionExclusion)
-                \(searchClause)
-                """,
-                [mailboxPath] + accountValues + searchValues
-            ).first
-        } else {
-            let legacySearchClause = normalizedQuery.isEmpty ? "" : """
-                AND (
-                    from_email LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                    COALESCE(from_display_name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                    subject LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                    preview LIKE ? ESCAPE '\\' COLLATE NOCASE
-                )
-                """
-            let legacyRuleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-                ? """
-                  AND NOT EXISTS (
-                      SELECT 1 FROM mail_rule_message_actions ra
-                      WHERE ra.message_id = messages.id AND ra.action = 'skipInbox'
-                  )
-                  """
-                : ""
-            row = try fetchRows(
-                """
-                SELECT COUNT(*) AS message_count
-                FROM messages
-                WHERE mailbox_path = ? COLLATE NOCASE AND is_deleted = 0
-                \(legacyAccountClause)
-                \(legacyRuleActionExclusion)
-                \(legacySearchClause)
-                """,
-                [mailboxPath] + accountValues + searchValues
-            ).first
-        }
-        return row?["message_count"] ?? 0
-    }
-
-    public func mailboxUnreadConversationCounts(
-        inMailboxPath mailboxPath: String,
-        accountID: AccountID? = nil,
-        query: String
-    ) throws -> MailboxUnreadConversationCounts {
-        try mailboxUnreadConversationCounts(
-            inMailboxPath: mailboxPath, accountFilter: MailboxAccountFilter(accountID), query: query
-        )
-    }
-
-    public func mailboxUnreadConversationCounts(
-        inMailboxPath mailboxPath: String,
-        accountFilter: MailboxAccountFilter,
-        query: String
-    ) throws -> MailboxUnreadConversationCounts {
-        let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let ruleActionExclusion = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-            ? """
-              AND NOT EXISTS (
-                  SELECT 1 FROM mail_rule_message_actions ra
-                  WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-              )
-              """
-            : ""
-        let searchClause = normalizedQuery.isEmpty ? "" : """
-            AND (
-                m.from_email LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                COALESCE(m.from_display_name, '') LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                m.subject LIKE ? ESCAPE '\\' COLLATE NOCASE OR
-                m.preview LIKE ? ESCAPE '\\' COLLATE NOCASE
-            )
-            """
-        let searchValues = normalizedQuery.isEmpty
-            ? []
-            : Array(repeating: Self.mailboxSearchPattern(normalizedQuery), count: 4)
-        let hasAnyMembership = !(try fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")).isEmpty
-        let mailboxClause: String
-        let accountValues: [String]
-        if hasAnyMembership {
-            let membership = accountFilter.sql(column: "mm.account_id")
-            accountValues = membership.values
-            mailboxClause = """
-                AND EXISTS (
-                    SELECT 1
-                    FROM mailbox_messages mm
-                    WHERE mm.message_id = m.id
-                      AND mm.mailbox_path = ? COLLATE NOCASE
-                      \(membership.clause)
-                      \(accountFilter.isAll ? "" : "AND m.account_id = mm.account_id")
-                )
-                """
-        } else {
-            let legacy = accountFilter.sql(column: "m.account_id")
-            accountValues = legacy.values
-            mailboxClause = "AND m.mailbox_path = ? COLLATE NOCASE \(legacy.clause)"
-        }
-        let row = try fetchRows(
-            """
-            WITH candidates AS (
-                SELECT
-                    CASE
-                        WHEN m.thread_id IS NULL THEN 'message_' || m.id
-                        WHEN m.thread_id LIKE 'thr_uid_%'
-                            THEN 'legacy_subject_' || plainpost_normalized_subject(m.subject)
-                        ELSE m.thread_id
-                    END AS conversation_key,
-                    m.id,
-                    m.smart_category,
-                    m.is_seen,
-                    m.sent_at
-                FROM messages m
-                WHERE m.is_deleted = 0
-                \(mailboxClause)
-                \(ruleActionExclusion)
-                \(searchClause)
-            ), ranked AS (
-                SELECT
-                    smart_category,
-                    MAX(CASE WHEN is_seen = 0 THEN 1 ELSE 0 END)
-                        OVER (PARTITION BY conversation_key) AS is_unread,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY conversation_key
-                        ORDER BY sent_at DESC, id DESC
-                    ) AS recency_rank
-                FROM candidates
-            )
-            SELECT
-                COUNT(*) AS total_count,
-                COALESCE(SUM(CASE WHEN smart_category = ? THEN 1 ELSE 0 END), 0)
-                    AS personal_count,
-                COALESCE(SUM(CASE WHEN smart_category = ? THEN 1 ELSE 0 END), 0)
-                    AS notification_count,
-                COALESCE(SUM(CASE WHEN smart_category = ? THEN 1 ELSE 0 END), 0)
-                    AS newsletter_count
-            FROM ranked
-            WHERE recency_rank = 1 AND is_unread = 1
-            """,
-            [mailboxPath] + accountValues + searchValues + [
-                SmartCategory.personal.rawValue,
-                SmartCategory.notification.rawValue,
-                SmartCategory.newsletter.rawValue,
-            ]
-        ).first
-        return MailboxUnreadConversationCounts(
-            total: row?["total_count"] ?? 0,
-            personal: row?["personal_count"] ?? 0,
-            notifications: row?["notification_count"] ?? 0,
-            newsletters: row?["newsletter_count"] ?? 0
-        )
-    }
-
-    /// Unread, non-deleted messages per mailbox path for one account, read through
-    /// `mailbox_messages` membership. Every path the account has mail in is a key, so a
-    /// folder of read mail maps to 0; this is also the only folder list a Node mirror
-    /// account has, since the mirror writes memberships but no `mailboxes` rows. Paths
-    /// group case-insensitively, and the inbox leaves out messages a rule kept out of it,
-    /// as the inbox list does. Before any membership exists, legacy rows group by their
-    /// own `mailbox_path`, owned by their account or else their thread's account (as
-    /// `messages(inMailboxPath:accountID:)` resolves them).
-    public func folderUnreadCounts(accountID: AccountID) throws -> [String: Int] {
-        let hasAnyMembership = !(try fetchRows("SELECT 1 FROM mailbox_messages LIMIT 1;")).isEmpty
-        let rows: [Row]
-        if hasAnyMembership {
-            rows = try fetchRows(
-                """
-                SELECT mm.mailbox_path AS path,
-                    COUNT(DISTINCT CASE
-                        WHEN m.is_seen = 0 AND m.is_deleted = 0
-                            AND NOT (
-                                mm.mailbox_path = 'INBOX' COLLATE NOCASE
-                                AND EXISTS (
-                                    SELECT 1 FROM mail_rule_message_actions ra
-                                    WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-                                )
-                            )
-                        THEN m.id
-                    END) AS unread
-                FROM mailbox_messages mm
-                JOIN messages m ON m.id = mm.message_id AND m.account_id = mm.account_id
-                WHERE mm.account_id = ?
-                GROUP BY mm.mailbox_path COLLATE NOCASE
-                """,
-                [accountID.rawValue]
-            )
-        } else {
-            rows = try fetchRows(
-                """
-                SELECT m.mailbox_path AS path,
-                    COUNT(CASE
-                        WHEN m.is_seen = 0 AND m.is_deleted = 0
-                            AND NOT (
-                                m.mailbox_path = 'INBOX' COLLATE NOCASE
-                                AND EXISTS (
-                                    SELECT 1 FROM mail_rule_message_actions ra
-                                    WHERE ra.message_id = m.id AND ra.action = 'skipInbox'
-                                )
-                            )
-                        THEN 1
-                    END) AS unread
-                FROM messages m
-                LEFT JOIN threads t ON t.id = m.thread_id
-                WHERE COALESCE(m.account_id, t.account_id) = ?
-                GROUP BY m.mailbox_path COLLATE NOCASE
-                """,
-                [accountID.rawValue]
-            )
-        }
-        return Dictionary(
-            rows.map { row -> (String, Int) in (row["path"], row["unread"]) },
-            uniquingKeysWith: +
-        )
-    }
-
-    public func smartInboxListMessages() throws -> [MailboxListMessage] {
-        try fetchRows(
-            """
-            SELECT id, thread_id, from_email, from_display_name, subject, preview,
-                smart_category, smart_priority, smart_requires_action, smart_confidence,
-                labels_json, is_seen, is_flagged, mailbox_path, is_deleted, sent_at
-            FROM messages
-            WHERE is_deleted = 0
-            ORDER BY id
-            """
-        ).map(decodeMailboxListMessage)
-    }
-
-    /// Fetches only the device projection window in its final, deterministic
-    /// order. This is intentionally not built by fetching all messages then
-    /// resolving account identity one card at a time.
-    public func smartInboxClassificationInputs(
-        scope: PlainpostSmartInboxRunScope
-    ) throws -> [SmartInboxClassificationInput] {
-        onSmartInboxClassificationInputRead?()
-        return try databasePool.read { database in
-            try smartInboxClassificationInputs(database: database, scope: scope)
-        }
-    }
-
-    private func smartInboxClassificationInputs(
-        database: Database,
-        scope: PlainpostSmartInboxRunScope
-    ) throws -> [SmartInboxClassificationInput] {
-        let accountExpression = Self.smartInboxMessageAccountExpression(messageAlias: "m")
-        var sql = """
-            SELECT m.id, m.account_id, m.thread_id, m.from_email, m.from_display_name,
-                m.subject, m.preview, m.body_text, m.to_emails, m.cc_emails,
-                m.smart_category, m.smart_priority, m.smart_requires_action,
-                m.smart_confidence, m.labels_json, m.is_seen, m.is_flagged, m.mailbox_path,
-                m.is_deleted, m.sent_at, \(accountExpression) AS resolved_account_id
-            FROM messages m
-            WHERE m.is_deleted = 0
-            """
-        var arguments = StatementArguments()
-        if case .account(let accountID) = scope {
-            sql += " AND \(accountExpression) = ?"
-            arguments += [accountID.rawValue]
-        }
-        if let since = try Self.smartInboxMode(in: database).newMailSince {
-            sql += " AND (m.sent_at IS NULL OR m.sent_at >= ?)"
-            arguments += [since.timeIntervalSince1970]
-        }
-        sql += " ORDER BY m.id"
-        return try Row.fetchAll(database, sql: sql, arguments: arguments).map { row in
-            let toEmails: String = row["to_emails"]
-            let ccEmails: String = row["cc_emails"]
-            let rawAccountID: String? = row["resolved_account_id"]
-            return SmartInboxClassificationInput(
-                message: decodeMailboxListMessage(row),
-                accountID: AccountID(rawAccountID ?? ""),
-                recipients: (toEmails + "\n" + ccEmails)
-                    .split(separator: "\n")
-                    .map { EmailAddress(String($0)) },
-                bodyExcerpt: String((row["body_text"] as String).prefix(3_000))
-            )
-        }
-    }
-
-    public func hasEligibleIncrementalSmartInboxWork(
-        for input: PlainpostAIOperationInput
-    ) throws -> Bool {
-        let durableInput = try resolvedSmartInboxInput(input)
-        let classifierDiscriminator = durableInput.resolvedSmartInboxClassifierIdentity.discriminator
-        let classificationInputs = try smartInboxClassificationInputs(
-            scope: durableInput.smartInboxRunRequest.scope
-        )
-        let catalogFingerprint = try smartInboxLabelCatalogSnapshot().fingerprint
-        return try !eligibleIncrementalSmartInboxInputs(
-            classificationInputs,
-            classifierDiscriminator: classifierDiscriminator,
-            catalogFingerprint: catalogFingerprint
-        ).isEmpty
-    }
-
-    package func eligibleIncrementalSmartInboxInputs(
-        _ classificationInputs: [SmartInboxClassificationInput],
-        classifierDiscriminator: String,
-        catalogFingerprint: String
-    ) throws -> [SmartInboxClassificationInput] {
-        try databasePool.read { database in
-            try eligibleIncrementalSmartInboxInputs(
-                database: database,
-                classificationInputs: classificationInputs,
-                classifierDiscriminator: classifierDiscriminator,
-                catalogFingerprint: catalogFingerprint
-            )
-        }
-    }
-
-    private func eligibleIncrementalSmartInboxInputs(
-        database: Database,
-        classificationInputs: [SmartInboxClassificationInput],
-        classifierDiscriminator: String,
-        catalogFingerprint: String
-    ) throws -> [SmartInboxClassificationInput] {
-        let cache = Dictionary(uniqueKeysWithValues: try Row.fetchAll(
-            database,
-            sql: "SELECT message_id, source_fingerprint FROM smart_inbox_classification_cache"
-        ).map { row in
-            (MessageID(row["message_id"]), row["source_fingerprint"] as String)
-        })
-        let suppressions = Dictionary(uniqueKeysWithValues: try Row.fetchAll(
-            database,
-            sql: """
-                SELECT message_id, source_fingerprint, catalog_fingerprint,
-                    classifier_discriminator
-                FROM smart_inbox_failure_suppressions
-                """
-        ).map { row in
-            (
-                MessageID(row["message_id"]),
-                (
-                    sourceFingerprint: row["source_fingerprint"] as String,
-                    catalogFingerprint: row["catalog_fingerprint"] as String,
-                    classifierDiscriminator: row["classifier_discriminator"] as String
-                )
-            )
-        })
-        return classificationInputs.filter { classificationInput in
-            let messageID = classificationInput.message.id
-            let sourceFingerprint = SmartInboxClassificationFingerprint.message(
-                classificationInput,
-                classifierDiscriminator: classifierDiscriminator
-            )
-            guard cache[messageID] != sourceFingerprint else { return false }
-            guard let suppression = suppressions[messageID] else { return true }
-            return suppression.sourceFingerprint != sourceFingerprint
-                || suppression.catalogFingerprint != catalogFingerprint
-                || suppression.classifierDiscriminator != classifierDiscriminator
-        }
-    }
-
-    public func smartInboxLabelCatalogSnapshot() throws -> MailLabelCatalogSnapshot {
-        let labels = try mailLabels(effectiveFor: nil).sorted { $0.id < $1.id }
-        let fingerprint = try Self.smartInboxCatalogFingerprint(labels)
-        return MailLabelCatalogSnapshot(
-            labels: labels,
-            fingerprint: fingerprint,
-            createdAt: Date()
-        )
-    }
-
-    static func smartInboxCatalogFingerprint(
-        _ labels: [MailLabelDefinition]
-    ) throws -> String {
-        let entries = labels.map {
-            SmartInboxCatalogFingerprintEntry(
-                id: $0.id,
-                scope: $0.scope.accountID.map { "account:\($0.rawValue)" } ?? "allAccounts",
-                title: $0.title,
-                description: $0.description,
-                isSmartInboxEnabled: $0.isSmartInboxEnabled
-            )
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let canonicalData = try encoder.encode(entries)
-        let fingerprint = SHA256.hash(data: canonicalData)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        return fingerprint
-    }
-
-    public func smartInboxLabelCatalogSnapshot(jobID: String) throws -> MailLabelCatalogSnapshot? {
-        try databasePool.read { database in
-            guard let row = try Row.fetchOne(
-                database,
-                sql: """
-                    SELECT catalog_fingerprint, labels_json, created_at
-                    FROM smart_inbox_label_catalog_snapshots
-                    WHERE job_id = ?
-                    """,
-                arguments: [jobID]
-            ) else {
-                return nil
-            }
-            let labelsJSON: String = row["labels_json"]
-            return MailLabelCatalogSnapshot(
-                labels: try JSONDecoder().decode(
-                    [MailLabelDefinition].self,
-                    from: Data(labelsJSON.utf8)
-                ),
-                fingerprint: row["catalog_fingerprint"],
-                createdAt: Date(timeIntervalSince1970: row["created_at"])
-            )
-        }
-    }
-
-    public func activeMessageCount() throws -> Int {
-        try databasePool.read { database in
-            try Int.fetchOne(database, sql: "SELECT COUNT(*) FROM messages WHERE is_deleted = 0") ?? 0
-        }
-    }
-
-    /// Counts active messages owned by one account. Legacy rows without an
-    /// explicit owner follow the same exclusive membership/thread fallback as
-    /// `messages(accountID:)`; ambiguous and unowned rows are excluded.
-    public func activeMessageCount(accountID: AccountID) throws -> Int {
-        try databasePool.read { database in
-            try Int.fetchOne(
-                database,
-                sql: """
-                    SELECT COUNT(*)
-                    FROM messages m
-                    LEFT JOIN threads t ON t.id = m.thread_id
-                    WHERE m.is_deleted = 0
-                      AND (
-                        m.account_id = ?
-                        OR (m.account_id IS NULL
-                            AND EXISTS (SELECT 1 FROM mailbox_messages mm
-                                        WHERE mm.message_id = m.id AND mm.account_id = ?)
-                            AND NOT EXISTS (SELECT 1 FROM mailbox_messages other
-                                            WHERE other.message_id = m.id AND other.account_id <> ?))
-                        OR (m.account_id IS NULL AND t.account_id = ?
-                            AND NOT EXISTS (SELECT 1 FROM mailbox_messages mm
-                                            WHERE mm.message_id = m.id))
-                      )
-                    """,
-                arguments: [
-                    accountID.rawValue,
-                    accountID.rawValue,
-                    accountID.rawValue,
-                    accountID.rawValue,
-                ]
-            ) ?? 0
-        }
-    }
-
-    public var threads: [MailThread] {
-        (try? readThreads()) ?? []
-    }
-
-    public func thread(id: ThreadID) throws -> MailThread? {
-        try fetchRows(
-            "SELECT id, account_id, subject_normalized, participant_emails FROM threads WHERE id = ?",
-            [id.rawValue]
-        ).first.map(decodeThread)
-    }
-
-    public func aiConversationReference(
-        messageID: MessageID?,
-        threadID: ThreadID?,
-        accountID: AccountID
-    ) throws -> PlainpostAIConversationReference {
-        try databasePool.read { database in
-            _ = try Self.payloadAccountOwnership(
-                accountID,
-                database: database,
-                resolutionMode: .runtime
-            )
-
-            if let messageID {
-                _ = try Self.messageRelationOwnership(
-                    messageID: messageID.rawValue,
-                    explicitAccountID: accountID,
-                    database: database
-                )
-                let storedThreadID = try String.fetchOne(
-                    database,
-                    sql: "SELECT thread_id FROM messages WHERE id = ?",
-                    arguments: [messageID.rawValue]
-                )
-                if let threadID, threadID.rawValue != storedThreadID {
-                    let isCanonicalUnthreadedIdentity = storedThreadID == nil
-                        && MailSearchStableIdentity.isMessageBackedThreadIdentity(
-                            threadID.rawValue,
-                            accountID: accountID,
-                            messageID: messageID
-                        )
-                    guard isCanonicalUnthreadedIdentity else {
-                        throw PlainpostError.validationFailed(
-                            "The requested thread does not match the message conversation."
-                        )
-                    }
-                }
-                if let storedThreadID {
-                    let threadExists = try Bool.fetchOne(
-                        database,
-                        sql: "SELECT EXISTS(SELECT 1 FROM threads WHERE id = ?)",
-                        arguments: [storedThreadID]
-                    ) == true
-                    let threadOwner = try String.fetchOne(
-                        database,
-                        sql: "SELECT account_id FROM threads WHERE id = ?",
-                        arguments: [storedThreadID]
-                    )
-                    if threadExists {
-                        guard threadOwner == accountID.rawValue else {
-                            throw PlainpostError.validationFailed(
-                                "The message thread does not belong to the explicit account context."
-                            )
-                        }
-                        return PlainpostAIConversationReference(
-                            recordID: storedThreadID,
-                            kind: .thread
-                        )
-                    }
-                }
-                return PlainpostAIConversationReference(recordID: messageID.rawValue, kind: .message)
-            }
-
-            guard let threadID else {
-                throw PlainpostError.validationFailed("An AI conversation reference is required.")
-            }
-            let threadOwner = try String.fetchOne(
-                database,
-                sql: "SELECT account_id FROM threads WHERE id = ?",
-                arguments: [threadID.rawValue]
-            )
-            guard threadOwner == accountID.rawValue else {
-                throw PlainpostError.validationFailed(
-                    "The thread does not belong to the explicit account context."
-                )
-            }
-            return PlainpostAIConversationReference(recordID: threadID.rawValue, kind: .thread)
-        }
-    }
+    #endif
 
     public var auditEntries: [AuditEntry] {
         combinedAuditEntries()
@@ -5502,10 +4697,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         // The file log retains ownership while AuditEntry intentionally does not.
         // Filter both stores before applying the display limit.
         let persisted = try auditLog.timestampedEntries(ownerAccountID: accountID.rawValue)
+        try sourceFence().require(.direct, accountID: accountID, generation: sourceGeneration)
         return try databasePool.read { database in
-            try Self.requireDirectSource(
-                accountID: accountID, generation: sourceGeneration, database: database
-            )
             guard limit > 0 else { return [] }
             let pending = try Row.fetchAll(
                 database,
@@ -5528,29 +4721,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
-    public func recordSearchMaintenanceFailure() throws {
-        try databasePool.write { database in
-            try database.execute(
-                sql: """
-                    INSERT INTO audit_entries (
-                        id, actor_id, action, target_type, target_id, result, occurred_at,
-                        owner_account_id, ownership_kind
-                    ) VALUES (?, 'plainpost-runtime', 'search.maintenance.failed',
-                              'mail_search', 'maintenance', 'failed', ?, NULL, 'global')
-                    """,
-                arguments: [
-                    "aud_\(UUID().uuidString.lowercased())",
-                    Date().timeIntervalSince1970,
-                ]
-            )
-        }
-        try flushAuditOutbox()
-    }
-
     public func saveDurableOperationArtifact(
         _ artifact: DurableOperationArtifact,
         forJobID jobID: String
     ) throws {
+        // The source the job started under, read before the write and kept on the row (P6-e, decision 7).
+        let jobPayload = try databasePool.read { database in
+            try String.fetchOne(database, sql: "SELECT payload_json FROM durable_jobs WHERE id = ? AND kind = 'ai-operation'",
+                                arguments: [jobID])
+        }
+        let fenced = try jobPayload.flatMap { payload in
+            try fenceAIArtifact(try JSONDecoder().decode(PlainpostAIOperationInput.self, from: Data(payload.utf8)))
+        }
         try databasePool.write { database in
             guard let jobRow = try Row.fetchOne(
                 database,
@@ -5561,16 +4743,15 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 throw PlainpostError.validationFailed("The artifact job is missing or invalid.")
             }
             let descriptor = try Self.requiredJobOwnership(jobID: jobID, database: database)
-            if jobKind == .aiOperation || jobKind == .searchRebuild {
+            if jobKind == .aiOperation {
                 let input = try JSONDecoder().decode(
                     PlainpostAIOperationInput.self,
                     from: Data((jobRow["payload_json"] as String).utf8)
                 )
-                if let expected = input.expectedDirectSourceGeneration {
-                    guard let accountID = input.accountID else {
-                        throw NodeMailModeStoreError.generationConflict
-                    }
-                    try Self.requireDirectSource(accountID: accountID, generation: expected, database: database)
+                // The job read in the transaction is the one fenced before it.
+                guard input.expectedDirectSourceGeneration == fenced?.generation,
+                      input.expectedDirectSourceGeneration == nil || input.accountID == fenced?.accountID else {
+                    throw NodeMailModeStoreError.generationConflict
                 }
             }
             try Self.validateArtifact(
@@ -5585,16 +4766,44 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 sql: """
                     INSERT OR REPLACE INTO durable_operation_artifacts (
                         id, kind, record_id, payload_json, created_at, owner_account_id,
-                        ownership_kind
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ownership_kind, source_generation
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     artifact.id, artifact.kind, artifact.recordID, artifact.payloadJSON,
                     artifact.createdAt.timeIntervalSince1970, descriptor.owner,
-                    descriptor.kind.rawValue,
+                    descriptor.kind.rawValue, fenced?.generation,
                 ]
             )
         }
+        try confirmAIArtifact(artifact.id, fenced: fenced)
+    }
+
+    /// Step 1 of an AI artifact's fence (P6-e, decision 7): the source the operation started under, required now.
+    /// Nil for an operation that names no generation.
+    private func fenceAIArtifact(
+        _ input: PlainpostAIOperationInput
+    ) throws -> (fence: CoreSourceFence, accountID: AccountID, generation: Int64)? {
+        guard let generation = input.expectedDirectSourceGeneration else { return nil }
+        guard let accountID = input.accountID else { throw NodeMailModeStoreError.generationConflict }
+        let fence = try sourceFence()
+        try fence.require(Self.aiArtifactRequirement(input), accountID: accountID, generation: generation)
+        return (fence, accountID, generation)
+    }
+
+    /// Step 2: after the commit, an artifact whose source moved meanwhile goes (by its ID and generation) and the
+    /// save is refused.
+    private func confirmAIArtifact(
+        _ id: String, fenced: (fence: CoreSourceFence, accountID: AccountID, generation: Int64)?
+    ) throws {
+        guard let fenced, try !fenced.fence.isCurrent(accountID: fenced.accountID, generation: fenced.generation) else { return }
+        try databasePool.write { database in
+            try database.execute(
+                sql: "DELETE FROM durable_operation_artifacts WHERE id = ? AND source_generation = ?",
+                arguments: [id, fenced.generation]
+            )
+        }
+        throw NodeMailModeStoreError.generationConflict
     }
 
     private static func validateArtifact(
@@ -5606,28 +4815,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         database: Database
     ) throws {
         switch jobKind {
-        case .inboxSync, .historicalSync:
-            let input = try JSONDecoder().decode(
-                PlainpostInboxSyncInput.self,
-                from: Data(jobPayloadJSON.utf8)
-            )
-            let result = try JSONDecoder().decode(
-                PlainpostInboxSyncResult.self,
-                from: Data(artifact.payloadJSON.utf8)
-            )
-            guard artifact.kind == PlainpostOperationKind.inboxSync.rawValue,
-                  artifact.recordID == input.accountID.rawValue,
-                  result.accountID == input.accountID,
-                  result.jobID == jobID else {
-                throw PlainpostError.validationFailed("The inbox sync artifact does not match its persisted job.")
-            }
-        case .aiOperation, .searchRebuild:
+        case .aiOperation:
             let input = try JSONDecoder().decode(
                 PlainpostAIOperationInput.self,
                 from: Data(jobPayloadJSON.utf8)
             )
-            guard (jobKind == .searchRebuild) == (input.operation == .rebuildIndex),
-                  artifact.kind == input.operation.rawValue,
+            guard artifact.kind == input.operation.rawValue,
                   artifact.recordID == input.recordID,
                   let payload = try? JSONDecoder().decode(
                       PlainpostLocalAIArtifactPayload.self,
@@ -5652,11 +4845,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 case .thread:
                     expectedSourceThreadID = ThreadID(input.recordID)
                 case .message:
-                    let sourceThreadID: String? = try String.fetchOne(
-                        database,
-                        sql: "SELECT thread_id FROM messages WHERE id = ?",
-                        arguments: [input.recordID]
-                    )
+                    let sourceThreadID = try coreReads(attachedTo: database).messageOwner(input.recordID)?.threadID
                     expectedSourceThreadID = sourceThreadID.map { ThreadID($0) }
                 case nil:
                     expectedSourceThreadID = nil
@@ -5664,11 +4853,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 guard descriptor.kind == .account,
                       let owner = descriptor.owner,
                       payload.resultRecordID == expectedDraftID,
-                      let draftJSON = try String.fetchOne(
-                          database,
-                          sql: "SELECT payload_json FROM drafts WHERE id = ?",
-                          arguments: [expectedDraftID]
-                      ),
+                      let draftJSON = try coreReads(attachedTo: database).drafts(.init(ids: [expectedDraftID])).first?.payloadJSON,
                       let draft = try? JSONDecoder().decode(
                           Draft.self,
                           from: Data(draftJSON.utf8)
@@ -5685,7 +4870,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     arguments: [jobID, expectedDraftID]
                 )
             }
-        case .approvedDelivery, .denySend, .mailboxFlag, .mailboxArchive:
+        case .approvedDelivery, .denySend:
             throw PlainpostError.validationFailed("This operation kind does not produce a durable artifact.")
         }
     }
@@ -5703,15 +4888,10 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
               Self.aiArtifactPayload(payload, matches: input) else {
             throw PlainpostError.validationFailed("The typed AI artifact does not match its operation input.")
         }
+        let fenced = try fenceAIArtifact(input)
         try databasePool.write { database in
-            if let expected = input.expectedDirectSourceGeneration {
-                guard let accountID = input.accountID else {
-                    throw NodeMailModeStoreError.generationConflict
-                }
-                try Self.requireDirectSource(accountID: accountID, generation: expected, database: database)
-            }
             let descriptor = try Self.operationOwnership(
-                kind: input.operation == .rebuildIndex ? .searchRebuild : .aiOperation,
+                kind: .aiOperation,
                 payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
                 database: database
             )
@@ -5719,11 +4899,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 guard descriptor.kind == .account,
                       let descriptorOwner = descriptor.owner,
                       let resultDraftID = payload.resultRecordID,
-                      try String.fetchOne(
-                          database,
-                          sql: "SELECT owner_account_id FROM drafts WHERE id = ?",
-                          arguments: [resultDraftID]
-                      ) == descriptorOwner else {
+                      try Self.coreReads(attachedTo: database).drafts(.init(ids: [resultDraftID])).first?.ownerAccountID
+                          == descriptorOwner else {
                     throw PlainpostError.validationFailed("The reply artifact draft does not match its operation owner.")
                 }
             }
@@ -5731,16 +4908,17 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 sql: """
                     INSERT OR REPLACE INTO durable_operation_artifacts (
                         id, kind, record_id, payload_json, created_at, owner_account_id,
-                        ownership_kind
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ownership_kind, source_generation
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     artifact.id, artifact.kind, artifact.recordID, artifact.payloadJSON,
                     artifact.createdAt.timeIntervalSince1970, descriptor.owner,
-                    descriptor.kind.rawValue,
+                    descriptor.kind.rawValue, fenced?.generation,
                 ]
             )
         }
+        try confirmAIArtifact(artifact.id, fenced: fenced)
     }
 
     private static func aiArtifactPayload(
@@ -5766,17 +4944,23 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         case .recategorizeInbox:
             return payload.categorizedMessageCount != nil
                 && payload.failedMessageCount != nil
-        case .rebuildIndex:
-            return payload.indexedMessageCount != nil
+        case .learnWritingStyle:
+            return payload.text != nil && payload.resultRecordID == input.recordID
+        case .autoDraft:
+            // Its result is the saved Auto Draft; it writes no artifact.
+            return false
         }
     }
 
     public func durableOperationArtifact(id: String) throws -> DurableOperationArtifact {
         let row = try fetchRows(
-            "SELECT id, kind, record_id, payload_json, created_at FROM durable_operation_artifacts WHERE id = ?;",
+            """
+            SELECT id, kind, record_id, payload_json, created_at, owner_account_id, ownership_kind, source_generation
+            FROM durable_operation_artifacts WHERE id = ?;
+            """,
             [id]
         ).first
-        guard let row else {
+        guard let row, try artifactSourceIsCurrent(row) else {
             throw PlainpostError.notFound("Durable operation artifact not found.")
         }
         return DurableOperationArtifact(
@@ -5791,13 +4975,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     public func durableOperationArtifact(id: String, accountID: AccountID) throws -> DurableOperationArtifact {
         let row = try fetchRows(
             """
-                SELECT id, kind, record_id, payload_json, created_at
+                SELECT id, kind, record_id, payload_json, created_at, owner_account_id, ownership_kind, source_generation
                 FROM durable_operation_artifacts
                 WHERE id = ? AND ownership_kind = 'account' AND owner_account_id = ?
                 """,
             [id, accountID.rawValue]
         ).first
-        guard let row else {
+        guard let row, try artifactSourceIsCurrent(row) else {
             throw PlainpostError.permissionDenied("The operation artifact does not belong to the selected account.")
         }
         return DurableOperationArtifact(
@@ -5807,32 +4991,28 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         )
     }
 
-    public func operationAccountID(
-        forMessageID messageID: MessageID,
-        explicitAccountID: AccountID?
-    ) throws -> AccountID {
-        try databasePool.read { database in
-            let ownership = try Self.messageRelationOwnership(
-                messageID: messageID.rawValue,
-                explicitAccountID: explicitAccountID,
-                database: database
-            )
-            guard ownership.kind == .account, let owner = ownership.owner else {
-                throw PlainpostError.validationFailed("The message requires an explicit account context.")
-            }
-            return AccountID(owner)
-        }
+    /// Step 3 of an artifact's fence (P6-e, decision 7): an artifact kept under a source generation is used only
+    /// while its account is still at it; one a flip left behind reads as absent.
+    private func artifactSourceIsCurrent(_ row: Row) throws -> Bool {
+        guard let generation = row["source_generation"] as Int64? else { return true }
+        guard (row["ownership_kind"] as String?) == "account", let owner = row["owner_account_id"] as String? else { return false }
+        return try sourceFence().generation(accountID: AccountID(owner)) == generation
     }
 
-    /// Purges local state explicitly owned by one account after removing its
-    /// semantic credential-vault records. Vault state is restored if either
-    /// credential removal or the accepted SQLite deletion transaction fails.
+    /// Deletes the account (core-account-registry design §2.5, CR-10). The core's part goes first: a purge fenced by the
+    /// source generation the caller read (`PurgeAccountMail`), then `DeleteAccount`, which records the deletion (and
+    /// resumes it after a crash), removes the account's mail, calendar, vault secrets and registry row and emits
+    /// `AccountsChanged`. The app DB's part follows (`commitAccountDeletion`). A failure after the purge throws
+    /// `AccountDeletionCleanupPendingError`: once the registry has dropped the account, `AccountJanitor` finishes the
+    /// app DB's part at the next `AccountsChanged` or writer open. `credentials` is only a DEBUG seeding store's
+    /// without a core writer, which removes the account's vault records as the core's `DeleteAccount` would.
     public func deleteAccountData(
         accountID: AccountID,
         credentials: any CredentialVault
     ) async throws {
         try await deleteAccountData(
-            accountID: accountID, expectedDirectSourceGeneration: nil, credentials: credentials
+            accountID: accountID, expectedDirectSourceGeneration: nil, expectedNodeSourceGeneration: nil,
+            credentials: credentials
         )
     }
 
@@ -5847,226 +5027,94 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         guard source.kind == .nodeBacked, source.generation == expectedSourceGeneration else {
             throw NodeMailModeStoreError.generationConflict
         }
-        let permitKey = AccountDeletionPermitKey(
-            databaseIdentity: accountDeletionDatabaseIdentity, accountID: accountID.rawValue
+        // The core's purge checks the source again: one rebound or flipped meanwhile is kept.
+        try await deleteAccountData(
+            accountID: accountID, expectedDirectSourceGeneration: nil,
+            expectedNodeSourceGeneration: expectedSourceGeneration, credentials: credentials
         )
-        try await Self.accountDeletionCoordinator.withPermit(for: permitKey) { [self] in
-            if try hasPendingAccountDeletionIntent(accountID: accountID) {
-                try await recoverPendingAccountDeletion(
-                    accountID: accountID, credentials: credentials, expectedDirectSourceGeneration: nil
-                )
-                return
-            }
-            // The commit checks the source again: one rebound or flipped meanwhile is kept.
-            try await performSemanticAccountDeletion(
-                accountID: accountID, credentials: credentials,
-                expectedDirectSourceGeneration: nil, expectedNodeSourceGeneration: expectedSourceGeneration
-            )
-        }
     }
 
-    /// iOS deletion is authorized by the exact persisted Direct source that
-    /// initiated it. Its intent carries that generation across a restart.
+    /// iOS deletion is authorized by the exact persisted Direct source that initiated it (the core's purge checks it).
     public func deleteDirectAccountData(
         accountID: AccountID,
         expectedSourceGeneration: Int64,
         credentials: any CredentialVault
     ) async throws {
         try await deleteAccountData(
-            accountID: accountID,
-            expectedDirectSourceGeneration: expectedSourceGeneration,
-            credentials: credentials
+            accountID: accountID, expectedDirectSourceGeneration: expectedSourceGeneration,
+            expectedNodeSourceGeneration: nil, credentials: credentials
         )
     }
 
     private func deleteAccountData(
         accountID: AccountID,
         expectedDirectSourceGeneration: Int64?,
+        expectedNodeSourceGeneration: Int64?,
         credentials: any CredentialVault
     ) async throws {
+        importDefinitionsBeforeUse()
         let permitKey = AccountDeletionPermitKey(
-            databaseIdentity: accountDeletionDatabaseIdentity,
-            accountID: accountID.rawValue
+            databaseIdentity: accountDeletionDatabaseIdentity, accountID: accountID.rawValue
         )
         try await Self.accountDeletionCoordinator.withPermit(for: permitKey) { [self] in
-            if try hasPendingAccountDeletionIntent(accountID: accountID) {
-                if let expectedDirectSourceGeneration {
-                    try authorizeExplicitRetryOfLegacyDeletion(
-                        accountID: accountID,
-                        expectedDirectSourceGeneration: expectedDirectSourceGeneration
-                    )
-                }
-                try await recoverPendingAccountDeletion(
-                    accountID: accountID,
-                    credentials: credentials,
-                    expectedDirectSourceGeneration: expectedDirectSourceGeneration
-                )
-                return
+            try recoverAuditRedactionJournal()
+            // Live means the core's registry has it.
+            guard let account = try registryAccount(accountID: accountID) else {
+                throw PlainpostError.notFound("Account not found.")
             }
-            try await performSemanticAccountDeletion(
-                accountID: accountID,
-                credentials: credentials,
-                expectedDirectSourceGeneration: expectedDirectSourceGeneration
-            )
+            let acceptedPlan = try await databasePool.read { database in
+                try LocalAccountDeletion.makePlan(accountID: accountID, database: database)
+            }
+            try accountDeletionFailpoint?(.afterPlanBeforeCorePart)
+            // Without a core writer only a DEBUG seeding store deletes the moved tables' rows itself.
+            try requireCoreWriterOrSeeding()
+            var corePurged: CorePurgedAccount?
+            if let coreMailWriter {
+                corePurged = try await runCorePart(
+                    of: acceptedPlan, writer: coreMailWriter,
+                    expectedDirectSourceGeneration: expectedDirectSourceGeneration,
+                    expectedNodeSourceGeneration: expectedNodeSourceGeneration
+                )
+            } else {
+                #if DEBUG
+                for key in Self.accountCredentialKeys(accountID) { try await credentials.remove(key) }
+                #endif
+            }
+            do {
+                try commitAccountDeletion(
+                    acceptedPlan: acceptedPlan, accountEmail: account.email, corePurged: corePurged,
+                    requiresLiveAccount: corePurged == nil, expectedDirectSourceGeneration: expectedDirectSourceGeneration,
+                    expectedNodeSourceGeneration: expectedNodeSourceGeneration
+                )
+            } catch let pending as AuditRedactionCleanupPendingError {
+                // The rows are committed; only the audit log's redaction is left (it finishes at the next open).
+                throw AccountDeletionCleanupPendingError(accountID: accountID, operationError: pending.operationError)
+            }
         }
     }
 
-    private func performSemanticAccountDeletion(
-        accountID: AccountID,
-        credentials: any CredentialVault,
-        expectedDirectSourceGeneration: Int64?,
-        expectedNodeSourceGeneration: Int64? = nil
-    ) async throws {
-        try recoverAuditRedactionJournal()
-        let acceptedPlan = try await databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: accountID,
-                requiresLiveAccount: true,
-                database: database
-            )
+    /// The vault records of an account's mail sign-in (`account:<id>:<kind>`, the core's four device kinds).
+    static func accountCredentialKeys(_ accountID: AccountID) -> [CredentialRecordKey] {
+        ["google-refresh-token", "imap-password", "microsoft-refresh-token", "smtp-password"].map {
+            CredentialRecordKey(rawValue: "account:\(accountID.rawValue):\($0)")
         }
-        let keys = Set(
-            [
-                CredentialRecordKey(rawValue: "account:\(accountID.rawValue):imap-password"),
-                CredentialRecordKey(rawValue: "account:\(accountID.rawValue):smtp-password"),
-                CredentialRecordKey(rawValue: "account:\(accountID.rawValue):google-refresh-token"),
-                CredentialRecordKey(rawValue: "account:\(accountID.rawValue):microsoft-refresh-token"),
-            ]
-        ).sorted { $0.rawValue < $1.rawValue }
-        var snapshot: [(key: CredentialRecordKey, value: Data?)] = []
-        for key in keys {
-            snapshot.append((key, try await credentials.load(key)))
-        }
-        try recordAccountDeletionIntent(
-            accountID: accountID, credentialKeys: keys,
-            expectedDirectSourceGeneration: expectedDirectSourceGeneration
+    }
+
+    /// The app DB's part for an account the registry no longer has (`AccountJanitor`): its plan made now, after the
+    /// core's part, so it finds only the app DB's rows. Under the account's deletion permit, as a deletion.
+    func cleanUpAccountTheRegistryDropped(_ accountID: AccountID) async throws {
+        let permitKey = AccountDeletionPermitKey(
+            databaseIdentity: accountDeletionDatabaseIdentity, accountID: accountID.rawValue
         )
-
-        do {
-            for key in keys {
-                try await credentials.remove(key)
+        try await Self.accountDeletionCoordinator.withPermit(for: permitKey) { [self] in
+            try recoverAuditRedactionJournal()
+            let plan = try await databasePool.read { database in
+                try LocalAccountDeletion.makePlan(accountID: accountID, database: database)
             }
-        } catch {
-            let removalError = error
-            do {
-                try await Self.restoreCredentials(snapshot, in: credentials)
-                try clearAccountDeletionIntent(accountID: accountID)
-            } catch {
-                throw AccountDeletionCompensationError(
-                    operationError: removalError,
-                    compensationError: error
-                )
-            }
-            throw removalError
-        }
-        try accountDeletionFailpoint?(.afterCredentialRemovalBeforeSQLiteCommit)
-
-        do {
-            try deleteAccountData(
-                acceptedPlan: acceptedPlan,
-                requiresLiveAccount: true,
-                clearingCredentialIntentFor: accountID,
-                expectedDirectSourceGeneration: expectedDirectSourceGeneration,
-                expectedNodeSourceGeneration: expectedNodeSourceGeneration
-            )
-        } catch {
-            let deletionError = error
-            if let cleanupPending = deletionError as? AuditRedactionCleanupPendingError {
-                throw AccountDeletionCleanupPendingError(
-                    accountID: accountID,
-                    operationError: cleanupPending.operationError
-                )
-            }
-            do {
-                try await Self.restoreCredentials(snapshot, in: credentials)
-                try clearAccountDeletionIntent(accountID: accountID)
-            } catch {
-                throw AccountDeletionCompensationError(
-                    operationError: deletionError,
-                    compensationError: error
-                )
-            }
-            throw deletionError
-        }
-    }
-
-    public func recoverPendingAccountDeletions(
-        credentials: any CredentialVault
-    ) async throws {
-        let accountIDs = try pendingAccountDeletionIDs()
-        for accountID in accountIDs {
-            let permitKey = AccountDeletionPermitKey(
-                databaseIdentity: accountDeletionDatabaseIdentity,
-                accountID: accountID.rawValue
-            )
-            try await Self.accountDeletionCoordinator.withPermit(for: permitKey) { [self] in
-                try await recoverPendingAccountDeletion(
-                    accountID: accountID,
-                    credentials: credentials
-                )
-            }
-        }
-    }
-
-    /// Replays only intents issued by an explicit Direct source. Legacy
-    /// unscoped and Node intents never grant iOS access to credential keys.
-    public func recoverPendingDirectAccountDeletions(
-        credentials: any CredentialVault
-    ) async throws {
-        let accountIDs = try pendingAccountDeletionIDs()
-        for accountID in accountIDs {
-            let permitKey = AccountDeletionPermitKey(
-                databaseIdentity: accountDeletionDatabaseIdentity,
-                accountID: accountID.rawValue
-            )
-            try await Self.accountDeletionCoordinator.withPermit(for: permitKey) { [self] in
-                guard let generation = try pendingDirectDeletionGeneration(accountID: accountID) else {
-                    return
-                }
-                try await recoverPendingAccountDeletion(
-                    accountID: accountID, credentials: credentials,
-                    expectedDirectSourceGeneration: generation
-                )
-            }
-        }
-    }
-
-    private func recoverPendingAccountDeletion(
-        accountID: AccountID,
-        credentials: any CredentialVault,
-        expectedDirectSourceGeneration: Int64? = nil
-    ) async throws {
-        if let expectedDirectSourceGeneration {
-            guard try pendingDirectDeletionGeneration(accountID: accountID) == expectedDirectSourceGeneration else {
-                throw NodeMailModeStoreError.generationConflict
-            }
-        }
-        guard accounts.contains(where: { $0.id == accountID }) else {
-            try clearAccountDeletionIntent(accountID: accountID)
-            return
-        }
-        try recoverAuditRedactionJournal()
-        let acceptedPlan = try await databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: accountID,
-                requiresLiveAccount: true,
-                database: database
-            )
-        }
-        for key in try pendingAccountDeletionCredentialKeys(accountID: accountID) {
-            try await credentials.remove(key)
-        }
-        do {
-            try deleteAccountData(
-                acceptedPlan: acceptedPlan,
-                requiresLiveAccount: true,
-                clearingCredentialIntentFor: accountID,
-                expectedDirectSourceGeneration: expectedDirectSourceGeneration
-            )
-        } catch let error as AuditRedactionCleanupPendingError {
-            throw AccountDeletionCleanupPendingError(
-                accountID: accountID,
-                operationError: error.operationError
+            // Its address went with its registry row: signature defaults (kept by address) stay.
+            try commitAccountDeletion(
+                acceptedPlan: plan, accountEmail: nil, corePurged: CorePurgedAccount(purge: .nothing, nodeMailbox: nil),
+                requiresLiveAccount: false
             )
         }
     }
@@ -6078,66 +5126,68 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     }
 
     func deleteAccountData(accountID: AccountID, requiresLiveAccount: Bool) throws {
+        // The plan reads the account's rules from the core's definitions (P6-u3).
+        importDefinitionsBeforeUse()
         try recoverAuditRedactionJournal()
+        let email = try registryAccount(accountID: accountID)?.email
+        if requiresLiveAccount, email == nil { throw PlainpostError.notFound("Account not found.") }
         let acceptedPlan = try databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: accountID,
-                requiresLiveAccount: requiresLiveAccount,
-                database: database
-            )
+            try LocalAccountDeletion.makePlan(accountID: accountID, database: database)
         }
-        try deleteAccountData(
-            acceptedPlan: acceptedPlan,
-            requiresLiveAccount: requiresLiveAccount
+        // The core's part is a submit (`DeleteAccount`): with a core writer the semantic, async deletion runs it.
+        guard coreMailWriter == nil else {
+            throw CoreWriteBoundaryError.noCoreWriter(function: "deleteAccountData(accountID:) with a core writer")
+        }
+        try requireCoreWriterOrSeeding()
+        try commitAccountDeletion(
+            acceptedPlan: acceptedPlan, accountEmail: email, corePurged: nil, requiresLiveAccount: requiresLiveAccount
         )
     }
 
-    private func deleteAccountData(
+    /// The app DB's part of a deletion, after the core's (`corePurged`; nil on a DEBUG seeding store without a writer,
+    /// which deletes the moved tables' rows itself).
+    private func commitAccountDeletion(
         acceptedPlan: LocalAccountDeletion.Plan,
+        accountEmail: String?,
+        corePurged: CorePurgedAccount?,
         requiresLiveAccount: Bool,
-        clearingCredentialIntentFor accountID: AccountID? = nil,
         expectedDirectSourceGeneration: Int64? = nil,
         expectedNodeSourceGeneration: Int64? = nil
     ) throws {
         do {
+            if corePurged != nil { try accountDeletionFailpoint?(.afterCorePurgeBeforeSQLiteCommit) }
             try auditLog.withRedactionJournal(
                 ownerAccountID: acceptedPlan.accountID.rawValue,
                 acceptedRecordIDs: Set(acceptedPlan.directDeletion.auditEntryIDs),
                 performSQLiteCommit: { journalID in
                     try databasePool.write { database in
-                        if let expectedDirectSourceGeneration {
-                            try Self.requireDirectSource(
-                                accountID: acceptedPlan.accountID,
-                                generation: expectedDirectSourceGeneration,
-                                database: database
+                        // Only a DEBUG seeding store (no core writer) gets here unpurged; with a writer the core's
+                        // `PurgeAccountMail` fenced the source (P6-e).
+                        #if DEBUG
+                        if corePurged == nil, let expectedDirectSourceGeneration {
+                            try Self.requireSeedingSource(
+                                .direct, accountID: acceptedPlan.accountID,
+                                generation: expectedDirectSourceGeneration, database: database
                             )
                         }
-                        if let expectedNodeSourceGeneration {
-                            try Self.requireNodeBackedSource(
-                                accountID: acceptedPlan.accountID,
-                                generation: expectedNodeSourceGeneration,
-                                database: database
+                        if corePurged == nil, let expectedNodeSourceGeneration {
+                            try Self.requireSeedingSource(
+                                .nodeBacked, accountID: acceptedPlan.accountID,
+                                generation: expectedNodeSourceGeneration, database: database
                             )
                         }
-                        if requiresLiveAccount {
-                            guard try Bool.fetchOne(
-                                database,
-                                sql: "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?)",
-                                arguments: [acceptedPlan.accountID.rawValue]
-                            ) == true else {
-                                throw PlainpostError.notFound("Account not found.")
-                            }
+                        #endif
+                        // After the core's part the registry no longer has it: the core checked it was live.
+                        if requiresLiveAccount, corePurged == nil,
+                           try !Self.registryHasAccount(acceptedPlan.accountID.rawValue, in: database) {
+                            throw PlainpostError.notFound("Account not found.")
                         }
                         try Self.deleteAccountData(
                             plan: acceptedPlan,
+                            accountEmail: accountEmail,
+                            corePurged: corePurged,
                             database: database
                         )
-                        if let accountID {
-                            try database.execute(
-                                sql: "DELETE FROM account_deletion_intents WHERE account_id = ?",
-                                arguments: [accountID.rawValue]
-                            )
-                        }
                         try database.execute(
                             sql: """
                                 INSERT INTO account_deletion_audit_redaction_commits (
@@ -6155,8 +5205,43 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         } catch let error as AuditRedactionCleanupPendingError {
             postAccountDeletionChangeSignals()
             throw error
+        } catch {
+            guard corePurged != nil else { throw error }
+            postAccountDeletionChangeSignals()
+            throw AccountDeletionCleanupPendingError(accountID: acceptedPlan.accountID, operationError: error)
         }
         postAccountDeletionChangeSignals()
+    }
+
+    /// What account deletion's core part (`PurgeAccountMail`, `DeleteAccount`) removed, and the Node mailbox the
+    /// account's source named before it went.
+    struct CorePurgedAccount: Codable, Equatable {
+        var purge: CoreAccountMailPurge
+        var nodeMailbox: String?
+    }
+
+    /// The core part of a deletion: the fenced purge, then `DeleteAccount` (what the purge left, if mail came back
+    /// since, the calendar, the vault's mail secrets and the registry row, then `AccountsChanged`). A purge refusal
+    /// throws as is (nothing ran); anything after the purge committed throws `AccountDeletionCleanupPendingError`.
+    private func runCorePart(
+        of plan: LocalAccountDeletion.Plan,
+        writer: any CoreMailStoreWriting,
+        expectedDirectSourceGeneration: Int64?,
+        expectedNodeSourceGeneration: Int64?
+    ) async throws -> CorePurgedAccount {
+        let accountID = plan.accountID
+        let nodeMailbox = try coreReads().mailSourceRow(accountID: accountID)?.logicalMailboxID
+        let purge = try writer.purgeAccountMail(
+            accountID: accountID,
+            expectedDirectSourceGeneration: expectedDirectSourceGeneration,
+            expectedNodeSourceGeneration: expectedNodeSourceGeneration
+        )
+        do {
+            let rest = try await writer.deleteAccount(accountID: accountID)
+            return CorePurgedAccount(purge: purge.union(rest), nodeMailbox: nodeMailbox)
+        } catch {
+            throw AccountDeletionCleanupPendingError(accountID: accountID, operationError: error)
+        }
     }
 
     private func postAccountDeletionChangeSignals() {
@@ -6196,227 +5281,34 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
-    private func recordAccountDeletionIntent(
-        accountID: AccountID,
-        credentialKeys: [CredentialRecordKey],
-        expectedDirectSourceGeneration: Int64?
-    ) throws {
-        let keyData = try JSONEncoder().encode(credentialKeys.map(\.rawValue))
-        try databasePool.write { database in
-            if let expectedDirectSourceGeneration {
-                try Self.requireDirectSource(
-                    accountID: accountID, generation: expectedDirectSourceGeneration,
-                    database: database
-                )
-            }
-            try database.execute(
-                sql: """
-                    INSERT INTO account_deletion_intents (
-                        account_id, credential_record_keys_json, created_at,
-                        direct_source_generation
-                    ) VALUES (?, ?, ?, ?)
-                    ON CONFLICT(account_id) DO UPDATE SET
-                        credential_record_keys_json = excluded.credential_record_keys_json,
-                        direct_source_generation = excluded.direct_source_generation
-                    """,
-                arguments: [
-                    accountID.rawValue,
-                    String(decoding: keyData, as: UTF8.self),
-                    Date().timeIntervalSince1970,
-                    expectedDirectSourceGeneration,
-                ]
-            )
-        }
-    }
-
-    /// Nil means an unscoped legacy or Node-owned intent. Automatic iOS
-    /// recovery never guesses which source issued an unscoped intent.
-    private func pendingDirectDeletionGeneration(accountID: AccountID) throws -> Int64? {
-        try databasePool.read { database in
-            let row = try Row.fetchOne(
-                database,
-                sql: """
-                    SELECT source.kind AS source_kind, source.generation AS source_generation,
-                           intent.direct_source_generation AS intent_generation
-                    FROM account_deletion_intents intent
-                    LEFT JOIN account_mail_sources source ON source.account_id = intent.account_id
-                    WHERE intent.account_id = ?
-                    """,
-                arguments: [accountID.rawValue]
-            )
-            guard let row else { return nil }
-            let kind: String? = row["source_kind"]
-            if kind == AccountMailSourceKind.nodeBacked.rawValue { return nil }
-            let intentGeneration: Int64? = row["intent_generation"]
-            guard let intentGeneration else { return nil }
-            guard kind == AccountMailSourceKind.direct.rawValue,
-                  let sourceGeneration: Int64 = row["source_generation"],
-                  sourceGeneration == intentGeneration else {
-                throw NodeMailModeStoreError.generationConflict
-            }
-            return intentGeneration
-        }
-    }
-
-    /// A fresh explicit iOS delete may adopt an old unscoped intent. The
-    /// current Direct source and the expected semantic vault keys are checked
-    /// in the same write that binds the intent to the caller's generation.
-    private func authorizeExplicitRetryOfLegacyDeletion(
-        accountID: AccountID,
-        expectedDirectSourceGeneration: Int64
-    ) throws {
-        try databasePool.write { database in
-            let row = try Row.fetchOne(
-                database,
-                sql: """
-                    SELECT direct_source_generation, credential_record_keys_json
-                    FROM account_deletion_intents WHERE account_id = ?
-                    """,
-                arguments: [accountID.rawValue]
-            )
-            guard let row else { throw NodeMailModeStoreError.generationConflict }
-            let existingGeneration: Int64? = row["direct_source_generation"]
-            guard existingGeneration == nil else { return }
-            try Self.requireDirectSource(
-                accountID: accountID,
-                generation: expectedDirectSourceGeneration,
-                database: database
-            )
-            let keyJSON: String = row["credential_record_keys_json"]
-            let keys = try JSONDecoder().decode([String].self, from: Data(keyJSON.utf8))
-            let expectedKeys = Set([
-                "account:\(accountID.rawValue):imap-password",
-                "account:\(accountID.rawValue):smtp-password",
-                "account:\(accountID.rawValue):google-refresh-token",
-                "account:\(accountID.rawValue):microsoft-refresh-token",
-            ])
-            guard keys.count == expectedKeys.count, Set(keys) == expectedKeys else {
-                throw PlainpostError.validationFailed(
-                    "The pending account deletion has unexpected credential keys."
-                )
-            }
-            try database.execute(
-                sql: """
-                    UPDATE account_deletion_intents
-                    SET direct_source_generation = ?
-                    WHERE account_id = ? AND direct_source_generation IS NULL
-                    """,
-                arguments: [expectedDirectSourceGeneration, accountID.rawValue]
-            )
-            guard database.changesCount == 1 else {
-                throw NodeMailModeStoreError.generationConflict
-            }
-        }
-    }
-
-    private func pendingAccountDeletionIDs() throws -> [AccountID] {
-        try databasePool.read { database -> [AccountID] in
-            try String.fetchAll(
-                database,
-                sql: "SELECT account_id FROM account_deletion_intents ORDER BY account_id"
-            ).map { AccountID($0) }
-        }
-    }
-
-    private func hasPendingAccountDeletionIntent(accountID: AccountID) throws -> Bool {
-        try databasePool.read { database in
-            try Bool.fetchOne(
-                database,
-                sql: "SELECT EXISTS(SELECT 1 FROM account_deletion_intents WHERE account_id = ?)",
-                arguments: [accountID.rawValue]
-            ) == true
-        }
-    }
-
-    private func pendingAccountDeletionCredentialKeys(
-        accountID: AccountID
-    ) throws -> [CredentialRecordKey] {
-        try databasePool.read { database in
-            guard let json = try String.fetchOne(
-                database,
-                sql: """
-                    SELECT credential_record_keys_json
-                    FROM account_deletion_intents
-                    WHERE account_id = ?
-                    """,
-                arguments: [accountID.rawValue]
-            ) else {
-                return []
-            }
-            return try JSONDecoder().decode(
-                [String].self,
-                from: Data(json.utf8)
-            ).map { CredentialRecordKey(rawValue: $0) }
-        }
-    }
-
-    private func clearAccountDeletionIntent(accountID: AccountID) throws {
-        try databasePool.write { database in
-            try database.execute(
-                sql: "DELETE FROM account_deletion_intents WHERE account_id = ?",
-                arguments: [accountID.rawValue]
-            )
-        }
-    }
-
-    private static func restoreCredentials(
-        _ snapshot: [(key: CredentialRecordKey, value: Data?)],
-        in credentials: any CredentialVault
-    ) async throws {
-        var firstError: Error?
-        for entry in snapshot {
-            do {
-                if let value = entry.value {
-                    try await credentials.store(value, for: entry.key)
-                } else {
-                    try await credentials.remove(entry.key)
-                }
-            } catch {
-                if firstError == nil {
-                    firstError = error
-                }
-            }
-        }
-        if let firstError {
-            throw firstError
-        }
-    }
-
+    #if DEBUG
+    /// Test and fixture seeding only (CR-6): the device's accounts are the core's registry, which production changes
+    /// through `AddAccount` and `UpdateAccount` (`AccountSetupService`, the account settings). Seeds each account's
+    /// registry row, keeping a seeded sign-in method (an unsplit test store: its app-DB row, CR-10).
     public func cacheAccounts(_ accounts: [Account]) throws {
-        for account in accounts {
-            try execute(
-                """
-                INSERT INTO accounts (
-                    id, display_name, email, username, sent_mailbox,
-                    imap_host, imap_port, smtp_host, smtp_port
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    display_name = excluded.display_name,
-                    email = excluded.email,
-                    username = excluded.username,
-                    sent_mailbox = excluded.sent_mailbox,
-                    imap_host = excluded.imap_host,
-                    imap_port = excluded.imap_port,
-                    smtp_host = excluded.smtp_host,
-                    smtp_port = excluded.smtp_port;
-                """,
-                [
-                    account.id.rawValue,
-                    account.displayName,
-                    account.email.rawValue,
-                    account.username,
-                    account.sentMailbox,
-                    account.imapHost,
-                    String(account.imapPort),
-                    account.smtpHost,
-                    String(account.smtpPort)
-                ]
-            )
+        do {
+            for account in accounts {
+                if coreMailWriter != nil {
+                    // The writer registers it again: the sign-in it has stays (read through the core).
+                    let current = try? registryAccount(accountID: account.id)
+                    try seedRegistryAccount(
+                        account, authentication: current.map { AccountAuthenticationMethod($0.authKind) } ?? .password,
+                        state: current?.authState == .needsSignIn ? .reauthorizationRequired : .ready)
+                } else if seedsCoreTables || coreStorePath == nil {
+                    try seedRegistryAccount(account, conflict: .keepAuthentication)
+                } else {
+                    // A production attach in a test has neither a writer nor a seeding attach: nothing can register it.
+                    throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                }
+            }
+        } catch let error as DatabaseError {
+            throw databaseError(error)
         }
         MailStoreChangeSignal.post(scope: .accounts)
     }
 
+    /// Test and fixture seeding only (CR-6; production adds accounts with `AddAccount`): the account, its inbox and,
+    /// given one, its Direct source.
     public func cacheAccountSetup(account: Account, inbox: Mailbox) throws {
         try cacheAccountSetup(account: account, inbox: inbox, source: nil)
     }
@@ -6425,9 +5317,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try cacheAccountSetup(account: account, inbox: inbox, source: source, authentication: nil)
     }
 
-    /// Publishes a verified OAuth account, its Direct source and its auth
-    /// method in one SQLite write. Readers can never observe the account as a
-    /// password account through the absent-auth-row legacy default.
+    /// A seeded OAuth account, its Direct source and its auth method.
     public func cacheOAuthAccountSetup(
         account: Account, inbox: Mailbox, source: AccountMailSource,
         authentication: AccountAuthenticationMethod
@@ -6455,43 +5345,26 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         account: Account, inbox: Mailbox, source: AccountMailSource?,
         authentication: AccountAuthenticationMethod? = nil
     ) throws {
-        try databasePool.write { database in
-            if source != nil {
-                let exists = try Bool.fetchOne(
-                    database, sql: "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?)",
-                    arguments: [account.id.rawValue]
-                ) ?? false
-                guard !exists else { throw AccountMailSourceError.invalidSource }
+        // Published once: an account whose setup ran (its mail source; an unsplit store's app-DB row) is refused. A
+        // registry row alone (a test that registered the account with its own servers first) is kept as registered.
+        if source != nil, try setupRan(accountID: account.id) {
+            throw AccountMailSourceError.invalidSource
+        }
+        if let coreMailWriter {
+            // The inbox and the Direct source are the core's (`CacheAccountSetup`), then the registry row.
+            try coreMailWriter.cacheAccountSetup(accountID: account.id, inbox: inbox, directSource: source != nil)
+            // A row a test registered itself first (its own servers) stays.
+            if (try? registryAccount(accountID: account.id)) == nil {
+                try seedRegistryAccount(account, authentication: authentication ?? .password)
             }
-            try database.execute(
-                sql: """
-                    INSERT INTO accounts (
-                        id, display_name, email, username, sent_mailbox,
-                        imap_host, imap_port, smtp_host, smtp_port
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        display_name = excluded.display_name,
-                        email = excluded.email,
-                        username = excluded.username,
-                        sent_mailbox = excluded.sent_mailbox,
-                        imap_host = excluded.imap_host,
-                        imap_port = excluded.imap_port,
-                        smtp_host = excluded.smtp_host,
-                        smtp_port = excluded.smtp_port
-                    """,
-                arguments: [
-                    account.id.rawValue,
-                    account.displayName,
-                    account.email.rawValue,
-                    account.username,
-                    account.sentMailbox,
-                    account.imapHost,
-                    String(account.imapPort),
-                    account.smtpHost,
-                    String(account.smtpPort),
-                ]
-            )
+            MailStoreChangeSignal.post(scope: .accounts)
+            return
+        }
+        try requireSwiftCoreTableWrites()
+        try databasePool.write { database in
+            if try Self.tableExists(database, schema: "main", "accounts") {
+                try Self.upsertSetupAccount(account, authentication: nil, database: database)
+            }
             try database.execute(
                 sql: """
                     INSERT INTO mailboxes (id, account_id, name, path, special_use)
@@ -6511,41 +5384,107 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 ]
             )
             if let source {
-                try database.execute(
-                    sql: """
-                        INSERT INTO account_mail_sources (
-                            account_id, kind, mode, node_id, logical_mailbox_id,
-                            provider_identity, generation, mode_changed_at
-                        ) VALUES (?, 'direct', NULL, NULL, NULL, NULL, ?, ?)
-                        """,
-                    arguments: [source.accountID.rawValue, source.generation, Date().timeIntervalSince1970]
-                )
-            }
-            if let authentication {
-                try database.execute(
-                    sql: """
-                        INSERT INTO account_authentication (account_id, method, state, updated_at)
-                        VALUES (?, ?, 'ready', ?)
-                        """,
-                    arguments: [account.id.rawValue, authentication.rawValue, Date().timeIntervalSince1970]
-                )
+                do {
+                    try database.execute(
+                        sql: """
+                            INSERT INTO account_mail_sources (
+                                account_id, kind, mode, node_id, logical_mailbox_id,
+                                provider_identity, generation, mode_changed_at
+                            ) VALUES (?, 'direct', NULL, NULL, NULL, NULL, ?, ?)
+                            """,
+                        arguments: [source.accountID.rawValue, source.generation, Date().timeIntervalSince1970]
+                    )
+                } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
+                    // Published once: the account's setup ran.
+                    throw AccountMailSourceError.invalidSource
+                }
             }
         }
+        // After the attach's transaction: a writer core registers it on the same file.
+        try seedRegistryAccount(account, authentication: authentication ?? .password, conflict: .keepRow)
         MailStoreChangeSignal.post(scope: .accounts)
     }
 
+    /// Whether the account's seeded setup ran, for an unsplit store: its app-DB row. A seeding store without a writer
+    /// finds out from its source insert instead, which the existing row refuses (its read over the attach would be a
+    /// new core read, decision 7); with a writer the core's `CacheAccountSetup` decides (a source the test or the
+    /// core wrote first is kept).
+    private func setupRan(accountID: AccountID) throws -> Bool {
+        guard coreStorePath == nil else { return false }
+        return try databasePool.read { database in
+            try Bool.fetchOne(database, sql: "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?)",
+                              arguments: [accountID.rawValue]) ?? false
+        }
+    }
+
+    /// An unsplit test store's app-DB account row (the only stores that keep the table after v117).
+    static func upsertSetupAccount(
+        _ account: Account, authentication: AccountAuthenticationMethod?, database: Database
+    ) throws {
+        try database.execute(
+            sql: """
+                INSERT INTO accounts (
+                    id, display_name, email, username, sent_mailbox,
+                    imap_host, imap_port, smtp_host, smtp_port
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    email = excluded.email,
+                    username = excluded.username,
+                    sent_mailbox = excluded.sent_mailbox,
+                    imap_host = excluded.imap_host,
+                    imap_port = excluded.imap_port,
+                    smtp_host = excluded.smtp_host,
+                    smtp_port = excluded.smtp_port
+                """,
+            arguments: [
+                account.id.rawValue,
+                account.displayName,
+                account.email.rawValue,
+                account.username,
+                account.sentMailbox,
+                account.imapHost,
+                String(account.imapPort),
+                account.smtpHost,
+                String(account.smtpPort),
+            ]
+        )
+    }
+    #endif
+
     public func cacheMailboxes(_ mailboxes: [Mailbox]) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         guard !mailboxes.isEmpty else { return }
-        try databasePool.write { database in
+        let changed = try databasePool.write { database -> Bool in
+            var changed = false
             for mailbox in mailboxes {
                 var affectedMessageIDs: Set<String> = []
                 if let displacedMailbox = try Row.fetchOne(
                     database,
-                    sql: "SELECT account_id, path FROM mailboxes WHERE id = ?",
+                    sql: "SELECT account_id, name, path, special_use, is_selectable FROM mailboxes WHERE id = ?",
                     arguments: [mailbox.id.rawValue]
                 ) {
                     let displacedAccountID: String = displacedMailbox["account_id"]
                     let displacedPath: String = displacedMailbox["path"]
+                    // Every sync caches every mailbox, nearly always unchanged. A message's
+                    // search row reads only these columns of its mailboxes, so an identical
+                    // row leaves every one of its messages as it is; a changed selectability
+                    // alone (no search column) is written without touching them.
+                    if displacedAccountID == mailbox.accountID.rawValue,
+                       displacedPath == mailbox.path,
+                       displacedMailbox["name"] as String == mailbox.name,
+                       displacedMailbox["special_use"] as String? == mailbox.specialUse {
+                        if (displacedMailbox["is_selectable"] as Bool? ?? true) != mailbox.isSelectable {
+                            try database.execute(
+                                sql: "UPDATE mailboxes SET is_selectable = ? WHERE id = ?",
+                                arguments: [mailbox.isSelectable, mailbox.id.rawValue]
+                            )
+                            changed = true
+                        }
+                        continue
+                    }
                     affectedMessageIDs.formUnion(try String.fetchAll(
                         database,
                         sql: """
@@ -6555,10 +5494,11 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         arguments: [displacedAccountID, displacedPath]
                     ))
                 }
+                changed = true
                 try database.execute(
                     sql: """
-                        INSERT OR REPLACE INTO mailboxes (id, account_id, name, path, special_use)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT OR REPLACE INTO mailboxes (id, account_id, name, path, special_use, is_selectable)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """,
                     arguments: [
                         mailbox.id.rawValue,
@@ -6566,6 +5506,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         mailbox.name,
                         mailbox.path,
                         mailbox.specialUse,
+                        mailbox.isSelectable,
                     ]
                 )
                 affectedMessageIDs.formUnion(try String.fetchAll(
@@ -6577,19 +5518,47 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     arguments: [mailbox.accountID.rawValue, mailbox.path]
                 ))
                 for messageID in affectedMessageIDs.sorted() {
-                    try Self.refreshSearchProjectionIfIndexable(
-                        messageID: MessageID(messageID),
-                        database: database
-                    )
+                    // A mailbox can hold thousands of messages; without a pool per message
+                    // their temporaries live until the whole write ends.
+                    try autoreleasepool {
+                        try Self.refreshSearchProjectionIfIndexable(
+                            messageID: MessageID(messageID),
+                            database: database
+                        )
+                    }
                 }
             }
+            return changed
         }
-        MailStoreChangeSignal.post(scope: .accounts)
+        // Every sync caches the account's folders, nearly always as they were. Only a real
+        // change is news: the service's mail monitor answers an accounts signal by syncing
+        // every account, so posting one for an unchanged list made each sync start the next.
+        if changed { MailStoreChangeSignal.post(scope: .accounts) }
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func cacheThreads(_ threads: [MailThread]) throws {
+        try cacheThreads(threads, mergingParticipants: false)
+    }
+
+    /// `mergingParticipants`: keep the stored row's participants too, sorted case-insensitively (`cacheThread`).
+    private func cacheThreads(_ threads: [MailThread], mergingParticipants: Bool) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try databasePool.write { database in
-            for thread in threads {
+            for var thread in threads {
+                if mergingParticipants {
+                    let stored = try String.fetchOne(
+                        database, sql: "SELECT participant_emails FROM threads WHERE id = ?", arguments: [thread.id.rawValue]
+                    ).map { $0.split(separator: "\n").map { EmailAddress(String($0)) } } ?? []
+                    thread = MailThread(
+                        id: thread.id, accountID: thread.accountID, subjectNormalized: thread.subjectNormalized,
+                        participantEmails: Array(Set(stored + thread.participantEmails))
+                            .sorted { $0.rawValue.localizedCaseInsensitiveCompare($1.rawValue) == .orderedAscending }
+                    )
+                }
                 try database.execute(
                     sql: """
                         INSERT OR REPLACE INTO threads (id, account_id, subject_normalized, participant_emails)
@@ -6615,186 +5584,14 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 }
             }
         }
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
+    /// Test seeding (DEBUG): one thread, its stored participants kept (read in the write, by primary key).
     public func cacheThread(_ thread: MailThread) throws {
-        let existing = threads.first { $0.id == thread.id }
-        let participants = Array(Set((existing?.participantEmails ?? []) + thread.participantEmails))
-            .sorted { $0.rawValue.localizedCaseInsensitiveCompare($1.rawValue) == .orderedAscending }
-        try cacheThreads([MailThread(
-            id: thread.id,
-            accountID: thread.accountID,
-            subjectNormalized: thread.subjectNormalized,
-            participantEmails: participants
-        )])
-    }
-
-    public func accountID(forMessageID messageID: MessageID) -> AccountID? {
-        if let row = try? fetchRows(
-            "SELECT account_id FROM mailbox_messages WHERE message_id = ? LIMIT 1",
-            [messageID.rawValue]
-        ).first, let rawValue: String = row["account_id"] {
-            return AccountID(rawValue)
-        }
-        guard let threadID = messages.first(where: { $0.id == messageID })?.threadID else { return nil }
-        return threads.first(where: { $0.id == threadID })?.accountID
-    }
-
-    public func membership(for messageID: MessageID) throws -> MailboxMessageMembership {
-        let row = try fetchRows(
-            """
-            SELECT account_id, mailbox_path, uid_validity, uid, message_id
-            FROM mailbox_messages
-            WHERE message_id = ?
-            ORDER BY CASE WHEN mailbox_path = 'INBOX' THEN 0 ELSE 1 END, mailbox_path, uid
-            LIMIT 1
-            """,
-            [messageID.rawValue]
-        ).first
-        guard let row else {
-            throw PlainpostError.notFound("Message mailbox membership was not found.")
-        }
-        return MailboxMessageMembership(
-            accountID: AccountID(row["account_id"]),
-            mailboxPath: row["mailbox_path"],
-            uidValidity: row["uid_validity"],
-            uid: row["uid"],
-            messageID: MessageID(row["message_id"])
-        )
-    }
-
-    /// The copy of a message an archive or delete acts on. A message can have
-    /// several copies (a self-addressed message in INBOX and Sent), and
-    /// `messages.mailbox_path` is only the copy sync committed last, so:
-    /// - with `shownIn`, the copy in that mailbox (with `uid`, exactly that
-    ///   one), preferring a provider key over a local one; it throws, before
-    ///   any server contact, when that mailbox holds no such copy;
-    /// - without it, the INBOX copy, else the copy in `messages.mailbox_path`.
-    public func actionMembership(
-        for messageID: MessageID, shownIn mailboxPath: String? = nil, uid: Int? = nil
-    ) throws -> MailboxMessageMembership {
-        let row: Row?
-        if let mailboxPath {
-            let isInbox = mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame
-            row = try fetchRows(
-                """
-                SELECT account_id, mailbox_path, uid_validity, uid, message_id
-                FROM mailbox_messages
-                WHERE message_id = ? AND \(isInbox ? "mailbox_path = 'INBOX' COLLATE NOCASE" : "mailbox_path = ?")
-                  \(uid == nil ? "" : "AND uid = ?")
-                ORDER BY CASE WHEN uid_validity = 0 THEN 1 ELSE 0 END, uid
-                LIMIT 1
-                """,
-                [messageID.rawValue] + (isInbox ? [] : [mailboxPath]) + (uid.map { [String($0)] } ?? [])
-            ).first
-            guard row != nil else {
-                throw PlainpostError.validationFailed(
-                    "This message is no longer in \(mailboxPath). Refresh, then try again."
-                )
-            }
-        } else {
-            row = try fetchRows(
-                """
-                SELECT mm.account_id, mm.mailbox_path, mm.uid_validity, mm.uid, mm.message_id
-                FROM mailbox_messages mm JOIN messages m ON m.id = mm.message_id
-                WHERE mm.message_id = ?
-                  AND (mm.mailbox_path = 'INBOX' COLLATE NOCASE OR mm.mailbox_path = m.mailbox_path)
-                ORDER BY CASE WHEN mm.mailbox_path = 'INBOX' COLLATE NOCASE THEN 0 ELSE 1 END,
-                         CASE WHEN mm.uid_validity = 0 THEN 1 ELSE 0 END, mm.uid
-                LIMIT 1
-                """,
-                [messageID.rawValue]
-            ).first
-            guard row != nil else {
-                throw PlainpostError.validationFailed("This message changed. Sync, then try again.")
-            }
-        }
-        let found = row!
-        return MailboxMessageMembership(
-            accountID: AccountID(found["account_id"]),
-            mailboxPath: found["mailbox_path"],
-            uidValidity: found["uid_validity"],
-            uid: found["uid"],
-            messageID: MessageID(found["message_id"])
-        )
-    }
-
-    /// `actionMembership(for:)` without a shown mailbox.
-    public func displayedMembership(for messageID: MessageID) throws -> MailboxMessageMembership {
-        try actionMembership(for: messageID)
-    }
-
-    /// The other server UIDs of `membership`'s message in the same mailbox and
-    /// UIDVALIDITY. Some servers (Purelymail) deliver one message twice: two
-    /// UIDs under one Message-ID, shown as one row. An archive or delete of
-    /// that row moves every copy.
-    public func duplicateCopyUIDs(of membership: MailboxMessageMembership) throws -> [Int] {
-        try fetchRows(
-            """
-            SELECT uid FROM mailbox_messages
-            WHERE account_id = ? AND message_id = ? AND mailbox_path = ? AND uid_validity = ?
-              AND uid > 0 AND uid <> ?
-            ORDER BY uid
-            """,
-            [
-                membership.accountID.rawValue, membership.messageID.rawValue, membership.mailboxPath,
-                String(membership.uidValidity), String(membership.uid),
-            ]
-        ).map { $0["uid"] }
-    }
-
-    public func membership(
-        for messageID: MessageID,
-        accountID: AccountID
-    ) throws -> MailboxMessageMembership {
-        let rows = try fetchRows(
-            """
-            SELECT account_id, mailbox_path, uid_validity, uid, message_id
-            FROM mailbox_messages
-            WHERE message_id = ? AND account_id = ?
-            ORDER BY CASE WHEN mailbox_path = 'INBOX' THEN 0 ELSE 1 END, mailbox_path, uid
-            """,
-            [messageID.rawValue, accountID.rawValue]
-        )
-        guard !rows.isEmpty else {
-            throw PlainpostError.notFound("Message mailbox membership was not found for the explicit account.")
-        }
-        let identities = Set(rows.map {
-            "\($0["mailbox_path"] as String)|\($0["uid_validity"] as Int)|\($0["uid"] as Int)"
-        })
-        guard identities.count == rows.count else {
-            throw PlainpostError.validationFailed("Message mailbox membership is ambiguous for the explicit account.")
-        }
-        let row = rows[0]
-        return MailboxMessageMembership(
-            accountID: AccountID(row["account_id"]),
-            mailboxPath: row["mailbox_path"],
-            uidValidity: row["uid_validity"],
-            uid: row["uid"],
-            messageID: MessageID(row["message_id"])
-        )
-    }
-
-    public func membership(
-        for messageID: MessageID,
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int,
-        uid: Int
-    ) throws -> MailboxMessageMembership {
-        try databasePool.read { database in
-            try Self.exactMailboxFlagMembership(
-                PlainpostMailboxFlagInput(
-                    messageID: messageID,
-                    accountID: accountID,
-                    mailboxPath: mailboxPath,
-                    uidValidity: uidValidity,
-                    uid: uid,
-                    desiredSeen: true
-                ),
-                database: database
-            )
-        }
+        try cacheThreads([thread], mergingParticipants: true)
     }
 
     public func cacheMessage(_ message: MessageSummary) throws {
@@ -6802,6 +5599,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     }
 
     public func cacheMessageReliably(_ message: MessageSummary) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try databasePool.write { database in
             let insertedCanonicalMessage = !(try Bool.fetchOne(
                 database,
@@ -6810,7 +5609,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             ) ?? false)
             let values: [String?] = [
                 message.id.rawValue, message.threadID?.rawValue, message.from.rawValue,
-                message.fromDisplayName, message.subject, message.preview, message.body, message.bodyHTML,
+                message.fromDisplayName, message.subject, message.preview,
                 message.smartCategory.rawValue, labelsJSON(message.labels), message.isSeen ? "1" : "0",
                 message.mailboxPath, message.isDeleted ? "1" : "0",
                 message.sentAt.map { String($0.timeIntervalSince1970) }, message.rfcMessageID,
@@ -6820,12 +5619,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             ]
             try database.execute(
                 sql: """
-                    INSERT INTO messages (id, thread_id, from_email, from_display_name, subject, preview, body_text, body_html, smart_category, labels_json, is_seen, mailbox_path, is_deleted, sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email, to_emails, cc_emails)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO messages (id, thread_id, from_email, from_display_name, subject, preview, smart_category, labels_json, is_seen, mailbox_path, is_deleted, sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email, to_emails, cc_emails)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         thread_id = excluded.thread_id, from_email = excluded.from_email,
                         from_display_name = excluded.from_display_name, subject = excluded.subject,
-                        preview = excluded.preview, body_text = excluded.body_text, body_html = excluded.body_html,
+                        preview = excluded.preview,
                         smart_category = excluded.smart_category, labels_json = messages.labels_json,
                         is_seen = COALESCE(
                             (SELECT desired_seen FROM message_seen_intents WHERE message_id = excluded.id),
@@ -6838,6 +5637,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     """,
                 arguments: StatementArguments(values)
             )
+            try Self.writeBodies(of: message, database: database)
+            try Self.recordBcc(message.bcc, messageID: message.id, database: database)
+            try Self.recordListUnsubscribe(message.listUnsubscribe, messageID: message.id, database: database)
             if insertedCanonicalMessage {
                 try importUserVisibleLabels(
                     message.labels,
@@ -6856,6 +5658,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             )
         }
         MailStoreChangeSignal.post(scope: .mailbox)
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func commitIncomingMessage(
@@ -6886,28 +5691,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         mailboxPath: String,
         uidValidity: Int,
         uid: Int,
-        notificationDisposition: IncomingNotificationDisposition,
-        notificationConfiguration: NotificationProducerConfiguration
-    ) throws -> IncomingMessageCommitResult {
-        try commitIncomingMessage(
-            message, metadata: metadata, persistedAttachments: nil,
-            accountID: accountID, mailboxPath: mailboxPath, uidValidity: uidValidity, uid: uid,
-            notificationEligible: notificationDisposition.isEligible,
-            notificationDisposition: notificationDisposition,
-            notificationConfiguration: notificationConfiguration
-        )
-    }
-
-    public func commitIncomingMessage(
-        _ message: MessageSummary,
-        metadata: IncomingMessageSearchMetadata,
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int,
-        uid: Int,
-        notificationDisposition: IncomingNotificationDisposition,
-        notificationConfigVersion: String = "default",
-        notificationProducerGeneration: Int64 = 0
+        notificationDisposition: IncomingNotificationDisposition
     ) throws -> IncomingMessageCommitResult {
         try commitIncomingMessage(
             message,
@@ -6918,9 +5702,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             uidValidity: uidValidity,
             uid: uid,
             notificationEligible: notificationDisposition.isEligible,
-            notificationDisposition: notificationDisposition,
-            notificationConfigVersion: notificationConfigVersion,
-            notificationProducerGeneration: notificationProducerGeneration
+            notificationDisposition: notificationDisposition
         )
     }
 
@@ -6932,35 +5714,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         mailboxPath: String,
         uidValidity: Int,
         uid: Int,
-        notificationDisposition: IncomingNotificationDisposition,
-        notificationConfiguration: NotificationProducerConfiguration
-    ) throws -> IncomingMessageCommitResult {
-        let payloadMetadata = attachments.map {
-            IncomingMessageAttachmentMetadata(filename: $0.filename, mimeType: $0.mimeType)
-        }
-        guard payloadMetadata == metadata.attachments else {
-            throw PlainpostError.validationFailed("Incoming attachment metadata and payloads do not match.")
-        }
-        return try commitIncomingMessage(
-            message, metadata: metadata, persistedAttachments: attachments,
-            accountID: accountID, mailboxPath: mailboxPath, uidValidity: uidValidity, uid: uid,
-            notificationEligible: notificationDisposition.isEligible,
-            notificationDisposition: notificationDisposition,
-            notificationConfiguration: notificationConfiguration
-        )
-    }
-
-    public func commitIncomingMessage(
-        _ message: MessageSummary,
-        metadata: IncomingMessageSearchMetadata,
-        attachments: [IncomingMessageAttachmentPayload],
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int,
-        uid: Int,
-        notificationDisposition: IncomingNotificationDisposition,
-        notificationConfigVersion: String = "default",
-        notificationProducerGeneration: Int64 = 0
+        notificationDisposition: IncomingNotificationDisposition
     ) throws -> IncomingMessageCommitResult {
         let payloadMetadata = attachments.map {
             IncomingMessageAttachmentMetadata(filename: $0.filename, mimeType: $0.mimeType)
@@ -6977,9 +5731,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             uidValidity: uidValidity,
             uid: uid,
             notificationEligible: notificationDisposition.isEligible,
-            notificationDisposition: notificationDisposition,
-            notificationConfigVersion: notificationConfigVersion,
-            notificationProducerGeneration: notificationProducerGeneration
+            notificationDisposition: notificationDisposition
         )
     }
 
@@ -7030,10 +5782,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         uidValidity: Int,
         uid: Int,
         notificationEligible: Bool,
-        notificationDisposition: IncomingNotificationDisposition = .ineligible,
-        notificationConfigVersion: String = "default",
-        notificationProducerGeneration: Int64 = 0,
-        notificationConfiguration: NotificationProducerConfiguration? = nil
+        notificationDisposition: IncomingNotificationDisposition = .ineligible
     ) throws -> IncomingMessageCommitResult {
         do {
             let result = try databasePool.write { database in
@@ -7042,9 +5791,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     accountID: accountID, mailboxPath: mailboxPath, uidValidity: uidValidity, uid: uid,
                     notificationEligible: notificationEligible,
                     notificationDisposition: notificationDisposition,
-                    notificationConfigVersion: notificationConfigVersion,
-                    notificationProducerGeneration: notificationProducerGeneration,
-                    notificationConfiguration: notificationConfiguration,
                     database: database
                 )
             }
@@ -7066,7 +5812,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     /// transaction, so the Node mirror can commit every membership of one
     /// message, its link and its membership removals atomically. Posts no
     /// change signal; the caller does.
-    func writeIncomingMessage(
+    package func writeIncomingMessage(
         _ message: MessageSummary,
         metadata: IncomingMessageSearchMetadata,
         persistedAttachments: [IncomingMessageAttachmentPayload]?,
@@ -7076,11 +5822,10 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         uid: Int,
         notificationEligible: Bool,
         notificationDisposition: IncomingNotificationDisposition = .ineligible,
-        notificationConfigVersion: String = "default",
-        notificationProducerGeneration: Int64 = 0,
-        notificationConfiguration: NotificationProducerConfiguration? = nil,
         database: Database
     ) throws -> (insertedMembership: Bool, insertedCanonicalMessage: Bool, insertedMacNotificationEvent: Bool) {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let canonicalMessageExists = try Bool.fetchOne(
             database,
             sql: "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?)",
@@ -7089,7 +5834,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         let insertedCanonicalMessage = !canonicalMessageExists
         let values: [String?] = [
             message.id.rawValue, accountID.rawValue, message.threadID?.rawValue, message.from.rawValue,
-            message.fromDisplayName, message.subject, message.preview, message.body, message.bodyHTML,
+            message.fromDisplayName, message.subject, message.preview,
             message.smartCategory.rawValue, labelsJSON(message.labels), message.isSeen ? "1" : "0",
             message.mailboxPath, message.isDeleted ? "1" : "0",
             message.sentAt.map { String($0.timeIntervalSince1970) }, message.rfcMessageID,
@@ -7099,12 +5844,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         ]
         try database.execute(
             sql: """
-                INSERT INTO messages (id, account_id, thread_id, from_email, from_display_name, subject, preview, body_text, body_html, smart_category, labels_json, is_seen, mailbox_path, is_deleted, sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email, to_emails, cc_emails)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (id, account_id, thread_id, from_email, from_display_name, subject, preview, smart_category, labels_json, is_seen, mailbox_path, is_deleted, sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email, to_emails, cc_emails)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     account_id = excluded.account_id, thread_id = excluded.thread_id, from_email = excluded.from_email,
                     from_display_name = excluded.from_display_name, subject = excluded.subject,
-                    preview = excluded.preview, body_text = excluded.body_text, body_html = excluded.body_html,
+                    preview = excluded.preview,
                     labels_json = messages.labels_json,
                     is_seen = COALESCE(
                         (SELECT desired_seen FROM message_seen_intents WHERE message_id = excluded.id),
@@ -7117,6 +5862,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 """,
             arguments: StatementArguments(values)
         )
+        try Self.writeBodies(of: message, database: database)
+        try Self.recordBcc(metadata.bcc, messageID: message.id, database: database)
+        try Self.recordListUnsubscribe(message.listUnsubscribe, messageID: message.id, database: database)
         try acknowledgeDesiredSeenIfObserved(
             messageID: message.id,
             observedSeen: message.isSeen,
@@ -7139,6 +5887,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             arguments: [accountID.rawValue, mailboxPath, uidValidity, uid, message.id.rawValue]
         )
         let insertedMembership = database.changesCount > 0
+        if insertedMembership {
+            try Self.releaseCompletedRuleHolds(
+                messageID: message.id, accountID: accountID, mailboxPath: mailboxPath,
+                uidValidity: uidValidity, uid: uid, database: database
+            )
+        }
         if uidValidity > 0 {
             // The server's copy has arrived: it replaces the local key a move
             // without COPYUID left in this mailbox (UIDVALIDITY 0, negative UID),
@@ -7205,25 +5959,22 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 database: database,
                 accountID: accountID,
                 mailboxPath: mailboxPath,
-                uidValidity: uidValidity,
-                uid: uid,
                 messageID: message.id,
-                threadID: message.threadID,
                 canonicalMessageInserted: insertedCanonicalMessage,
                 membershipInserted: insertedMembership,
                 disposition: notificationDisposition,
-                configVersion: notificationConfiguration?.configVersion ?? notificationConfigVersion,
-                producerGeneration: notificationConfiguration?.producerGeneration ?? notificationProducerGeneration,
-                configuration: notificationConfiguration,
                 now: Date()
             )
         } else {
             insertedMacNotificationEvent = false
         }
         return (insertedMembership, insertedCanonicalMessage, insertedMacNotificationEvent)
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
-    private static func validIncomingAttachment(
+    static func validIncomingAttachment(
         _ attachment: IncomingMessageAttachmentPayload
     ) -> Bool {
         validStoredIncomingAttachmentMetadata(
@@ -7236,153 +5987,35 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             attachment.byteCount == attachment.data.count
     }
 
+    /// Queues the Mac's local new-mail alert for a fresh Inbox arrival
+    /// (`mac_new_mail_events`); the alert waits for the mail rules.
     private static func applyLocalNotificationState(
         database: Database,
         accountID: AccountID,
         mailboxPath: String,
-        uidValidity: Int,
-        uid: Int,
         messageID: MessageID,
-        threadID: ThreadID?,
         canonicalMessageInserted: Bool,
         membershipInserted: Bool,
         disposition: IncomingNotificationDisposition,
-        configVersion: String,
-        producerGeneration: Int64,
-        configuration: NotificationProducerConfiguration? = nil,
         now: Date
     ) throws -> Bool {
-        guard mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame else { return false }
-        let timestamp = now.timeIntervalSince1970
-        try database.execute(
-            sql: """
-                INSERT INTO local_notification_mailboxes (
-                    account_id, plainpost_account_id, mailbox_path, logical_mailbox_id, logical_mailbox_id_bytes, uid_validity,
-                    selected_producer_device_id, selected_producer_kind, policy_mode, policy_version,
-                    config_revision, config_version, producer_generation, baseline_complete, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(account_id, mailbox_path) DO UPDATE SET
-                    uid_validity = excluded.uid_validity,
-                    baseline_complete = CASE WHEN local_notification_mailboxes.uid_validity != excluded.uid_validity
-                        THEN 0 ELSE local_notification_mailboxes.baseline_complete END,
-                    updated_at = excluded.updated_at
-                """,
-            arguments: [accountID.rawValue, configuration?.plainpostAccountID?.rawValue ?? accountID.rawValue, mailboxPath,
-                        configuration?.logicalMailboxID ?? "",
-                        configuration?.logicalMailboxIDBytes ?? Data(repeating: 0, count: 32),
-                        uidValidity,
-                        configuration?.producerDeviceIDValue?.rawValue ?? configuration?.producerDeviceID, configuration?.producerKind ?? "mac",
-                        configuration?.policyMode ?? "off", configuration?.policyVersion ?? 0,
-                        configuration?.configRevision ?? 0, configVersion, producerGeneration,
-                        disposition == .establishWatermark ? 0 : 1, timestamp]
+        guard mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame,
+              canonicalMessageInserted, membershipInserted,
+              case .candidate(let candidateArrivalAt) = disposition,
+              let freshArrivalAt = candidateArrivalAt
+        else { return false }
+        return try insertMacNewMailEvent(
+            database: database, accountID: accountID, messageID: messageID,
+            providerArrivalAt: freshArrivalAt, now: now
         )
-        try database.execute(
-            sql: """
-                INSERT INTO local_notification_watermarks (
-                    account_id, mailbox_path, uid_validity, watermark_uid, updated_at
-                ) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(account_id, mailbox_path, uid_validity) DO UPDATE SET
-                    watermark_uid = MAX(local_notification_watermarks.watermark_uid, excluded.watermark_uid),
-                    updated_at = excluded.updated_at
-                """,
-            arguments: [accountID.rawValue, mailboxPath, uidValidity, uid, timestamp]
-        )
-        // A local alert may follow a slower background refresh (see
-        // `newMailNotificationWindow`); a push from this producer stays at 15 minutes.
-        let localAlertWindow = Self.newMailNotificationWindow
-        let freshArrivalAt: Date?
-        if membershipInserted,
-           case .candidate(let candidateArrivalAt) = disposition,
-           let candidateArrivalAt,
-           timestamp >= candidateArrivalAt.timeIntervalSince1970,
-           timestamp - candidateArrivalAt.timeIntervalSince1970 <= max(15 * 60, localAlertWindow) {
-            freshArrivalAt = candidateArrivalAt
-        } else {
-            freshArrivalAt = nil
-        }
-        let providerArrivalAt = freshArrivalAt.flatMap {
-            timestamp - $0.timeIntervalSince1970 <= 15 * 60 ? $0 : nil
-        }
-
-        var insertedMacNotificationEvent = false
-        if canonicalMessageInserted, let freshArrivalAt,
-           timestamp - freshArrivalAt.timeIntervalSince1970 <= localAlertWindow {
-            let eventID = "mac-mail-event-" + stableNotificationID(
-                "\(accountID.rawValue)\u{1f}\(messageID.rawValue)"
-            )
-            let providerTimestamp = freshArrivalAt.timeIntervalSince1970
-            try database.execute(
-                sql: """
-                    INSERT OR IGNORE INTO mac_new_mail_events (
-                        id, account_id, message_id, state, provider_arrival_at,
-                        expires_at, created_at, updated_at
-                    ) VALUES (?, ?, ?, 'awaiting_rules', ?, ?, ?, ?)
-                    """,
-                arguments: [
-                    eventID, accountID.rawValue, messageID.rawValue,
-                    providerTimestamp, providerTimestamp + localAlertWindow,
-                    timestamp, timestamp,
-                ]
-            )
-            insertedMacNotificationEvent = database.changesCount > 0
-        }
-
-        guard membershipInserted, let providerArrivalAt else {
-            return insertedMacNotificationEvent
-        }
-        guard let mailbox = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT plainpost_account_id, logical_mailbox_id, logical_mailbox_id_bytes,
-                       selected_producer_device_id, selected_producer_kind, policy_mode,
-                       policy_version, config_revision, config_version, producer_generation,
-                       notification_eligible, notification_revoked
-                FROM local_notification_mailboxes WHERE account_id = ? AND mailbox_path = ?
-                """,
-            arguments: [accountID.rawValue, mailboxPath]
-        ),
-        let selectedDevice = mailbox["selected_producer_device_id"] as String?,
-        (mailbox["selected_producer_kind"] as String) == "mac",
-        (mailbox["policy_mode"] as String) != "off",
-        (mailbox["policy_version"] as Int64) > 0,
-        (mailbox["producer_generation"] as Int64) > 0,
-        (mailbox["notification_eligible"] as Int64) == 1,
-        (mailbox["notification_revoked"] as Int64) == 0,
-        let logicalMailboxBytes = mailbox["logical_mailbox_id_bytes"] as Data?,
-        logicalMailboxBytes.count == 32,
-        logicalMailboxBytes.contains(where: { $0 != 0 }) else {
-            return insertedMacNotificationEvent
-        }
-        let storedConfigVersion: String = mailbox["config_version"]
-        let storedProducerGeneration: Int64 = mailbox["producer_generation"]
-        let publicationID = "local-pub-" + stableNotificationID(
-            "\(accountID.rawValue)\u{1f}\(mailboxPath)\u{1f}\(uidValidity)\u{1f}\(uid)\u{1f}\(messageID.rawValue)\u{1f}\(storedConfigVersion)\u{1f}\(storedProducerGeneration)"
-        )
-        try database.execute(
-            sql: """
-                INSERT OR IGNORE INTO local_notification_publications (
-                    id, account_id, plainpost_account_id, message_id, mailbox_path, logical_mailbox_id, logical_mailbox_id_bytes,
-                    uid_validity, uid, thread_id, provider_arrival_at, producer_device_id, producer_kind,
-                    policy_mode, policy_version, config_revision, config_version, producer_generation,
-                    committed_at, expires_at, state, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-            arguments: [publicationID, accountID.rawValue, mailbox["plainpost_account_id"], messageID.rawValue,
-                        mailboxPath, mailbox["logical_mailbox_id"], logicalMailboxBytes, uidValidity, uid,
-                        threadID?.rawValue, providerArrivalAt.timeIntervalSince1970, selectedDevice,
-                        mailbox["selected_producer_kind"], mailbox["policy_mode"], mailbox["policy_version"],
-                        mailbox["config_revision"], mailbox["config_version"], mailbox["producer_generation"],
-                        timestamp, timestamp + 15 * 60, "pending", timestamp, timestamp]
-        )
-        return insertedMacNotificationEvent
     }
 
-    private static func stableNotificationID(_ value: String) -> String {
+    static func stableNotificationID(_ value: String) -> String {
         let digest = SHA256.hash(data: Data(value.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func validStoredIncomingAttachmentMetadata(
+    static func validStoredIncomingAttachmentMetadata(
         partPath: String,
         filename: String,
         mimeType: String?,
@@ -7447,95 +6080,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         return true
     }
 
-    public func reconcileMailboxState(
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int,
-        states: [IMAPRemoteMessageState]
-    ) throws {
-        do {
-            try databasePool.write { database in
-                let rows = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT uid, message_id FROM mailbox_messages
-                        WHERE account_id = ? AND mailbox_path = ? AND uid_validity = ?
-                        """,
-                    arguments: [accountID.rawValue, mailboxPath, uidValidity]
-                )
-                let membership = Dictionary(uniqueKeysWithValues: rows.map { row in
-                    (row["uid"] as Int, row["message_id"] as String)
-                })
-                var affectedMessageIDs = Set<String>()
-                let remoteUIDs = Set(states.map(\.uid))
-                for (uid, messageID) in membership where !remoteUIDs.contains(uid) {
-                    affectedMessageIDs.insert(messageID)
-                    try database.execute(
-                        sql: """
-                            DELETE FROM mailbox_messages
-                            WHERE account_id = ? AND mailbox_path = ? AND uid_validity = ? AND uid = ?
-                            """,
-                        arguments: [accountID.rawValue, mailboxPath, uidValidity, uid]
-                    )
-                    try database.execute(
-                        sql: """
-                            UPDATE messages SET is_deleted = 1 WHERE id = ?
-                            AND NOT EXISTS (SELECT 1 FROM mailbox_messages WHERE message_id = ?)
-                            """,
-                        arguments: [messageID, messageID]
-                    )
-                }
-                for state in states {
-                    guard let messageID = membership[state.uid] else { continue }
-                    affectedMessageIDs.insert(messageID)
-                    let normalized = Set(state.flags.compactMap { flag -> String? in
-                        let value = flag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                        return value.isEmpty ? nil : value
-                    })
-                    try database.execute(
-                        sql: """
-                            UPDATE mailbox_messages SET flags = ?
-                            WHERE account_id = ? AND mailbox_path = ? AND uid_validity = ? AND uid = ?
-                            """,
-                        arguments: [
-                            normalized.sorted().joined(separator: " "), accountID.rawValue,
-                            mailboxPath, uidValidity, state.uid
-                        ]
-                    )
-                    let observedSeen = normalized.contains("\\seen")
-                    let desiredSeen = try desiredSeenState(
-                        messageID: MessageID(messageID),
-                        database: database
-                    )
-                    try database.execute(
-                        sql: "UPDATE messages SET is_seen = ?, is_deleted = ? WHERE id = ?",
-                        arguments: [
-                            (desiredSeen ?? observedSeen) ? 1 : 0,
-                            normalized.contains("\\deleted") ? 1 : 0,
-                            messageID
-                        ]
-                    )
-                    if desiredSeen == observedSeen {
-                        try database.execute(
-                            sql: "DELETE FROM message_seen_intents WHERE message_id = ?",
-                            arguments: [messageID]
-                        )
-                    }
-                }
-                for messageID in affectedMessageIDs.sorted() {
-                    try Self.refreshSearchProjectionIfIndexable(
-                        messageID: MessageID(messageID),
-                        database: database
-                    )
-                }
-            }
-            MailStoreChangeSignal.post(scope: .mailbox)
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
     public func addLabel(_ label: String, to messageID: MessageID, actor: Actor) throws -> MessageSummary {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         guard actor.permissions.addLabels else {
             throw PlainpostError.permissionDenied("Actor is not allowed to modify labels.")
         }
@@ -7615,13 +6162,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
-        guard let updated = messages.first(where: { $0.id == messageID }) else {
+        guard let updated = (try? wholeMessages(ids: [messageID]))?.first else { // by id, not the whole mailbox
             throw PlainpostError.notFound("Message not found.")
         }
         return updated
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func removeLabel(_ label: String, from messageID: MessageID, actor: Actor) throws -> MessageSummary {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         guard actor.permissions.addLabels else {
             throw PlainpostError.permissionDenied("Actor is not allowed to modify labels.")
         }
@@ -7717,22 +6269,68 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
-        guard let updated = messages.first(where: { $0.id == messageID }) else {
+        guard let updated = (try? wholeMessages(ids: [messageID]))?.first else { // by id, not the whole mailbox
             throw PlainpostError.notFound("Message not found.")
         }
         return updated
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func recategorize(_ messageID: MessageID, as category: SmartCategory, actor: Actor) throws -> MessageSummary {
         guard actor.permissions.recategorize else {
             throw PlainpostError.permissionDenied("Actor is not allowed to recategorize messages.")
         }
-        return try updateMessage(messageID, actor: actor, action: "category.change") { message in
+        if coreMailWriter != nil {
+            try recategorize([MessageCategoryUpdate(messageID: messageID, category: category)], actor: actor)
+            guard let updated = try messageSummary(id: messageID) else { throw PlainpostError.notFound("Message not found.") }
+            return updated
+        }
+        let updated = try updateMessage(messageID, actor: actor, action: "category.change") { message in
             message.withSmartCategory(category)
+        }
+        try databasePool.write { database in
+            try Self.recordCategoriesInSmartInboxCache([MessageCategoryUpdate(messageID: messageID, category: category)], database: database)
+        }
+        return updated
+    }
+
+    /// A recategorize's category wins over the Smart Inbox's cached one: the cache row takes it, so a message restored
+    /// after a store reset (`restoreCachedSmartInboxClassifications`) comes back with the user's choice. Its source
+    /// fingerprint stays, so an incremental run doesn't reclassify the message over it either.
+    static func recordCategoriesInSmartInboxCache(_ updates: [MessageCategoryUpdate], database: Database) throws {
+        guard !updates.isEmpty, try database.tableExists("smart_inbox_classification_cache") else { return }
+        let now = Date().timeIntervalSince1970
+        for update in updates {
+            try database.execute(
+                sql: "UPDATE smart_inbox_classification_cache SET category = ?, updated_at = ? WHERE message_id = ?",
+                arguments: [update.category.rawValue, now, update.messageID.rawValue]
+            )
         }
     }
 
     public func recategorize(_ updates: [MessageCategoryUpdate], actor: Actor) throws {
+        if let coreMailWriter {
+            // The category is the core's (`SetClassification`, category only; P4-f3); the audit rows
+            // stay the app DB's.
+            guard actor.permissions.recategorize else {
+                throw PlainpostError.permissionDenied("Actor is not allowed to recategorize messages.")
+            }
+            for update in updates {
+                try coreMailWriter.setClassification(
+                    messageID: update.messageID, category: update.category.rawValue,
+                    priority: nil, requiresAction: nil, confidence: nil
+                )
+                try appendAudit(actorID: actor.id, action: "category.change", targetType: "message",
+                                targetID: update.messageID.rawValue)
+            }
+            try databasePool.write { try Self.recordCategoriesInSmartInboxCache(updates, database: $0) }
+            if !updates.isEmpty { MailStoreChangeSignal.post(scope: .mailbox) }
+            return
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         guard actor.permissions.recategorize else {
             throw PlainpostError.permissionDenied("Actor is not allowed to recategorize messages.")
         }
@@ -7751,9 +6349,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     targetID: update.messageID.rawValue
                 )
             }
+            try Self.recordCategoriesInSmartInboxCache(updates, database: database)
         }
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func markSeen(_ messageID: MessageID, seen: Bool, actor: Actor) throws -> MessageSummary {
@@ -7863,6 +6465,21 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         return (result.message, result.changed)
     }
 
+    /// `persistHumanDesiredSeen`'s checks, read only (P4-f1b: `CoreNodeHostMailWriter.recordDesiredSeen`
+    /// writes through the core after them): the message is there and not deleted, its owner resolves
+    /// and it has exactly one copy in its mailbox.
+    package func requireHumanDesiredSeenTarget(_ messageID: MessageID) throws {
+        guard let message = try coreReads().messages(ids: [messageID]).first, !message.isDeleted else {
+            throw PlainpostError.notFound("Message not found.")
+        }
+        try databasePool.read { database in
+            let accountID = AccountID(try Self.requiredMessageRelationOwner(
+                messageID: messageID.rawValue, database: database
+            ))
+            _ = try Self.canonicalMailboxFlagMembership(messageID: messageID, accountID: accountID, database: database)
+        }
+    }
+
     private func persistHumanDesiredSeen(
         _ messageID: MessageID,
         seen: Bool,
@@ -7871,12 +6488,15 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         schedulesDirectFlag: Bool = true,
         selectedDirectSource: (AccountID, Int64)? = nil
     ) throws -> (message: MessageSummary, changed: Bool) {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         return try databasePool.write { database in
             guard let row = try Row.fetchOne(
                 database,
                 sql: """
-                    SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text,
-                        body_html, smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted,
+                    SELECT id, thread_id, from_email, from_display_name, subject, preview,
+                        \(SQLiteMailStore.messageBodyColumnsSQL(database)),
+                        smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted,
                         sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email,
                         to_emails, cc_emails
                     FROM messages
@@ -7899,29 +6519,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 guard accountID == selectedDirectSource.0 else {
                     throw PlainpostError.permissionDenied("The message does not belong to the selected Direct account.")
                 }
-                try Self.requireDirectSource(
-                    accountID: accountID,
-                    generation: selectedDirectSource.1,
-                    allowNodeFallback: true,
-                    database: database
+                try Self.requireSeedingSource(
+                    .direct(allowNodeFallback: true), accountID: accountID,
+                    generation: selectedDirectSource.1, database: database
                 )
             }
             guard !onlyIfChanged || message.isSeen != seen else { return (message, false) }
-            let membership = try Self.canonicalMailboxFlagMembership(
-                messageID: messageID,
-                accountID: accountID,
-                database: database
-            )
-            let input = PlainpostMailboxFlagInput(
-                messageID: messageID,
-                accountID: accountID,
-                mailboxPath: membership.mailboxPath,
-                uidValidity: membership.uidValidity,
-                uid: membership.uid,
-                desiredSeen: seen,
-                expectedDirectSourceGeneration: selectedDirectSource?.1
-            )
-            let payload = try JSONEncoder().encode(input)
 
             try database.execute(
                 sql: "UPDATE messages SET is_seen = ? WHERE id = ?",
@@ -7948,25 +6551,17 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 targetType: "message",
                 targetID: messageID.rawValue
             )
-            if schedulesDirectFlag {
-                _ = try enqueueJob(
-                    PlainpostJobRequest(
-                        kind: .mailboxFlag,
-                        payloadJSON: String(decoding: payload, as: UTF8.self),
-                        priority: 100,
-                        idempotencyKey: Self.mailboxFlagIdempotencyKey(input),
-                        replaceTerminalDuplicate: true
-                    ),
-                    database: database,
-                    now: Date()
-                )
-            }
             return (message.withSeen(seen), true)
         }
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func moveMessage(_ messageID: MessageID, toMailboxPath mailboxPath: String, actor: Actor) throws -> MessageSummary {
-        guard let existing = messages.first(where: { $0.id == messageID }) else {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
+        guard let existing = (try? wholeMessages(ids: [messageID]))?.first else { // by id, not the whole mailbox
             throw PlainpostError.notFound("Message not found.")
         }
         let updated = existing.withMailboxPath(mailboxPath)
@@ -7977,6 +6572,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 sourceMailboxPath: existing.mailboxPath,
                 destinationMailboxPath: mailboxPath,
                 database: database
+            )
+            try self.releaseRuleHoldsIfMovedToInbox(
+                messageID: messageID, destinationMailboxPath: mailboxPath, database: database
             )
             try Self.refreshSearchProjectionIfIndexable(
                 messageID: messageID,
@@ -7993,6 +6591,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
         return updated
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func markDeleted(_ messageID: MessageID, deleted: Bool, actor: Actor) throws -> MessageSummary {
@@ -8013,6 +6614,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         sourceSnapshot: ConfirmedMailboxSourceSnapshot,
         actor: Actor
     ) throws -> MessageSummary {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let message = try databasePool.write { database in
             switch sourceSnapshot {
             case .direct(let expectedSourceGeneration):
@@ -8031,7 +6634,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             case .implicitDirect:
                 let schemaExists = try Bool.fetchOne(
                     database,
-                    sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'account_mail_sources')"
+                    sql: "SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE name = 'account_mail_sources')"
                 ) ?? false
                 if schemaExists {
                     let sourceAppeared = try Bool.fetchOne(
@@ -8059,13 +6662,16 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 ]
             ) ?? false
             guard targetExists else {
-                throw ConfirmedMailboxActionConflict.membershipChanged
+                return try self.alreadyReflectedConfirmedAction(
+                    action, membership: membership, actor: actor, database: database
+                )
             }
             let row = try Row.fetchOne(
                 database,
                 sql: """
-                    SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text,
-                        body_html, smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted,
+                    SELECT id, thread_id, from_email, from_display_name, subject, preview,
+                        \(SQLiteMailStore.messageBodyColumnsSQL(database)),
+                        smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted,
                         sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email,
                         to_emails, cc_emails
                     FROM messages WHERE id = ? LIMIT 1
@@ -8114,6 +6720,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 try Self.moveConfirmedMembership(
                     membership, to: destination, providerKey: providerKey,
                     duplicateUIDs: duplicateUIDs, database: database
+                )
+                try self.releaseRuleHoldsIfMovedToInbox(
+                    messageID: membership.messageID, destinationMailboxPath: destination, database: database
                 )
                 updated = current.withMailboxPath(destination)
                 auditAction = "message.move"
@@ -8183,7 +6792,110 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
         return message
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
+
+    #if DEBUG
+    /// The targeted copy is gone. A sync that reconciled away the UID the provider just moved
+    /// or erased already shows that half of the action, so a move or delete is no conflict: the
+    /// move's copy goes in under the provider's key (from COPYUID) when there is one, its holds
+    /// are released as any move into the Inbox does, and it's audited and indexed. A star
+    /// can't be shown on a copy that's gone, and a copy of the message under another UID in that
+    /// mailbox is a real change: both are still a conflict.
+    private func alreadyReflectedConfirmedAction(
+        _ action: ConfirmedMailboxCacheAction, membership: MailboxMessageMembership, actor: Actor, database: Database
+    ) throws -> MessageSummary {
+        let replaced = try Bool.fetchOne(
+            database,
+            sql: """
+                SELECT EXISTS(
+                    SELECT 1 FROM mailbox_messages
+                    WHERE message_id = ? AND account_id = ? AND mailbox_path = ?
+                )
+                """,
+            arguments: [membership.messageID.rawValue, membership.accountID.rawValue, membership.mailboxPath]
+        ) ?? false
+        guard !replaced, let row = try Row.fetchOne(
+            database,
+            sql: """
+                SELECT id, thread_id, from_email, from_display_name, subject, preview,
+                    \(SQLiteMailStore.messageBodyColumnsSQL(database)),
+                    smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted,
+                    sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email,
+                    to_emails, cc_emails
+                FROM messages WHERE id = ? LIMIT 1
+                """,
+            arguments: [membership.messageID.rawValue]
+        ) else { throw ConfirmedMailboxActionConflict.membershipChanged }
+        let current = decodeMessage(row)
+        let updated: MessageSummary
+        let auditAction: String
+        switch action {
+        case .flag:
+            throw ConfirmedMailboxActionConflict.membershipChanged
+        case .archive(let destination, let uidValidity, let uid), .trash(let destination, let uidValidity, let uid):
+            let providerKey = uidValidity.flatMap { validity in uid.map { (uidValidity: validity, uid: $0) } }
+            try Self.insertReflectedMoveCopy(
+                membership, to: destination, providerKey: providerKey, database: database
+            )
+            if case .archive = action {
+                try self.releaseRuleHoldsIfMovedToInbox(
+                    messageID: membership.messageID, destinationMailboxPath: destination, database: database
+                )
+            }
+            updated = current.withMailboxPath(destination).withDeleted(false)
+            if case .archive = action { auditAction = "message.move" } else { auditAction = "message.trash" }
+        case .delete:
+            updated = current.withDeleted(true)
+            auditAction = "message.delete"
+        }
+        try Self.refreshSearchProjectionIfIndexable(messageID: membership.messageID, database: database)
+        try insertAudit(
+            database: database, actorID: actor.id, action: auditAction,
+            targetType: "message", targetID: membership.messageID.rawValue
+        )
+        return updated
+    }
+    #endif
+
+    #if DEBUG
+    /// The copy a move left at its destination, when sync removed the source first: under the
+    /// provider's key, unless the destination already holds the message or that key is taken.
+    /// Without a key the destination's next sync brings it.
+    private static func insertReflectedMoveCopy(
+        _ membership: MailboxMessageMembership, to destination: String,
+        providerKey: (uidValidity: Int, uid: Int)?, database: Database
+    ) throws {
+        guard let providerKey else { return }
+        let accountID = membership.accountID.rawValue
+        let messageID = membership.messageID.rawValue
+        let present = try Bool.fetchOne(
+            database,
+            sql: """
+                SELECT EXISTS(
+                    SELECT 1 FROM mailbox_messages
+                    WHERE account_id = ? AND mailbox_path = ?
+                      AND (message_id = ? OR (uid_validity = ? AND uid = ?))
+                )
+                """,
+            arguments: [accountID, destination, messageID, providerKey.uidValidity, providerKey.uid]
+        ) ?? true
+        guard !present else { return }
+        try database.execute(
+            sql: """
+                INSERT INTO mailbox_messages (account_id, mailbox_path, uid_validity, uid, message_id, flags)
+                VALUES (?, ?, ?, ?, ?, '')
+                """,
+            arguments: [accountID, destination, providerKey.uidValidity, providerKey.uid, messageID]
+        )
+        try database.execute(
+            sql: "UPDATE messages SET mailbox_path = ?, is_deleted = 0 WHERE id = ?",
+            arguments: [destination, messageID]
+        )
+    }
+    #endif
 
     private func updateMessage(
         _ messageID: MessageID,
@@ -8191,7 +6903,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         action: String,
         transform: (MessageSummary) throws -> MessageSummary
     ) throws -> MessageSummary {
-        guard let existing = messages.first(where: { $0.id == messageID }) else {
+        guard let existing = (try? wholeMessages(ids: [messageID]))?.first else { // by id, not the whole mailbox
             throw PlainpostError.notFound("Message not found.")
         }
         let updated = try transform(existing)
@@ -8201,26 +6913,33 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     }
 
     public func createDraft(_ draft: Draft, actor: Actor) throws -> Draft {
+        try createDraft(draft, actor: actor, revision: DraftRevisionCheck())
+        return draft
+    }
+
+    /// A composed draft's save with its revision checks (#37): `revision.baseRevision` the stored draft must be at
+    /// (else `DraftRevisionConflict` local, nothing saved), `revision.serverBase` keep my version. Answers the saved
+    /// revision (nil without a core writer: the Swift seeding path keeps none).
+    @discardableResult
+    public func createDraft(_ draft: Draft, actor: Actor, revision: DraftRevisionCheck) throws -> Int64? {
         guard actor.permissions.createDrafts else {
             throw PlainpostError.permissionDenied("Actor is not allowed to create drafts.")
         }
 
-        try saveDraft(draft)
+        let saved = try saveDraft(draft, revision: revision)
         try appendAudit(actorID: actor.id, action: "draft.create", targetType: "draft", targetID: draft.id.rawValue)
-        return draft
+        return saved
     }
 
-    /// Commits an AI draft only while the account still has the Direct source
-    /// generation captured before provider work began.
+    /// Commits an AI reply draft only while the account's source, Direct or Sync Node, is
+    /// still at the generation captured before provider work began. The draft is local, as
+    /// any composed draft is; sending it goes to the account's own route.
     public func createAIDraft(
         _ draft: Draft,
         actor: Actor,
         expectedDirectSourceGeneration: Int64
     ) throws -> Draft {
-        try createDirectDraft(
-            draft, actor: actor,
-            expectedDirectSourceGeneration: expectedDirectSourceGeneration
-        )
+        try createSourceFencedDraft(draft, actor: actor, requirement: .unchanged, generation: expectedDirectSourceGeneration)
     }
 
     /// Persists a device-local draft only while its selected Direct source
@@ -8230,15 +6949,64 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         actor: Actor,
         expectedDirectSourceGeneration: Int64
     ) throws -> Draft {
+        try createSourceFencedDraft(draft, actor: actor, requirement: .direct, generation: expectedDirectSourceGeneration)
+    }
+
+    /// `createDirectDraft` with the draft's revision checks (#37, as `createDraft(_:actor:revision:)`). Answers the
+    /// saved revision.
+    @discardableResult
+    public func createDirectDraft(
+        _ draft: Draft,
+        actor: Actor,
+        expectedDirectSourceGeneration: Int64,
+        revision: DraftRevisionCheck
+    ) throws -> Int64? {
+        var saved: Int64?
+        try createSourceFencedDraft(
+            draft, actor: actor, requirement: .direct, generation: expectedDirectSourceGeneration, revision: revision,
+            savedRevision: &saved)
+        return saved
+    }
+
+    @discardableResult
+    private func createSourceFencedDraft(
+        _ draft: Draft,
+        actor: Actor,
+        requirement: CoreSourceFence.Requirement,
+        generation: Int64
+    ) throws -> Draft {
+        var saved: Int64?
+        return try createSourceFencedDraft(
+            draft, actor: actor, requirement: requirement, generation: generation, revision: DraftRevisionCheck(),
+            savedRevision: &saved)
+    }
+
+    @discardableResult
+    private func createSourceFencedDraft(
+        _ draft: Draft,
+        actor: Actor,
+        requirement: CoreSourceFence.Requirement,
+        generation: Int64,
+        revision: DraftRevisionCheck,
+        savedRevision: inout Int64?
+    ) throws -> Draft {
         guard actor.permissions.createDrafts else {
             throw PlainpostError.permissionDenied("Actor is not allowed to create drafts.")
         }
+        if let coreMailWriter {
+            // The source's kind is checked here; its generation again by the core in the save's transaction
+            // (`SaveDraft.expectedSourceGeneration`, P6-e), with the owner fence. A flip in between refuses the
+            // save: nothing is written, and no draft is ever deleted by the fence.
+            try sourceFence().require(requirement, accountID: draft.accountID, generation: generation)
+            savedRevision = try coreMailWriter.saveDraft(
+                draft, expectedHash: nil, expectedSourceGeneration: generation, revision: revision).revision
+            try appendAudit(actorID: actor.id, action: "draft.create", targetType: "draft", targetID: draft.id.rawValue)
+            return draft
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try databasePool.write { database in
-            try Self.requireDirectSource(
-                accountID: draft.accountID,
-                generation: expectedDirectSourceGeneration,
-                database: database
-            )
+            try Self.requireSeedingSource(requirement, accountID: draft.accountID, generation: generation, database: database)
             // Saving again under a draft's id never moves it to another account.
             if let owner = try String.fetchOne(
                 database, sql: "SELECT owner_account_id FROM drafts WHERE id = ?", arguments: [draft.id.rawValue]
@@ -8255,13 +7023,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try appendAudit(actorID: actor.id, action: "draft.create", targetType: "draft", targetID: draft.id.rawValue)
         return draft
-    }
-
-    public func draft(id: DraftID) throws -> Draft {
-        guard let draft = try readDraft(id: id) else {
-            throw PlainpostError.notFound("Draft not found.")
-        }
-        return draft
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func updateDraft(id: DraftID, patch: DraftPatch, actor: Actor) throws -> Draft {
@@ -8286,6 +7050,24 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         guard actor.permissions.createDrafts else {
             throw PlainpostError.permissionDenied("Actor is not allowed to update drafts.")
         }
+        if let coreMailWriter {
+            // `SaveDraft` over the same hash (P4-f2: the browser and AI draft routes, the CLI), the checks first.
+            let existing = try draft(id: id)
+            if let requiredIDPrefix, !id.rawValue.hasPrefix(requiredIDPrefix) {
+                throw PlainpostError.permissionDenied("This client cannot access that draft.")
+            }
+            if let requiredCreatorID, existing.createdBy != requiredCreatorID {
+                throw PlainpostError.permissionDenied("This client cannot access that draft.")
+            }
+            guard existing.contentHash == expectedHash else { throw DraftOptimisticUpdateError.conflict }
+            let updated = existing.applying(patch)
+            guard updated != existing else { return existing }
+            _ = try coreMailWriter.saveDraft(updated, expectedHash: expectedHash)
+            try appendAudit(actorID: actor.id, action: "draft.update", targetType: "draft", targetID: id.rawValue)
+            return updated
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let updated = try databasePool.write { database in
             guard let row = try Row.fetchOne(
                 database,
@@ -8322,62 +7104,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         return updated
-    }
-
-    public func drafts(
-        requiredIDPrefix: String,
-        requiredCreatorID: String,
-        accountID: AccountID,
-        limit: Int
-    ) throws -> [Draft] {
-        let safeLimit = max(1, min(limit, 1_000))
-        return try databasePool.read { database in
-            let rows = try Row.fetchAll(
-                database,
-                sql: """
-                    SELECT payload_json FROM drafts
-                    WHERE substr(id, 1, ?) = ?
-                      AND json_extract(payload_json, '$.createdBy') = ?
-                      AND COALESCE(
-                          json_extract(payload_json, '$.accountID.rawValue'),
-                          json_extract(payload_json, '$.accountID')
-                      ) = ?
-                    ORDER BY id
-                    LIMIT ?
-                    """,
-                arguments: [
-                    requiredIDPrefix.utf8.count,
-                    requiredIDPrefix,
-                    requiredCreatorID,
-                    accountID.rawValue,
-                    safeLimit,
-                ]
-            )
-            return try rows.map { row in
-                let draft = try decodeJSON(Draft.self, from: row["payload_json"])
-                guard draft.id.rawValue.hasPrefix(requiredIDPrefix),
-                      draft.createdBy == requiredCreatorID,
-                      draft.accountID == accountID else {
-                    throw PlainpostError.validationFailed("The stored device draft scope is invalid.")
-                }
-                return draft
-            }
-        }
-    }
-
-    /// The stored message an account holds under this Message-ID, if any.
-    public func messageID(accountID: AccountID, rfcMessageID: String) throws -> MessageID? {
-        try databasePool.read { database in
-            try String.fetchOne(
-                database,
-                sql: """
-                    SELECT id FROM messages
-                    WHERE account_id = ? AND rfc_message_id = ? AND is_deleted = 0
-                    ORDER BY id LIMIT 1
-                    """,
-                arguments: [accountID.rawValue, rfcMessageID]
-            ).map { MessageID($0) }
-        }
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func deleteDraft(
@@ -8390,6 +7119,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         guard actor.permissions.createDrafts else {
             throw PlainpostError.permissionDenied("Actor is not allowed to delete drafts.")
         }
+        if let coreMailWriter {
+            let existing = try draft(id: id)
+            guard id.rawValue.hasPrefix(requiredIDPrefix), existing.createdBy == requiredCreatorID else {
+                throw PlainpostError.permissionDenied("This client cannot access that draft.")
+            }
+            guard existing.contentHash == expectedHash else { throw DraftOptimisticUpdateError.conflict }
+            try coreMailWriter.deleteDraft(id, expectedHash: expectedHash)
+            try appendAudit(actorID: actor.id, action: "draft.delete", targetType: "draft", targetID: id.rawValue)
+            return
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try databasePool.write { database in
             guard let row = try Row.fetchOne(
                 database,
@@ -8419,6 +7160,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             )
         }
         try? flushAuditOutbox()
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func recordServerDraft(id: DraftID, uid: Int?, mailboxID: String, actor: Actor) throws -> Draft {
@@ -8436,6 +7180,17 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     /// retires its finished approval and denial jobs, so the new request's
     /// decision runs a job of its own.
     public func requestSend(draftID: DraftID, actor: Actor, reason: String?) throws -> SendRequest {
+        if let coreMailWriter {
+            // The core writes the request with the same refusals (P4-f2); an approved-delivery job
+            // queued before the switch still holds it, so the job half of the check runs here first.
+            let policyID = try SendRequestPolicy().requestSend(draft: try draft(id: draftID), actor: actor, reason: reason).id
+            try databasePool.read { database in try refuseReopeningSendRequestJobs(policyID, database: database) }
+            let id = try coreMailWriter.requestSend(draftID: draftID, actor: actor, reason: reason)
+            try appendAudit(actorID: actor.id, action: "send.request", targetType: "send_request", targetID: id.rawValue)
+            return try sendRequest(id: id)
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let draft = try draft(id: draftID)
         let request = try SendRequestPolicy().requestSend(draft: draft, actor: actor, reason: reason)
         try approvalLock.withLock {
@@ -8458,6 +7213,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try appendAudit(actorID: actor.id, action: "send.request", targetType: "send_request", targetID: request.id.rawValue)
         return request
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public static let sendRequestInProgressMessage =
@@ -8486,6 +7244,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 break
             }
         }
+        try refuseReopeningSendRequestJobs(id, database: database)
+    }
+
+    /// The job half of `refuseReopeningSendRequest`: an approved-delivery job for the request that
+    /// may have sent, or may still send.
+    private func refuseReopeningSendRequestJobs(_ id: SendRequestID, database: Database) throws {
         let states = try String.fetchAll(
             database,
             sql: """
@@ -8525,6 +7289,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         idempotencyKey: String,
         requiredDraftIDPrefix: String
     ) throws -> PlainpostApprovedDeliveryAuthorization {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let now = Date()
         let authorization = try databasePool.write { database in
             guard let draftRow = try Row.fetchOne(
@@ -8661,6 +7427,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         return authorization
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     private func approvedDeliveryInput(job: PlainpostDurableJob) throws -> PlainpostApprovalDecisionInput {
@@ -8694,25 +7463,19 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         )
     }
 
-    private func sendRequest(id: SendRequestID, database: Database) throws -> SendRequest? {
-        guard let row = try Row.fetchOne(
-            database,
-            sql: "SELECT payload_json FROM send_requests WHERE id = ?",
-            arguments: [id.rawValue]
-        ) else {
-            return nil
-        }
-        return try decodeJSON(SendRequest.self, from: row["payload_json"])
-    }
-
-    public func sendRequest(id: SendRequestID) throws -> SendRequest {
-        guard let request = try readSendRequest(id: id) else {
-            throw PlainpostError.notFound("Send request not found.")
-        }
-        return request
-    }
-
     public func cancelSendRequest(id: SendRequestID, actor: Actor) throws -> SendRequest {
+        if let coreMailWriter {
+            // `CancelSendRequest` in the core (P4-f2); the audit row stays the app DB's.
+            let request = try sendRequest(id: id)
+            guard Self.isCanonicalSendTransition(from: request.status, to: .cancelled) else {
+                throw PlainpostError.validationFailed("The send request is no longer eligible for this transition.")
+            }
+            try coreMailWriter.cancelSendRequest(requestID: id, actorID: actor.id)
+            try appendAudit(actorID: actor.id, action: "send.cancel", targetType: "send_request", targetID: id.rawValue)
+            return try sendRequest(id: id)
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let updated = try approvalLock.withLock {
             try databasePool.write { database in
                 guard let request = try sendRequest(id: id, database: database) else {
@@ -8738,10 +7501,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         return updated
-    }
-
-    public var approvalQueueRequests: [SendRequest] {
-        (try? readSendRequests()) ?? []
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func updateSendRequest(
@@ -8750,6 +7512,31 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         approvedBy: String?,
         approvedDraftHash: String?
     ) throws -> SendRequest {
+        if status == .denied, let coreMailWriter {
+            // `DenySend` in the core (P4-f1b); the audit row stays the app DB's.
+            let request = try sendRequest(id: id)
+            guard Self.isCanonicalSendTransition(from: request.status, to: status) else {
+                throw PlainpostError.validationFailed("The send request is no longer eligible for this transition.")
+            }
+            try coreMailWriter.denySend(requestID: id, actorID: approvedBy ?? request.requestedBy)
+            try appendAudit(actorID: approvedBy ?? request.requestedBy, action: "send.denied",
+                            targetType: "send_request", targetID: id.rawValue)
+            return try sendRequest(id: id)
+        }
+        if status == .deliveryUncertain, let coreMailWriter {
+            // A request claimed by an attempt that didn't route, which may have sent (P4-f3): the
+            // canonical transition, in the core (`SettleRoutedSend` without an operation).
+            let request = try sendRequest(id: id)
+            guard Self.isCanonicalSendTransition(from: request.status, to: status),
+                  try coreMailWriter.settleRoutedSend(requestID: id, to: status, deliveryOperationID: nil) else {
+                throw PlainpostError.validationFailed("The send request is no longer eligible for this transition.")
+            }
+            try appendAudit(actorID: approvedBy ?? request.requestedBy, action: "send.\(status.rawValue)",
+                            targetType: "send_request", targetID: id.rawValue)
+            return try sendRequest(id: id)
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let updated = try approvalLock.withLock {
             try databasePool.write { database in
                 guard let request = try sendRequest(id: id, database: database) else {
@@ -8779,6 +7566,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         return updated
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     /// Settles a send routed through the mail-intent journal, in one write
@@ -8791,6 +7581,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     /// or its exact replay was rejected). Returns false when nothing moved,
     /// so exactly one caller acts on a transition (the Sent copy).
     public func settleRoutedSendRequest(id: SendRequestID, operationID: String, to status: SendRequestStatus) throws -> Bool {
+        if let coreMailWriter {
+            // `SettleRoutedSend` in the core (P4-f3); the audit row stays the app DB's.
+            guard let request = try? sendRequest(id: id), request.deliveryOperationID == operationID else { return false }
+            guard try coreMailWriter.settleRoutedSend(requestID: id, to: status, deliveryOperationID: operationID) else {
+                return false
+            }
+            try appendAudit(actorID: request.approvedBy ?? request.requestedBy, action: "send.\(status.rawValue)",
+                            targetType: "send_request", targetID: id.rawValue)
+            return true
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let settled = try approvalLock.withLock {
             try databasePool.write { database -> Bool in
                 guard let request = try sendRequest(id: id, database: database),
@@ -8817,6 +7619,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         if settled { try? flushAuditOutbox() }
         return settled
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     private static func isCanonicalSendTransition(
@@ -8849,6 +7654,28 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         actor: Actor,
         deliveryOperationID: String?
     ) throws -> SendRequest {
+        if let coreMailWriter, let deliveryOperationID {
+            // A Sync Node account's approved send, which the mail-intent router sends (P4-f3):
+            // `ClaimRoutedSend` in the core; the approval policy and the audit rows are the app DB's.
+            let request = try sendRequest(id: id)
+            try ApprovalPolicy.validateApproval(request: request, currentDraftHash: currentDraftHash, actor: actor)
+            guard request.status == .pending || request.status == .approved else {
+                throw PlainpostError.validationFailed("Send request is already being processed or is no longer pending.")
+            }
+            if request.status == .approved, request.approvedDraftHash != currentDraftHash {
+                throw PlainpostError.validationFailed("Approved draft hash does not match the current draft.")
+            }
+            try coreMailWriter.claimRoutedSend(
+                requestID: id, actorID: actor.id, currentDraftHash: currentDraftHash, deliveryOperationID: deliveryOperationID
+            )
+            if request.status == .pending {
+                try appendAudit(actorID: actor.id, action: "send.approved", targetType: "send_request", targetID: id.rawValue)
+            }
+            try appendAudit(actorID: actor.id, action: "send.sending", targetType: "send_request", targetID: id.rawValue)
+            return try sendRequest(id: id)
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let request = try approvalLock.withLock {
             try databasePool.write { database in
                 guard let row = try Row.fetchOne(
@@ -8908,6 +7735,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         return request
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     private func insertAudit(
@@ -8961,23 +7791,32 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
+    /// A send request's local Sent copy (an approval, a browser reply). Its ID is the canonical ID
+    /// of the Message-ID it's sent with, as a direct send's, so the next Sent sync's copy is the
+    /// same row (P4-f2, message-identity-v1). Copies recorded before kept `msg_sent_<request>`;
+    /// `requestID` no longer names the copy.
     public func recordSentMessage(draft: Draft, requestID: SendRequestID, actor: Actor) throws -> MessageSummary {
         return try recordSentMessage(
             draft: draft,
-            messageID: MessageID("msg_sent_\(requestID.rawValue)"),
+            messageID: Self.sentCopyID(draft),
             actor: actor,
             auditAction: "message.sent_copy"
         )
     }
 
     public func recordDirectSentMessage(draft: Draft, actor: Actor) throws -> MessageSummary {
-        let rfcMessageID = "<\(draft.id.rawValue)@plainpost.local>"
         return try recordSentMessage(
             draft: draft,
-            messageID: MessageID(IMAPSyncService.canonicalMessageID(accountID: draft.accountID, rfcMessageID: rfcMessageID)),
+            messageID: Self.sentCopyID(draft),
             actor: actor,
             auditAction: "message.direct_send"
         )
+    }
+
+    /// The local Sent copy's ID: the canonical ID of `<draft ID@plainpost.local>`.
+    public static func sentCopyID(_ draft: Draft) -> MessageID {
+        MessageID(MailMessageIdentity.canonicalMessageID(
+            accountID: draft.accountID, rfcMessageID: "<\(draft.id.rawValue)@plainpost.local>"))
     }
 
     private func recordSentMessage(
@@ -8986,15 +7825,14 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         actor: Actor,
         auditAction: String
     ) throws -> MessageSummary {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let sentAt = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         let rfcMessageID = "<\(draft.id.rawValue)@plainpost.local>"
         let sentMailboxID = MailboxID("mbx_\(draft.accountID.rawValue)_sent")
         let message = try databasePool.write { database in
-            let sentMailbox = try String.fetchOne(
-                database,
-                sql: "SELECT sent_mailbox FROM accounts WHERE id = ?",
-                arguments: [draft.accountID.rawValue]
-            ) ?? "Sent"
+            let sentMailbox = try Self.registryAccounts(in: database)
+                .first { $0.accountID == draft.accountID.rawValue }?.sentMailbox ?? "Sent"
             var affectedMailboxOwnerIDs: Set<String> = []
             if let displacedMailbox = try Row.fetchOne(
                 database,
@@ -9019,7 +7857,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 subject: draft.subject,
                 preview: draft.bodyPlain,
                 smartCategory: .personal,
-                labels: ["Sent"],
+                labels: [],
                 isSeen: true,
                 mailboxPath: sentMailbox,
                 isDeleted: false,
@@ -9059,7 +7897,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             let values: [String?] = [
                 message.id.rawValue, draft.accountID.rawValue, message.threadID?.rawValue,
                 message.from.rawValue, message.fromDisplayName, message.subject, message.preview,
-                message.body, message.bodyHTML, message.smartCategory.rawValue,
+                message.smartCategory.rawValue,
                 labelsJSON(message.labels), "1", message.mailboxPath, "0",
                 String(sentAt.timeIntervalSince1970), rfcMessageID, message.inReplyTo,
                 labelsJSON(message.references), message.replyTo?.rawValue,
@@ -9070,10 +7908,10 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 sql: """
                     INSERT INTO messages (
                         id, account_id, thread_id, from_email, from_display_name, subject,
-                        preview, body_text, body_html, smart_category, labels_json, is_seen,
+                        preview, smart_category, labels_json, is_seen,
                         mailbox_path, is_deleted, sent_at, rfc_message_id, in_reply_to,
                         references_json, reply_to_email, to_emails, cc_emails
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         account_id = excluded.account_id,
                         thread_id = excluded.thread_id,
@@ -9081,8 +7919,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         from_display_name = excluded.from_display_name,
                         subject = excluded.subject,
                         preview = excluded.preview,
-                        body_text = excluded.body_text,
-                        body_html = excluded.body_html,
                         smart_category = excluded.smart_category,
                         labels_json = excluded.labels_json,
                         is_seen = excluded.is_seen,
@@ -9098,6 +7934,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 """,
                 arguments: StatementArguments(values)
             )
+            try Self.writeBodies(of: message, database: database)
+            // Plainpost sent it, so it knows exactly who was blind-copied.
+            try Self.recordBcc(draft.bcc, messageID: message.id, database: database)
             try importUserVisibleLabels(
                 message.labels,
                 database: database,
@@ -9171,6 +8010,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         MailStoreChangeSignal.post(scope: .mailbox)
         return message
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func recordSendWarning(requestID: SendRequestID, action: String, actor: Actor) {
@@ -9186,393 +8028,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         MailStoreChangeSignal.post(scope: .operations)
         return result
-    }
-
-    public func enqueueCoalescedInboxSyncJob(
-        _ input: PlainpostInboxSyncInput,
-        priority: Int? = nil,
-        idempotencyKey: String? = nil,
-        replaceTerminalDuplicate: Bool = true
-    ) throws -> PlainpostDurableJob {
-        let payload = try JSONEncoder().encode(input)
-        let accountID = input.accountID.rawValue
-        let effectivePriority = priority ?? input.schedulingPriority
-        let sourceIdentity = input.expectedDirectSourceGeneration.map { ":direct-generation:\($0)" } ?? ""
-        let canonicalIdentity = "sync-active:v6:\(accountID.utf8.count):\(accountID):\(input.scope.rawValue):\(Self.inboxSyncDurableIdentity(input))\(sourceIdentity)"
-        let explicitIdentity = idempotencyKey.map { key in
-            guard let generation = input.expectedDirectSourceGeneration else { return key }
-            return "sync-direct-request:v1:\(accountID.utf8.count):\(accountID):\(generation):\(key.utf8.count):\(key)"
-        }
-        let durableIdentity = Self.isBackgroundInboxSync(input)
-            ? canonicalIdentity
-            : (explicitIdentity ?? canonicalIdentity)
-        let request = PlainpostJobRequest(
-            kind: input.scope == .completeHistory ? .historicalSync : .inboxSync,
-            payloadJSON: String(decoding: payload, as: UTF8.self),
-            priority: effectivePriority,
-            idempotencyKey: durableIdentity,
-            replaceTerminalDuplicate: replaceTerminalDuplicate
-        )
-        let now = Date()
-        return try databasePool.write { database in
-            if let generation = input.expectedDirectSourceGeneration {
-                try Self.requireDirectSource(
-                    accountID: input.accountID, generation: generation, allowNodeFallback: true, database: database
-                )
-                if let existing = try Row.fetchOne(
-                    database,
-                    sql: "SELECT * FROM durable_jobs WHERE idempotency_key = ?",
-                    arguments: [durableIdentity]
-                ) {
-                    let job = try decodeJob(existing)
-                    let existingInput = try? JSONDecoder().decode(
-                        PlainpostInboxSyncInput.self, from: Data(job.payloadJSON.utf8)
-                    )
-                    guard job.kind == request.kind, existingInput == input else {
-                        throw NodeMailModeStoreError.generationConflict
-                    }
-                }
-            }
-            if Self.isBackgroundInboxSync(input) {
-                try retireCancellationRequestedBackgroundIdentity(
-                    matching: input,
-                    canonicalIdentity: durableIdentity,
-                    database: database
-                )
-            }
-            let activeJobRows = try Row.fetchAll(
-                database,
-                sql: """
-                    SELECT * FROM durable_jobs
-                    WHERE kind IN ('inbox-sync', 'historical-sync')
-                      AND state IN ('queued', 'running', 'paused')
-                      AND cancellation_requested = 0
-                    ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END, created_at, id
-                    """
-            )
-            let activeRows = try activeJobRows.lazy.compactMap { row -> (PlainpostDurableJob, PlainpostInboxSyncInput)? in
-                guard let activeInput = try? JSONDecoder().decode(
-                    PlainpostInboxSyncInput.self,
-                    from: Data((row["payload_json"] as String).utf8)
-                ), activeInput.accountID == input.accountID else {
-                    return nil
-                }
-                return (try decodeJob(row), activeInput)
-            }
-            if let equivalent = activeRows.first(where: {
-                Self.equivalentInboxSyncWork($0.1, input)
-            }) {
-                return try mergeEquivalentInboxSyncWork(
-                    equivalent.0,
-                    existingInput: equivalent.1,
-                    requestedInput: input,
-                    priority: effectivePriority,
-                    database: database,
-                    now: now
-                )
-            }
-            if let queuedBackground = activeRows.first(where: {
-                $0.0.state == .queued && Self.canUpgradeQueuedInboxSync($0.1, with: input)
-            }) {
-                let upgraded = try upgradeQueuedInboxSync(
-                    queuedBackground.0,
-                    with: input,
-                    priority: effectivePriority,
-                    database: database,
-                    now: now
-                )
-                return upgraded
-            }
-            return try enqueueJob(request, database: database, now: now)
-        }
-    }
-
-    private func retireCancellationRequestedBackgroundIdentity(
-        matching requestedInput: PlainpostInboxSyncInput,
-        canonicalIdentity: String,
-        database: Database
-    ) throws {
-        let rows = try Row.fetchAll(
-            database,
-            sql: """
-                SELECT id, payload_json FROM durable_jobs
-                WHERE kind IN ('inbox-sync', 'historical-sync')
-                  AND state = 'running'
-                  AND cancellation_requested = 1
-                  AND idempotency_key = ?
-                ORDER BY id
-                """,
-            arguments: [canonicalIdentity]
-        )
-        for row in rows {
-            guard let existingInput = try? JSONDecoder().decode(
-                PlainpostInboxSyncInput.self,
-                from: Data((row["payload_json"] as String).utf8)
-            ), Self.equivalentInboxSyncWork(existingInput, requestedInput) else {
-                continue
-            }
-            try database.execute(
-                sql: """
-                    UPDATE durable_jobs
-                    SET idempotency_key = ?
-                    WHERE id = ? AND state = 'running'
-                      AND cancellation_requested = 1
-                      AND idempotency_key = ?
-                    """,
-                arguments: [
-                    "retired:cancelled-predecessor:\(UUID().uuidString.lowercased())",
-                    row["id"] as String,
-                    canonicalIdentity,
-                ]
-            )
-            guard database.changesCount == 1 else {
-                throw PlainpostError.validationFailed(
-                    "Cancellation-requested inbox sync identity could not be retired."
-                )
-            }
-        }
-    }
-
-    private static func equivalentInboxSyncWork(
-        _ existing: PlainpostInboxSyncInput,
-        _ requested: PlainpostInboxSyncInput
-    ) -> Bool {
-        guard existing.accountID == requested.accountID,
-              existing.scope == requested.scope,
-              existing.expectedDirectSourceGeneration == requested.expectedDirectSourceGeneration else {
-            return false
-        }
-        if isBackgroundInboxSync(existing), isBackgroundInboxSync(requested) {
-            return true
-        }
-        return existing.trigger == requested.trigger
-    }
-
-    private static func isBackgroundInboxSync(_ input: PlainpostInboxSyncInput) -> Bool {
-        input.trigger == .schedule || input.trigger == .realTimeSignal
-    }
-
-    private static func inboxSyncDurableIdentity(_ input: PlainpostInboxSyncInput) -> String {
-        isBackgroundInboxSync(input) ? "background" : input.trigger.rawValue
-    }
-
-    private static func mergedBackgroundTrigger(
-        _ existing: PlainpostInboxSyncInput,
-        _ requested: PlainpostInboxSyncInput
-    ) -> PlainpostInboxSyncTrigger {
-        if existing.trigger == .schedule || requested.trigger == .schedule {
-            return .schedule
-        }
-        return .realTimeSignal
-    }
-
-    private static func canUpgradeQueuedInboxSync(
-        _ existing: PlainpostInboxSyncInput,
-        with requested: PlainpostInboxSyncInput
-    ) -> Bool {
-        existing.accountID == requested.accountID
-            && existing.expectedDirectSourceGeneration == requested.expectedDirectSourceGeneration
-            && (existing.trigger == .realTimeSignal || existing.trigger == .schedule)
-            && isStrongerInboxSyncWork(requested, than: existing)
-    }
-
-    private static func isStrongerInboxSyncWork(
-        _ existing: PlainpostInboxSyncInput,
-        than requested: PlainpostInboxSyncInput
-    ) -> Bool {
-        guard existing.accountID == requested.accountID else { return false }
-        guard existing.expectedDirectSourceGeneration == requested.expectedDirectSourceGeneration else { return false }
-        let scopeStrength: (PlainpostSyncScope) -> Int = {
-            switch $0 {
-            case .incremental: 0
-            case .recent: 1
-            case .completeHistory: 2
-            }
-        }
-        let existingScopeStrength = scopeStrength(existing.scope)
-        let requestedScopeStrength = scopeStrength(requested.scope)
-        let existingPriority = existing.schedulingPriority
-        let requestedPriority = requested.schedulingPriority
-        return existingScopeStrength >= requestedScopeStrength
-            && existingPriority >= requestedPriority
-            && (existingScopeStrength > requestedScopeStrength || existingPriority > requestedPriority)
-    }
-
-    private func upgradeQueuedInboxSync(
-        _ queued: PlainpostDurableJob,
-        with input: PlainpostInboxSyncInput,
-        priority: Int,
-        database: Database,
-        now: Date
-    ) throws -> PlainpostDurableJob {
-        let payloadJSON = String(
-            decoding: try JSONEncoder().encode(input),
-            as: UTF8.self
-        )
-        let kind: PlainpostOperationKind = input.scope == .completeHistory
-            ? .historicalSync
-            : .inboxSync
-        let scope = try Self.makeSyncJobScope(database: database, input: input)
-        try database.execute(
-            sql: """
-                UPDATE durable_jobs
-                SET kind = ?, payload_json = ?, priority = MAX(priority, ?), updated_at = ?
-                WHERE id = ? AND state = 'queued'
-                """,
-            arguments: [
-                kind.rawValue,
-                payloadJSON,
-                priority,
-                now.timeIntervalSince1970,
-                queued.id,
-            ]
-        )
-        guard database.changesCount == 1 else {
-            throw PlainpostError.validationFailed("Queued inbox sync job could not be upgraded.")
-        }
-        try Self.ensureSyncJobScope(database: database, jobID: queued.id, input: input)
-        try database.execute(
-            sql: """
-                UPDATE sync_job_scopes
-                SET scope_fingerprint = ?, mailbox_paths_json = ?, recent_message_limit = ?,
-                    download_complete_history = ?, incremental_only = ?, establishes_readiness = ?,
-                    reconciliation_generation = MAX(reconciliation_generation, ?)
-                WHERE job_id = ?
-                """,
-            arguments: [
-                scope.fingerprint,
-                String(decoding: try JSONEncoder().encode(scope.mailboxPaths), as: UTF8.self),
-                scope.recentMessageLimit,
-                scope.downloadCompleteHistory,
-                scope.incrementalOnly,
-                scope.establishesReadiness,
-                scope.reconciliationGeneration,
-                queued.id,
-            ]
-        )
-        guard database.changesCount == 1 else {
-            throw PlainpostError.validationFailed("Queued inbox sync scope could not be upgraded.")
-        }
-        try database.execute(
-            sql: """
-                UPDATE account_sync_readiness
-                SET sync_job_id = ?, scope_fingerprint = ?, updated_at = ?
-                WHERE account_id = ?
-                """,
-            arguments: [
-                queued.id,
-                scope.establishesReadiness ? scope.fingerprint : nil,
-                now.timeIntervalSince1970,
-                input.accountID.rawValue,
-            ]
-        )
-        guard let upgradedRow = try Row.fetchOne(
-            database,
-            sql: "SELECT * FROM durable_jobs WHERE id = ?",
-            arguments: [queued.id]
-        ) else {
-            throw PlainpostError.notFound("Inbox sync job not found.")
-        }
-        return try decodeJob(upgradedRow)
-    }
-
-    private func mergeEquivalentInboxSyncWork(
-        _ active: PlainpostDurableJob,
-        existingInput: PlainpostInboxSyncInput,
-        requestedInput: PlainpostInboxSyncInput,
-        priority: Int,
-        database: Database,
-        now: Date
-    ) throws -> PlainpostDurableJob {
-        guard Self.isBackgroundInboxSync(existingInput),
-              Self.isBackgroundInboxSync(requestedInput) else {
-            return try resumeCredentialBlockedInboxSyncIfNeeded(
-                active,
-                database: database,
-                now: now
-            )
-        }
-        let mergedInput = PlainpostInboxSyncInput(
-            accountID: existingInput.accountID,
-            trigger: Self.mergedBackgroundTrigger(existingInput, requestedInput),
-            scope: existingInput.scope,
-            expectedDirectSourceGeneration: existingInput.expectedDirectSourceGeneration
-        )
-        let mergedPayload = String(
-            decoding: try JSONEncoder().encode(mergedInput),
-            as: UTF8.self
-        )
-        try database.execute(
-            sql: """
-                UPDATE durable_jobs
-                SET payload_json = CASE WHEN state = 'running' THEN payload_json ELSE ? END,
-                    priority = MAX(priority, ?), updated_at = ?
-                WHERE id = ? AND state IN ('queued', 'running', 'paused')
-                """,
-            arguments: [mergedPayload, priority, now.timeIntervalSince1970, active.id]
-        )
-        guard database.changesCount == 1 else {
-            throw PlainpostError.validationFailed("Equivalent inbox sync job is no longer active.")
-        }
-        try Self.ensureSyncJobScope(
-            database: database,
-            jobID: active.id,
-            input: existingInput
-        )
-        if Self.requiresRemoteStateReconciliation(requestedInput) {
-            try database.execute(
-                sql: """
-                    UPDATE sync_job_scopes
-                    SET reconciliation_generation = reconciliation_generation + 1
-                    WHERE job_id = ?
-                    """,
-                arguments: [active.id]
-            )
-            guard database.changesCount == 1 else {
-                throw PlainpostError.validationFailed(
-                    "Equivalent inbox sync reconciliation could not be retained."
-                )
-            }
-        }
-        guard let mergedRow = try Row.fetchOne(
-            database,
-            sql: "SELECT * FROM durable_jobs WHERE id = ?",
-            arguments: [active.id]
-        ) else {
-            throw PlainpostError.notFound("Inbox sync job not found.")
-        }
-        return try resumeCredentialBlockedInboxSyncIfNeeded(
-            try decodeJob(mergedRow),
-            database: database,
-            now: now
-        )
-    }
-
-    private func resumeCredentialBlockedInboxSyncIfNeeded(
-        _ job: PlainpostDurableJob,
-        database: Database,
-        now: Date
-    ) throws -> PlainpostDurableJob {
-        guard job.state == .paused, job.pauseReason == "credentials-unavailable" else {
-            return job
-        }
-        try database.execute(
-            sql: """
-                UPDATE durable_jobs
-                SET state = 'queued', pause_reason = NULL, progress_phase = 'queued',
-                    progress_label = NULL, available_at = ?, updated_at = ?
-                WHERE id = ? AND state = 'paused' AND pause_reason = 'credentials-unavailable'
-                """,
-            arguments: [now.timeIntervalSince1970, now.timeIntervalSince1970, job.id]
-        )
-        guard let resumed = try Row.fetchOne(
-            database,
-            sql: "SELECT * FROM durable_jobs WHERE id = ?",
-            arguments: [job.id]
-        ) else {
-            throw PlainpostError.notFound("Inbox sync job not found.")
-        }
-        return try decodeJob(resumed)
     }
 
     package func resolvedSmartInboxInput(
@@ -9643,18 +8098,17 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         let payload = try JSONEncoder().encode(durableInput)
         let classifierDiscriminator = durableInput.resolvedSmartInboxClassifierIdentity.discriminator
         let now = Date()
+        // The Direct source the run is for, read before the write and kept in the job's payload (P6-e, decision 7).
+        let fence = try sourceFence()
+        try Self.requireSmartInboxDirectSource(input: durableInput, fence: fence)
         let result: PlainpostSmartInboxJobEnqueueResult = try databasePool.write { database in
             try Self.requireSmartInboxEnabled(in: database)
-            try Self.requireSmartInboxDirectSource(input: durableInput, database: database)
             if let requestedLabelID = durableInput.smartInboxRunRequest.requestedLabelID {
-                guard let labelRow = try Row.fetchOne(
-                    database,
-                    sql: "SELECT scope_account_id FROM mail_labels WHERE id = ?",
-                    arguments: [requestedLabelID]
-                ) else {
+                guard let requestedLabel = try coreReads().smartInboxLabelState(labelIDs: [requestedLabelID]).labels
+                    .first(where: { $0.id == requestedLabelID }) else {
                     throw MailLabelValidationError.unknownLabel
                 }
-                let rawAccountID: String? = labelRow["scope_account_id"]
+                let rawAccountID: String? = requestedLabel.scopeAccountID
                 let currentScope: PlainpostSmartInboxRunScope = rawAccountID
                     .map { .account(AccountID($0)) }
                     ?? .allAccounts
@@ -9867,10 +8321,38 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             }
             return .job(job)
         }
+        // A flip between the read and the commit: the job this call answers is for a source that is gone. It is
+        // cancelled by its ID (a job row is never deleted: its events and the activity UI keep it), and the
+        // enqueue is refused. A follow-up it queued carries the same generation, so its claim refuses it.
+        if case .job(let job) = result, let accountID = durableInput.accountID,
+           let generation = durableInput.expectedDirectSourceGeneration,
+           try !fence.isCurrent(accountID: accountID, generation: generation) {
+            try databasePool.write { database in _ = try cancelJob(database: database, id: job.id, now: Date()) }
+            MailStoreChangeSignal.post(scope: .operations)
+            throw NodeMailModeStoreError.generationConflict
+        }
         if durableInput.smartInboxRunMode == .rerunAll {
             MailStoreChangeSignal.post(scope: .operations)
         }
         return result
+    }
+
+    /// The writing-style learning run that is queued, running or paused, if any.
+    public func activeWritingStyleLearningJob() throws -> PlainpostDurableJob? {
+        try databasePool.read { database in
+            let rows = try Row.fetchAll(database, sql: """
+                SELECT * FROM durable_jobs
+                WHERE kind = 'ai-operation' AND state IN ('queued', 'running', 'paused')
+                ORDER BY created_at, id
+                """)
+            for row in rows {
+                guard let input = try? JSONDecoder().decode(
+                    PlainpostAIOperationInput.self, from: Data((row["payload_json"] as String).utf8)
+                ), input.operation == .learnWritingStyle else { continue }
+                return try decodeJob(row)
+            }
+            return nil
+        }
     }
 
     public func activeSmartInboxRerunJob() throws -> PlainpostDurableJob? {
@@ -9889,9 +8371,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         sourceGeneration: Int64
     ) throws -> PlainpostDurableJob? {
         try databasePool.read { database in
-            try Self.requireDirectSource(
-                accountID: accountID, generation: sourceGeneration, database: database
-            )
+            try Self.sourceFence(database).require(.direct, accountID: accountID, generation: sourceGeneration)
             return try activeSmartInboxRerunJob(
                 database: database,
                 classifierIdentity: nil,
@@ -9937,9 +8417,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         now: Date = Date()
     ) throws -> PlainpostDurableJob? {
         try databasePool.read { database in
-            try Self.requireDirectSource(
-                accountID: accountID, generation: sourceGeneration, database: database
-            )
+            try Self.sourceFence(database).require(.direct, accountID: accountID, generation: sourceGeneration)
             return try smartInboxActivityJob(
                 database: database, now: now,
                 selectedAccountID: accountID, selectedSourceGeneration: sourceGeneration
@@ -10122,52 +8600,10 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 ownership.kind.rawValue,
             ]
         )
-        if request.kind == .inboxSync || request.kind == .historicalSync,
-           let input = try? JSONDecoder().decode(
-               PlainpostInboxSyncInput.self,
-               from: Data(request.payloadJSON.utf8)
-           ) {
-            let scope = try Self.makeSyncJobScope(database: database, input: input)
-            try database.execute(
-                sql: """
-                INSERT INTO sync_job_scopes (
-                    job_id, scope_fingerprint, mailbox_paths_json, recent_message_limit,
-                    download_complete_history, incremental_only, establishes_readiness,
-                    reconciliation_generation
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                arguments: [
-                    job.id,
-                    scope.fingerprint,
-                    String(decoding: try JSONEncoder().encode(scope.mailboxPaths), as: UTF8.self),
-                    scope.recentMessageLimit,
-                    scope.downloadCompleteHistory,
-                    scope.incrementalOnly,
-                    scope.establishesReadiness,
-                    scope.reconciliationGeneration,
-                ]
-            )
-            try database.execute(
-                sql: """
-                    INSERT INTO account_sync_readiness (
-                        account_id, state, sync_job_id, scope_fingerprint, updated_at
-                    ) VALUES (?, 'pending', ?, ?, ?)
-                    ON CONFLICT(account_id) DO UPDATE SET
-                        state = 'pending', sync_job_id = excluded.sync_job_id,
-                        scope_fingerprint = excluded.scope_fingerprint, updated_at = excluded.updated_at
-                    """,
-                arguments: [
-                    input.accountID.rawValue,
-                    job.id,
-                    scope.establishesReadiness ? scope.fingerprint : nil,
-                    now.timeIntervalSince1970,
-                ]
-            )
-        }
         return job
     }
 
-    private struct SyncJobScope {
+    struct SyncJobScope {
         let fingerprint: String
         let mailboxPaths: [String]
         let recentMessageLimit: Int
@@ -10177,108 +8613,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         let reconciliationGeneration: Int
     }
 
-    private static func makeSyncJobScope(
-        database: Database,
-        input: PlainpostInboxSyncInput
-    ) throws -> SyncJobScope {
-        let accountID = input.accountID.rawValue
-        let preferenceRow = try Row.fetchOne(
-            database,
-            sql: "SELECT * FROM sync_preferences WHERE account_id = ?",
-            arguments: [accountID]
-        )
-        let preferences = MailSyncPreferences(
-            accountID: input.accountID,
-            downloadCompleteHistory: preferenceRow?["download_complete_history"] ?? false,
-            recentMessageLimit: preferenceRow?["recent_message_limit"] ?? 100,
-            realTimeMonitoringEnabled: preferenceRow?["real_time_monitoring_enabled"] ?? true
-        )
-        let mailboxPreferences = try Row.fetchAll(
-            database,
-            sql: """
-                SELECT mailbox_path, mode FROM mailbox_sync_preferences
-                WHERE account_id = ? ORDER BY mailbox_path
-                """,
-            arguments: [accountID]
-        ).compactMap { row -> MailboxSyncPreference? in
-            guard let mode = MailboxSyncMode(rawValue: row["mode"]) else { return nil }
-            return MailboxSyncPreference(
-                accountID: input.accountID,
-                mailboxPath: row["mailbox_path"],
-                mode: mode
-            )
-        }
-        let availableMailboxes = try Row.fetchAll(
-            database,
-            sql: "SELECT path, name, special_use FROM mailboxes WHERE account_id = ? ORDER BY path",
-            arguments: [accountID]
-        ).map { row in
-            let path: String = row["path"]
-            return Mailbox(
-                id: MailboxID("sync-scope-\(path)"),
-                accountID: input.accountID,
-                name: row["name"],
-                path: path,
-                specialUse: row["special_use"]
-            )
-        }
-        let effectiveModes = MailboxSyncSelection.effectiveModes(
-            availableMailboxes: availableMailboxes,
-            preferences: mailboxPreferences
-        )
-        let selectedModes = effectiveModes
-            .filter { $0.value != .off }
-            .sorted { $0.key < $1.key }
-        let mailboxPaths = selectedModes.map(\.key)
-        let fingerprint = Self.syncScopeFingerprint(
-            preferences: preferences,
-            selectedModes: selectedModes
-        )
-        let previouslyReadyForScope = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT 1 FROM account_sync_readiness
-                WHERE account_id = ? AND state = 'ready' AND scope_fingerprint = ?
-                """,
-            arguments: [accountID, fingerprint]
-        ) != nil
-        let establishesReadiness = input.scope != .incremental || previouslyReadyForScope
-        let wantsCompleteHistory = preferences.downloadCompleteHistory
-            || selectedModes.contains(where: { $0.value == .complete })
-        // A UIDVALIDITY change resets the phase to discovery, so a stale
-        // `complete` flag never counts as a finished download.
-        let finishedHistoryMailboxes = wantsCompleteHistory && !mailboxPaths.isEmpty
-            ? Set(try String.fetchAll(
-                database,
-                sql: """
-                    SELECT mailbox_path FROM mailbox_sync_state
-                    WHERE account_id = ? AND phase = 'backfill' AND complete = 1
-                    """,
-                arguments: [accountID]
-            ))
-            : []
-        let completeHistoryFinished = wantsCompleteHistory
-            && !mailboxPaths.isEmpty
-            && finishedHistoryMailboxes.isSuperset(of: mailboxPaths)
-        return SyncJobScope(
-            fingerprint: fingerprint,
-            mailboxPaths: mailboxPaths,
-            recentMessageLimit: preferences.recentMessageLimit,
-            downloadCompleteHistory: input.scope == .completeHistory
-                || preferences.downloadCompleteHistory
-                || selectedModes.contains(where: { $0.value == .complete }),
-            // A pending history import must still inspect older UIDs when a
-            // scheduled or real-time sync is the next pass after suspension.
-            // Once every selected mailbox finished it, new mail is fresh mail
-            // and the pass stays incremental, so Inbox arrivals can notify.
-            incrementalOnly: input.scope == .incremental
-                && (!wantsCompleteHistory || completeHistoryFinished),
-            establishesReadiness: establishesReadiness,
-            reconciliationGeneration: Self.requiresRemoteStateReconciliation(input) ? 1 : 0
-        )
-    }
-
-    private static func requiresRemoteStateReconciliation(_ input: PlainpostInboxSyncInput) -> Bool {
+    static func requiresRemoteStateReconciliation(_ input: PlainpostInboxSyncInput) -> Bool {
         input.trigger != .realTimeSignal
     }
 
@@ -10326,17 +8661,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
-    private func currentSyncScopeFingerprint(
-        database: Database,
-        accountID: AccountID
-    ) throws -> String {
-        try Self.makeSyncJobScope(
-            database: database,
-            input: PlainpostInboxSyncInput(accountID: accountID, trigger: .manual)
-        ).fingerprint
-    }
-
-    private static func syncScopeFingerprint(
+    static func syncScopeFingerprint(
         preferences: MailSyncPreferences,
         selectedModes: [(key: String, value: MailboxSyncMode)]
     ) -> String {
@@ -10344,6 +8669,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         let values = [
             "sync-scope-v1",
             String(preferences.recentMessageLimit),
+            preferences.keepDays.map { "days:\($0)" } ?? "count",
             preferences.downloadCompleteHistory ? "complete" : "recent",
         ] + selectedModes.flatMap { [$0.key, $0.value.rawValue] }
         for value in values {
@@ -10353,352 +8679,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             data.append(bytes)
         }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// Enroll a foreground request in one compatible durable execution, or an
-    /// ordinary serialized follower. Selection and revision admission are atomic.
-    public func requestForegroundInboxRefresh(
-        _ input: PlainpostInboxSyncInput
-    ) throws -> PlainpostForegroundInboxRefreshRequest {
-        guard let generation = input.expectedDirectSourceGeneration else {
-            throw NodeMailModeStoreError.generationConflict
-        }
-        return try databasePool.write { database in
-            try Self.requireDirectSource(accountID: input.accountID, generation: generation, allowNodeFallback: true, database: database)
-            let currentScope = try Self.makeSyncJobScope(database: database, input: input)
-            guard currentScope.mailboxPaths.contains(where: { $0.caseInsensitiveCompare("INBOX") == .orderedSame }) else {
-                throw PlainpostError.validationFailed("Enable INBOX sync before refreshing it.")
-            }
-            let rows = try Row.fetchAll(database, sql: """
-                SELECT j.*, s.mailbox_paths_json FROM durable_jobs j
-                JOIN sync_job_scopes s ON s.job_id = j.id
-                WHERE j.kind IN ('inbox-sync', 'historical-sync')
-                  AND j.state IN ('queued', 'running', 'paused') AND j.cancellation_requested = 0
-                ORDER BY CASE j.state WHEN 'running' THEN 0 ELSE 1 END, j.created_at, j.id
-                """)
-            var selected: PlainpostDurableJob?
-            for row in rows {
-                let job = try decodeJob(row)
-                guard let existing = try? JSONDecoder().decode(PlainpostInboxSyncInput.self, from: Data(job.payloadJSON.utf8)),
-                      existing.accountID == input.accountID,
-                      existing.expectedDirectSourceGeneration == generation else { continue }
-                let paths = try JSONDecoder().decode([String].self, from: Data((row["mailbox_paths_json"] as String).utf8))
-                // The recent limit is deliberately not a compatibility key:
-                // this request's entire configured window is captured below.
-                guard Set(paths) == Set(currentScope.mailboxPaths) else { continue }
-                selected = job
-                break
-            }
-            let createdJob = selected == nil
-            let job: PlainpostDurableJob
-            if let selected {
-                job = try resumeCredentialBlockedInboxSyncIfNeeded(selected, database: database, now: Date())
-            } else {
-                // Do not route back through normal scope coalescing: it may
-                // return an owner with an incompatible frozen mailbox selection.
-                // Existing account lease arbitration serializes this follower.
-                job = try enqueueJob(PlainpostJobRequest(
-                    kind: .inboxSync,
-                    payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-                    priority: input.schedulingPriority,
-                    idempotencyKey: "foreground-inbox:\(UUID().uuidString.lowercased())"
-                ), database: database, now: Date())
-            }
-            try database.execute(sql: """
-                UPDATE sync_job_scopes SET
-                    foreground_requested_revision = foreground_requested_revision + 1,
-                    foreground_requested_recent_limit = MAX(foreground_requested_recent_limit, ?)
-                WHERE job_id = ?
-                """, arguments: [currentScope.recentMessageLimit, job.id])
-            guard database.changesCount == 1,
-                  let revision = try Int64.fetchOne(database,
-                    sql: "SELECT foreground_requested_revision FROM sync_job_scopes WHERE job_id = ?",
-                    arguments: [job.id]) else {
-                throw PlainpostError.validationFailed("Foreground inbox request could not be admitted.")
-            }
-            return PlainpostForegroundInboxRefreshRequest(
-                jobID: job.id, accountID: input.accountID, sourceGeneration: generation,
-                revision: revision, recentMessageLimit: currentScope.recentMessageLimit, createdJob: createdJob
-            )
-        }
-    }
-
-    public func captureForegroundInboxRefresh(
-        jobID: String, leaseToken: String
-    ) throws -> IMAPForegroundRefreshDemand? {
-        try databasePool.read { database in
-            guard let pendingScope = try Row.fetchOne(database, sql: "SELECT * FROM sync_job_scopes WHERE job_id = ?", arguments: [jobID]),
-                  (pendingScope["foreground_requested_revision"] as Int64) > 0 else { return nil }
-            let (job, input, scope) = try foregroundInboxAuthority(database: database, jobID: jobID, requireCurrentSelection: false)
-            try validateRunningLease(database: database, jobID: jobID, leaseToken: leaseToken)
-            guard !job.cancellationRequested else { throw CancellationError() }
-            let revision: Int64 = scope["foreground_requested_revision"]
-            guard revision > 0 else { return nil }
-            if let receipt = try Self.foregroundReceipt(scope), receipt.revision >= revision,
-               try Self.foregroundUIDValidity(database: database, accountID: input.accountID, path: receipt.mailboxPath) == receipt.uidValidity {
-                return nil
-            }
-            return IMAPForegroundRefreshDemand(
-                revision: revision, recentMessageLimit: scope["foreground_requested_recent_limit"]
-            )
-        }
-    }
-
-    public func publishForegroundInboxRefresh(
-        jobID: String, leaseToken: String, demand: IMAPForegroundRefreshDemand,
-        mailboxPath: String, uidValidity: Int, targetUIDs: [Int], newlyDiscoveredCount: Int
-    ) throws {
-        try databasePool.write { database in
-            let (job, input, scope) = try foregroundInboxAuthority(database: database, jobID: jobID, requireCurrentSelection: false)
-            try validateRunningLease(database: database, jobID: jobID, leaseToken: leaseToken)
-            guard !job.cancellationRequested else { throw CancellationError() }
-            let requested: Int64 = scope["foreground_requested_revision"]
-            guard mailboxPath.caseInsensitiveCompare("INBOX") == .orderedSame,
-                  demand.revision > 0, demand.revision <= requested,
-                  try Self.foregroundUIDValidity(database: database, accountID: input.accountID, path: mailboxPath) == uidValidity else {
-                throw NodeMailModeStoreError.generationConflict
-            }
-            let cached = Set(try Int.fetchAll(database, sql: """
-                SELECT uid FROM mailbox_messages WHERE account_id = ? AND mailbox_path = ? AND uid_validity = ?
-                """, arguments: [input.accountID.rawValue, mailboxPath, uidValidity]))
-            guard Set(targetUIDs).count == targetUIDs.count,
-                  targetUIDs.count <= demand.recentMessageLimit,
-                  cached.isSuperset(of: targetUIDs) else {
-                throw PlainpostError.validationFailed("Foreground inbox window has not committed.")
-            }
-            if let existing = try Self.foregroundReceipt(scope), existing.revision > demand.revision { return }
-            let receipt = PlainpostForegroundInboxRefreshReceipt(
-                jobID: jobID, accountID: input.accountID,
-                sourceGeneration: input.expectedDirectSourceGeneration!,
-                revision: demand.revision, recentMessageLimit: demand.recentMessageLimit,
-                mailboxPath: mailboxPath, uidValidity: uidValidity, leaseToken: leaseToken, attempt: job.attempt,
-                committedMessageCount: targetUIDs.count, newlyDiscoveredMessageCount: newlyDiscoveredCount
-            )
-            try database.execute(sql: "UPDATE sync_job_scopes SET foreground_checkpoint_json = ? WHERE job_id = ?",
-                arguments: [String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self), jobID])
-        }
-    }
-
-    public func foregroundInboxRefreshReceipt(
-        _ request: PlainpostForegroundInboxRefreshRequest
-    ) throws -> PlainpostForegroundInboxRefreshReceipt? {
-        try databasePool.read { database in
-            let (job, input, scope) = try foregroundInboxAuthority(database: database, jobID: request.jobID)
-            guard input.accountID == request.accountID,
-                  input.expectedDirectSourceGeneration == request.sourceGeneration else {
-                throw NodeMailModeStoreError.generationConflict
-            }
-            if let receipt = try Self.foregroundReceipt(scope), receipt.revision >= request.revision,
-               receipt.recentMessageLimit >= request.recentMessageLimit,
-               receipt.jobID == request.jobID, receipt.accountID == request.accountID,
-               receipt.sourceGeneration == request.sourceGeneration,
-               try Self.foregroundUIDValidity(database: database, accountID: request.accountID, path: receipt.mailboxPath) == receipt.uidValidity {
-                // The original lease may now be completed/replaced. Its already
-                // published proof remains valid for this exact request revision.
-                return receipt
-            }
-            switch job.state {
-            case .completed, .failed, .cancelled, .deliveryUncertain:
-                throw PlainpostError.validationFailed(job.errorMessage ?? "A fresh inbox checkpoint is unavailable.")
-            case .paused:
-                throw PlainpostError.validationFailed("Inbox sync is paused. Check the account and retry.")
-            case .queued, .running:
-                guard !job.cancellationRequested else { throw CancellationError() }
-                return nil
-            }
-        }
-    }
-
-    private func foregroundInboxAuthority(
-        database: Database, jobID: String, requireCurrentSelection: Bool = true
-    ) throws -> (PlainpostDurableJob, PlainpostInboxSyncInput, Row) {
-        guard let row = try Row.fetchOne(database, sql: "SELECT * FROM durable_jobs WHERE id = ?", arguments: [jobID]),
-              let scope = try Row.fetchOne(database, sql: "SELECT * FROM sync_job_scopes WHERE job_id = ?", arguments: [jobID]) else {
-            throw PlainpostError.validationFailed("Foreground inbox job is unavailable.")
-        }
-        let job = try decodeJob(row)
-        let input = try JSONDecoder().decode(PlainpostInboxSyncInput.self, from: Data(job.payloadJSON.utf8))
-        guard job.kind == .inboxSync || job.kind == .historicalSync,
-              let generation = input.expectedDirectSourceGeneration else { throw NodeMailModeStoreError.generationConflict }
-        try Self.requireDirectSource(accountID: input.accountID, generation: generation, allowNodeFallback: true, database: database)
-        let paths = try JSONDecoder().decode([String].self, from: Data((scope["mailbox_paths_json"] as String).utf8))
-        guard paths.contains(where: { $0.caseInsensitiveCompare("INBOX") == .orderedSame }) else {
-            throw PlainpostError.validationFailed("The frozen sync scope does not include INBOX.")
-        }
-        // A UI policy change invalidates its observer, not the independent
-        // worker finishing an already admitted, source-fenced frozen scope.
-        if requireCurrentSelection,
-           Set(paths) != Set(try Self.makeSyncJobScope(database: database, input: input).mailboxPaths) {
-            throw PlainpostError.validationFailed("The selected inbox sync scope changed. Refresh again.")
-        }
-        return (job, input, scope)
-    }
-
-    private static func foregroundReceipt(_ row: Row) throws -> PlainpostForegroundInboxRefreshReceipt? {
-        guard let json: String = row["foreground_checkpoint_json"] else { return nil }
-        return try JSONDecoder().decode(PlainpostForegroundInboxRefreshReceipt.self, from: Data(json.utf8))
-    }
-
-    private static func foregroundUIDValidity(database: Database, accountID: AccountID, path: String) throws -> Int? {
-        try Int.fetchOne(database, sql: "SELECT uid_validity FROM mailbox_sync_state WHERE account_id = ? AND mailbox_path = ?",
-            arguments: [accountID.rawValue, path])
-    }
-
-    public func syncExecutionScope(jobID: String) throws -> PlainpostSyncExecutionScope? {
-        try databasePool.read { database in
-            guard let row = try Row.fetchOne(
-                database,
-                sql: "SELECT * FROM sync_job_scopes WHERE job_id = ?",
-                arguments: [jobID]
-            ) else {
-                return nil
-            }
-            let paths = try JSONDecoder().decode(
-                [String].self,
-                from: Data((row["mailbox_paths_json"] as String).utf8)
-            )
-            return PlainpostSyncExecutionScope(
-                mailboxPaths: paths,
-                recentMessageLimit: row["recent_message_limit"],
-                downloadCompleteHistory: row["download_complete_history"],
-                incrementalOnly: row["incremental_only"]
-            )
-        }
-    }
-
-    public func smartInboxReadiness() throws -> PlainpostSmartInboxReadiness {
-        try databasePool.read { database in
-            try smartInboxReadiness(database: database)
-        }
-    }
-
-    public func smartInboxSyncBlockers() throws -> [PlainpostSyncBlocker] {
-        try smartInboxSyncBlockers(selectedDirectSource: nil)
-    }
-
-    public func smartInboxSyncBlockers(
-        accountID: AccountID,
-        sourceGeneration: Int64
-    ) throws -> [PlainpostSyncBlocker] {
-        try smartInboxSyncBlockers(selectedDirectSource: (accountID, sourceGeneration))
-    }
-
-    private func smartInboxSyncBlockers(
-        selectedDirectSource: (AccountID, Int64)?
-    ) throws -> [PlainpostSyncBlocker] {
-        try databasePool.read { database in
-            if let (accountID, generation) = selectedDirectSource {
-                try Self.requireDirectSource(
-                    accountID: accountID, generation: generation, database: database
-                )
-            }
-            let accounts = try Row.fetchAll(
-                database,
-                sql: selectedDirectSource == nil
-                    ? "SELECT id, email FROM accounts ORDER BY id"
-                    : "SELECT id, email FROM accounts WHERE id = ? ORDER BY id",
-                arguments: selectedDirectSource.map { [$0.0.rawValue] } ?? []
-            )
-            let readinessRows = try Row.fetchAll(
-                database,
-                sql: selectedDirectSource == nil
-                    ? "SELECT account_id, state, scope_fingerprint FROM account_sync_readiness"
-                    : "SELECT account_id, state, scope_fingerprint FROM account_sync_readiness WHERE account_id = ?",
-                arguments: selectedDirectSource.map { [$0.0.rawValue] } ?? []
-            )
-            let readiness = Dictionary(uniqueKeysWithValues: readinessRows.map { row in
-                (
-                    row["account_id"] as String,
-                    (row["state"] as String, row["scope_fingerprint"] as String?)
-                )
-            })
-            let selectedJobPredicate = selectedDirectSource == nil
-                ? ""
-                : " AND ownership_kind = 'account' AND owner_account_id = ?"
-            let activeSyncAccountIDs = Set(try String.fetchAll(
-                database,
-                sql: """
-                    SELECT DISTINCT json_extract(payload_json, '$.accountID')
-                    FROM durable_jobs
-                    WHERE kind IN ('inbox-sync', 'historical-sync')
-                      AND state IN ('queued', 'running')
-                      \(selectedJobPredicate)
-                    """,
-                arguments: selectedDirectSource.map { [$0.0.rawValue] } ?? []
-            ))
-            return try accounts.compactMap { account in
-                let accountID: String = account["id"]
-                let accountEmail: String = account["email"]
-                let currentFingerprint = try currentSyncScopeFingerprint(
-                    database: database,
-                    accountID: AccountID(accountID)
-                )
-                if let readinessRow = readiness[accountID],
-                   readinessRow.0 != "failed",
-                   readinessRow.1 == currentFingerprint {
-                    if activeSyncAccountIDs.contains(accountID) {
-                        return PlainpostSyncBlocker(
-                            accountID: AccountID(accountID),
-                            accountEmail: accountEmail,
-                            state: .waitingForSync
-                        )
-                    }
-                    if readinessRow.0 == "pending" {
-                        return PlainpostSyncBlocker(
-                            accountID: AccountID(accountID),
-                            accountEmail: accountEmail,
-                            state: .waitingForSync
-                        )
-                    }
-                    return nil
-                }
-                return PlainpostSyncBlocker(
-                    accountID: AccountID(accountID),
-                    accountEmail: accountEmail,
-                    state: .waitingForSuccessfulSync
-                )
-            }
-        }
-    }
-
-    private func smartInboxReadiness(database: Database) throws -> PlainpostSmartInboxReadiness {
-        let accountIDs = try String.fetchAll(database, sql: "SELECT id FROM accounts ORDER BY id")
-        let rows = try Row.fetchAll(
-            database,
-            sql: "SELECT account_id, state, scope_fingerprint FROM account_sync_readiness"
-        )
-        let readiness = Dictionary(uniqueKeysWithValues: rows.map { row in
-            (
-                row["account_id"] as String,
-                (row["state"] as String, row["scope_fingerprint"] as String?)
-            )
-        })
-        if try accountIDs.contains(where: { accountID in
-            guard let row = readiness[accountID], row.0 != "failed" else { return true }
-            return row.1 != (try currentSyncScopeFingerprint(
-                database: database,
-                accountID: AccountID(accountID)
-            ))
-        }) {
-            return .waitingForSuccessfulSync
-        }
-        let hasActiveSync = try Bool.fetchOne(
-            database,
-            sql: """
-                SELECT EXISTS(
-                    SELECT 1 FROM durable_jobs
-                    WHERE kind IN ('inbox-sync', 'historical-sync')
-                      AND state IN ('queued', 'running')
-                )
-                """
-        ) ?? false
-        if hasActiveSync {
-            return .waitingForSync
-        }
-        if accountIDs.contains(where: { readiness[$0]?.0 == "pending" }) {
-            return .waitingForSync
-        }
-        return .ready
     }
 
     public func job(id: String) throws -> PlainpostDurableJob {
@@ -10745,9 +8725,24 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         )
     }
 
+    /// When the next job queued for later becomes due, counting only jobs never yet attempted
+    /// (an Undo window, a scheduled start), not a retry backoff: those have run and failed, and
+    /// a worker that wakes for them would burn the job's attempts while the device is offline.
+    public func earliestDeferredFirstAttemptJobAvailability(
+        strictlyAfterReadyCutoff date: Date,
+        allowedKinds: Set<PlainpostOperationKind>
+    ) throws -> Date? {
+        try earliestQueuedJobAvailability(
+            strictlyAfter: date,
+            allowedKinds: allowedKinds,
+            firstAttemptOnly: true
+        )
+    }
+
     private func earliestQueuedJobAvailability(
         strictlyAfter date: Date?,
-        allowedKinds: Set<PlainpostOperationKind>
+        allowedKinds: Set<PlainpostOperationKind>,
+        firstAttemptOnly: Bool = false
     ) throws -> Date? {
         guard !allowedKinds.isEmpty else { return nil }
         let kinds = allowedKinds.map(\.rawValue).sorted()
@@ -10769,6 +8764,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         FROM durable_jobs
                         WHERE state = 'queued'
                           \(availabilityClause)
+                          \(firstAttemptOnly ? "AND attempt = 0" : "")
                           AND kind IN (\(placeholders))
                         """,
                     arguments: arguments
@@ -10818,9 +8814,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         do {
             return try databasePool.read { database in
                 if let (accountID, generation) = selectedDirectSource {
-                    try Self.requireDirectSource(
-                        accountID: accountID, generation: generation, database: database
-                    )
+                    try Self.sourceFence(database).require(.direct, accountID: accountID, generation: generation)
                 }
                 let ownerPredicate = selectedDirectSource == nil
                     ? ""
@@ -11073,15 +9067,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     resolution: .cancel,
                     now: now
                 )
-                try self.updateSyncReadiness(
-                    database: database,
-                    syncJobID: jobID,
-                    state: "failed",
-                    updatedAt: now
-                )
-            }
-            for jobID in expiredCancellationJobIDs where try self.isSyncJob(database: database, id: jobID) {
-                try self.resumeSystemPausedSmartInboxWhenSyncInactive(database: database, now: now)
             }
             try database.execute(
                 sql: """
@@ -11128,62 +9113,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             let requeuedExpiredCount = database.changesCount
 
             var cancelledDuplicateCount = 0
-            if allowedKinds.contains(.inboxSync) || allowedKinds.contains(.historicalSync) {
-                let rows = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT * FROM durable_jobs
-                        WHERE kind IN ('inbox-sync', 'historical-sync')
-                          AND state IN ('queued', 'running', 'paused')
-                          AND cancellation_requested = 0
-                        ORDER BY CASE state WHEN 'running' THEN 0 ELSE 1 END, created_at, id
-                        """
-                )
-                var retainedSyncWork: [(job: PlainpostDurableJob, input: PlainpostInboxSyncInput)] = []
-                for row in rows {
-                    guard let input = try? JSONDecoder().decode(
-                        PlainpostInboxSyncInput.self,
-                        from: Data((row["payload_json"] as String).utf8)
-                    ), let candidate = try? decodeJob(row) else { continue }
-                    guard let retainedIndex = retainedSyncWork.firstIndex(where: {
-                        Self.equivalentInboxSyncWork($0.input, input)
-                    }) else {
-                        retainedSyncWork.append((candidate, input))
-                        continue
-                    }
-                    guard candidate.state != .running else {
-                        retainedSyncWork.append((candidate, input))
-                        continue
-                    }
-                    let retained = retainedSyncWork[retainedIndex]
-                    let merged = try mergeEquivalentInboxSyncWork(
-                        retained.job,
-                        existingInput: retained.input,
-                        requestedInput: input,
-                        priority: candidate.priority,
-                        database: database,
-                        now: now
-                    )
-                    try database.execute(
-                        sql: """
-                            UPDATE durable_jobs
-                            SET state = 'cancelled', error_code = 'SUPERSEDED_INBOX_SYNC',
-                                error_message = 'Superseded by equivalent active inbox sync work.',
-                                lease_token = NULL, lease_expires_at = NULL, updated_at = ?
-                            WHERE id = ? AND state IN ('queued', 'paused')
-                            """,
-                        arguments: [now.timeIntervalSince1970, row["id"] as String]
-                    )
-                    cancelledDuplicateCount += database.changesCount
-                    if database.changesCount == 1,
-                       let mergedInput = try? JSONDecoder().decode(
-                           PlainpostInboxSyncInput.self,
-                           from: Data(merged.payloadJSON.utf8)
-                       ) {
-                        retainedSyncWork[retainedIndex] = (merged, mergedInput)
-                    }
-                }
-            }
             if allowedKinds.contains(.aiOperation) {
                 let rows = try Row.fetchAll(
                     database,
@@ -11285,14 +9214,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         now: Date = Date(),
         leaseDuration: TimeInterval = 120,
         allowedKinds: Set<PlainpostOperationKind>?,
-        selectedDirectAccountID: AccountID? = nil,
-        expectedDirectSourceGeneration: Int64? = nil,
-        everyDirectAccount: Bool = false,
         onlyJobID: String? = nil
     ) throws -> PlainpostDurableJob? {
-        guard (selectedDirectAccountID == nil) == (expectedDirectSourceGeneration == nil) else {
-            throw PlainpostError.validationFailed("A selected Direct claim requires account and source generation.")
-        }
         if let allowedKinds, allowedKinds.isEmpty {
             return nil
         }
@@ -11300,19 +9223,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         let kindClause = kindValues.isEmpty
             ? ""
             : "AND kind IN (\(Array(repeating: "?", count: kindValues.count).joined(separator: ", ")))"
-        let ownerClause = selectedDirectAccountID == nil
-            ? "" : "AND ownership_kind = 'account' AND owner_account_id = ?"
-        func scopedArguments(_ values: StatementArguments) -> StatementArguments {
-            var result = values
-            if let selectedDirectAccountID {
-                _ = result.append(contentsOf: StatementArguments([selectedDirectAccountID.rawValue]))
-            }
-            return result
-        }
         var selectArguments: StatementArguments = [now.timeIntervalSince1970, now.timeIntervalSince1970]
-        if let selectedDirectAccountID {
-            _ = selectArguments.append(contentsOf: StatementArguments([selectedDirectAccountID.rawValue]))
-        }
         _ = selectArguments.append(contentsOf: StatementArguments(kindValues))
         // A caller waiting on its own job claims only that one, never an older job of the same kind.
         let onlyJobClause = onlyJobID == nil ? "" : "AND id = ?"
@@ -11321,13 +9232,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         let claimResult: (job: PlainpostDurableJob?, acknowledgedPauseCount: Int, cancelledExpiredCount: Int) =
             try databasePool.write { database in
-            if let selectedDirectAccountID, let expectedDirectSourceGeneration {
-                try Self.requireDirectSource(
-                    accountID: selectedDirectAccountID,
-                    generation: expectedDirectSourceGeneration,
-                    database: database
-                )
-            }
             let expiredCancellationJobIDs = try String.fetchAll(
                 database,
                 sql: """
@@ -11335,10 +9239,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     WHERE state = 'running' AND cancellation_requested = 1
                       AND COALESCE(lease_expires_at, 0) < ?
                       AND kind != 'approved-delivery'
-                      \(ownerClause)
                     ORDER BY id
                     """,
-                arguments: scopedArguments([now.timeIntervalSince1970])
+                arguments: [now.timeIntervalSince1970]
             )
             // An expired approved delivery may already have crossed the SMTP
             // boundary, so a cancellation cannot make it `cancelled`; it is
@@ -11350,9 +9253,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     WHERE state = 'running' AND cancellation_requested = 1
                       AND COALESCE(lease_expires_at, 0) < ?
                       AND kind != 'approved-delivery'
-                      \(ownerClause)
                 """,
-                arguments: scopedArguments([now.timeIntervalSince1970, now.timeIntervalSince1970])
+                arguments: [now.timeIntervalSince1970, now.timeIntervalSince1970]
             )
             for jobID in expiredCancellationJobIDs {
                 try self.recordSmartInboxReclassificationCompletion(
@@ -11367,30 +9269,20 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     resolution: .cancel,
                     now: now
                 )
-                try self.updateSyncReadiness(
-                    database: database,
-                    syncJobID: jobID,
-                    state: "failed",
-                    updatedAt: now
-                )
             }
-            if selectedDirectAccountID == nil, !everyDirectAccount {
-                for jobID in expiredCancellationJobIDs where try self.isSyncJob(database: database, id: jobID) {
-                    try self.resumeSystemPausedSmartInboxWhenSyncInactive(database: database, now: now)
-                }
-            }
-            try database.execute(
+            #if DEBUG
+            if self.coreMailWriter == nil, self.seedsCoreTables { try database.execute(
                 sql: """
                     UPDATE account_sync_readiness
                     SET state = 'failed', updated_at = ?
                     WHERE state != 'failed' AND sync_job_id IN (
                         SELECT id FROM durable_jobs
                         WHERE state = 'cancelled' AND cancellation_requested = 1
-                          \(ownerClause)
-                    )
+                        )
                 """,
-                arguments: scopedArguments([now.timeIntervalSince1970])
-            )
+                arguments: [now.timeIntervalSince1970]
+            ) }
+            #endif
             try database.execute(
                 sql: """
                     UPDATE durable_jobs
@@ -11405,16 +9297,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                       AND cancellation_requested = 0
                       AND pause_requested = 1
                       AND COALESCE(lease_expires_at, 0) < ?
-                      \(ownerClause)
                     """,
-                arguments: scopedArguments([now.timeIntervalSince1970, now.timeIntervalSince1970])
+                arguments: [now.timeIntervalSince1970, now.timeIntervalSince1970]
             )
             let acknowledgedPauseCount = database.changesCount
             // A requeued delivery could never be claimed again (one attempt,
             // already spent) and would sit `queued` with no review prompt.
-            try self.markExpiredApprovedDeliveriesUncertain(
-                database: database, now: now, selectedAccountID: selectedDirectAccountID
-            )
+            try self.markExpiredApprovedDeliveriesUncertain(database: database, now: now)
             // Keep one attempt available, as background recovery does, so an
             // expired one-shot job such as a deny is not requeued dead.
             try database.execute(
@@ -11429,9 +9318,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                       AND cancellation_requested = 0
                       AND pause_requested = 0
                       AND COALESCE(lease_expires_at, 0) < ?
-                      \(ownerClause)
                     """,
-                arguments: scopedArguments([now.timeIntervalSince1970, now.timeIntervalSince1970])
+                arguments: [now.timeIntervalSince1970, now.timeIntervalSince1970]
             )
             let rows = try Row.fetchAll(
                 database,
@@ -11447,7 +9335,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                           'low-power',
                           'smart-inbox-follow-up'
                       ))
-                      \(ownerClause)
                     \(kindClause)
                     \(onlyJobClause)
                     ORDER BY priority DESC, available_at, created_at
@@ -11459,10 +9346,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     candidate,
                     database: database,
                     now: now,
-                    explicitAllowedKindValues: allowedKinds == nil ? nil : kindValues,
-                    selectedAccountID: selectedDirectAccountID,
-                    selectedSourceGeneration: expectedDirectSourceGeneration,
-                    requiresOwnDirectGeneration: everyDirectAccount
+                    explicitAllowedKindValues: allowedKinds == nil ? nil : kindValues
                 )
             }) else {
                 return (nil, acknowledgedPauseCount, expiredCancellationJobIDs.count)
@@ -11499,55 +9383,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         _ row: Row,
         database: Database,
         now: Date,
-        explicitAllowedKindValues: [String]?,
-        selectedAccountID: AccountID?,
-        selectedSourceGeneration: Int64?,
-        requiresOwnDirectGeneration: Bool = false
+        explicitAllowedKindValues: [String]?
     ) throws -> Bool {
         let kind = PlainpostOperationKind(rawValue: row["kind"] as String)
-        if requiresOwnDirectGeneration {
-            // The device-wide iOS worker: a mailbox job runs only at its own account's
-            // current Direct generation, so one account's source switch strands only its jobs.
-            let payload = Data((row["payload_json"] as String).utf8)
-            let owner: (AccountID?, Int64?)?
-            switch kind {
-            case .inboxSync, .historicalSync:
-                owner = (try? JSONDecoder().decode(PlainpostInboxSyncInput.self, from: payload))
-                    .map { ($0.accountID, $0.expectedDirectSourceGeneration) }
-            case .mailboxFlag:
-                owner = (try? JSONDecoder().decode(PlainpostMailboxFlagInput.self, from: payload))
-                    .map { ($0.accountID, $0.expectedDirectSourceGeneration) }
-            case .mailboxArchive:
-                owner = (try? JSONDecoder().decode(PlainpostMailboxArchiveInput.self, from: payload))
-                    .map { ($0.accountID, $0.expectedDirectSourceGeneration) }
-            default:
-                owner = nil
-            }
-            if kind == .inboxSync || kind == .historicalSync || kind == .mailboxFlag || kind == .mailboxArchive {
-                guard let owner, let accountID = owner.0, let generation = owner.1,
-                      (try? Self.requireDirectSource(accountID: accountID, generation: generation, allowNodeFallback: true, database: database)) != nil
-                else { return false }
-            }
-        }
-        if let selectedAccountID, let selectedSourceGeneration {
-            let payload = Data((row["payload_json"] as String).utf8)
-            switch kind {
-            case .inboxSync, .historicalSync:
-                guard let input = try? JSONDecoder().decode(PlainpostInboxSyncInput.self, from: payload),
-                      input.accountID == selectedAccountID,
-                      input.expectedDirectSourceGeneration == selectedSourceGeneration else { return false }
-            case .mailboxFlag:
-                guard let input = try? JSONDecoder().decode(PlainpostMailboxFlagInput.self, from: payload),
-                      input.accountID == selectedAccountID,
-                      input.expectedDirectSourceGeneration == selectedSourceGeneration else { return false }
-            case .mailboxArchive:
-                guard let input = try? JSONDecoder().decode(PlainpostMailboxArchiveInput.self, from: payload),
-                      input.accountID == selectedAccountID,
-                      input.expectedDirectSourceGeneration == selectedSourceGeneration else { return false }
-            default:
-                break
-            }
-        }
         if kind == .aiOperation,
            let input = try? JSONDecoder().decode(
                PlainpostAIOperationInput.self,
@@ -11560,29 +9398,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 return false
             }
         }
-        if kind == .aiOperation,
-           let input = try? JSONDecoder().decode(
-               PlainpostAIOperationInput.self,
-               from: Data((row["payload_json"] as String).utf8)
-           ),
-           input.operation == .recategorizeInbox,
-           try hasActiveBlockingSync(database: database, selectedAccountID: selectedAccountID) {
-            return false
-        }
-        let aiKindValues = [
-            PlainpostOperationKind.aiOperation.rawValue,
-            PlainpostOperationKind.searchRebuild.rawValue,
-        ]
+        let aiKindValues = [PlainpostOperationKind.aiOperation.rawValue]
         let serializedKindValues: [String]
-        if kind == .aiOperation || kind == .searchRebuild {
+        if kind == .aiOperation {
             serializedKindValues = aiKindValues
         } else if let explicitAllowedKindValues {
             serializedKindValues = explicitAllowedKindValues.filter { !aiKindValues.contains($0) }
-        } else if kind == .inboxSync || kind == .historicalSync {
-            serializedKindValues = [
-                PlainpostOperationKind.inboxSync.rawValue,
-                PlainpostOperationKind.historicalSync.rawValue,
-            ]
         } else {
             return true
         }
@@ -11590,37 +9411,16 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         let placeholders = Array(repeating: "?", count: serializedKindValues.count).joined(separator: ", ")
         var arguments: StatementArguments = [now.timeIntervalSince1970]
         _ = arguments.append(contentsOf: StatementArguments(serializedKindValues))
-        if let selectedAccountID {
-            _ = arguments.append(contentsOf: StatementArguments([selectedAccountID.rawValue]))
-        }
         let runningRows = try Row.fetchAll(
             database,
             sql: """
                 SELECT kind, payload_json FROM durable_jobs
                 WHERE state = 'running' AND lease_expires_at >= ?
                   AND kind IN (\(placeholders))
-                  \(selectedAccountID == nil ? "" : "AND ownership_kind = 'account' AND owner_account_id = ?")
                 """,
             arguments: arguments
         )
-        guard kind == .inboxSync || kind == .historicalSync,
-              let candidateInput = try? JSONDecoder().decode(
-                  PlainpostInboxSyncInput.self,
-                  from: Data((row["payload_json"] as String).utf8)
-              ) else {
-            return runningRows.isEmpty
-        }
-        return runningRows.allSatisfy { runningRow in
-            guard let runningKind = PlainpostOperationKind(rawValue: runningRow["kind"] as String),
-                  runningKind == .inboxSync || runningKind == .historicalSync,
-                  let runningInput = try? JSONDecoder().decode(
-                      PlainpostInboxSyncInput.self,
-                      from: Data((runningRow["payload_json"] as String).utf8)
-                  ) else {
-                return false
-            }
-            return runningInput.accountID != candidateInput.accountID
-        }
+        return runningRows.isEmpty
     }
 
     public func nextPendingJob(
@@ -11703,9 +9503,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             }
             guard job.state == .running, job.leaseToken == leaseToken else { return .leaseLost }
             let reason: String?
-            if try hasActiveBlockingSync(database: database) {
-                reason = "mail-sync"
-            } else if let pending = try nextPendingJob(
+            if let pending = try nextPendingJob(
                 database: database,
                 higherPriorityThan: priority,
                 now: now,
@@ -12054,12 +9852,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     terminalStatus: .cancelled,
                     updatedAt: now
                 )
-                try self.updateSyncReadiness(
-                    database: database,
-                    syncJobID: id,
-                    state: "failed",
-                    updatedAt: now
-                )
                 try self.recordSmartInboxReclassificationCompletion(
                     database: database,
                     jobID: id,
@@ -12072,12 +9864,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     resolution: .cancel,
                     now: now
                 )
-                if try self.isSyncJob(database: database, id: id) {
-                    try self.resumeSystemPausedSmartInboxWhenSyncInactive(
-                        database: database,
-                        now: now
-                    )
-                }
             }
         )
         MailStoreChangeSignal.post(scope: .operations)
@@ -12260,10 +10046,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             let expectedFingerprint: String = workRow["source_fingerprint"]
             let messageID: String = workRow["message_id"]
             let catalogFingerprint: String = workRow["catalog_fingerprint"]
-            let classificationInput = try smartInboxClassificationInput(
-                database: database,
-                messageID: messageID
-            )
+            let classificationInput = try smartInboxClassificationInput(messageID: messageID)
             let isCurrent = classificationInput.map { input in
                 return !input.message.isDeleted
                     && SmartInboxClassificationFingerprint.message(
@@ -12418,10 +10201,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     throw PlainpostError.validationFailed("Smart Inbox classification message does not match its checkpoint.")
                 }
             }
-            let classificationInput = try smartInboxClassificationInput(
-                database: database,
-                messageID: messageID
-            )
+            let classificationInput = try smartInboxClassificationInput(messageID: messageID)
             let isCurrent = classificationInput.map { input in
                 return !input.message.isDeleted
                     && SmartInboxClassificationFingerprint.message(
@@ -12503,7 +10283,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         var appliedCount = 0
         for ordinal in ordinals {
-            let applied = try databasePool.write { database in
+            let applied = try writeMovingLabelsToCore { database in
                 try validateRunningLease(database: database, jobID: jobID, leaseToken: leaseToken)
                 let auditOwnership = try Self.requiredJobOwnership(jobID: jobID, database: database)
                 guard let work = try Row.fetchOne(
@@ -12523,10 +10303,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 let messageID: String = work["message_id"]
                 let classifierDiscriminator: String = work["classifier_discriminator"]
                 let expectedFingerprint: String = work["source_fingerprint"]
-                guard let input = try smartInboxClassificationInput(
-                    database: database,
-                    messageID: messageID
-                ), !input.message.isDeleted,
+                guard let input = try smartInboxClassificationInput(messageID: messageID), !input.message.isDeleted,
                    SmartInboxClassificationFingerprint.message(
                        input,
                        classifierDiscriminator: classifierDiscriminator
@@ -12582,30 +10359,21 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         }
                         .map(\.id)
                 )
-                let exclusions = Set(try String.fetchAll(
-                    database,
-                    sql: """
-                        SELECT label_id
-                        FROM message_label_exclusions
-                        WHERE message_id = ?
-                        """,
-                    arguments: [messageID]
-                ))
+                // The labels' scopes, the message's exclusions and its Smart Inbox labels come from the core.
+                let labelState = try coreReads().smartInboxLabelState(
+                    labelIDs: Array(Set(requestedMatches.map(\.labelID).filter(eligibleSnapshotIDs.contains))).sorted(),
+                    messageID: MessageID(messageID)
+                )
+                let exclusions = Set(labelState.excludedLabelIDs)
+                let labelScopes = Dictionary(
+                    labelState.labels.map { ($0.id, $0.scopeAccountID) }, uniquingKeysWith: { first, _ in first }
+                )
                 var acceptedMatches: [SmartInboxLabelMatch] = []
                 for match in requestedMatches where eligibleSnapshotIDs.contains(match.labelID) {
                     guard !exclusions.contains(match.labelID),
-                          let currentLabel = try Row.fetchOne(
-                              database,
-                              sql: """
-                                  SELECT scope_account_id
-                                  FROM mail_labels
-                                  WHERE id = ?
-                                  """,
-                              arguments: [match.labelID]
-                          ) else {
+                          let scopedAccountID = labelScopes[match.labelID] else {
                         continue
                     }
-                    let scopedAccountID: String? = currentLabel["scope_account_id"]
                     guard scopedAccountID == nil || scopedAccountID == input.accountID.rawValue else {
                         continue
                     }
@@ -12613,58 +10381,74 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 }
                 acceptedMatches.sort { $0.labelID < $1.labelID }
                 let desiredSmartLabelIDs = Set(acceptedMatches.map(\.labelID))
-                let previousSmartLabelIDs = Set(try String.fetchAll(
-                    database,
-                    sql: """
-                        SELECT label_id
-                        FROM message_label_assignments
-                        WHERE message_id = ? AND source_kind = 'smartInbox' AND source_id = ''
-                        """,
-                    arguments: [messageID]
-                ))
+                let previousSmartLabelIDs = Set(labelState.smartLabelIDs)
                 let previousMessage = input.message
                 let writesEnrichedProjection: Bool = work["writes_enriched_projection"]
-                if writesEnrichedProjection {
-                    try database.execute(
-                        sql: """
-                            UPDATE messages
-                            SET smart_category = ?, smart_priority = ?,
-                                smart_requires_action = ?, smart_confidence = ?
-                            WHERE id = ?
-                            """,
-                        arguments: [
-                            category.rawValue,
-                            priority?.rawValue ?? SmartPriority.normal.rawValue,
-                            requiresAction ?? false,
-                            confidence,
-                            messageID,
-                        ]
-                    )
-                } else {
-                    try database.execute(
-                        sql: "UPDATE messages SET smart_category = ? WHERE id = ?",
-                        arguments: [category.rawValue, messageID]
-                    )
-                }
-                try database.execute(
-                    sql: """
-                        DELETE FROM message_label_assignments
-                        WHERE message_id = ? AND source_kind = 'smartInbox' AND source_id = ''
-                        """,
-                    arguments: [messageID]
-                )
                 let now = Date().timeIntervalSince1970
-                for labelID in desiredSmartLabelIDs.sorted() {
+                if let coreMailWriter, let batch = try coreBatch(database) {
+                    // The moved tables' half goes to the core once this write committed (the core
+                    // can't write while it is open); the work item, the cache and the audit below
+                    // are the app DB's.
+                    let classification = (
+                        category: category.rawValue,
+                        priority: writesEnrichedProjection ? (priority?.rawValue ?? SmartPriority.normal.rawValue) : nil,
+                        requiresAction: writesEnrichedProjection ? (requiresAction ?? false) : nil,
+                        confidence: writesEnrichedProjection ? confidence : nil)
+                    let labelIDs = desiredSmartLabelIDs.sorted()
+                    batch.afterCommit {
+                        try coreMailWriter.setClassification(
+                            messageID: MessageID(messageID), category: classification.category,
+                            priority: classification.priority, requiresAction: classification.requiresAction,
+                            confidence: classification.confidence)
+                        try coreMailWriter.setAILabels(messageID: MessageID(messageID), labelIDs: labelIDs)
+                    }
+                } else {
+                    #if DEBUG
+                    try requireSwiftCoreTableWrites()
+                    if writesEnrichedProjection {
+                        try database.execute(
+                            sql: """
+                                UPDATE messages
+                                SET smart_category = ?, smart_priority = ?,
+                                    smart_requires_action = ?, smart_confidence = ?
+                                WHERE id = ?
+                                """,
+                            arguments: [
+                                category.rawValue,
+                                priority?.rawValue ?? SmartPriority.normal.rawValue,
+                                requiresAction ?? false,
+                                confidence,
+                                messageID,
+                            ]
+                        )
+                    } else {
+                        try database.execute(
+                            sql: "UPDATE messages SET smart_category = ? WHERE id = ?",
+                            arguments: [category.rawValue, messageID]
+                        )
+                    }
                     try database.execute(
                         sql: """
-                            INSERT INTO message_label_assignments (
-                                message_id, label_id, source_kind, source_id, created_at
-                            ) VALUES (?, ?, 'smartInbox', '', ?)
+                            DELETE FROM message_label_assignments
+                            WHERE message_id = ? AND source_kind = 'smartInbox' AND source_id = ''
                             """,
-                        arguments: [messageID, labelID, now]
+                        arguments: [messageID]
                     )
+                    for labelID in desiredSmartLabelIDs.sorted() {
+                        try database.execute(
+                            sql: """
+                                INSERT INTO message_label_assignments (
+                                    message_id, label_id, source_kind, source_id, created_at
+                                ) VALUES (?, ?, 'smartInbox', '', ?)
+                                """,
+                            arguments: [messageID, labelID, now]
+                        )
+                    }
+                    try rebuildEffectiveLabelProjection(database: database, messageID: messageID)
+                    #else
+                    throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                    #endif
                 }
-                try rebuildEffectiveLabelProjection(database: database, messageID: messageID)
                 let acceptedMatchesJSON = try encodeSmartInboxLabelMatches(acceptedMatches)
                 let catalogFingerprint: String = work["catalog_fingerprint"]
                 let providerID: String = work["provider_id"]
@@ -12774,6 +10558,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 Date().timeIntervalSince1970, id, leaseToken
             ]
         )
+        // Settings › Advanced shows a running job's progress from this signal (client-runtime B4c); a scope of its
+        // own, so the approvals and the other `.operations` readers don't read again on every step.
+        MailStoreChangeSignal.post(scope: .jobProgress)
     }
 
     public func updateSmartInboxPreemptionProgress(
@@ -12843,100 +10630,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
-    public func inboxSyncReconciliationGeneration(id: String, leaseToken: String) throws -> Int {
-        try databasePool.write { database in
-            try validateRunningLease(database: database, jobID: id, leaseToken: leaseToken)
-            let cancellationRequested = try Bool.fetchOne(
-                database,
-                sql: "SELECT cancellation_requested FROM durable_jobs WHERE id = ?",
-                arguments: [id]
-            ) ?? false
-            guard !cancellationRequested else {
-                throw PlainpostError.validationFailed("Local operation is being cancelled.")
-            }
-            guard let generation = try Int.fetchOne(
-                database,
-                sql: "SELECT reconciliation_generation FROM sync_job_scopes WHERE job_id = ?",
-                arguments: [id]
-            ) else {
-                throw PlainpostError.validationFailed("Inbox sync reconciliation scope is unavailable.")
-            }
-            return generation
-        }
-    }
-
-    /// Completes a successful inbox-sync pass only when no reconciliation
-    /// request arrived after that pass observed its generation. Returning
-    /// `true` keeps the leased job running for one coalesced follow-up pass.
-    public func completeInboxSyncPass(
-        id: String,
-        leaseToken: String,
-        observedReconciliationGeneration: Int,
-        resultArtifactID: String?
-    ) throws -> Bool {
-        let now = Date()
-        let needsRerun = try databasePool.write { database in
-            try validateRunningLease(database: database, jobID: id, leaseToken: leaseToken)
-            let cancellationRequested = try Bool.fetchOne(
-                database,
-                sql: "SELECT cancellation_requested FROM durable_jobs WHERE id = ?",
-                arguments: [id]
-            ) ?? false
-            guard !cancellationRequested else {
-                throw PlainpostError.validationFailed("Local operation is being cancelled.")
-            }
-            guard let currentGeneration = try Int.fetchOne(
-                database,
-                sql: "SELECT reconciliation_generation FROM sync_job_scopes WHERE job_id = ?",
-                arguments: [id]
-            ) else {
-                throw PlainpostError.validationFailed("Inbox sync reconciliation scope is unavailable.")
-            }
-            if currentGeneration > observedReconciliationGeneration {
-                return true
-            }
-            if let scope = try Row.fetchOne(database, sql: "SELECT * FROM sync_job_scopes WHERE job_id = ?", arguments: [id]) {
-                let requested: Int64 = scope["foreground_requested_revision"]
-                if requested > 0 {
-                    guard let receipt = try Self.foregroundReceipt(scope), receipt.revision >= requested else { return true }
-                    guard try Self.foregroundUIDValidity(database: database, accountID: receipt.accountID, path: receipt.mailboxPath) == receipt.uidValidity else { return true }
-                }
-            }
-            try Self.validateResultArtifactOwnership(
-                database: database,
-                jobID: id,
-                resultArtifactID: resultArtifactID
-            )
-            try database.execute(
-                sql: """
-                    UPDATE durable_jobs SET state = 'completed', result_artifact_id = ?, lease_token = NULL,
-                        lease_expires_at = NULL, updated_at = ? WHERE id = ? AND lease_token = ? AND state = 'running'
-                        AND cancellation_requested = 0
-                    """,
-                arguments: [resultArtifactID, now.timeIntervalSince1970, id, leaseToken]
-            )
-            guard database.changesCount == 1 else {
-                throw PlainpostError.validationFailed("Local operation lease is no longer valid.")
-            }
-            try completeSyncReadiness(
-                database: database,
-                syncJobID: id,
-                updatedAt: now
-            )
-            try recordSmartInboxReclassificationCompletion(
-                database: database,
-                jobID: id,
-                status: "completed",
-                errorClass: nil
-            )
-            return false
-        }
-        if !needsRerun {
-            MailStoreChangeSignal.post(scope: .operations)
-        }
-        return needsRerun
-    }
-
     public func completeJob(id: String, leaseToken: String, resultArtifactID: String?) throws {
         let now = Date()
         _ = try databasePool.write { database in
@@ -12961,7 +10654,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             guard database.changesCount == 1 else {
                 throw PlainpostError.validationFailed("Local operation lease is no longer valid.")
             }
-            try self.completeSyncReadiness(database: database, syncJobID: id, updatedAt: now)
             try self.recordSmartInboxReclassificationCompletion(
                 database: database, jobID: id, status: "completed", errorClass: nil
             )
@@ -13127,6 +10819,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     public func failJob(id: String, leaseToken: String, code: String, message: String, retryAt: Date?) throws {
         let state = retryAt == nil ? PlainpostOperationState.failed.rawValue : PlainpostOperationState.queued.rawValue
         let now = Date()
+        var releasedRuleHold = false
         try updateLeasedJob(
             id: id,
             leaseToken: leaseToken,
@@ -13138,14 +10831,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             values: [state, retryAt?.timeIntervalSince1970, code, message,
                      now.timeIntervalSince1970, id, leaseToken],
             afterUpdate: { database in
-                try self.updateSyncReadiness(
-                    database: database,
-                    syncJobID: id,
-                    state: retryAt == nil ? "failed" : "pending",
-                    updatedAt: now
-                )
                 if retryAt == nil {
-                    let isTerminalSync = try self.isSyncJob(database: database, id: id)
                     try self.reconcileApprovedDeliveryTerminalOutcome(
                         database: database,
                         jobID: id,
@@ -13164,16 +10850,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         resolution: .promote,
                         now: now
                     )
-                    if isTerminalSync {
-                        try self.resumeSystemPausedSmartInboxWhenSyncInactive(
-                            database: database,
-                            now: now
-                        )
-                    }
                 }
             }
         )
         MailStoreChangeSignal.post(scope: .operations)
+        // A released message is back in the Inbox list.
+        if releasedRuleHold { MailStoreChangeSignal.post(scope: .mailbox) }
     }
 
     public func markDeliveryUncertain(id: String, leaseToken: String, message: String) throws {
@@ -13199,6 +10881,58 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         MailStoreChangeSignal.post(scope: .operations)
     }
 
+    /// AI was turned off: every AI job not yet finished (queued, paused or running: Smart Inbox
+    /// runs, label runs, writing-style learning) is cancelled in one write. Returns how many.
+    @discardableResult
+    public func cancelUnfinishedAIJobs(now: Date = Date()) throws -> Int {
+        let released = try databasePool.write { database -> (count: Int, releasedHold: Bool) in
+            let ids = try String.fetchAll(database, sql: """
+                SELECT id FROM durable_jobs
+                WHERE kind = 'ai-operation' AND state IN ('queued', 'paused', 'running')
+                  AND cancellation_requested = 0
+                """)
+            var releasedHold = false
+            for id in ids where try self.cancelJob(database: database, id: id, now: now) { releasedHold = true }
+            return (ids.count, releasedHold)
+        }
+        guard released.count > 0 else { return 0 }
+        MailStoreChangeSignal.post(scope: .operations)
+        if released.releasedHold { MailStoreChangeSignal.post(scope: .mailbox) }
+        return released.count
+    }
+
+    /// Auto Draft jobs that haven't started: queued and never attempted. The iPhone going to the
+    /// background cancels these; a running job finishes, and one already tried isn't queued again
+    /// (its attempt was counted). Returns how many.
+    @discardableResult
+    public func cancelQueuedAutoDraftJobs(now: Date = Date()) throws -> Int {
+        let count = try databasePool.write { database -> Int in
+            let ids = try String.fetchAll(database, sql: """
+                SELECT id FROM durable_jobs
+                WHERE idempotency_key LIKE ? AND state = 'queued' AND attempt = 0 AND cancellation_requested = 0
+                """, arguments: [Self.autoDraftJobKeyPrefix + "%"])
+            for id in ids { _ = try self.cancelJob(database: database, id: id, now: now) }
+            return ids.count
+        }
+        if count > 0 { MailStoreChangeSignal.post(scope: .operations) }
+        return count
+    }
+
+    /// Auto Draft jobs only: the toggle went off or the provider changed. Returns how many.
+    @discardableResult
+    public func cancelUnfinishedAutoDraftJobs(now: Date = Date()) throws -> Int {
+        let count = try databasePool.write { database -> Int in
+            let ids = try String.fetchAll(database, sql: """
+                SELECT id FROM durable_jobs
+                WHERE idempotency_key LIKE ? AND state IN ('queued', 'paused', 'running') AND cancellation_requested = 0
+                """, arguments: [Self.autoDraftJobKeyPrefix + "%"])
+            for id in ids { _ = try self.cancelJob(database: database, id: id, now: now) }
+            return ids.count
+        }
+        if count > 0 { MailStoreChangeSignal.post(scope: .operations) }
+        return count
+    }
+
     public func requestJobCancellation(id: String) throws {
         let isTerminal = try databasePool.read { database in
             guard let state = try String.fetchOne(
@@ -13216,18 +10950,22 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         guard !isTerminal else { return }
         let now = Date()
         try onJobCancellationBeforeUpdate?()
-        try databasePool.write { database in
+        let releasedRuleHold = try databasePool.write { database in
             try self.cancelJob(database: database, id: id, now: now)
         }
         MailStoreChangeSignal.post(scope: .operations)
+        // A released message is back in the Inbox list.
+        if releasedRuleHold { MailStoreChangeSignal.post(scope: .mailbox) }
     }
 
     /// The database-transaction core of job cancellation, shared by
     /// `requestJobCancellation` and any other write that must cancel a job as
     /// part of a larger atomic transaction (e.g. switching the Smart Inbox
     /// mode). Callers own their own write transaction and the
-    /// `MailStoreChangeSignal.post` that follows it.
-    package func cancelJob(database: Database, id: String, now: Date) throws {
+    /// `MailStoreChangeSignal.post` that follows it. Returns whether cancelling released a
+    /// rule's hold on a message, in which case the caller also posts a `.mailbox` change.
+    @discardableResult
+    package func cancelJob(database: Database, id: String, now: Date) throws -> Bool {
         try database.execute(
             sql: """
                 UPDATE durable_jobs SET cancellation_requested = 1,
@@ -13240,7 +10978,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             """,
             arguments: [now.timeIntervalSince1970, id]
         )
-        guard database.changesCount == 1 else { return }
+        guard database.changesCount == 1 else { return false }
+        var releasedRuleHold = false
         let isCancelled = try Bool.fetchOne(
             database,
             sql: "SELECT state = 'cancelled' FROM durable_jobs WHERE id = ?",
@@ -13251,12 +10990,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 database: database,
                 jobID: id,
                 terminalStatus: .cancelled,
-                updatedAt: now
-            )
-            try updateSyncReadiness(
-                database: database,
-                syncJobID: id,
-                state: "failed",
                 updatedAt: now
             )
             try recordSmartInboxReclassificationCompletion(
@@ -13271,13 +11004,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 resolution: .cancel,
                 now: now
             )
-            if try self.isSyncJob(database: database, id: id) {
-                try self.resumeSystemPausedSmartInboxWhenSyncInactive(
-                    database: database,
-                    now: now
-                )
-            }
         }
+        return releasedRuleHold
     }
 
     public func pruneTerminalJobs(before: Date) throws {
@@ -13318,13 +11046,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             database,
             sql: "SELECT kind, payload_json, pause_requested, pause_reason FROM durable_jobs WHERE id = ?",
             arguments: [jobID]
-        ) {
-            try Self.requireVersionedJobDirectSource(row, database: database)
-        }
-        if let row = try Row.fetchOne(
-            database,
-            sql: "SELECT kind, payload_json, pause_requested, pause_reason FROM durable_jobs WHERE id = ?",
-            arguments: [jobID]
         ), (row["kind"] as String) == PlainpostOperationKind.aiOperation.rawValue,
            let input = try? JSONDecoder().decode(
                PlainpostAIOperationInput.self,
@@ -13338,36 +11059,17 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
-    private static func requireVersionedJobDirectSource(_ row: Row, database: Database) throws {
-        let payload = Data((row["payload_json"] as String).utf8)
-        let kind = PlainpostOperationKind(rawValue: row["kind"] as String)
-        let source: (AccountID, Int64)?
-        switch kind {
-        case .inboxSync, .historicalSync:
-            let input = try JSONDecoder().decode(PlainpostInboxSyncInput.self, from: payload)
-            source = input.expectedDirectSourceGeneration.map { (input.accountID, $0) }
-        case .mailboxFlag:
-            let input = try JSONDecoder().decode(PlainpostMailboxFlagInput.self, from: payload)
-            source = input.accountID.flatMap { accountID in
-                input.expectedDirectSourceGeneration.map { (accountID, $0) }
-            }
-            if input.expectedDirectSourceGeneration != nil && source == nil {
-                throw PlainpostError.validationFailed("A versioned mailbox flag requires its account.")
-            }
-        case .mailboxArchive:
-            let input = try JSONDecoder().decode(PlainpostMailboxArchiveInput.self, from: payload)
-            source = input.expectedDirectSourceGeneration.map { (input.accountID, $0) }
-        default:
-            source = nil
-        }
-        if let source {
-            try requireDirectSource(accountID: source.0, generation: source.1, allowNodeFallback: true, database: database)
-        }
+    /// The at-use check (a claim, a running lease, pause and resume) inside the job's transaction.
+    private static func requireSmartInboxDirectSource(
+        input: PlainpostAIOperationInput,
+        database: Database
+    ) throws {
+        try requireSmartInboxDirectSource(input: input, fence: sourceFence(database))
     }
 
     private static func requireSmartInboxDirectSource(
         input: PlainpostAIOperationInput,
-        database: Database
+        fence: @autoclosure () throws -> CoreSourceFence
     ) throws {
         guard input.operation == .recategorizeInbox else { return }
         guard input.accountID != nil || input.expectedDirectSourceGeneration != nil else { return }
@@ -13378,13 +11080,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 "A Direct Smart Inbox job requires its account and source generation."
             )
         }
-        try requireDirectSource(accountID: accountID, generation: generation, database: database)
+        try fence().require(.direct, accountID: accountID, generation: generation)
     }
 
+    /// A Smart Inbox job's Direct source, before it runs a step (`LocalOperationRuntime`): the core's
+    /// `MailSources` (P6-e).
     public func requireSmartInboxDirectSource(_ input: PlainpostAIOperationInput) throws {
-        try databasePool.read { database in
-            try Self.requireSmartInboxDirectSource(input: input, database: database)
-        }
+        try Self.requireSmartInboxDirectSource(input: input, fence: sourceFence())
     }
 
     private func decodeSmartInboxWorkItem(_ row: Row) throws -> PlainpostSmartInboxWorkItem {
@@ -13413,40 +11115,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
 
     private func encodeSmartInboxLabelMatches(_ matches: [SmartInboxLabelMatch]) throws -> String {
         String(decoding: try JSONEncoder().encode(matches), as: UTF8.self)
-    }
-
-    private func smartInboxClassificationInput(
-        database: Database,
-        messageID: String
-    ) throws -> SmartInboxClassificationInput? {
-        onSmartInboxClassificationInputRead?()
-        let accountExpression = Self.smartInboxMessageAccountExpression(messageAlias: "m")
-        guard let row = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT m.id, m.account_id, m.thread_id, m.from_email, m.from_display_name,
-                    m.subject, m.preview, m.body_text, m.to_emails, m.cc_emails,
-                    m.smart_category, m.smart_priority, m.smart_requires_action,
-                    m.smart_confidence, m.labels_json, m.is_seen, m.is_flagged, m.mailbox_path,
-                    m.is_deleted, m.sent_at, \(accountExpression) AS resolved_account_id
-                FROM messages m
-                WHERE m.id = ?
-                """,
-            arguments: [messageID]
-        ) else {
-            return nil
-        }
-        let toEmails: String = row["to_emails"]
-        let ccEmails: String = row["cc_emails"]
-        let rawAccountID: String? = row["resolved_account_id"]
-        return SmartInboxClassificationInput(
-            message: decodeMailboxListMessage(row),
-            accountID: AccountID(rawAccountID ?? ""),
-            recipients: (toEmails + "\n" + ccEmails)
-                .split(separator: "\n")
-                .map { EmailAddress(String($0)) },
-            bodyExcerpt: String((row["body_text"] as String).prefix(3_000))
-        )
     }
 
     private func smartInboxWorkSummary(
@@ -13570,7 +11238,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     /// neither retried nor cancelled; it waits for review. Both recovery
     /// paths share this so neither can strand a delivery.
     private func markExpiredApprovedDeliveriesUncertain(
-        database: Database, now: Date, selectedAccountID: AccountID? = nil
+        database: Database, now: Date
     ) throws {
         // Bind timestamps as REAL: `COALESCE(...)` has no column affinity,
         // and a TEXT argument would make every lease look expired.
@@ -13581,11 +11249,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 WHERE kind = 'approved-delivery' AND state = 'running'
                   AND pause_requested = 0
                   AND COALESCE(lease_expires_at, 0) < ?
-                  \(selectedAccountID == nil ? "" : "AND ownership_kind = 'account' AND owner_account_id = ?")
                 ORDER BY id
                 """,
-            arguments: selectedAccountID.map { [now.timeIntervalSince1970, $0.rawValue] }
-                ?? [now.timeIntervalSince1970]
+            arguments: [now.timeIntervalSince1970]
         )
         for jobID in expiredIDs {
             try database.execute(
@@ -13619,6 +11285,10 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         terminalStatus: SendRequestStatus,
         updatedAt: Date
     ) throws {
+        // The send request is the core's (decision 6, P4-f3): its delivery settles it there
+        // (`DeliverApprovedSend`), so a Swift job's end writes nothing into it. Test seeding only.
+        #if DEBUG
+        guard seedsCoreTables else { return }
         guard [.failed, .cancelled, .deliveryUncertain].contains(terminalStatus),
               let row = try Row.fetchOne(
                   database,
@@ -13648,73 +11318,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             targetType: "send_request",
             targetID: request.id.rawValue
         )
-
-    }
-
-    private func hasActiveBlockingSync(
-        database: Database, selectedAccountID: AccountID? = nil
-    ) throws -> Bool {
-        try Bool.fetchOne(
-            database,
-            sql: """
-                SELECT EXISTS(
-                    SELECT 1 FROM durable_jobs
-                    WHERE kind IN ('inbox-sync', 'historical-sync')
-                      AND state IN ('queued', 'running')
-                      \(selectedAccountID == nil ? "" : "AND ownership_kind = 'account' AND owner_account_id = ?")
-                )
-                """,
-            arguments: selectedAccountID.map { [$0.rawValue] } ?? []
-        ) ?? false
-    }
-
-    /// The active-sync query keeps raw values for SQLite's static IN binding;
-    /// every non-query sync-kind check shares this enum boundary instead.
-    private func isSyncJob(database: Database, id: String) throws -> Bool {
-        guard let rawKind = try String.fetchOne(
-            database,
-            sql: "SELECT kind FROM durable_jobs WHERE id = ?",
-            arguments: [id]
-        ), let kind = PlainpostOperationKind(rawValue: rawKind) else {
-            return false
-        }
-        return kind == .inboxSync || kind == .historicalSync
-    }
-
-    private func resumeSystemPausedSmartInboxWhenSyncInactive(
-        database: Database,
-        now: Date
-    ) throws {
-        guard try !hasActiveBlockingSync(database: database) else { return }
-        let candidates = try Row.fetchAll(
-            database,
-            sql: """
-                SELECT id, payload_json FROM durable_jobs
-                WHERE state = 'paused'
-                  AND pause_reason IN ('mail-sync', 'mail-sync-failed')
-                  AND kind = 'ai-operation'
-                """
-        )
-        for candidate in candidates {
-            let id: String = candidate["id"]
-            let payloadJSON: String = candidate["payload_json"]
-            guard let input = try? JSONDecoder().decode(
-                PlainpostAIOperationInput.self,
-                from: Data(payloadJSON.utf8)
-            ), input.operation == .recategorizeInbox else {
-                continue
-            }
-            try database.execute(
-                sql: """
-                    UPDATE durable_jobs
-                    SET state = 'queued', pause_reason = NULL,
-                        attempt = MAX(0, attempt - 1), available_at = ?, updated_at = ?
-                    WHERE id = ? AND state = 'paused'
-                      AND pause_reason IN ('mail-sync', 'mail-sync-failed')
-                """,
-                arguments: [now.timeIntervalSince1970, now.timeIntervalSince1970, id]
-            )
-        }
+        #endif
     }
 
     private func userPausableSmartInboxJob(
@@ -13724,11 +11328,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         selectedSourceGeneration: Int64? = nil
     ) throws -> PlainpostDurableJob {
         if let selectedAccountID, let selectedSourceGeneration {
-            try Self.requireDirectSource(
-                accountID: selectedAccountID,
-                generation: selectedSourceGeneration,
-                database: database
-            )
+            try Self.sourceFence(database).require(.direct, accountID: selectedAccountID, generation: selectedSourceGeneration)
         } else if selectedAccountID != nil || selectedSourceGeneration != nil {
             throw PlainpostError.validationFailed("A selected Smart Inbox account needs its source generation.")
         }
@@ -13761,78 +11361,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             }
         }
         return try decodeJob(row)
-    }
-
-    private func updateSyncReadiness(
-        database: Database,
-        syncJobID: String,
-        state: String,
-        updatedAt: Date
-    ) throws {
-        try database.execute(
-            sql: """
-                UPDATE account_sync_readiness
-                SET state = ?, updated_at = ?
-                WHERE sync_job_id = ?
-                """,
-            arguments: [state, updatedAt.timeIntervalSince1970, syncJobID]
-        )
-    }
-
-    private func completeSyncReadiness(
-        database: Database,
-        syncJobID: String,
-        updatedAt: Date
-    ) throws {
-        guard let row = try Row.fetchOne(
-            database,
-            sql: "SELECT kind, payload_json, created_at FROM durable_jobs WHERE id = ?",
-            arguments: [syncJobID]
-        ),
-        let kind = PlainpostOperationKind(rawValue: row["kind"] as String),
-        kind == .inboxSync || kind == .historicalSync,
-        let input = try? JSONDecoder().decode(
-            PlainpostInboxSyncInput.self,
-            from: Data((row["payload_json"] as String).utf8)
-        ) else {
-            return
-        }
-        let createdAt: Double = row["created_at"]
-        let scopeRow = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT scope_fingerprint, establishes_readiness
-                FROM sync_job_scopes WHERE job_id = ?
-                """,
-            arguments: [syncJobID]
-        )
-        let scopeFingerprint: String? = (scopeRow?["establishes_readiness"] as Bool? == true)
-            ? scopeRow?["scope_fingerprint"]
-            : nil
-        try database.execute(
-            sql: """
-                INSERT INTO account_sync_readiness (
-                    account_id, state, sync_job_id, scope_fingerprint, updated_at
-                ) VALUES (?, 'ready', ?, ?, ?)
-                ON CONFLICT(account_id) DO UPDATE SET
-                    state = 'ready', sync_job_id = excluded.sync_job_id,
-                    scope_fingerprint = excluded.scope_fingerprint, updated_at = excluded.updated_at
-                WHERE account_sync_readiness.sync_job_id = excluded.sync_job_id
-                   OR COALESCE(
-                        (SELECT created_at FROM durable_jobs
-                         WHERE id = account_sync_readiness.sync_job_id),
-                        account_sync_readiness.updated_at
-                   ) < ?
-                """,
-            arguments: [
-                input.accountID.rawValue,
-                syncJobID,
-                scopeFingerprint,
-                updatedAt.timeIntervalSince1970,
-                createdAt,
-            ]
-        )
-        try resumeSystemPausedSmartInboxWhenSyncInactive(database: database, now: updatedAt)
     }
 
     private func decodeJob(_ row: Row) throws -> PlainpostDurableJob {
@@ -13881,16 +11409,28 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         accountID: AccountID,
         actions: Set<MailRuleAction>,
         sourceRuleIDs: [String],
-        expectedDirectSourceGeneration: Int64? = nil
+        expectedDirectSourceGeneration: Int64? = nil,
+        availableAt: Date? = nil
     ) throws -> [MailRuleMessageActionRecord] {
         guard !actions.isEmpty else { return [] }
+        var actions = actions
+        // D9: Junk wins over Skip Inbox, so a message gets one move and it is to Junk.
+        if actions.contains(.moveToJunk) { actions.remove(.skipInbox) }
         let now = Date()
+        if let coreMailWriter {
+            return try enqueueMailRuleActionsInCore(
+                coreMailWriter, messageID: messageID, accountID: accountID, actions: actions,
+                sourceRuleIDs: sourceRuleIDs, expectedDirectSourceGeneration: expectedDirectSourceGeneration,
+                availableAt: availableAt
+            )
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let sourceRuleIDsJSON = labelsJSON(Array(Set(sourceRuleIDs)).sorted())
         let records = try databasePool.write { database in
             if let expectedDirectSourceGeneration {
-                try Self.requireDirectSource(
-                    accountID: accountID, generation: expectedDirectSourceGeneration,
-                    database: database
+                try Self.requireSeedingSource(
+                    .direct, accountID: accountID, generation: expectedDirectSourceGeneration, database: database
                 )
             }
             var records: [MailRuleMessageActionRecord] = []
@@ -13911,7 +11451,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 )
                 guard database.changesCount == 1 else { continue }
 
-                var durableJobIDs: [String] = []
+                let durableJobIDs: [String] = []
                 switch action {
                 case .markAsRead:
                     try database.execute(
@@ -13931,44 +11471,29 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                             """,
                         arguments: [messageID.rawValue, now.timeIntervalSince1970]
                     )
-                    let membership = try Self.canonicalMailboxFlagMembership(
-                        messageID: messageID,
-                        accountID: accountID,
-                        database: database
-                    )
-                    let input = PlainpostMailboxFlagInput(
-                        messageID: messageID,
-                        accountID: accountID,
-                        mailboxPath: membership.mailboxPath,
-                        uidValidity: membership.uidValidity,
-                        uid: membership.uid,
-                        desiredSeen: true,
-                        expectedDirectSourceGeneration: expectedDirectSourceGeneration
-                    )
-                    let job = try enqueueJob(
-                        PlainpostJobRequest(
-                            kind: .mailboxFlag,
-                            payloadJSON: String(
-                                decoding: try JSONEncoder().encode(input),
-                                as: UTF8.self
-                            ),
-                            priority: 100,
-                            idempotencyKey: Self.mailboxFlagIdempotencyKey(input),
-                            replaceTerminalDuplicate: true
-                        ),
-                        database: database,
-                        now: now
-                    )
-                    durableJobIDs.append(job.id)
                 case .skipInbox:
-                    let input = try mailboxArchiveInput(
-                        messageID: messageID,
-                        accountID: accountID,
-                        database: database,
-                        expectedDirectSourceGeneration: expectedDirectSourceGeneration
-                    )
-                    let job = try enqueueMailboxArchive(input, database: database, now: now)
-                    durableJobIDs.append(job.id)
+                    // The Inbox copy the core's rule move acts on (the Swift archive job is gone).
+                    _ = try inboxMembership(messageID: messageID, accountID: accountID, database: database)
+                case .moveToJunk:
+                    guard JunkMailbox.path(in: try Self.accountMailboxes(accountID: accountID, database: database)) != nil else {
+                        // No Junk folder: the message must not stay hidden with nothing
+                        // moving it, so the action is dropped and the reason recorded. Only
+                        // the hold just written goes: a released marker of an earlier move
+                        // stays, so the rule never applies to the message again.
+                        try database.execute(
+                            sql: "DELETE FROM mail_rule_message_actions WHERE message_id = ? AND action = ? AND released_at IS NULL",
+                            arguments: [messageID.rawValue, MailRuleAction.moveToJunk.rawValue]
+                        )
+                        try insertAudit(
+                            database: database,
+                            actorID: "mail-rule-engine",
+                            action: "mail_rule.junk_missing",
+                            targetType: "account",
+                            targetID: accountID.rawValue
+                        )
+                        continue
+                    }
+                    _ = try inboxMembership(messageID: messageID, accountID: accountID, database: database)
                 case .suppressNotification:
                     break
                 }
@@ -13984,24 +11509,60 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             MailStoreChangeSignal.post(scope: .mailbox)
         }
         return records
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
-    public func hasMailRuleAction(
-        _ action: MailRuleAction,
-        messageID: MessageID
-    ) throws -> Bool {
-        try databasePool.read { database in
-            try Bool.fetchOne(
-                database,
-                sql: """
-                    SELECT EXISTS(
-                        SELECT 1 FROM mail_rule_message_actions
-                        WHERE message_id = ? AND action = ?
-                    )
-                    """,
-                arguments: [messageID.rawValue, action.rawValue]
-            ) ?? false
+    /// `enqueueMailRuleActions` with a core writer (P4-f1b): the held rows, Mark as Read's local
+    /// write and the jobs that carry the actions out are the core's (`RecordRuleActions`), and its
+    /// journal runs them; no Swift mailbox-flag or mailbox-archive job is queued (the Swift
+    /// write-back worker doesn't run beside a core writer). The fences and Junk folder are read here
+    /// as before; the junk-missing audit stays the app DB's.
+    private func enqueueMailRuleActionsInCore(
+        _ writer: any CoreMailStoreWriting,
+        messageID: MessageID,
+        accountID: AccountID,
+        actions: Set<MailRuleAction>,
+        sourceRuleIDs: [String],
+        expectedDirectSourceGeneration: Int64?,
+        availableAt: Date?
+    ) throws -> [MailRuleMessageActionRecord] {
+        // Mark as Read's first time needs the message's flag membership (the core's rule actions say).
+        let firstMarkAsRead = try actions.contains(.markAsRead) && !coreReads().ruleActions([messageID]).contains {
+            $0.action == MailRuleAction.markAsRead.rawValue
         }
+        // The source's kind is checked here; its generation again by the core in the write's transaction
+        // (`RecordRuleActions.expectedSourceGeneration`, P6-e).
+        if let expectedDirectSourceGeneration {
+            try sourceFence().require(.direct, accountID: accountID, generation: expectedDirectSourceGeneration)
+        }
+        try databasePool.read { database in
+            if firstMarkAsRead {
+                _ = try Self.canonicalMailboxFlagMembership(messageID: messageID, accountID: accountID, database: database)
+            }
+        }
+        let junkAvailable = JunkMailbox.path(in: try accountMailboxesByPath(accountID: accountID)) != nil
+        let recorded = try writer.recordRuleActions(CoreRuleActionsRequest(
+            messageID: messageID, accountID: accountID, actions: actions,
+            sourceRuleIDs: Array(Set(sourceRuleIDs)).sorted(), junkAvailable: junkAvailable, availableAt: availableAt,
+            expectedSourceGeneration: expectedDirectSourceGeneration
+        ))
+        if recorded.junkMissing {
+            try databasePool.write { database in
+                try insertAudit(
+                    database: database, actorID: "mail-rule-engine", action: "mail_rule.junk_missing",
+                    targetType: "account", targetID: accountID.rawValue
+                )
+            }
+        }
+        let records = recorded.records.map {
+            MailRuleMessageActionRecord(messageID: messageID, action: $0.action, durableJobIDs: $0.jobIDs)
+        }
+        if !records.isEmpty || recorded.junkMissing {
+            MailStoreChangeSignal.post(scope: .mailbox)
+        }
+        return records
     }
 
     public func recordMailRuleEvaluationFailure(messageID: MessageID, error: Error) throws {
@@ -14012,338 +11573,161 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         )
     }
 
-    public func mailRuleCandidateMessages(accountID: AccountID?) throws -> [MailRuleCandidateMessage] {
-        let accountExpression = """
-            COALESCE(
-                (SELECT mm.account_id FROM mailbox_messages mm
-                 WHERE mm.message_id = m.id
-                 ORDER BY CASE WHEN mm.mailbox_path = 'INBOX' COLLATE NOCASE THEN 0 ELSE 1 END,
-                     mm.mailbox_path, mm.uid
-                 LIMIT 1),
-                m.account_id
-            )
-            """
-        let accountClause = accountID == nil ? "" : "AND \(accountExpression) = ?"
-        let rows = try fetchRows(
-            """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name, m.subject, m.preview,
-                m.body_text, m.body_html, m.smart_category, m.labels_json, m.is_seen, m.is_flagged,
-                m.mailbox_path, m.is_deleted, m.sent_at, m.rfc_message_id, m.in_reply_to,
-                m.references_json, m.reply_to_email, m.to_emails, m.cc_emails,
-                \(accountExpression) AS rule_account_id
-            FROM messages m
-            WHERE m.is_deleted = 0
-              AND \(accountExpression) IS NOT NULL
-              \(accountClause)
-            ORDER BY COALESCE(m.sent_at, 0), m.id
-            """,
-            accountID.map { [$0.rawValue] } ?? []
+    /// Apply to Existing and Block's existing mail (#82; core-account-registry design CR-9): the core previews `rule`
+    /// again, writes one run and runs its device matches (their jobs held until `availableAt`, Undo's window); with
+    /// `nodeAccounts` (Block), a Sync Node account's matches go to its Node as one `mail_rule_apply.v1` request, held
+    /// in the core's user-record outbox until `availableAt`, which the core sends when the window ends. A repeat of
+    /// the same stored rule answers the run already there. The core decides where each account's rules run: nothing
+    /// here branches on the mode. A refusal throws `MailRuleRunRefusal`.
+    public func applyMailRuleToExisting(_ rule: MailRule, nodeAccounts: Bool, availableAt: Date? = nil) throws -> MailRuleRun {
+        try applyMailRuleToExistingOutcome(rule, nodeAccounts: nodeAccounts, availableAt: availableAt).run
+    }
+
+    /// `applyMailRuleToExisting` with the rest of the core's answer: whether the run was already there, and the
+    /// scope's accounts nobody runs the rule on now, with their route's reason.
+    public func applyMailRuleToExistingOutcome(
+        _ rule: MailRule, nodeAccounts: Bool, availableAt: Date? = nil
+    ) throws -> MailRuleRunOutcome {
+        // The rule as stored: with the labels it keeps aside for other devices (as `saveMailRule` writes it), so an
+        // unchanged rule is the stored record and a changed one is refused.
+        let stored = try coreMailRules().rules.first { $0.id == rule.id }
+        let applied = try stored.map { try resolvingRuleLabels([$0])[0].labelIDs } ?? []
+        let keptAside = (stored?.labelIDs ?? []).filter { !applied.contains($0) && !rule.labelIDs.contains($0) }
+        let record = try Self.mailRuleRecord(rule, extraLabelIDs: keptAside)
+        let result = try withMailRuleRunWriter {
+            try $0.applyRuleToExisting(record, nodeAccounts: nodeAccounts, availableAt: availableAt)
+        }
+        if let refusal = result.refusal { throw MailRuleRunRefusal(refusal) }
+        guard let run = result.run else { throw CoreReadClient.ReadError.unexpectedResult }
+        if run.totalItems > 0 { MailStoreChangeSignal.post(scope: .mailbox) }
+        return MailRuleRunOutcome(
+            run: Self.mailRuleRun(run), existing: result.existing,
+            skipped: result.skipped.map { (AccountID($0.accountID), $0.reason.rawValue) }
         )
-        return rows.compactMap { row in
-            guard let rawAccountID: String = row["rule_account_id"] else { return nil }
-            return MailRuleCandidateMessage(
-                message: decodeMessage(row),
-                accountID: AccountID(rawAccountID)
+    }
+
+    /// Undo for an existing-mail run (`CancelRuleRun`): a Direct item whose jobs are all still held is restored to
+    /// the Inbox; one with a job that started or finished counts in `alreadyMoved`. A Sync Node request still held
+    /// is withdrawn (its messages restored); one that may have left is deleted on the Node (which waits before
+    /// acting): its messages this device sees out of the Inbox count as `alreadyMoved`, the rest as `mayHaveMoved`.
+    @discardableResult
+    public func cancelMailRuleRun(runID: String, now: Date? = nil) throws -> MailRuleRunCancellation {
+        let cancelled = try withMailRuleRunWriter { try $0.cancelRuleRun(runID: runID, now: now) }
+        if cancelled.restored > 0 { MailStoreChangeSignal.post(scope: .mailbox) }
+        return MailRuleRunCancellation(
+            restored: cancelled.restored, alreadyMoved: cancelled.alreadyMoved, mayHaveMoved: cancelled.mayHaveMoved
+        )
+    }
+
+    /// `body` with this store's core writer for a rule run (#82): the process's installed writer (the iPhone's core,
+    /// the Mac service's, the Mac app's channel to the service), or under XCTest a writer core opened on a seeding
+    /// store's core directory for this call (DEBUG), as the definitions writes do.
+    func withMailRuleRunWriter<T>(_ function: String = #function, _ body: (any CoreMailRuleRunWriting) throws -> T) throws -> T {
+        if let writer = coreMailWriter { return try body(writer) }
+        #if DEBUG
+        if let coreStorePath, coreStoreSeeding,
+           let answer = try TestCoreWriters.withWriter(forCoreFile: coreStorePath, { transport in
+               try body(CoreMailRuleRunCalls { request in
+                   do {
+                       return try CoreReadClient(reader: CoreCallReader(transport)).call(request)
+                   } catch CoreReadClient.ReadError.failed(let code, let message) where code == CoreAPIV1.CoreErrorCode.notFound.rawValue {
+                       throw PlainpostError.notFound(message)
+                   }
+               })
+           }) {
+            return answer
+        }
+        #endif
+        throw CoreWriteBoundaryError.noCoreWriter(function: function)
+    }
+
+    /// A run as the core answers it (`MailRuleRunState`).
+    static func mailRuleRun(_ run: CoreAPIV1.MailRuleRunState) -> MailRuleRun {
+        MailRuleRun(
+            id: run.runID, ruleID: run.ruleID, messageIDs: run.messageIDs.map { MessageID($0) },
+            totalItemCount: run.totalItems, enqueuedItemCount: run.enqueuedItems,
+            completedItemCount: run.completedItems, failedItemCount: run.failedItems
+        )
+    }
+
+    /// The account's Junk folder as the store knows it; nil when it has none.
+    public func junkMailboxPath(accountID: AccountID) -> String? {
+        JunkMailbox.path(in: mailboxes.filter { $0.accountID == accountID })
+    }
+
+    /// A rule's archive or Junk job whose Node handoff did not move the message (the intent
+    /// failed, was refused as read-only, or is still pending): the message is still in the
+    /// server Inbox and nothing here will stamp it, so the rule's hold on it ends and it shows
+    /// in the Inbox again. A message with no active hold (a user's own archive) is untouched.
+    public func releaseMailRuleHoldAfterUnmovedHandoff(messageID: MessageID, accountID: AccountID) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
+        let released = try databasePool.write { database -> Bool in
+            guard try Self.releaseRuleHolds(messageID: messageID, database: database) else { return false }
+            try insertAudit(
+                database: database,
+                actorID: "mail-rule-engine",
+                action: "mail_rule.handoff_not_moved",
+                targetType: "account",
+                targetID: accountID.rawValue
             )
+            return true
         }
+        if released { MailStoreChangeSignal.post(scope: .mailbox) }
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
-    public func hasInboxMembership(messageID: MessageID, accountID: AccountID) throws -> Bool {
-        try databasePool.read { database in
-            try Bool.fetchOne(
-                database,
-                sql: """
-                    SELECT EXISTS(
-                        SELECT 1
-                        FROM mailbox_messages mm
-                        LEFT JOIN mailboxes mb
-                          ON mb.account_id = mm.account_id AND mb.path = mm.mailbox_path
-                        WHERE mm.message_id = ? AND mm.account_id = ?
-                          AND (
-                            mm.mailbox_path = 'INBOX' COLLATE NOCASE
-                            OR mb.special_use = ? COLLATE NOCASE
-                          )
-                    )
-                    """,
-                arguments: [messageID.rawValue, accountID.rawValue, "\\Inbox"]
-            ) ?? false
-        }
-    }
-
-    public func createMailRuleRun(
-        ruleID: String,
-        matches: [MailRuleExistingMatch]
-    ) throws -> String {
-        let runID = "rule_run_\(UUID().uuidString.lowercased())"
-        try databasePool.write { database in
-            try database.execute(
-                sql: """
-                    INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                    VALUES (?, ?, ?, ?, 0)
-                    """,
-                arguments: [runID, ruleID, Date().timeIntervalSince1970, matches.count]
-            )
-            for (ordinal, match) in matches.enumerated() {
-                let actions = match.actions.map(\.rawValue).sorted()
-                try database.execute(
-                    sql: """
-                        INSERT INTO mail_rule_run_items (
-                            run_id, ordinal, message_id, account_id, actions_json, state,
-                            owner_account_id, ownership_kind
-                        ) VALUES (?, ?, ?, ?, ?, 'pending', ?, 'account')
-                        """,
-                    arguments: [
-                        runID,
-                        ordinal,
-                        match.messageID.rawValue,
-                        match.accountID.rawValue,
-                        labelsJSON(actions),
-                        match.accountID.rawValue,
-                    ]
-                )
-            }
-        }
-        return runID
-    }
-
-    public func updateMailRuleRunItem(
-        runID: String,
-        messageID: MessageID,
-        jobIDs: [String],
-        error: Error?
+    #if DEBUG
+    /// A user move into the Inbox (Not Spam, Move to Inbox) rescues the message from the rules
+    /// that hid it: their hold is released, and a rule move still queued is cancelled so it
+    /// cannot take the message out again. The released rows stay, so a later sync doesn't
+    /// apply the rules to the message again.
+    private func releaseRuleHoldsIfMovedToInbox(
+        messageID: MessageID, destinationMailboxPath: String, database: Database
     ) throws {
-        try databasePool.write { database in
-            let state: String
-            if error != nil {
-                state = "failed"
-            } else if jobIDs.isEmpty {
-                state = "completed"
-            } else {
-                state = "enqueued"
-            }
-            try database.execute(
-                sql: """
-                    UPDATE mail_rule_run_items
-                    SET job_ids_json = ?, state = ?, error_message = ?
-                    WHERE run_id = ? AND message_id = ? AND state = 'pending'
-                    """,
-                arguments: [
-                    labelsJSON(jobIDs),
-                    state,
-                    error.map { String(describing: $0) },
-                    runID,
-                    messageID.rawValue,
-                ]
-            )
-            guard error == nil, database.changesCount == 1 else { return }
-            try database.execute(
-                sql: "UPDATE mail_rule_runs SET enqueued_items = enqueued_items + 1 WHERE id = ?",
-                arguments: [runID]
-            )
-        }
-    }
-
-    public func mailRuleRun(id: String) throws -> MailRuleRun {
-        guard let run = try fetchRows(
-            "SELECT rule_id, total_items, enqueued_items FROM mail_rule_runs WHERE id = ?",
-            [id]
-        ).first else {
-            throw PlainpostError.notFound("Mail rule run not found.")
-        }
-        let items = try fetchRows(
-            """
-            SELECT message_id, job_ids_json, state
-            FROM mail_rule_run_items WHERE run_id = ? ORDER BY ordinal
-            """,
-            [id]
-        )
-        var completed = 0
-        var failed = 0
-        for item in items {
-            let state: String = item["state"]
-            if state == "failed" {
-                failed += 1
-                continue
-            }
-            if state == "completed" {
-                completed += 1
-                continue
-            }
-            let jobIDs = try decodeJSON([String].self, from: item["job_ids_json"])
-            let jobs = try jobIDs.map { try job(id: $0) }
-            if jobs.contains(where: { [.failed, .cancelled, .deliveryUncertain].contains($0.state) }) {
-                failed += 1
-            } else if !jobs.isEmpty && jobs.allSatisfy({ $0.state == .completed }) {
-                completed += 1
-            }
-        }
-        return MailRuleRun(
-            id: id,
-            ruleID: run["rule_id"],
-            messageIDs: items.map { MessageID($0["message_id"] as String) },
-            totalItemCount: run["total_items"],
-            enqueuedItemCount: run["enqueued_items"],
-            completedItemCount: completed,
-            failedItemCount: failed
-        )
-    }
-
-    public func enqueueMailboxArchive(
-        _ input: PlainpostMailboxArchiveInput
-    ) throws -> PlainpostDurableJob {
-        let now = Date()
-        return try databasePool.write { database in
-            try enqueueMailboxArchive(input, database: database, now: now)
-        }
-    }
-
-    public func completeMailboxArchive(_ input: PlainpostMailboxArchiveInput) throws {
-        try databasePool.write { database in
-            if let generation = input.expectedDirectSourceGeneration {
-                try Self.requireDirectSource(
-                    accountID: input.accountID, generation: generation, allowNodeFallback: true, database: database
-                )
-            }
-            try database.execute(
-                sql: """
-                    DELETE FROM mailbox_messages
-                    WHERE message_id = ? AND account_id = ?
-                      AND mailbox_path = ? COLLATE NOCASE
-                      AND uid_validity = ? AND uid = ?
-                    """,
-                arguments: [
-                    input.messageID.rawValue,
-                    input.accountID.rawValue,
-                    input.sourceMailboxPath,
-                    input.uidValidity,
-                    input.uid,
-                ]
-            )
-            try database.execute(
-                sql: "UPDATE messages SET mailbox_path = ? WHERE id = ?",
-                arguments: [input.destinationMailboxPath, input.messageID.rawValue]
-            )
-        }
-        MailStoreChangeSignal.post(scope: .mailbox)
-    }
-
-    private func enqueueMailboxArchive(
-        _ input: PlainpostMailboxArchiveInput,
-        database: Database,
-        now: Date
-    ) throws -> PlainpostDurableJob {
-        if let generation = input.expectedDirectSourceGeneration {
-            try Self.requireDirectSource(
-                accountID: input.accountID, generation: generation, allowNodeFallback: true, database: database
-            )
-        }
-        return try enqueueJob(
-            PlainpostJobRequest(
-                kind: .mailboxArchive,
-                payloadJSON: String(
-                    decoding: try JSONEncoder().encode(input),
-                    as: UTF8.self
-                ),
-                priority: 100,
-                idempotencyKey: "mailbox-archive:\(input.messageID.rawValue):\(input.sourceMailboxPath):\(input.destinationMailboxPath)\(input.expectedDirectSourceGeneration.map { ":direct-generation:\($0)" } ?? "")"
-            ),
-            database: database,
-            now: now
-        )
-    }
-
-    private func mailboxArchiveInput(
-        messageID: MessageID,
-        accountID: AccountID,
-        database: Database,
-        expectedDirectSourceGeneration: Int64? = nil
-    ) throws -> PlainpostMailboxArchiveInput {
-        guard let membership = try Row.fetchOne(
+        let isInbox = try Bool.fetchOne(
             database,
             sql: """
-                SELECT mm.mailbox_path, mm.uid_validity, mm.uid
-                FROM mailbox_messages mm
-                LEFT JOIN mailboxes mb
-                  ON mb.account_id = mm.account_id AND mb.path = mm.mailbox_path
-                WHERE mm.message_id = ? AND mm.account_id = ?
-                  AND (
-                    mm.mailbox_path = 'INBOX' COLLATE NOCASE
-                    OR mb.special_use = ? COLLATE NOCASE
-                  )
-                ORDER BY CASE WHEN mb.special_use = ? COLLATE NOCASE THEN 0 ELSE 1 END,
-                    mm.mailbox_path, mm.uid
-                LIMIT 1
+                SELECT EXISTS(
+                    SELECT 1 FROM mailboxes mb
+                    WHERE mb.account_id IN (SELECT account_id FROM mailbox_messages WHERE message_id = ?)
+                      AND mb.path = ? COLLATE NOCASE AND mb.special_use = '\\Inbox' COLLATE NOCASE
+                ) OR ? = 'INBOX' COLLATE NOCASE
                 """,
-            arguments: [messageID.rawValue, accountID.rawValue, "\\Inbox", "\\Inbox"]
-        ) else {
-            throw PlainpostError.notFound("Inbox mailbox membership was not found.")
-        }
-        // The account's own Archive (Gmail: All Mail). Without one the job
-        // names the default, and resolves (or refuses) against the server's list.
-        let accountMailboxes = try Row.fetchAll(
+            arguments: [messageID.rawValue, destinationMailboxPath, destinationMailboxPath]
+        ) ?? false
+        guard isInbox else { return }
+        let holding = try Bool.fetchOne(
             database,
-            sql: "SELECT id, account_id, name, path, special_use FROM mailboxes WHERE account_id = ? ORDER BY path",
-            arguments: [accountID.rawValue]
-        ).map { row in
-            Mailbox(
-                id: MailboxID(row["id"]), accountID: AccountID(row["account_id"]),
-                name: row["name"], path: row["path"], specialUse: row["special_use"]
-            )
-        }
-        let destinationPath = ArchiveMailbox.path(in: accountMailboxes) ?? ArchiveMailbox.defaultName
-        return PlainpostMailboxArchiveInput(
-            messageID: messageID,
-            accountID: accountID,
-            sourceMailboxPath: membership["mailbox_path"],
-            destinationMailboxPath: destinationPath,
-            uidValidity: membership["uid_validity"],
-            uid: membership["uid"],
-            expectedDirectSourceGeneration: expectedDirectSourceGeneration
+            sql: """
+                SELECT EXISTS(
+                    SELECT 1 FROM mail_rule_message_actions
+                    WHERE message_id = ? AND action IN ('skipInbox', 'moveToJunk') AND released_at IS NULL
+                )
+                """,
+            arguments: [messageID.rawValue]
+        ) ?? false
+        guard holding else { return }
+        let prefix = "mailbox-archive:\(messageID.rawValue):"
+        let queuedJobIDs = try String.fetchAll(
+            database,
+            sql: """
+                SELECT id FROM durable_jobs
+                WHERE kind = 'mailbox-archive' AND state IN ('queued', 'paused')
+                  AND substr(idempotency_key, 1, length(?)) = ?
+                """,
+            arguments: [prefix, prefix]
         )
+        for jobID in queuedJobIDs {
+            try cancelJob(database: database, id: jobID, now: Date())
+        }
+        try Self.releaseRuleHolds(messageID: messageID, database: database)
     }
+    #endif
 
     // MARK: - Mail labels
-
-    public func mailLabels(effectiveFor accountID: AccountID?) throws -> [MailLabelDefinition] {
-        let rows: [Row]
-        if let accountID {
-            rows = try fetchRows(
-                """
-                SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                    scope_account_id, created_at, updated_at
-                FROM mail_labels
-                WHERE scope_account_id IS NULL OR scope_account_id = ?
-                ORDER BY CASE WHEN scope_account_id IS NULL THEN 0 ELSE 1 END,
-                    title COLLATE NOCASE, id
-                """,
-                [accountID.rawValue]
-            )
-        } else {
-            rows = try fetchRows(
-                """
-                SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                    scope_account_id, created_at, updated_at
-                FROM mail_labels
-                ORDER BY CASE WHEN scope_account_id IS NULL THEN 0 ELSE 1 END,
-                    title COLLATE NOCASE, id
-                """
-            )
-        }
-        return rows.map(decodeMailLabel)
-    }
-
-    public func mailLabel(id: String) throws -> MailLabelDefinition? {
-        try fetchRows(
-            """
-            SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                scope_account_id, created_at, updated_at
-            FROM mail_labels
-            WHERE id = ?
-            LIMIT 1
-            """,
-            [id]
-        ).first.map(decodeMailLabel)
-    }
 
     public func saveMailLabel(_ label: MailLabelDefinition) throws {
         let validated = try MailLabelDefinition.validated(
@@ -14351,23 +11735,14 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             title: label.title,
             description: label.description,
             isSmartInboxEnabled: label.isSmartInboxEnabled,
+            autoDone: label.autoDone,
             scope: label.scope,
             createdAt: label.createdAt,
             updatedAt: label.updatedAt
         )
         do {
-            try databasePool.write { database in
-                let existing = try Row.fetchOne(
-                    database,
-                    sql: """
-                        SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                            scope_account_id, created_at, updated_at
-                        FROM mail_labels
-                        WHERE id = ?
-                        """,
-                    arguments: [validated.id]
-                )
-                let previous = existing.map(decodeMailLabel)
+            try writeMovingLabelsToCore { database in
+                let previous = try mailLabel(id: validated.id)
                 if let previous {
                     let storedAccountID = previous.scope.accountID?.rawValue
                     guard storedAccountID == validated.scope.accountID?.rawValue else {
@@ -14376,35 +11751,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 }
                 try validateEffectiveTitleUniqueness(database: database, label: validated)
                 try validateEffectiveSmartInboxLimit(database: database, replacing: validated)
-                try database.execute(
-                    sql: """
-                        INSERT INTO mail_labels (
-                            id, title, normalized_title, description, smart_inbox_enabled,
-                            scope_account_id, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(id) DO UPDATE SET
-                            title = excluded.title,
-                            normalized_title = excluded.normalized_title,
-                            description = excluded.description,
-                            smart_inbox_enabled = excluded.smart_inbox_enabled,
-                            updated_at = excluded.updated_at
-                        """,
-                    arguments: [
-                        validated.id,
-                        validated.title,
-                        validated.normalizedTitle,
-                        validated.description,
-                        validated.isSmartInboxEnabled,
-                        validated.scope.accountID?.rawValue,
-                        validated.createdAt.timeIntervalSince1970,
-                        validated.updatedAt.timeIntervalSince1970,
-                    ]
+                // A label saved here (Settings, the split library) is the user's: it syncs
+                // (`mail_label.v1`) from now on, even one first imported from the provider.
+                try writeMailLabelRow(validated, database: database)
+                try Self.queueUserRecordChange(
+                    kind: MailLabelRecordV1.kind, recordID: validated.id,
+                    payload: try MailLabelRecordV1.encode(validated), database: database
                 )
                 try rebuildEffectiveLabelProjection(database: database, labelID: validated.id)
                 try insertAudit(
                     database: database,
                     actorID: "local-user",
-                    action: existing == nil ? "mail_label.create" : "mail_label.update",
+                    action: previous == nil ? "mail_label.create" : "mail_label.update",
                     targetType: "mail_label",
                     targetID: validated.id,
                     result: try canonicalAuditResult(
@@ -14461,27 +11819,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
 
     public func setMailLabelSmartInboxEnabled(id: String, isEnabled: Bool) throws {
         do {
-            try databasePool.write { database in
-                guard let row = try Row.fetchOne(
-                    database,
-                    sql: """
-                        SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                            scope_account_id, created_at, updated_at
-                        FROM mail_labels
-                        WHERE id = ?
-                        LIMIT 1
-                        """,
-                    arguments: [id]
-                ) else {
+            try writeMovingLabelsToCore { database in
+                guard let stored = try mailLabel(id: id) else {
                     throw MailLabelValidationError.unknownLabel
                 }
-                let stored = decodeMailLabel(row)
                 let updatedAt = Date()
                 let validated = try MailLabelDefinition.validated(
                     id: stored.id,
                     title: stored.title,
                     description: stored.description,
                     isSmartInboxEnabled: isEnabled,
+                    // Auto Done needs the Smart Inbox pass.
+                    autoDone: isEnabled && stored.autoDone,
                     scope: stored.scope,
                     createdAt: stored.createdAt,
                     updatedAt: updatedAt
@@ -14490,13 +11839,28 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     database: database,
                     replacing: validated
                 )
-                try database.execute(
-                    sql: """
-                        UPDATE mail_labels
-                        SET smart_inbox_enabled = ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                    arguments: [isEnabled, updatedAt.timeIntervalSince1970, id]
+                if let batch = try coreBatch(database) {
+                    // The same row: the stored label with the switch (and its update time) changed.
+                    batch.add(.upsert(validated))
+                } else {
+                    #if DEBUG
+                    try requireSwiftCoreTableWrites()
+                    try database.execute(
+                        sql: """
+                            UPDATE mail_labels
+                            SET smart_inbox_enabled = ?, auto_done = ?, updated_at = ?, synced = 1
+                            WHERE id = ?
+                            """,
+                        arguments: [isEnabled, validated.autoDone, updatedAt.timeIntervalSince1970, id]
+                    )
+                    #else
+                    throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                    #endif
+                }
+                // A user's edit, like `saveMailLabel`: the label syncs from now on.
+                try Self.queueUserRecordChange(
+                    kind: MailLabelRecordV1.kind, recordID: id,
+                    payload: try MailLabelRecordV1.encode(validated), database: database
                 )
                 try insertAudit(
                     database: database,
@@ -14536,236 +11900,10 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         MailStoreChangeSignal.post(scope: .all)
     }
 
-    public func previewMailLabelDeletion(id: String) throws -> MailLabelDeletionPreview {
-        do {
-            return try databasePool.read { database in
-                guard let row = try Row.fetchOne(
-                    database,
-                    sql: "SELECT scope_account_id FROM mail_labels WHERE id = ?",
-                    arguments: [id]
-                ) else {
-                    throw MailLabelValidationError.unknownLabel
-                }
-                let accountID: String? = row["scope_account_id"]
-                let affectedMessageCount = try Int.fetchOne(
-                    database,
-                    sql: """
-                        SELECT COUNT(DISTINCT message_id)
-                        FROM message_label_assignments
-                        WHERE label_id = ?
-                        """,
-                    arguments: [id]
-                ) ?? 0
-                let affectedRuleCount = try Int.fetchOne(
-                    database,
-                    sql: """
-                        SELECT COUNT(DISTINCT rule_id)
-                        FROM mail_rule_label_actions
-                        WHERE label_id = ?
-                        """,
-                    arguments: [id]
-                ) ?? 0
-                return MailLabelDeletionPreview(
-                    labelID: id,
-                    scope: accountID.map { .account(AccountID($0)) } ?? .allAccounts,
-                    affectedMessageCount: affectedMessageCount,
-                    affectedRuleCount: affectedRuleCount
-                )
-            }
-        } catch let error as MailLabelValidationError {
-            throw error
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func previewMailLabelReclassification(
-        id: String
-    ) async throws -> MailLabelReclassificationPreview {
-        do {
-            return try await databasePool.read { [onSmartInboxReclassificationPreviewCountRead] database in
-                onSmartInboxReclassificationPreviewCountRead?()
-                guard let row = try Row.fetchOne(
-                    database,
-                    sql: "SELECT scope_account_id FROM mail_labels WHERE id = ?",
-                    arguments: [id]
-                ) else {
-                    throw MailLabelValidationError.unknownLabel
-                }
-                let accountID: String? = row["scope_account_id"]
-                let affectedMessageCount: Int
-                if let accountID {
-                    let accountExpression = Self.smartInboxMessageAccountExpression(
-                        messageAlias: "m"
-                    )
-                    affectedMessageCount = try Int.fetchOne(
-                        database,
-                        sql: """
-                            SELECT COUNT(*)
-                            FROM messages m
-                            WHERE m.is_deleted = 0 AND \(accountExpression) = ?
-                            """,
-                        arguments: [accountID]
-                    ) ?? 0
-                } else {
-                    affectedMessageCount = try Int.fetchOne(
-                        database,
-                        sql: """
-                            SELECT COUNT(*)
-                            FROM messages
-                            WHERE is_deleted = 0
-                            """
-                    ) ?? 0
-                }
-                return MailLabelReclassificationPreview(
-                    labelID: id,
-                    scope: accountID.map { .account(AccountID($0)) } ?? .allAccounts,
-                    affectedMessageCount: affectedMessageCount
-                )
-            }
-        } catch let error as MailLabelValidationError {
-            throw error
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
     public func deleteMailLabel(id: String) throws {
         do {
-            try databasePool.write { database in
-                guard let labelRow = try Row.fetchOne(
-                    database,
-                    sql: """
-                        SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                            scope_account_id, created_at, updated_at
-                        FROM mail_labels
-                        WHERE id = ?
-                        """,
-                    arguments: [id]
-                ) else {
-                    throw MailLabelValidationError.unknownLabel
-                }
-                let label = decodeMailLabel(labelRow)
-                let messageIDs = try String.fetchAll(
-                    database,
-                    sql: """
-                        SELECT DISTINCT message_id
-                        FROM message_label_assignments
-                        WHERE label_id = ?
-                        ORDER BY message_id
-                        """,
-                    arguments: [id]
-                )
-                let ruleIDs = try String.fetchAll(
-                    database,
-                    sql: """
-                        SELECT DISTINCT rule_id
-                        FROM mail_rule_label_actions
-                        WHERE label_id = ?
-                        ORDER BY rule_id
-                    """,
-                    arguments: [id]
-                )
-                let userAssignmentCount = try Int.fetchOne(
-                    database,
-                    sql: """
-                        SELECT COUNT(*) FROM message_label_assignments
-                        WHERE label_id = ? AND source_kind = 'user'
-                        """,
-                    arguments: [id]
-                ) ?? 0
-                let ruleAssignmentCount = try Int.fetchOne(
-                    database,
-                    sql: """
-                        SELECT COUNT(*) FROM message_label_assignments
-                        WHERE label_id = ? AND source_kind = 'rule'
-                        """,
-                    arguments: [id]
-                ) ?? 0
-                let smartInboxAssignmentCount = try Int.fetchOne(
-                    database,
-                    sql: """
-                        SELECT COUNT(*) FROM message_label_assignments
-                        WHERE label_id = ? AND source_kind = 'smartInbox'
-                        """,
-                    arguments: [id]
-                ) ?? 0
-                let exclusionCount = try Int.fetchOne(
-                    database,
-                    sql: "SELECT COUNT(*) FROM message_label_exclusions WHERE label_id = ?",
-                    arguments: [id]
-                ) ?? 0
-                let auditResult = try canonicalAuditResult(
-                    MailLabelDeletionAuditResult(
-                        affectedMessageCount: messageIDs.count,
-                        affectedRuleCount: ruleIDs.count,
-                        exclusionCount: exclusionCount,
-                        labelID: id,
-                        ruleAssignmentCount: ruleAssignmentCount,
-                        scope: auditScope(label.scope),
-                        smartInboxAssignmentCount: smartInboxAssignmentCount,
-                        title: label.title,
-                        userAssignmentCount: userAssignmentCount
-                    )
-                )
-                let auditOwnership: OwnershipClassification
-                switch label.scope {
-                case .account(let accountID):
-                    auditOwnership = .account(accountID.rawValue)
-                case .allAccounts:
-                    auditOwnership = .init(kind: .shared, owner: nil)
-                }
-
-                try database.execute(
-                    sql: "DELETE FROM mail_labels WHERE id = ?",
-                    arguments: [id]
-                )
-                for ruleID in ruleIDs {
-                    try database.execute(
-                        sql: """
-                            UPDATE mail_rules
-                            SET is_enabled = 0, updated_at = ?
-                            WHERE id = ?
-                              AND NOT EXISTS (
-                                SELECT 1 FROM mail_rule_actions
-                                WHERE mail_rule_actions.rule_id = mail_rules.id
-                              )
-                              AND NOT EXISTS (
-                                SELECT 1 FROM mail_rule_label_actions
-                                WHERE mail_rule_label_actions.rule_id = mail_rules.id
-                              )
-                            """,
-                        arguments: [Date().timeIntervalSince1970, ruleID]
-                    )
-                }
-                try rebuildEffectiveLabelProjections(database: database, messageIDs: messageIDs)
-                try insertAudit(
-                    database: database,
-                    actorID: "local-user",
-                    action: "mail_label.delete",
-                    targetType: "mail_label",
-                    targetID: id,
-                    result: auditResult,
-                    ownership: auditOwnership
-                )
-                try insertAudit(
-                    database: database,
-                    actorID: "local-user",
-                    action: "mail_label.assignment_cleanup",
-                    targetType: "mail_label",
-                    targetID: id,
-                    result: auditResult,
-                    ownership: auditOwnership
-                )
-                try insertAudit(
-                    database: database,
-                    actorID: "local-user",
-                    action: "mail_label.rule_cleanup",
-                    targetType: "mail_label",
-                    targetID: id,
-                    result: auditResult,
-                    ownership: auditOwnership
-                )
+            try writeMovingLabelsToCore { database in
+                try removeMailLabel(id: id, database: database, actorID: "local-user", journal: true)
             }
         } catch let error as MailLabelValidationError {
             throw error
@@ -14775,197 +11913,112 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         MailStoreChangeSignal.post(scope: .all)
     }
 
-    public func labelAssignments(for messageID: MessageID) throws -> [MailLabelAssignment] {
-        do {
-            return try databasePool.read { database in
-                try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT message_id, label_id, source_kind, source_id, created_at
-                        FROM message_label_assignments
-                        WHERE message_id = ?
-                        ORDER BY label_id, source_kind, source_id
-                        """,
-                    arguments: [messageID.rawValue]
-                ).map { row in
-                    let kind: String = row["source_kind"]
-                    let sourceID: String = row["source_id"]
-                    let source: MailLabelAssignmentSource
-                    switch kind {
-                    case "user":
-                        source = .user
-                    case "smartInbox":
-                        source = .smartInbox
-                    case "rule":
-                        guard !sourceID.isEmpty else {
-                            throw PlainpostError.validationFailed(
-                                "A rule-owned label assignment must identify its rule."
-                            )
-                        }
-                        source = .rule(ruleID: sourceID)
-                    default:
-                        throw PlainpostError.validationFailed(
-                            "A label assignment has an unknown source."
-                        )
-                    }
-                    return MailLabelAssignment(
-                        messageID: MessageID(row["message_id"]),
-                        labelID: row["label_id"],
-                        source: source,
-                        createdAt: Date(timeIntervalSince1970: row["created_at"])
-                    )
-                }
-            }
-        } catch let error as PlainpostError {
-            throw error
-        } catch {
-            throw databaseError(error)
+    /// Deletes the label and everything that names it: assignments, exclusions, rule actions
+    /// and its `label.<id>` split. With `journal` (a delete made here) a rule left with nothing
+    /// to do is disabled, and the rules', the label's and the split's changes are queued for
+    /// the Sync Node; a delete pulled from the Node (`journal` false) queues nothing.
+    func removeMailLabel(id: String, database: Database, actorID: String, journal: Bool) throws {
+        guard let stored = try storedMailLabel(id: id) else {
+            throw MailLabelValidationError.unknownLabel
         }
-    }
-
-    public func labelExclusions(for messageID: MessageID) throws -> [MailLabelExclusion] {
-        do {
-            return try databasePool.read { database in
-                try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT message_id, label_id, created_at
-                        FROM message_label_exclusions
-                        WHERE message_id = ?
-                        ORDER BY label_id
-                        """,
-                    arguments: [messageID.rawValue]
-                ).map { row in
-                    MailLabelExclusion(
-                        messageID: MessageID(row["message_id"]),
-                        labelID: row["label_id"],
-                        createdAt: Date(timeIntervalSince1970: row["created_at"])
-                    )
-                }
-            }
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func messageLabelActionSnapshot(
-        for messageID: MessageID
-    ) async throws -> MessageLabelActionSnapshot {
-        do {
-            return try await databasePool.read { database in
-                guard let accountIDValue = try self.messageAccountID(
-                    database: database,
-                    messageID: messageID.rawValue
-                ) else {
-                    return MessageLabelActionSnapshot(
-                        accountID: nil,
-                        labels: [],
-                        assignments: [],
-                        exclusions: [],
-                        ruleNames: [:]
-                    )
-                }
-                let accountID = AccountID(accountIDValue)
-                let labels = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                            scope_account_id, created_at, updated_at
-                        FROM mail_labels
-                        WHERE scope_account_id IS NULL OR scope_account_id = ?
-                        ORDER BY title COLLATE NOCASE, id
-                        """,
-                    arguments: [accountID.rawValue]
-                ).map(self.decodeMailLabel)
-                let assignments = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT message_id, label_id, source_kind, source_id, created_at
-                        FROM message_label_assignments
-                        WHERE message_id = ?
-                        ORDER BY label_id, source_kind, source_id
-                        """,
-                    arguments: [messageID.rawValue]
-                ).map { row in
-                    let kind: String = row["source_kind"]
-                    let sourceID: String = row["source_id"]
-                    let source: MailLabelAssignmentSource
-                    switch kind {
-                    case "user":
-                        source = .user
-                    case "smartInbox":
-                        source = .smartInbox
-                    case "rule":
-                        guard !sourceID.isEmpty else {
-                            throw PlainpostError.validationFailed(
-                                "A rule-owned label assignment must identify its rule."
-                            )
-                        }
-                        source = .rule(ruleID: sourceID)
-                    default:
-                        throw PlainpostError.validationFailed(
-                            "A label assignment has an unknown source."
-                        )
-                    }
-                    return MailLabelAssignment(
-                        messageID: MessageID(row["message_id"]),
-                        labelID: row["label_id"],
-                        source: source,
-                        createdAt: Date(timeIntervalSince1970: row["created_at"])
-                    )
-                }
-                let exclusions = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT message_id, label_id, created_at
-                        FROM message_label_exclusions
-                        WHERE message_id = ?
-                        ORDER BY label_id
-                        """,
-                    arguments: [messageID.rawValue]
-                ).map { row in
-                    MailLabelExclusion(
-                        messageID: MessageID(row["message_id"]),
-                        labelID: row["label_id"],
-                        createdAt: Date(timeIntervalSince1970: row["created_at"])
-                    )
-                }
-                let ruleNames = Dictionary(
-                    uniqueKeysWithValues: try Row.fetchAll(
-                        database,
-                        sql: """
-                            SELECT DISTINCT assignments.source_id AS rule_id, rules.name AS rule_name
-                            FROM message_label_assignments AS assignments
-                            LEFT JOIN mail_rules AS rules ON rules.id = assignments.source_id
-                            WHERE assignments.message_id = ?
-                              AND assignments.source_kind = 'rule'
-                            ORDER BY assignments.source_id
-                            """,
-                        arguments: [messageID.rawValue]
-                    ).compactMap { row -> (String, String)? in
-                        let ruleID: String = row["rule_id"]
-                        let ruleName: String? = row["rule_name"]
-                        return ruleName.map { (ruleID, $0) }
-                    }
+            let label = CoreReadMapping.label(stored)
+            let labelRows = try coreReads().labelRows(labelID: id)
+            let messageIDs = Array(Set(labelRows.assignments.map(\.messageID))).sorted()
+            // The rules naming it (the core's records; P6-u3).
+            let namingRules = try coreMailRules().rules.filter { $0.labelIDs.contains(id) }
+            let ruleIDs = namingRules.map(\.id)
+            let userAssignmentCount = labelRows.assignments.filter { $0.sourceKind == "user" }.count
+            let ruleAssignmentCount = labelRows.assignments.filter { $0.sourceKind == "rule" }.count
+            let smartInboxAssignmentCount = labelRows.assignments.filter { $0.sourceKind == "smartInbox" }.count
+            let exclusionCount = labelRows.exclusions.count
+            let auditResult = try canonicalAuditResult(
+                MailLabelDeletionAuditResult(
+                    affectedMessageCount: messageIDs.count,
+                    affectedRuleCount: ruleIDs.count,
+                    exclusionCount: exclusionCount,
+                    labelID: id,
+                    ruleAssignmentCount: ruleAssignmentCount,
+                    scope: auditScope(label.scope),
+                    smartInboxAssignmentCount: smartInboxAssignmentCount,
+                    title: label.title,
+                    userAssignmentCount: userAssignmentCount
                 )
-                return MessageLabelActionSnapshot(
-                    accountID: accountID,
-                    labels: labels,
-                    assignments: assignments,
-                    exclusions: exclusions,
-                    ruleNames: ruleNames
-                )
+            )
+            let auditOwnership: OwnershipClassification
+            switch label.scope {
+            case .account(let accountID):
+                auditOwnership = .account(accountID.rawValue)
+            case .allAccounts:
+                auditOwnership = .init(kind: .shared, owner: nil)
             }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as PlainpostError {
-            throw error
-        } catch {
-            throw databaseError(error)
+
+            if let batch = try coreBatch(database) {
+                batch.add(.delete(labelID: id))
+            } else {
+                #if DEBUG
+                try requireSwiftCoreTableWrites()
+                try database.execute(
+                    sql: "DELETE FROM mail_labels WHERE id = ?",
+                    arguments: [id]
+                )
+                #else
+                throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                #endif
+            }
+            // The rules lose the label (a rule left with nothing to do is disabled; labels another device has
+            // still count: the rule does something there), and the Node and the other devices hear about it. A
+            // delete pulled from the Node changes no rule: the device that deleted the label sent their changes.
+            if journal {
+                try changeDefinitions(database: database, .delete(labelID: id))
+            }
+            try rebuildEffectiveLabelProjections(database: database, messageIDs: messageIDs)
+            try insertAudit(
+                database: database,
+                actorID: actorID,
+                action: "mail_label.delete",
+                targetType: "mail_label",
+                targetID: id,
+                result: auditResult,
+                ownership: auditOwnership
+            )
+            try insertAudit(
+                database: database,
+                actorID: actorID,
+                action: "mail_label.assignment_cleanup",
+                targetType: "mail_label",
+                targetID: id,
+                result: auditResult,
+                ownership: auditOwnership
+            )
+            try insertAudit(
+                database: database,
+                actorID: actorID,
+                action: "mail_label.rule_cleanup",
+                targetType: "mail_label",
+                targetID: id,
+                result: auditResult,
+                ownership: auditOwnership
+            )
+        // A pulled delete changes no definition: the split's tombstone comes from the Node (P6-u3).
+        guard journal else { return }
+        let nodeHasLabel = try Bool.fetchOne(
+            database,
+            sql: "SELECT EXISTS(SELECT 1 FROM user_record_remote WHERE kind = ? AND record_id = ? AND deleted = 0)",
+            arguments: [MailLabelRecordV1.kind, id]
+        ) == true
+        if stored.synced || nodeHasLabel {
+            try Self.queueUserRecordChange(kind: MailLabelRecordV1.kind, recordID: id, payload: nil, database: database)
+        } else {
+            try database.execute(
+                sql: "DELETE FROM user_record_outbox WHERE kind = ? AND record_id = ?",
+                arguments: [MailLabelRecordV1.kind, id]
+            )
         }
     }
 
     public func addUserLabel(labelID: String, to messageID: MessageID, actor: Actor) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         guard actor.permissions.addLabels else {
             throw PlainpostError.permissionDenied("Actor is not allowed to modify labels.")
         }
@@ -15030,12 +12083,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
+    /// The message is the selected account's. Its source is checked before the transaction with a core writer
+    /// (`writeMovingLabelsToCore(selectedSource:)`, P6-e); a DEBUG seeding store checks it here.
     private static func requireSelectedDirectMessage(
         messageID: MessageID,
         accountID: AccountID,
         generation: Int64,
+        seeding: Bool,
         database: Database
     ) throws {
         let ownership = try messageRelationOwnership(
@@ -15050,9 +12109,11 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             )
         }
         // Labels never leave this database, so a mirrored Sync Node account's mail takes them too.
-        try requireLocalMailSource(
-            accountID: accountID, generation: generation, database: database
-        )
+        #if DEBUG
+        if seeding {
+            try requireSeedingSource(.localMail, accountID: accountID, generation: generation, database: database)
+        }
+        #endif
     }
 
     public func establishUserLabel(
@@ -15076,11 +12137,11 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             throw PlainpostError.permissionDenied("Actor is not allowed to modify labels.")
         }
         do {
-            try databasePool.write { database in
+            try writeMovingLabelsToCore(selectedSource: selectedDirectSource) { database in
                 if let (accountID, generation) = selectedDirectSource {
                     try Self.requireSelectedDirectMessage(
                         messageID: messageID, accountID: accountID,
-                        generation: generation, database: database
+                        generation: generation, seeding: coreMailWriter == nil, database: database
                     )
                 }
                 _ = try accessibleMailLabel(
@@ -15100,24 +12161,41 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     sourceKind: "smartInbox",
                     sourceID: ""
                 )
-                try database.execute(
-                    sql: """
-                        DELETE FROM message_label_assignments
-                        WHERE message_id = ?
-                          AND label_id = ?
-                          AND source_kind = 'smartInbox'
-                        """,
-                    arguments: [messageID.rawValue, labelID]
-                )
-                let assignmentAdded = try addUserLabelOwnership(
-                    database: database,
-                    labelID: labelID,
-                    messageID: messageID.rawValue
-                )
-                try rebuildEffectiveLabelProjection(
-                    database: database,
-                    messageID: messageID.rawValue
-                )
+                let assignmentAdded: Bool
+                if let coreMailWriter, let batch = try coreBatch(database) {
+                    assignmentAdded = try !labelAssignmentExists(
+                        database: database, labelID: labelID, messageID: messageID.rawValue,
+                        sourceKind: "user", sourceID: ""
+                    )
+                    let expected = batch.expectedSource
+                    batch.afterCommit {
+                        try coreMailWriter.setMessageLabel(messageID: messageID, labelID: labelID, add: true, expectedSource: expected)
+                    }
+                } else {
+                    #if DEBUG
+                    try requireSwiftCoreTableWrites()
+                    try database.execute(
+                        sql: """
+                            DELETE FROM message_label_assignments
+                            WHERE message_id = ?
+                              AND label_id = ?
+                              AND source_kind = 'smartInbox'
+                            """,
+                        arguments: [messageID.rawValue, labelID]
+                    )
+                    assignmentAdded = try addUserLabelOwnership(
+                        database: database,
+                        labelID: labelID,
+                        messageID: messageID.rawValue
+                    )
+                    try rebuildEffectiveLabelProjection(
+                        database: database,
+                        messageID: messageID.rawValue
+                    )
+                    #else
+                    throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                    #endif
+                }
                 try insertAudit(
                     database: database,
                     actorID: actor.id,
@@ -15183,11 +12261,11 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             throw PlainpostError.permissionDenied("Actor is not allowed to modify labels.")
         }
         do {
-            try databasePool.write { database in
+            try writeMovingLabelsToCore(selectedSource: selectedDirectSource) { database in
                 if let (accountID, generation) = selectedDirectSource {
                     try Self.requireSelectedDirectMessage(
                         messageID: messageID, accountID: accountID,
-                        generation: generation, database: database
+                        generation: generation, seeding: coreMailWriter == nil, database: database
                     )
                 }
                 _ = try accessibleMailLabel(
@@ -15214,15 +12292,27 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                     labelID: labelID,
                     messageID: messageID.rawValue
                 )
-                try removeUserOrSmartInboxLabelOwnership(
-                    database: database,
-                    labelID: labelID,
-                    messageID: messageID.rawValue
-                )
-                try rebuildEffectiveLabelProjection(
-                    database: database,
-                    messageID: messageID.rawValue
-                )
+                if let coreMailWriter, let batch = try coreBatch(database) {
+                    let expected = batch.expectedSource
+                    batch.afterCommit {
+                        try coreMailWriter.setMessageLabel(messageID: messageID, labelID: labelID, add: false, expectedSource: expected)
+                    }
+                } else {
+                    #if DEBUG
+                    try requireSwiftCoreTableWrites()
+                    try removeUserOrSmartInboxLabelOwnership(
+                        database: database,
+                        labelID: labelID,
+                        messageID: messageID.rawValue
+                    )
+                    try rebuildEffectiveLabelProjection(
+                        database: database,
+                        messageID: messageID.rawValue
+                    )
+                    #else
+                    throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                    #endif
+                }
                 try insertAudit(
                     database: database,
                     actorID: actor.id,
@@ -15296,11 +12386,11 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             throw PlainpostError.validationFailed("A rule-owned label assignment requires a rule ID.")
         }
         do {
-            try databasePool.write { database in
+            try writeMovingLabelsToCore(selectedSource: selectedDirectSource) { database in
                 if let (accountID, generation) = selectedDirectSource {
                     try Self.requireSelectedDirectMessage(
                         messageID: messageID, accountID: accountID,
-                        generation: generation, database: database
+                        generation: generation, seeding: coreMailWriter == nil, database: database
                     )
                 }
                 var acceptedLabelIDs = Set<String>()
@@ -15330,34 +12420,37 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                         )
                     }
                 }
-                let existingLabelIDs = try String.fetchAll(
-                    database,
-                    sql: """
-                        SELECT label_id FROM message_label_assignments
-                        WHERE message_id = ? AND source_kind = 'rule' AND source_id = ?
-                        """,
-                    arguments: [messageID.rawValue, ruleID]
-                )
-                for labelID in existingLabelIDs where !acceptedLabelIDs.contains(labelID) {
-                    try database.execute(
-                        sql: """
-                            DELETE FROM message_label_assignments
-                            WHERE message_id = ? AND label_id = ?
-                              AND source_kind = 'rule' AND source_id = ?
-                            """,
-                        arguments: [messageID.rawValue, labelID, ruleID]
-                    )
-                }
-                let now = Date().timeIntervalSince1970
-                for labelID in acceptedLabelIDs.sorted() {
-                    try database.execute(
-                        sql: """
-                            INSERT OR IGNORE INTO message_label_assignments (
-                                message_id, label_id, source_kind, source_id, created_at
-                            ) VALUES (?, ?, 'rule', ?, ?)
-                            """,
-                        arguments: [messageID.rawValue, labelID, ruleID, now]
-                    )
+                let existingLabelIDs = try coreReads().labelRows(messageIDs: [messageID], ruleID: ruleID).assignments
+                    .map(\.labelID)
+                if let batch = try coreBatch(database) {
+                    batch.add(.replaceRuleLabels(ruleID: ruleID, messageID: messageID, labelIDs: acceptedLabelIDs.sorted()))
+                } else {
+                    #if DEBUG
+                    try requireSwiftCoreTableWrites()
+                    for labelID in existingLabelIDs where !acceptedLabelIDs.contains(labelID) {
+                        try database.execute(
+                            sql: """
+                                DELETE FROM message_label_assignments
+                                WHERE message_id = ? AND label_id = ?
+                                  AND source_kind = 'rule' AND source_id = ?
+                                """,
+                            arguments: [messageID.rawValue, labelID, ruleID]
+                        )
+                    }
+                    let now = Date().timeIntervalSince1970
+                    for labelID in acceptedLabelIDs.sorted() {
+                        try database.execute(
+                            sql: """
+                                INSERT OR IGNORE INTO message_label_assignments (
+                                    message_id, label_id, source_kind, source_id, created_at
+                                ) VALUES (?, ?, 'rule', ?, ?)
+                                """,
+                            arguments: [messageID.rawValue, labelID, ruleID, now]
+                        )
+                    }
+                    #else
+                    throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                    #endif
                 }
                 try rebuildEffectiveLabelProjection(
                     database: database,
@@ -15401,6 +12494,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         on messageID: MessageID,
         actor: Actor
     ) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         guard actor.permissions.addLabels else {
             throw PlainpostError.permissionDenied("Actor is not allowed to modify labels.")
         }
@@ -15486,8 +12581,12 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
+    #if DEBUG
     @discardableResult
     private func addUserLabelOwnership(
         database: Database,
@@ -15511,7 +12610,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         )
         return database.changesCount == 1
     }
+    #endif
 
+    #if DEBUG
     private func removeUserOrSmartInboxLabelOwnership(
         database: Database,
         labelID: String,
@@ -15547,108 +12648,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             )
         }
     }
+    #endif
 
-    private func labelAssignmentExists(
-        database: Database,
-        labelID: String,
-        messageID: String,
-        sourceKind: String,
-        sourceID: String
-    ) throws -> Bool {
-        try Bool.fetchOne(
-            database,
-            sql: """
-                SELECT EXISTS(
-                    SELECT 1 FROM message_label_assignments
-                    WHERE message_id = ? AND label_id = ?
-                      AND source_kind = ? AND source_id = ?
-                )
-                """,
-            arguments: [messageID, labelID, sourceKind, sourceID]
-        ) ?? false
-    }
-
-    private func labelExclusionExists(
-        database: Database,
-        labelID: String,
-        messageID: String
-    ) throws -> Bool {
-        try Bool.fetchOne(
-            database,
-            sql: """
-                SELECT EXISTS(
-                    SELECT 1 FROM message_label_exclusions
-                    WHERE message_id = ? AND label_id = ?
-                )
-                """,
-            arguments: [messageID, labelID]
-        ) ?? false
-    }
-
-    private func accessibleMailLabel(
-        database: Database,
-        labelID: String,
-        messageID: String
-    ) throws -> Row {
-        let accountID = try messageAccountID(database: database, messageID: messageID)
-        guard let labelRow = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT id, title, normalized_title, description, smart_inbox_enabled,
-                    scope_account_id, created_at, updated_at
-                FROM mail_labels
-                WHERE id = ?
-                """,
-            arguments: [labelID]
-        ) else {
-            throw MailLabelValidationError.unknownLabel
-        }
-        let scopeAccountID: String? = labelRow["scope_account_id"]
-        guard scopeAccountID == nil || scopeAccountID == accountID else {
-            throw MailLabelValidationError.outOfScopeLabel
-        }
-        return labelRow
-    }
-
-    private func messageAccountID(database: Database, messageID: String) throws -> String? {
-        let accountExpression = Self.smartInboxMessageAccountExpression(messageAlias: "m")
-        guard let row = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT \(accountExpression) AS account_id
-                FROM messages m
-                WHERE m.id = ?
-                """,
-            arguments: [messageID]
-        ) else {
-            throw PlainpostError.notFound("Message not found.")
-        }
-        return row["account_id"]
-    }
-
-    private static func smartInboxMessageAccountExpression(messageAlias: String) -> String {
-        """
-        COALESCE(
-            (
-                SELECT NULLIF(trim(mm.account_id), '')
-                FROM mailbox_messages mm
-                WHERE mm.message_id = \(messageAlias).id
-                ORDER BY CASE
-                    WHEN mm.mailbox_path = 'INBOX' COLLATE NOCASE THEN 0 ELSE 1
-                END, mm.mailbox_path, mm.uid
-                LIMIT 1
-            ),
-            NULLIF(trim(\(messageAlias).account_id), ''),
-            (
-                SELECT NULLIF(trim(t.account_id), '')
-                FROM threads t
-                WHERE t.id = \(messageAlias).thread_id
-                LIMIT 1
-            )
-        )
-        """
-    }
-
+    #if DEBUG
     private func resolveOrCreateLegacyMailLabel(
         database: Database,
         validatedTitle: MailLabelDefinition,
@@ -15724,7 +12726,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         )
         return id
     }
+    #endif
 
+    #if DEBUG
     private func importUserVisibleLabels(
         _ titles: [String],
         database: Database,
@@ -15772,129 +12776,13 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         try rebuildEffectiveLabelProjection(database: database, messageID: messageID)
     }
+    #endif
 
-    private func decodeMailLabel(_ row: Row) -> MailLabelDefinition {
-        let accountID: String? = row["scope_account_id"]
-        return MailLabelDefinition(
-            id: row["id"],
-            title: row["title"],
-            description: row["description"],
-            isSmartInboxEnabled: row["smart_inbox_enabled"],
-            scope: accountID.map { .account(AccountID($0)) } ?? .allAccounts,
-            createdAt: Date(timeIntervalSince1970: row["created_at"]),
-            updatedAt: Date(timeIntervalSince1970: row["updated_at"])
-        )
+    func rebuildEffectiveLabelProjection(database: Database, labelID: String) throws {
+        try rebuildEffectiveLabelProjections(database: database, messageIDs: labelMessageIDs(labelID: labelID))
     }
 
-    private func validateEffectiveTitleUniqueness(
-        database: Database,
-        label: MailLabelDefinition
-    ) throws {
-        let duplicate: Bool
-        if let accountID = label.scope.accountID {
-            duplicate = try Bool.fetchOne(
-                database,
-                sql: """
-                    SELECT EXISTS(
-                        SELECT 1 FROM mail_labels
-                        WHERE id <> ?
-                          AND normalized_title = ?
-                          AND (scope_account_id IS NULL OR scope_account_id = ?)
-                    )
-                    """,
-                arguments: [label.id, label.normalizedTitle, accountID.rawValue]
-            ) ?? false
-        } else {
-            duplicate = try Bool.fetchOne(
-                database,
-                sql: """
-                    SELECT EXISTS(
-                        SELECT 1 FROM mail_labels
-                        WHERE id <> ? AND normalized_title = ?
-                    )
-                    """,
-                arguments: [label.id, label.normalizedTitle]
-            ) ?? false
-        }
-        guard !duplicate else {
-            throw MailLabelValidationError.duplicateEffectiveTitle
-        }
-    }
-
-    private func validateEffectiveSmartInboxLimit(
-        database: Database,
-        replacing label: MailLabelDefinition
-    ) throws {
-        guard label.isSmartInboxEnabled else { return }
-        let enabledGlobalCount = try Int.fetchOne(
-            database,
-            sql: """
-                SELECT COUNT(*) FROM mail_labels
-                WHERE id <> ? AND smart_inbox_enabled = 1 AND scope_account_id IS NULL
-                """,
-            arguments: [label.id]
-        ) ?? 0
-
-        if let accountID = label.scope.accountID {
-            let enabledAccountCount = try Int.fetchOne(
-                database,
-                sql: """
-                    SELECT COUNT(*) FROM mail_labels
-                    WHERE id <> ? AND smart_inbox_enabled = 1 AND scope_account_id = ?
-                    """,
-                arguments: [label.id, accountID.rawValue]
-            ) ?? 0
-            guard enabledGlobalCount + enabledAccountCount + 1 <= 24 else {
-                throw MailLabelValidationError.effectiveSmartInboxLimitExceeded(
-                    scope: .account(accountID)
-                )
-            }
-            return
-        }
-
-        let replacingGlobalCount = enabledGlobalCount + 1
-        guard replacingGlobalCount <= 24 else {
-            throw MailLabelValidationError.effectiveSmartInboxLimitExceeded(
-                scope: .allAccounts
-            )
-        }
-        let accountRows = try Row.fetchAll(
-            database,
-            sql: """
-                SELECT scope_account_id, COUNT(*) AS enabled_count
-                FROM mail_labels
-                WHERE id <> ? AND smart_inbox_enabled = 1 AND scope_account_id IS NOT NULL
-                GROUP BY scope_account_id
-                ORDER BY scope_account_id
-                """,
-            arguments: [label.id]
-        )
-        for row in accountRows {
-            let accountID: String = row["scope_account_id"]
-            let enabledCount: Int = row["enabled_count"]
-            guard replacingGlobalCount + enabledCount <= 24 else {
-                throw MailLabelValidationError.effectiveSmartInboxLimitExceeded(
-                    scope: .account(AccountID(accountID))
-                )
-            }
-        }
-    }
-
-    private func rebuildEffectiveLabelProjection(database: Database, labelID: String) throws {
-        let messageIDs = try String.fetchAll(
-            database,
-            sql: """
-                SELECT DISTINCT message_id
-                FROM message_label_assignments
-                WHERE label_id = ?
-                ORDER BY message_id
-                """,
-            arguments: [labelID]
-        )
-        try rebuildEffectiveLabelProjections(database: database, messageIDs: messageIDs)
-    }
-
-    private func rebuildEffectiveLabelProjections(
+    func rebuildEffectiveLabelProjections(
         database: Database,
         messageIDs: [String]
     ) throws {
@@ -15907,6 +12795,10 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         database: Database,
         messageID: String
     ) throws {
+        // In a core write the core rebuilds every message its label ops touch (P4-f1b).
+        if openCoreBatch(database) != nil { return }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let titles = try String.fetchAll(
             database,
             sql: """
@@ -15925,62 +12817,162 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try Self.refreshSearchProjectionIfIndexable(
             messageID: MessageID(messageID),
             database: database
-        )
+        )        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
-    // MARK: - Mail rules
+    // MARK: - Mail rules (the core's definitions; phase 6 plan, decision 14, P6-u3)
 
-    public func mailRules(effectiveFor accountID: AccountID?) throws -> [MailRule] {
-        let rows: [Row]
-        if let accountID {
-            rows = try fetchRows(
-                """
-                SELECT id, name, is_enabled, scope_account_id, created_at, updated_at
-                FROM mail_rules
-                WHERE scope_account_id IS NULL OR scope_account_id = ?
-                ORDER BY CASE WHEN scope_account_id IS NULL THEN 0 ELSE 1 END,
-                    name COLLATE NOCASE, id
-                """,
-                [accountID.rawValue]
-            )
-        } else {
-            rows = try fetchRows(
-                """
-                SELECT id, name, is_enabled, scope_account_id, created_at, updated_at
-                FROM mail_rules
-                ORDER BY CASE WHEN scope_account_id IS NULL THEN 0 ELSE 1 END,
-                    name COLLATE NOCASE, id
-                """
-            )
-        }
+    /// The rules the core stores (`core_mail_rules`, `mail_rule.v1` records), as this device reads them.
+    struct CoreMailRules {
+        /// The readable rules of accounts this device has (and every account's), in the list's order: all-accounts
+        /// rules first, then by name, then ID. Each names every label its record names, this device's or not.
+        var rules: [MailRule]
+        /// Records this build can't read (a newer Plainpost's form), by ID with their bytes: listed nowhere, never
+        /// edited here, deletable.
+        var unreadable: [String: Data]
+        /// Rules for an account this device doesn't have: the core keeps them (and never applies them here), the
+        /// lists hide them.
+        var absentAccount: Int
+    }
 
-        var rules: [MailRule] = []
-        for row in rows {
-            do {
-                rules.append(try decodeMailRule(row))
-            } catch {
-                try? recordMailRuleDiagnostic(
-                    action: "mail_rule.decode_failed",
-                    targetID: row["id"] as String
-                )
+    /// The core's rules (`Definitions{mailRules}`), sorted for the lists.
+    func coreMailRules() throws -> CoreMailRules {
+        let records = try definitions([.mailRules]).mailRules ?? []
+        let accounts = Set(try readAccounts().map(\.id.rawValue))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var result = CoreMailRules(rules: [], unreadable: [:], absentAccount: 0)
+        for record in records {
+            let data = try encoder.encode(record)
+            guard let rule = try? MailRuleRecordV1.decode(data) else {
+                result.unreadable[record.id] = data
+                continue
             }
+            if case .account(let accountID) = rule.scope, !accounts.contains(accountID.rawValue) {
+                result.absentAccount += 1
+                continue
+            }
+            result.rules.append(rule)
         }
-        return rules
+        result.rules.sort { lhs, rhs in
+            let lhsAll = lhs.scope == .allAccounts, rhsAll = rhs.scope == .allAccounts
+            if lhsAll != rhsAll { return lhsAll }
+            let byName = Self.nocaseCompare(lhs.name, rhs.name)
+            if byName != .orderedSame { return byName == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+        return result
+    }
+
+    /// SQLite's `COLLATE NOCASE`: ASCII letters folded, everything else by bytes.
+    private static func nocaseCompare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        func folded(_ text: String) -> [UInt8] {
+            text.utf8.map { $0 >= 65 && $0 <= 90 ? $0 + 32 : $0 }
+        }
+        let l = folded(lhs), r = folded(rhs)
+        if l == r { return .orderedSame }
+        return l.lexicographicallyPrecedes(r) ? .orderedAscending : .orderedDescending
+    }
+
+    /// `rules` with only the labels this device has that fit each rule's scope, as a rule runs here; the others
+    /// (`unresolvedLabelIDsByRule`) stay on the stored record for the devices that have them.
+    func resolvingRuleLabels(_ rules: [MailRule]) throws -> [MailRule] {
+        let named = Set(rules.flatMap(\.labelIDs))
+        guard !named.isEmpty else { return rules }
+        let scopes: [String: String?] = Dictionary(
+            try coreReads().labels(ids: named.sorted()).map { ($0.id, $0.scopeAccountID) }, uniquingKeysWith: { first, _ in first }
+        )
+        return rules.map { rule in
+            var resolved = rule
+            resolved.labelIDs = rule.labelIDs.filter { Self.labelFits(scopes[$0], rule: rule.scope) }
+            return resolved
+        }
+    }
+
+    /// Whether a label here (its scope account, nil for every account; absent: not here) fits a rule's scope.
+    private static func labelFits(_ labelScope: String??, rule scope: MailRuleScope) -> Bool {
+        guard let labelAccountID = labelScope else { return false }
+        switch scope {
+        case .allAccounts: return labelAccountID == nil
+        case .account(let accountID): return labelAccountID == nil || labelAccountID == accountID.rawValue
+        }
+    }
+
+    /// The rules that run for `accountID` (every rule when nil), each with the labels this device applies.
+    public func mailRules(effectiveFor accountID: AccountID?) throws -> [MailRule] {
+        var rules = try coreMailRules().rules
+        if let accountID {
+            rules = rules.filter { $0.scope == .allAccounts || $0.scope == .account(accountID) }
+        }
+        return try resolvingRuleLabels(rules)
     }
 
     public func mailRule(id: String) throws -> MailRule? {
-        guard let row = try fetchRows(
-            """
-            SELECT id, name, is_enabled, scope_account_id, created_at, updated_at
-            FROM mail_rules WHERE id = ? LIMIT 1
-            """,
-            [id]
-        ).first else {
-            return nil
-        }
-        return try decodeMailRule(row)
+        guard let rule = try coreMailRules().rules.first(where: { $0.id == id }) else { return nil }
+        return try resolvingRuleLabels([rule]).first
     }
 
+    /// Every rule, each with every label it names: the labels this device has and those it
+    /// keeps aside for other devices. Block and Unblock compare rules this way, so a rule
+    /// with another device's label is never taken for a plain block rule (merged away or
+    /// deleted by Unblock).
+    public func mailRulesNamingEveryLabel() throws -> [MailRule] {
+        try coreMailRules().rules
+    }
+
+    /// Labels the rule names that this device doesn't have.
+    public func unresolvedLabelIDs(ruleID: String) throws -> [String] {
+        try unresolvedLabelIDsByRule()[ruleID] ?? []
+    }
+
+    /// Every rule's labels that this device doesn't have, for the rules list's notes.
+    public func unresolvedLabelIDsByRule() throws -> [String: [String]] {
+        let named = try coreMailRules().rules
+        let resolved = Dictionary(try resolvingRuleLabels(named).map { ($0.id, Set($0.labelIDs)) }, uniquingKeysWith: { first, _ in first })
+        var result: [String: [String]] = [:]
+        for rule in named {
+            let missing = rule.labelIDs.filter { !(resolved[rule.id] ?? []).contains($0) }.sorted()
+            if !missing.isEmpty { result[rule.id] = missing }
+        }
+        return result
+    }
+
+    /// Rules stored in a form this version can't read (made by a newer Plainpost): they can be deleted, not edited.
+    public func readOnlyMailRuleIDs() throws -> Set<String> {
+        Set(try coreMailRules().unreadable.keys)
+    }
+
+    /// Rules this device can't use: made by a newer Plainpost, or for an account that isn't here.
+    public func parkedMailRuleCounts() throws -> (undecodable: Int, unknownAccount: Int) {
+        let stored = try coreMailRules()
+        return (stored.unreadable.count, stored.absentAccount)
+    }
+
+    /// A rule record this version can't read, as the core stores it.
+    public func parkedMailRulePayload(ruleID: String) throws -> Data? {
+        try coreMailRules().unreadable[ruleID]
+    }
+
+    /// Every rule's Node status this device can read, by rule ID (`mail_rule_status.v1`, the core's).
+    public func mailRuleNodeStatuses() throws -> [String: MailRuleNodeStatusV1] {
+        var statuses: [String: MailRuleNodeStatusV1] = [:]
+        for stored in try definitions([.mailRuleStatuses]).mailRuleStatuses ?? [] {
+            guard let payload = stored.payloadJSON, let status = try? MailRuleNodeStatusV1.decode(Data(payload.utf8)) else {
+                continue
+            }
+            statuses[stored.ruleID] = status
+        }
+        return statuses
+    }
+
+    public func mailRuleNodeStatus(ruleID: String) throws -> MailRuleNodeStatusV1? {
+        try mailRuleNodeStatuses()[ruleID]
+    }
+
+    /// Saves a rule made on this device (`PutMailRule`); the core queues it for the Sync Node. Every label it names
+    /// must be here and fit its scope; the labels the stored rule keeps aside for other devices stay on it.
     public func saveMailRule(_ rule: MailRule) throws {
         let validated = try MailRule.validated(
             id: rule.id,
@@ -15993,251 +12985,112 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             createdAt: rule.createdAt,
             updatedAt: rule.updatedAt
         )
-        let scopeAccountID: String?
-        switch validated.scope {
-        case .allAccounts:
-            scopeAccountID = nil
-        case .account(let accountID):
-            scopeAccountID = accountID.rawValue
-        }
-
         do {
-            try databasePool.write { database in
-                for labelID in validated.labelIDs {
-                    guard let row = try Row.fetchOne(
-                        database,
-                        sql: "SELECT scope_account_id FROM mail_labels WHERE id = ?",
-                        arguments: [labelID]
-                    ) else {
-                        throw MailLabelValidationError.unknownLabel
-                    }
-                    let labelAccountID: String? = row["scope_account_id"]
-                    switch validated.scope {
-                    case .allAccounts:
-                        guard labelAccountID == nil else {
-                            throw MailLabelValidationError.outOfScopeLabel
-                        }
-                    case .account(let accountID):
-                        guard labelAccountID == nil || labelAccountID == accountID.rawValue else {
-                            throw MailLabelValidationError.outOfScopeLabel
-                        }
-                    }
+            let stored = try coreMailRules()
+            guard stored.unreadable[validated.id] == nil else { throw MailRuleSyncError.madeOnNewerVersion }
+            // The labels are the core's (their committed rows).
+            let labelScopes: [String: String?] = validated.labelIDs.isEmpty ? [:] : Dictionary(
+                try coreReads().labels(ids: validated.labelIDs).map { ($0.id, $0.scopeAccountID) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for labelID in validated.labelIDs {
+                guard let labelAccountID = labelScopes[labelID] else { throw MailLabelValidationError.unknownLabel }
+                guard Self.labelFits(.some(labelAccountID), rule: validated.scope) else {
+                    throw MailLabelValidationError.outOfScopeLabel
                 }
-                let previousLabelIDs = Set(try String.fetchAll(
-                    database,
-                    sql: """
-                        SELECT label_id
-                        FROM mail_rule_label_actions
-                        WHERE rule_id = ?
-                        """,
-                    arguments: [validated.id]
-                ))
-                try database.execute(
-                    sql: """
-                        INSERT INTO mail_rules (
-                            id, name, is_enabled, scope_account_id, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(id) DO UPDATE SET
-                            name = excluded.name,
-                            is_enabled = excluded.is_enabled,
-                            scope_account_id = excluded.scope_account_id,
-                            updated_at = excluded.updated_at
-                        """,
-                    arguments: [
-                        validated.id,
-                        validated.name,
-                        validated.isEnabled ? 1 : 0,
-                        scopeAccountID,
-                        validated.createdAt.timeIntervalSince1970,
-                        validated.updatedAt.timeIntervalSince1970
-                    ]
+            }
+            let previous = stored.rules.first { $0.id == validated.id }
+            let applied = try previous.map { try resolvingRuleLabels([$0])[0].labelIDs } ?? []
+            let keptAside = (previous?.labelIDs ?? []).filter { !applied.contains($0) }
+            let record = try Self.mailRuleRecord(validated, extraLabelIDs: keptAside)
+            try writeMovingLabelsToCore { database in
+                try removeRuleLabelAssignments(
+                    ruleID: validated.id, labelIDs: Set(applied).subtracting(validated.labelIDs).sorted(),
+                    database: database, actorID: "local-user"
                 )
-                try database.execute(
-                    sql: "DELETE FROM mail_rule_conditions WHERE rule_id = ?",
-                    arguments: [validated.id]
-                )
-                try database.execute(
-                    sql: "DELETE FROM mail_rule_actions WHERE rule_id = ?",
-                    arguments: [validated.id]
-                )
-                try database.execute(
-                    sql: "DELETE FROM mail_rule_label_actions WHERE rule_id = ?",
-                    arguments: [validated.id]
-                )
-                for (ordinal, condition) in validated.conditions.enumerated() {
-                    try database.execute(
-                        sql: """
-                            INSERT INTO mail_rule_conditions (
-                                id, rule_id, ordinal, field, operator, value
-                            ) VALUES (?, ?, ?, ?, ?, ?)
-                            """,
-                        arguments: [
-                            condition.id,
-                            validated.id,
-                            ordinal,
-                            condition.field.rawValue,
-                            condition.operator.rawValue,
-                            condition.value
-                        ]
-                    )
-                }
-                for action in validated.actions.sorted(by: { $0.rawValue < $1.rawValue }) {
-                    try database.execute(
-                        sql: "INSERT INTO mail_rule_actions (rule_id, action) VALUES (?, ?)",
-                        arguments: [validated.id, action.rawValue]
-                    )
-                }
-                for (ordinal, labelID) in validated.labelIDs.enumerated() {
-                    try database.execute(
-                        sql: """
-                            INSERT INTO mail_rule_label_actions (rule_id, label_id, ordinal)
-                            VALUES (?, ?, ?)
-                            """,
-                        arguments: [validated.id, labelID, ordinal]
-                    )
-                }
-
-                var affectedMessageIDs = Set<String>()
-                for labelID in previousLabelIDs.subtracting(validated.labelIDs) {
-                    let removedMessageIDs = try String.fetchAll(
-                        database,
-                        sql: """
-                            SELECT message_id
-                            FROM message_label_assignments
-                            WHERE label_id = ?
-                              AND source_kind = 'rule'
-                              AND source_id = ?
-                            """,
-                        arguments: [labelID, validated.id]
-                    )
-                    affectedMessageIDs.formUnion(removedMessageIDs)
-                    try database.execute(
-                        sql: """
-                            DELETE FROM message_label_assignments
-                            WHERE label_id = ?
-                              AND source_kind = 'rule'
-                              AND source_id = ?
-                            """,
-                        arguments: [labelID, validated.id]
-                    )
-                    for messageID in removedMessageIDs {
-                        try insertMailRuleLabelAssignmentRemovalAudit(
-                            database: database,
-                            actorID: "local-user",
-                            ruleID: validated.id,
-                            labelID: labelID,
-                            messageID: messageID
-                        )
-                    }
-                }
-                try rebuildEffectiveLabelProjections(
-                    database: database,
-                    messageIDs: affectedMessageIDs.sorted()
-                )
+                try Self.queueDefinitionOps([.putMailRule(.init(rule: record))], database: database)
             }
         } catch let error as MailLabelValidationError {
             throw error
-        } catch {
-            throw databaseError(error)
-        }
-        try? flushAuditOutbox()
-        MailStoreChangeSignal.post(scope: .all)
-    }
-
-    public func setMailRuleEnabled(id: String, isEnabled: Bool) throws {
-        do {
-            try databasePool.write { database in
-                if isEnabled {
-                    let actionCount = try Int.fetchOne(
-                        database,
-                        sql: """
-                            SELECT (
-                                SELECT COUNT(*) FROM mail_rule_actions WHERE rule_id = ?
-                            ) + (
-                                SELECT COUNT(*) FROM mail_rule_label_actions WHERE rule_id = ?
-                            )
-                            """,
-                        arguments: [id, id]
-                    ) ?? 0
-                    guard actionCount > 0 else {
-                        throw MailRuleValidationError.missingActions
-                    }
-                }
-                try database.execute(
-                    sql: """
-                        UPDATE mail_rules
-                        SET is_enabled = ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                    arguments: [isEnabled, Date().timeIntervalSince1970, id]
-                )
-            }
+        } catch let error as MailRuleSyncError {
+            throw error
         } catch let error as MailRuleValidationError {
             throw error
         } catch {
             throw databaseError(error)
         }
+        try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .all)
     }
 
-    public func deleteMailRule(id: String) throws {
-        do {
-            try databasePool.write { database in
-                guard let ruleRow = try Row.fetchOne(
-                    database,
-                    sql: "SELECT scope_account_id FROM mail_rules WHERE id = ?",
-                    arguments: [id]
-                ) else {
-                    return
-                }
-                let scopeAccountID: String? = ruleRow["scope_account_id"]
-                let auditOwnership = scopeAccountID.map(OwnershipClassification.account)
-                    ?? .init(kind: .shared, owner: nil)
-                let assignmentRows = try Row.fetchAll(
-                    database,
-                    sql: """
-                        SELECT message_id, label_id
-                        FROM message_label_assignments
-                        WHERE source_kind = 'rule' AND source_id = ?
-                        ORDER BY message_id, label_id
-                        """,
-                    arguments: [id]
-                )
-                let messageIDs = Set(assignmentRows.map {
-                    $0["message_id"] as String
-                }).sorted()
+    /// `rule` as the core's `mail_rule.v1` record, with `extraLabelIDs` (labels kept aside for other devices).
+    static func mailRuleRecord(_ rule: MailRule, extraLabelIDs: [String] = []) throws -> CoreAPIV1.MailRuleRecord {
+        try JSONDecoder().decode(CoreAPIV1.MailRuleRecord.self, from: MailRuleRecordV1.encode(rule, extraLabelIDs: extraLabelIDs))
+    }
+
+    /// The rule's labels that it no longer applies come off the messages it put them on, with an audit row each.
+    /// Inside a `writeMovingLabelsToCore` transaction.
+    private func removeRuleLabelAssignments(ruleID: String, labelIDs: [String], database: Database, actorID: String) throws {
+        guard !labelIDs.isEmpty else { return }
+        var affectedMessageIDs = Set<String>()
+        let batch = try coreBatch(database)
+        if let batch { batch.add(.dropRuleLabels(ruleID: ruleID, labelIDs: labelIDs)) }
+        for labelID in labelIDs {
+            let removedMessageIDs = try coreReads().labelRows(labelID: labelID, ruleID: ruleID).assignments.map(\.messageID)
+            affectedMessageIDs.formUnion(removedMessageIDs)
+            if batch == nil {
+                #if DEBUG
+                try requireSwiftCoreTableWrites()
                 try database.execute(
                     sql: """
                         DELETE FROM message_label_assignments
-                        WHERE source_kind = 'rule' AND source_id = ?
+                        WHERE label_id = ? AND source_kind = 'rule' AND source_id = ?
                         """,
-                    arguments: [id]
+                    arguments: [labelID, ruleID]
                 )
-                for row in assignmentRows {
-                    try insertMailRuleLabelAssignmentRemovalAudit(
-                        database: database,
-                        actorID: "local-user",
-                        ruleID: id,
-                        labelID: row["label_id"],
-                        messageID: row["message_id"]
-                    )
-                }
-                try rebuildEffectiveLabelProjections(
-                    database: database,
-                    messageIDs: messageIDs
+                #else
+                throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+                #endif
+            }
+            for messageID in removedMessageIDs {
+                try insertMailRuleLabelAssignmentRemovalAudit(
+                    database: database, actorID: actorID, ruleID: ruleID, labelID: labelID, messageID: messageID
                 )
-                try database.execute(
-                    sql: "DELETE FROM mail_rules WHERE id = ?",
-                    arguments: [id]
-                )
-                try insertAudit(
-                    database: database,
-                    actorID: "local-user",
-                    action: "mail_rule.delete",
-                    targetType: "mail_rule",
-                    targetID: id,
-                    ownership: auditOwnership
-                )
+            }
+        }
+        try rebuildEffectiveLabelProjections(database: database, messageIDs: affectedMessageIDs.sorted())
+    }
+
+    /// Turns a rule on or off. Turning on a rule with nothing to do throws (labels another device has count: the
+    /// rule does something there); a rule this version can't read can't be changed.
+    public func setMailRuleEnabled(id: String, isEnabled: Bool) throws {
+        do {
+            let stored = try coreMailRules()
+            guard stored.unreadable[id] == nil else { throw MailRuleSyncError.madeOnNewerVersion }
+            guard var rule = stored.rules.first(where: { $0.id == id }) else { return }
+            if isEnabled, rule.actions.isEmpty, rule.labelIDs.isEmpty { throw MailRuleValidationError.missingActions }
+            rule.isEnabled = isEnabled
+            rule.updatedAt = Date()
+            try writeDefinitions([.putMailRule(.init(rule: Self.mailRuleRecord(rule)))])
+        } catch let error as MailRuleValidationError {
+            throw error
+        } catch let error as MailRuleSyncError {
+            throw error
+        } catch {
+            throw databaseError(error)
+        }
+        MailStoreChangeSignal.post(scope: .all)
+    }
+
+    /// Deletes a rule (`DeleteMailRule`, queued for the Sync Node) and the labels it put on messages.
+    public func deleteMailRule(id: String) throws {
+        do {
+            let stored = try coreMailRules()
+            let rule = stored.rules.first { $0.id == id }
+            guard rule != nil || stored.unreadable[id] != nil else { return }
+            try writeMovingLabelsToCore { database in
+                try removeMailRuleSideEffects(id: id, scope: rule?.scope, database: database, actorID: "local-user")
+                try Self.queueDefinitionOps([.deleteMailRule(.init(ruleID: id))], database: database)
             }
         } catch {
             throw databaseError(error)
@@ -16246,66 +13099,41 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         MailStoreChangeSignal.post(scope: .all)
     }
 
-    private func decodeMailRule(_ row: Row) throws -> MailRule {
-        let id: String = row["id"]
-        let conditionRows = try fetchRows(
-            """
-            SELECT id, field, operator, value
-            FROM mail_rule_conditions
-            WHERE rule_id = ?
-            ORDER BY ordinal
-            """,
-            [id]
-        )
-        let actionRows = try fetchRows(
-            "SELECT action FROM mail_rule_actions WHERE rule_id = ? ORDER BY action",
-            [id]
-        )
-        let labelIDs = try fetchRows(
-            """
-            SELECT label_id
-            FROM mail_rule_label_actions
-            WHERE rule_id = ?
-            ORDER BY ordinal, label_id
-            """,
-            [id]
-        ).map { $0["label_id"] as String }
-        let conditions = try conditionRows.map { conditionRow in
-            guard let field = MailRuleConditionField(rawValue: conditionRow["field"] as String),
-                  let conditionOperator = MailRuleConditionOperator(
-                    rawValue: conditionRow["operator"] as String
-                  ) else {
-                throw PlainpostError.validationFailed("Stored mail rule condition is invalid.")
-            }
-            return MailRuleCondition(
-                id: conditionRow["id"],
-                field: field,
-                operator: conditionOperator,
-                value: conditionRow["value"]
+    /// The Swift half of a rule's delete, in `database`'s transaction: the labels it put on messages go (the core's
+    /// `dropRuleLabels`), with their audit rows and the rule's delete audit.
+    private func removeMailRuleSideEffects(id: String, scope: MailRuleScope?, database: Database, actorID: String) throws {
+        let auditOwnership: OwnershipClassification = switch scope {
+        case .account(let accountID): .account(accountID.rawValue)
+        default: .init(kind: .shared, owner: nil)
+        }
+        let assignmentRows = try coreReads().labelRows(ruleID: id).assignments
+        let messageIDs = Set(assignmentRows.map(\.messageID)).sorted()
+        if let batch = try coreBatch(database) {
+            if !assignmentRows.isEmpty { batch.add(.dropRuleLabels(ruleID: id, labelIDs: nil)) }
+        } else if !assignmentRows.isEmpty {
+            #if DEBUG
+            try requireSwiftCoreTableWrites()
+            try database.execute(
+                sql: "DELETE FROM message_label_assignments WHERE source_kind = 'rule' AND source_id = ?",
+                arguments: [id]
+            )
+            #else
+            throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+            #endif
+        }
+        for row in assignmentRows {
+            try insertMailRuleLabelAssignmentRemovalAudit(
+                database: database, actorID: actorID, ruleID: id, labelID: row.labelID, messageID: row.messageID
             )
         }
-        let actions = try Set(actionRows.map { actionRow in
-            guard let action = MailRuleAction(rawValue: actionRow["action"] as String) else {
-                throw PlainpostError.validationFailed("Stored mail rule action is invalid.")
-            }
-            return action
-        })
-        let scope: MailRuleScope
-        if let accountID: String = row["scope_account_id"] {
-            scope = .account(AccountID(accountID))
-        } else {
-            scope = .allAccounts
-        }
-        return try MailRule.validated(
-            id: id,
-            name: row["name"],
-            isEnabled: row["is_enabled"],
-            scope: scope,
-            conditions: conditions,
-            actions: actions,
-            labelIDs: labelIDs,
-            createdAt: Date(timeIntervalSince1970: row["created_at"]),
-            updatedAt: Date(timeIntervalSince1970: row["updated_at"])
+        try rebuildEffectiveLabelProjections(database: database, messageIDs: messageIDs)
+        try insertAudit(
+            database: database,
+            actorID: actorID,
+            action: "mail_rule.delete",
+            targetType: "mail_rule",
+            targetID: id,
+            ownership: auditOwnership
         )
     }
 
@@ -16348,175 +13176,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
 
     // MARK: - Sync preferences and persisted progress
 
-    public func cachedUIDs(accountID: AccountID, mailboxPath: String, uidValidity: Int) throws -> Set<Int> {
-        let rows = try fetchRows(
-            "SELECT uid FROM mailbox_messages WHERE account_id = ? AND mailbox_path = ? AND uid_validity = ?",
-            [accountID.rawValue, mailboxPath, String(uidValidity)]
-        )
-        return Set(rows.map { row in row["uid"] as Int })
-    }
-
-    public func recordMailboxGeneration(
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int
-    ) throws -> MailboxGenerationStatus {
-        do {
-            let status = try databasePool.write { database in
-                let previous = try Row.fetchOne(
-                    database,
-                    sql: "SELECT uid_validity, baseline_complete FROM mailbox_sync_state WHERE account_id = ? AND mailbox_path = ?",
-                    arguments: [accountID.rawValue, mailboxPath]
-                )
-                let previousUIDValidity: Int? = previous?["uid_validity"]
-                let baselineComplete: Bool = previous?["baseline_complete"] ?? false
-                let status: MailboxGenerationStatus = if let previousUIDValidity {
-                    previousUIDValidity == uidValidity && baselineComplete ? .unchanged : .replacedBaseline
-                } else {
-                    .initialBaseline
-                }
-                if status == .replacedBaseline, previousUIDValidity != uidValidity {
-                    let oldMessageIDs = try String.fetchAll(
-                        database,
-                        sql: "SELECT message_id FROM mailbox_messages WHERE account_id = ? AND mailbox_path = ?",
-                        arguments: [accountID.rawValue, mailboxPath]
-                    )
-                    try database.execute(
-                        sql: "DELETE FROM mailbox_messages WHERE account_id = ? AND mailbox_path = ?",
-                        arguments: [accountID.rawValue, mailboxPath]
-                    )
-                    for messageID in oldMessageIDs {
-                        try database.execute(
-                            sql: """
-                                UPDATE messages SET is_deleted = 1 WHERE id = ?
-                                AND NOT EXISTS (SELECT 1 FROM mailbox_messages WHERE message_id = ?)
-                                """,
-                            arguments: [messageID, messageID]
-                        )
-                        try Self.refreshSearchProjectionIfIndexable(
-                            messageID: MessageID(messageID),
-                            database: database
-                        )
-                    }
-                }
-                try database.execute(
-                    sql: """
-                        INSERT INTO mailbox_sync_state (
-                            account_id, mailbox_path, phase, uid_validity, baseline_complete, updated_at
-                        ) VALUES (?, ?, 'discovery', ?, 0, ?)
-                        ON CONFLICT(account_id, mailbox_path) DO UPDATE SET
-                            uid_validity = excluded.uid_validity,
-                            baseline_complete = CASE WHEN mailbox_sync_state.uid_validity IS NOT excluded.uid_validity
-                                THEN 0 ELSE mailbox_sync_state.baseline_complete END,
-                            phase = CASE WHEN mailbox_sync_state.uid_validity IS NOT excluded.uid_validity
-                                THEN 'discovery' ELSE mailbox_sync_state.phase END,
-                            updated_at = excluded.updated_at
-                        """,
-                    arguments: [accountID.rawValue, mailboxPath, uidValidity, Date().timeIntervalSince1970]
-                )
-                return status
-            }
-            if status == .replacedBaseline { MailStoreChangeSignal.post(scope: .operations) }
-            return status
-        } catch {
-            throw databaseError(error)
-        }
-    }
-
-    public func markMailboxBaselineComplete(
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int
-    ) throws {
-        try execute(
-            """
-            UPDATE mailbox_sync_state SET baseline_complete = 1, updated_at = ?
-            WHERE account_id = ? AND mailbox_path = ? AND uid_validity = ?
-            """,
-            [String(Date().timeIntervalSince1970), accountID.rawValue, mailboxPath, String(uidValidity)]
-        )
-    }
-
-    public func cachedUIDsMissingSentDate(
-        accountID: AccountID, mailboxPath: String, uidValidity: Int, limit: Int
-    ) throws -> [(uid: Int, messageID: MessageID)] {
-        try fetchRows(
-            """
-            SELECT mm.uid, mm.message_id FROM mailbox_messages mm
-            JOIN messages m ON m.id = mm.message_id
-            WHERE mm.account_id = ? AND mm.mailbox_path = ? AND mm.uid_validity = ? AND m.sent_at IS NULL
-            ORDER BY mm.uid DESC LIMIT \(max(0, limit))
-            """,
-            [accountID.rawValue, mailboxPath, String(uidValidity)]
-        ).map { row in (uid: row["uid"] as Int, messageID: MessageID(row["message_id"] as String)) }
-    }
-
-    public func repairMissingSentDate(_ date: Date, messageID: MessageID) throws {
-        let repaired = try databasePool.write { database in
-            try database.execute(
-                sql: "UPDATE messages SET sent_at = ? WHERE id = ? AND sent_at IS NULL",
-                arguments: [date.timeIntervalSince1970, messageID.rawValue]
-            )
-            guard database.changesCount == 1 else { return false }
-            try SQLiteMailSearchProjectionWriter.refresh(messageID: messageID, database: database)
-            return true
-        }
-        if repaired {
-            MailStoreChangeSignal.post(scope: .mailbox)
-        }
-    }
-
-    public func cachedUIDsWithMisreadSender(
-        accountID: AccountID, mailboxPath: String, uidValidity: Int, limit: Int
-    ) throws -> [(uid: Int, messageID: MessageID)] {
-        try fetchRows(
-            """
-            SELECT mm.uid, mm.message_id FROM mailbox_messages mm
-            JOIN messages m ON m.id = mm.message_id
-            WHERE mm.account_id = ? AND mm.mailbox_path = ? AND mm.uid_validity = ? AND mm.uid > 0
-              AND (instr(m.from_display_name, char(10)) > 0 OR instr(m.from_display_name, char(13)) > 0)
-            ORDER BY mm.uid DESC LIMIT \(max(0, limit))
-            """,
-            [accountID.rawValue, mailboxPath, String(uidValidity)]
-        ).map { row in (uid: row["uid"] as Int, messageID: MessageID(row["message_id"] as String)) }
-    }
-
-    public func repairMisreadSender(
-        messageID: MessageID, from: EmailAddress, displayName: String?,
-        replyTo: EmailAddress?, to: [EmailAddress], cc: [EmailAddress]
-    ) throws {
-        let repaired = try databasePool.write { database in
-            try database.execute(
-                sql: """
-                    UPDATE messages SET from_email = ?, from_display_name = ?, reply_to_email = ?,
-                        to_emails = ?, cc_emails = ?
-                    WHERE id = ?
-                      AND (instr(from_display_name, char(10)) > 0 OR instr(from_display_name, char(13)) > 0)
-                    """,
-                arguments: [
-                    from.rawValue, displayName, replyTo?.rawValue,
-                    to.map(\.rawValue).joined(separator: "\n"),
-                    cc.map(\.rawValue).joined(separator: "\n"),
-                    messageID.rawValue,
-                ]
-            )
-            guard database.changesCount == 1 else { return false }
-            try SQLiteMailSearchProjectionWriter.refresh(messageID: messageID, database: database)
-            return true
-        }
-        if repaired {
-            MailStoreChangeSignal.post(scope: .mailbox)
-        }
-    }
-
-    public func newestCachedUID(accountID: AccountID, mailboxPath: String, uidValidity: Int) throws -> Int? {
-        let row = try fetchRows(
-            "SELECT MAX(uid) AS newest_uid FROM mailbox_messages WHERE account_id = ? AND mailbox_path = ? AND uid_validity = ?",
-            [accountID.rawValue, mailboxPath, String(uidValidity)]
-        ).first
-        return row?["newest_uid"]
-    }
-
     public func recordCachedUID(
         accountID: AccountID,
         mailboxPath: String,
@@ -16524,6 +13183,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         uid: Int,
         messageID: MessageID
     ) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try databasePool.write { database in
             let displacedMessageID = try String.fetchOne(
                 database,
@@ -16551,6 +13212,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 )
             }
         }
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func recordMailboxSyncProgress(
@@ -16562,6 +13226,8 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         complete: Bool,
         error: String?
     ) throws {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try execute(
             """
             INSERT INTO mailbox_sync_state (
@@ -16579,21 +13245,20 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         if complete || downloaded.isMultiple(of: updateStride) {
             MailStoreChangeSignal.post(scope: .operations)
         }
-    }
-
-    public func syncPreferences(accountID: AccountID) throws -> MailSyncPreferences {
-        guard let row = try fetchRows("SELECT * FROM sync_preferences WHERE account_id = ?", [accountID.rawValue]).first else {
-            return MailSyncPreferences(accountID: accountID)
-        }
-        return MailSyncPreferences(
-            accountID: accountID,
-            downloadCompleteHistory: row["download_complete_history"],
-            recentMessageLimit: row["recent_message_limit"],
-            realTimeMonitoringEnabled: row["real_time_monitoring_enabled"]
-        )
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func saveSyncPreferences(_ preferences: MailSyncPreferences) throws {
+        if let coreMailWriter {
+            // The core reads these when it syncs, and owns them (P4-f1b).
+            try coreMailWriter.saveSyncPreferences(preferences)
+            MailStoreChangeSignal.post(scope: .accounts)
+            return
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try execute(
             """
             INSERT INTO sync_preferences (account_id, download_complete_history, recent_message_limit, real_time_monitoring_enabled)
@@ -16607,19 +13272,19 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
              String(preferences.recentMessageLimit), preferences.realTimeMonitoringEnabled ? "1" : "0"]
         )
         MailStoreChangeSignal.post(scope: .accounts)
-    }
-
-    public func mailboxSyncPreferences(accountID: AccountID) throws -> [MailboxSyncPreference] {
-        try fetchRows(
-            "SELECT account_id, mailbox_path, mode FROM mailbox_sync_preferences WHERE account_id = ? ORDER BY mailbox_path",
-            [accountID.rawValue]
-        ).compactMap { row in
-            guard let mode = MailboxSyncMode(rawValue: row["mode"]) else { return nil }
-            return MailboxSyncPreference(accountID: accountID, mailboxPath: row["mailbox_path"], mode: mode)
-        }
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     public func saveMailboxSyncPreference(_ preference: MailboxSyncPreference) throws {
+        if let coreMailWriter {
+            try coreMailWriter.saveMailboxSyncPreference(preference)
+            MailStoreChangeSignal.post(scope: .accounts)
+            return
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try execute(
             """
             INSERT INTO mailbox_sync_preferences (account_id, mailbox_path, mode) VALUES (?, ?, ?)
@@ -16628,359 +13293,20 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             [preference.accountID.rawValue, preference.mailboxPath, preference.mode.rawValue]
         )
         MailStoreChangeSignal.post(scope: .accounts)
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
-    /// The newest error-free mailbox sync update of `accountID`, or of every cached
-    /// account when it is nil. Nil when none has synced.
-    public func lastSuccessfulMailboxSyncAt(accountID: AccountID? = nil) throws -> Date? {
-        try databasePool.read { database in
-            try Double.fetchOne(
-                database,
-                sql: """
-                    SELECT MAX(updated_at) FROM mailbox_sync_state
-                    WHERE last_error IS NULL
-                      AND account_id IN (SELECT id FROM accounts)
-                      \(accountID == nil ? "" : "AND account_id = ?")
-                    """,
-                arguments: accountID.map { [$0.rawValue] } ?? []
-            )
-        }.map(Date.init(timeIntervalSince1970:))
-    }
-
-    public func mailboxSyncStatuses(accountID: AccountID) throws -> [MailboxSyncStatus] {
-        try fetchRows(
-            "SELECT * FROM mailbox_sync_state WHERE account_id = ? ORDER BY mailbox_path",
-            [accountID.rawValue]
-        ).map { row in
-            let rawPhase: String = row["phase"]
-            let phase = MailboxSyncPhase(rawValue: rawPhase) ?? .failed
-            return MailboxSyncStatus(
-                accountID: accountID,
-                mailboxPath: row["mailbox_path"],
-                phase: phase,
-                downloaded: row["downloaded_count"],
-                estimatedTotal: row["estimated_total"],
-                complete: row["complete"],
-                lastError: row["last_error"],
-                updatedAt: Date(timeIntervalSince1970: row["updated_at"])
-            )
-        }
-    }
-
+    /// The whole-text phrase search (Ask Mail's `searchMessages`), through the core's `KnowledgeSearch` (P5-S2a).
     public func searchMessages(_ query: String, limit: Int = 100) throws -> [MessageID] {
-        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalized.isEmpty else { return [] }
-        let matchQuery = "\"\(normalized.replacingOccurrences(of: "\"", with: "\"\""))\""
-        let rows = try fetchRows(
-            """
-            SELECT documents.message_id
-            FROM mail_search_fts
-            JOIN mail_search_documents documents ON documents.rowid = mail_search_fts.rowid
-            WHERE mail_search_fts MATCH ?
-            ORDER BY bm25(mail_search_fts), documents.message_id
-            LIMIT ?
-            """,
-            [matchQuery, String(max(1, min(limit, 1_000)))]
-        )
-        return rows.map { row in MessageID(row["message_id"] as String) }
+        try CoreMailKnowledgeSearch.phrase(query, limit: limit, client: coreReads())
     }
 
-    /// SQL for `MailKnowledgeFilter` against `messages` aliased as `m`. `sent_at` is stored as
-    /// seconds since 1970 (see `decodeMessage`).
-    static func knowledgeFilterPredicate(_ filter: MailKnowledgeFilter) -> (sql: String, arguments: [String?]) {
-        var clauses: [String] = []
-        var arguments: [String?] = []
-        if filter.unreadOnly { clauses.append("m.is_seen = 0") }
-        switch filter.mailbox {
-        case .any: break
-        case .inbox: clauses.append("lower(m.mailbox_path) = 'inbox'")
-        case .sent: clauses.append("lower(m.mailbox_path) LIKE '%sent%'")
-        case .archive: clauses.append("(lower(m.mailbox_path) LIKE '%archive%' OR lower(m.mailbox_path) LIKE '%all mail%')")
-        }
-        if let sender = filter.senderContains?.lowercased(), !sender.isEmpty {
-            clauses.append("(lower(m.from_email) LIKE ? ESCAPE '\\' OR lower(COALESCE(m.from_display_name, '')) LIKE ? ESCAPE '\\')")
-            let escaped = sender.replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
-            arguments.append("%\(escaped)%")
-            arguments.append("%\(escaped)%")
-        }
-        if let after = filter.sentAfter {
-            clauses.append("m.sent_at >= ?")
-            arguments.append(String(after.timeIntervalSince1970))
-        }
-        if let before = filter.sentBefore {
-            clauses.append("m.sent_at < ?")
-            arguments.append(String(before.timeIntervalSince1970))
-        }
-        if !filter.categories.isEmpty {
-            clauses.append("m.smart_category IN (\(Array(repeating: "?", count: filter.categories.count).joined(separator: ", ")))")
-            arguments.append(contentsOf: filter.categories.map(\.rawValue))
-        }
-        return (clauses.map { " AND \($0)" }.joined(), arguments)
-    }
-
-    /// Full account-ownership test used everywhere a query must be scoped to one account: matches
-    /// the effective account (`smartInboxMessageAccountExpression`) and excludes messages with any
-    /// `mailbox_messages` row for another account, a mismatching `account_id`, or a thread owned by
-    /// another account. Keep `filteredMailMessages` and `accountMessageIDs` sharing this fragment so
-    /// their notions of "belongs to this account" never drift apart.
-    private static func accountOwnershipPredicate(messageAlias: String) -> String {
-        """
-         AND \(smartInboxMessageAccountExpression(messageAlias: messageAlias)) = ?
-         AND NOT EXISTS (
-             SELECT 1 FROM mailbox_messages mm
-             WHERE mm.message_id = \(messageAlias).id AND mm.account_id <> ?
-         )
-         AND (\(messageAlias).account_id IS NULL OR \(messageAlias).account_id = ?)
-         AND NOT EXISTS (
-             SELECT 1 FROM threads t
-             WHERE t.id = \(messageAlias).thread_id AND t.account_id IS NOT NULL
-               AND t.account_id <> ?
-         )
-        """
-    }
-
-    /// WHERE clause shared by `filteredMailMessages` and `filteredMailCategoryCounts`. `.any`
-    /// lists leave out Trash and Junk (see `MailMailboxFilter.isTrashOrJunk`).
-    private func filteredMailWhere(
-        _ filter: MailKnowledgeFilter, accountID: AccountID?
-    ) throws -> (sql: String, arguments: [String?]) {
-        let predicate = Self.knowledgeFilterPredicate(filter)
-        var trashPredicate = ""
-        var trashArguments: [String?] = []
-        if filter.mailbox == .any {
-            // The Trash and Junk paths in use, recognized in Swift (special-use,
-            // localized and modified UTF-7 names) rather than by SQL LIKE.
-            let excluded = try trashAndJunkMailboxes(accountID: accountID)
-            var indexedExclusion = "0"
-            if !excluded.isEmpty {
-                let pairs = excluded.map { _ in "(m.account_id = ? AND m.mailbox_path = ?)" }.joined(separator: " OR ")
-                // A message row without an account falls back to the path alone.
-                let paths = Array(Set(excluded.map(\.path))).sorted()
-                let unowned = "(COALESCE(m.account_id, '') = '' AND m.mailbox_path IN (\(paths.map { _ in "?" }.joined(separator: ", "))))"
-                indexedExclusion = "(\(pairs) OR \(unowned))"
-                trashArguments = excluded.flatMap { [Optional($0.accountID), Optional($0.path)] } + paths.map { Optional($0) }
-            }
-            // Legacy caches can contain canonical rows without provider memberships.
-            // Classify those within the existing query, using indexed catalog lookups,
-            // rather than enumerating all message paths in a separate scan.
-            let owner = Self.smartInboxMessageAccountExpression(messageAlias: "m")
-            trashPredicate = """
-             AND NOT (CASE WHEN NOT EXISTS (
-                 SELECT 1 FROM mailbox_messages legacy_membership WHERE legacy_membership.message_id = m.id
-             ) THEN plainpost_mailbox_is_trash_or_junk(
-                 m.mailbox_path,
-                 (SELECT special_use FROM mailboxes WHERE account_id = (\(owner)) AND path = m.mailbox_path LIMIT 1),
-                 EXISTS (SELECT 1 FROM mailboxes WHERE account_id = (\(owner)) AND special_use = '\\Trash' COLLATE NOCASE)
-             ) ELSE \(indexedExclusion) END)
-            """
-        }
-        let accountPredicate = accountID == nil ? "" : Self.accountOwnershipPredicate(messageAlias: "m")
-        var arguments = predicate.arguments + trashArguments
-        if let accountID { arguments.append(contentsOf: Array(repeating: accountID.rawValue, count: 4)) }
-        return ("WHERE m.is_deleted = 0\(predicate.sql)\(trashPredicate)\(accountPredicate)", arguments)
-    }
-
-    /// The (account, mailbox) pairs in use that are Trash or Junk by
-    /// `MailMailboxFilter.isTrashOrJunk`, judged with each account's own folder
-    /// list. The paths come from `mailbox_messages`' primary key, not a scan of
-    /// `messages`.
-    private func trashAndJunkMailboxes(accountID: AccountID?) throws -> [(accountID: String, path: String)] {
-        try databasePool.read { database in
-            let accountFilter = accountID == nil ? "" : " WHERE account_id = ?"
-            let accountArguments: StatementArguments = accountID.map { [$0.rawValue] } ?? []
-            let folders = try Row.fetchAll(
-                database,
-                sql: "SELECT id, account_id, name, path, special_use FROM mailboxes\(accountFilter)",
-                arguments: accountArguments
-            ).map { row in
-                Mailbox(
-                    id: MailboxID(row["id"]), accountID: AccountID(row["account_id"]),
-                    name: row["name"], path: row["path"], specialUse: row["special_use"]
-                )
-            }
-            let foldersByAccount = Dictionary(grouping: folders) { $0.accountID.rawValue }
-            let inUse = try Row.fetchAll(
-                database,
-                sql: "SELECT DISTINCT account_id, mailbox_path FROM mailbox_messages\(accountFilter)",
-                arguments: accountArguments
-            )
-            return inUse.compactMap { row -> (accountID: String, path: String)? in
-                let account: String = row["account_id"]
-                let path: String = row["mailbox_path"]
-                let accountFolders = foldersByAccount[account] ?? []
-                let specialUse = accountFolders.first { $0.path == path }?.specialUse
-                guard MailMailboxFilter.isTrashOrJunk(path, specialUse: specialUse, accountMailboxes: accountFolders)
-                else { return nil }
-                return (account, path)
-            }
-        }
-    }
-
-    public func filteredMailCategoryCounts(
-        _ filter: MailKnowledgeFilter, accountID: AccountID?
-    ) throws -> [SmartCategory: Int] {
-        let clause = try filteredMailWhere(filter, accountID: accountID)
-        let rows = try fetchRows(
-            "SELECT m.smart_category AS category, COUNT(*) AS total FROM messages m \(clause.sql) GROUP BY m.smart_category",
-            clause.arguments
-        )
-        return rows.reduce(into: [:]) { counts, row in
-            let category = SmartCategory(rawValue: row["category"] as String) ?? .unknown
-            counts[category, default: 0] += Int(row["total"] as Int64)
-        }
-    }
-
-    public func conversationMessages(conversationKey: String, accountID: AccountID?) throws -> [MessageSummary] {
-        let keyPredicate: String
-        let keyArguments: [String?]
-        if conversationKey.hasPrefix("message_") {
-            keyPredicate = " AND m.id = ?"
-            keyArguments = [String(conversationKey.dropFirst("message_".count))]
-        } else if conversationKey.hasPrefix("legacy_subject_") {
-            // Legacy per-UID threads group by subject; narrow to them in SQL, match the key below.
-            keyPredicate = " AND m.thread_id LIKE 'thr\\_uid\\_%' ESCAPE '\\'"
-            keyArguments = []
-        } else {
-            keyPredicate = " AND m.thread_id = ?"
-            keyArguments = [conversationKey]
-        }
-        let accountPredicate = accountID == nil ? "" : Self.accountOwnershipPredicate(messageAlias: "m")
-        let rows = try fetchRows(
-            """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name, m.subject, m.preview,
-                m.body_text, m.body_html, m.smart_category, m.labels_json, m.is_seen, m.is_flagged,
-                m.mailbox_path, m.is_deleted, m.sent_at, m.rfc_message_id, m.in_reply_to,
-                m.references_json, m.reply_to_email, m.to_emails, m.cc_emails
-            FROM messages m
-            WHERE m.is_deleted = 0\(keyPredicate)\(accountPredicate)
-            ORDER BY m.sent_at, m.id
-            """,
-            keyArguments + (accountID.map { Array(repeating: $0.rawValue, count: 4) } ?? [])
-        )
-        return rows.map(decodeMessage).filter { MailThreading.conversationKey(for: $0) == conversationKey }
-    }
-
-    public func filteredMailMessages(
-        _ filter: MailKnowledgeFilter, accountID: AccountID?, limit: Int
-    ) throws -> MailFilterResult {
-        let clause = try filteredMailWhere(filter, accountID: accountID)
-        let arguments = clause.arguments
-        let whereSQL = clause.sql
-        let countRows = try fetchRows("SELECT COUNT(*) AS total FROM messages m \(whereSQL)", arguments)
-        let total = countRows.first.map { Int($0["total"] as Int64) } ?? 0
-        let rows = try fetchRows(
-            """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name, m.subject, m.preview,
-                m.body_text, m.body_html, m.smart_category, m.labels_json, m.is_seen, m.is_flagged,
-                m.mailbox_path, m.is_deleted, m.sent_at, m.rfc_message_id, m.in_reply_to,
-                m.references_json, m.reply_to_email, m.to_emails, m.cc_emails
-            FROM messages m \(whereSQL)
-            ORDER BY m.sent_at DESC, m.id DESC
-            LIMIT ?
-            """,
-            arguments + [String(max(0, min(limit, 1_000)))]
-        )
-        return MailFilterResult(totalCount: total, messages: rows.map(decodeMessage))
-    }
-
+    /// Ask Mail's lexical retrieval, through the core's `KnowledgeSearch` (P5-S2a): the natural-language query,
+    /// filters, account and active conversation, ranked as Swift's FTS query was (knowledge-v1).
     public func rankedMailSearch(_ query: MailKnowledgeQuery) throws -> [RankedMailKnowledgeCandidate] {
-        let matchQuery = Self.naturalLanguageFTSQuery(query.text)
-        guard !matchQuery.isEmpty else { return [] }
-
-        let filterPredicate = Self.knowledgeFilterPredicate(query.filter)
-        let accountPredicate = query.accountID == nil ? "" :
-            " AND \(Self.smartInboxMessageAccountExpression(messageAlias: "m")) = ?"
-        var conversationPredicate = ""
-        var conversationArgument: String?
-        if query.scope == .activeConversation, let activeKey = query.activeConversationKey {
-            if activeKey.hasPrefix("message_") {
-                conversationPredicate = " AND m.id = ?"
-                conversationArgument = String(activeKey.dropFirst("message_".count))
-            } else if !activeKey.hasPrefix("legacy_subject_") {
-                conversationPredicate = " AND m.thread_id = ?"
-                conversationArgument = activeKey
-            }
-        }
-        let requiresLegacyPostFilter = query.scope == .activeConversation
-            && query.activeConversationKey?.hasPrefix("legacy_subject_") == true
-        let fetchLimit = requiresLegacyPostFilter
-            ? 1_000
-            : max(1, min(max(query.limit, 1) * 4, 1_000))
-        let sql = """
-            SELECT m.id, m.thread_id, m.from_email, m.from_display_name, m.subject, m.preview,
-                m.body_text, m.body_html, m.smart_category, m.labels_json, m.is_seen, m.is_flagged,
-                m.mailbox_path, m.is_deleted, m.sent_at, m.rfc_message_id, m.in_reply_to,
-                m.references_json, m.reply_to_email, m.to_emails, m.cc_emails,
-                snippet(mail_search_fts, 9, '', '', ' … ', 24) AS evidence_snippet,
-                bm25(mail_search_fts) AS lexical_rank
-            FROM mail_search_fts
-            JOIN mail_search_documents d ON d.rowid = mail_search_fts.rowid
-            JOIN messages m ON m.id = d.message_id
-            WHERE mail_search_fts MATCH ? AND d.is_deleted = 0\(filterPredicate.sql)\(accountPredicate)\(conversationPredicate)
-            ORDER BY lexical_rank
-            LIMIT ?
-            """
-        var arguments: [String?] = [matchQuery]
-        arguments.append(contentsOf: filterPredicate.arguments)
-        if let accountID = query.accountID { arguments.append(accountID.rawValue) }
-        if let conversationArgument { arguments.append(conversationArgument) }
-        arguments.append(String(fetchLimit))
-        let rows = try fetchRows(
-            sql,
-            arguments
-        )
-
-        let activeKey = query.activeConversationKey
-        let candidates = rows.enumerated().compactMap { offset, row -> RankedMailKnowledgeCandidate? in
-            let message = decodeMessage(row)
-            if query.scope == .activeConversation,
-               MailThreading.conversationKey(for: message) != activeKey {
-                return nil
-            }
-            let rawRank = (row["lexical_rank"] as Double?) ?? Double(offset)
-            let rawSnippet = (row["evidence_snippet"] as String?) ?? message.preview
-            let snippet = rawSnippet.trimmingCharacters(in: .whitespacesAndNewlines)
-            return RankedMailKnowledgeCandidate(
-                message: message,
-                snippet: snippet.isEmpty ? message.preview : snippet,
-                lexicalRank: offset + 1,
-                lexicalScore: 1 / (1 + abs(rawRank))
-            )
-        }
-        return Array(candidates.prefix(max(1, min(query.limit, 100))))
-    }
-
-    public func accountMessageIDs(accountID: AccountID) throws -> Set<MessageID> {
-        try databasePool.read { database in
-            let identifiers = try String.fetchAll(
-                database,
-                sql: """
-                    SELECT m.id FROM messages m
-                    WHERE m.is_deleted = 0\(Self.accountOwnershipPredicate(messageAlias: "m"))
-                    """,
-                arguments: StatementArguments(Array(repeating: accountID.rawValue, count: 4))
-            )
-            return Set(identifiers.map { MessageID($0) })
-        }
-    }
-
-    private static func naturalLanguageFTSQuery(_ text: String) -> String {
-        let stopWords: Set<String> = [
-            "a", "an", "and", "are", "can", "did", "do", "find", "for", "from", "have",
-            "i", "in", "is", "it", "mail", "me", "my", "of", "on", "or", "please", "show",
-            "that", "the", "this", "to", "was", "what", "when", "where", "who", "with"
-        ]
-        var seen: Set<String> = []
-        let tokens = text.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.count > 1 && !stopWords.contains($0) }
-            .filter { seen.insert($0).inserted }
-            .prefix(12)
-        return tokens.map { token in
-            let escaped = token.replacingOccurrences(of: "\"", with: "\"\"")
-            return "\"\(escaped)\"*"
-        }.joined(separator: " OR ")
+        try CoreMailKnowledgeSearch.ranked(query, client: coreReads())
     }
 
     public func storedMailEmbeddingChunks(
@@ -17056,860 +13382,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         return data.withUnsafeBytes { rawBuffer in
             Array(rawBuffer.bindMemory(to: Float32.self)).map(Double.init)
         }
-    }
-
-    private struct AccountDeletionOwnership {
-        let accountID: AccountID
-        let mailboxIDs: Set<String>
-        let threadIDs: Set<String>
-        let messageIDs: Set<String>
-        let draftIDs: Set<String>
-        let sendRequestIDs: Set<String>
-        let jobIDs: Set<String>
-        let scheduleIDs: Set<String>
-        let ruleIDs: Set<String>
-        let labelIDs: Set<String>
-        let artifactIDs: Set<String>
-        let auditEntryIDs: Set<String>
-
-        var referenceIDs: Set<String> {
-            var ids: Set<String> = [accountID.rawValue]
-            ids.formUnion(mailboxIDs)
-            ids.formUnion(threadIDs)
-            ids.formUnion(messageIDs)
-            ids.formUnion(draftIDs)
-            ids.formUnion(sendRequestIDs)
-            ids.formUnion(jobIDs)
-            ids.formUnion(scheduleIDs)
-            ids.formUnion(ruleIDs)
-            ids.formUnion(labelIDs)
-            ids.formUnion(artifactIDs)
-            return ids
-        }
-    }
-
-    static func validateAccountDeletionJobPayload(
-        kindRaw: String,
-        payloadJSON: String,
-        accountID: AccountID,
-        database: Database
-    ) throws {
-        guard let kind = PlainpostOperationKind(rawValue: kindRaw) else {
-            throw PlainpostError.validationFailed(
-                "An account-owned durable job has an unknown kind."
-            )
-        }
-        let explicit = OwnershipClassification.account(accountID.rawValue)
-        let resolved: OwnershipClassification
-        do {
-            resolved = try operationOwnership(
-                kind: kind,
-                payloadJSON: payloadJSON,
-                database: database,
-                resolutionMode: .migration(explicit: explicit)
-            )
-        } catch let error as PlainpostError {
-            throw error
-        } catch {
-            throw PlainpostError.validationFailed(
-                "An account-owned durable job payload could not be decoded."
-            )
-        }
-        guard resolved.kind == .account, resolved.owner == accountID.rawValue else {
-            throw PlainpostError.validationFailed(
-                "An account-owned durable job conflicts with its typed payload."
-            )
-        }
-    }
-
-    private static func auditOwnership(
-        action: String,
-        targetType: String,
-        targetID: String,
-        database: Database
-    ) throws -> OwnershipClassification {
-        let knownGlobalTargets: Set<String> = [
-            "search.maintenance.failed|mail_search",
-            "node_mode.schema_unavailable|node_mode",
-        ]
-        if knownGlobalTargets.contains("\(action)|\(targetType)") {
-            return .init(kind: .global, owner: nil)
-        }
-        if targetType == "account" {
-            return .account(targetID)
-        }
-        if targetType == "mail_label" || targetType == "mail_rule" {
-            let table = targetType == "mail_label" ? "mail_labels" : "mail_rules"
-            guard let row = try Row.fetchOne(
-                database,
-                sql: "SELECT scope_account_id FROM \(table) WHERE id = ?",
-                arguments: [targetID]
-            ) else { return .init(kind: .ambiguous, owner: nil) }
-            let owner: String? = row["scope_account_id"]
-            return owner.map(OwnershipClassification.account)
-                ?? .init(kind: .shared, owner: nil)
-        }
-        if targetType == "message_label_assignment" {
-            let owner = try String.fetchOne(
-                database,
-                sql: """
-                    SELECT m.account_id
-                    FROM messages m
-                    JOIN mail_labels l
-                    JOIN mail_rules r
-                    WHERE ? = m.id || ':' || l.id || ':rule:' || r.id
-                      AND (l.scope_account_id IS NULL OR l.scope_account_id = m.account_id)
-                      AND (r.scope_account_id IS NULL OR r.scope_account_id = m.account_id)
-                    LIMIT 1
-                    """,
-                arguments: [targetID]
-            )
-            return owner.map(OwnershipClassification.account)
-                ?? .init(kind: .ambiguous, owner: nil)
-        }
-        switch targetType {
-        case "message":
-            return try messageRelationOwnership(
-                messageID: targetID,
-                explicitAccountID: nil,
-                database: database
-            )
-        case "draft":
-            return try optionalAccountOwnership(
-                table: "drafts", idColumn: "id", ownerColumn: "owner_account_id",
-                referenceID: targetID, database: database
-            )
-        case "send_request":
-            return try optionalAccountOwnership(
-                table: "send_requests", idColumn: "id", ownerColumn: "owner_account_id",
-                referenceID: targetID, database: database
-            )
-        case "smart_inbox_reclassification":
-            return try optionalJobOwnership(jobID: targetID, database: database)
-                ?? .init(kind: .ambiguous, owner: nil)
-        default:
-            return .init(kind: .ambiguous, owner: nil)
-        }
-    }
-
-    private static func operationOwnership(
-        kind: PlainpostOperationKind,
-        payloadJSON: String,
-        database: Database,
-        resolutionMode: OwnershipResolutionMode = .runtime
-    ) throws -> OwnershipClassification {
-        let data = Data(payloadJSON.utf8)
-        switch kind {
-        case .inboxSync, .historicalSync:
-            let input = try JSONDecoder().decode(PlainpostInboxSyncInput.self, from: data)
-            return try payloadAccountOwnership(
-                input.accountID, database: database, resolutionMode: resolutionMode
-            )
-        case .aiOperation:
-            let input = try JSONDecoder().decode(PlainpostAIOperationInput.self, from: data)
-            switch input.operation {
-            case .recategorizeInbox:
-                switch input.smartInboxRunRequest.scope {
-                case .account(let accountID):
-                    return try payloadAccountOwnership(
-                        accountID, database: database, resolutionMode: resolutionMode
-                    )
-                case .allAccounts:
-                    return .init(kind: .shared, owner: nil)
-                }
-            case .answerMailboxQuestion:
-                switch input.retrievalScope ?? .allMail {
-                case .allMail:
-                    if let accountID = input.accountID {
-                        return try payloadAccountOwnership(
-                            accountID, database: database, resolutionMode: resolutionMode)
-                    }
-                    return .init(kind: .shared, owner: nil)
-                case .activeConversation:
-                    guard let key = input.activeConversationKey, !key.isEmpty else {
-                        throw PlainpostError.validationFailed("The active conversation owner could not be resolved.")
-                    }
-                    if let accountID = input.accountID {
-                        _ = try payloadAccountOwnership(
-                            accountID, database: database, resolutionMode: resolutionMode)
-                    }
-                    let owner = try requiredConversationOwnerAccountID(
-                        forConversationKey: key,
-                        selectedAccountID: input.accountID?.rawValue,
-                        database: database)
-                    if let accountID = input.accountID {
-                        guard owner == accountID.rawValue else {
-                            throw PlainpostError.permissionDenied("The active conversation belongs to another account.")
-                        }
-                    }
-                    return .account(owner)
-                }
-            case .summarizeThread, .answerThreadQuestion:
-                return try conversationOperationOwnership(
-                    input: input,
-                    requiredKind: nil,
-                    database: database,
-                    resolutionMode: resolutionMode
-                )
-            case .draftReply:
-                return try conversationOperationOwnership(
-                    input: input,
-                    requiredKind: nil,
-                    database: database,
-                    resolutionMode: resolutionMode
-                )
-            case .summarizeMessage, .translateMessage, .classifyMessage:
-                return try conversationOperationOwnership(
-                    input: input,
-                    requiredKind: .message,
-                    database: database,
-                    resolutionMode: resolutionMode
-                )
-            case .rewriteDraft:
-                let draftExists = try Bool.fetchOne(
-                    database,
-                    sql: "SELECT EXISTS(SELECT 1 FROM drafts WHERE id = ?)",
-                    arguments: [input.recordID]
-                ) == true
-                if !draftExists,
-                   input.accountID == nil,
-                   case .migration(let storedDescriptor?) = resolutionMode,
-                   storedDescriptor.kind == .account,
-                   storedDescriptor.owner != nil {
-                    return storedDescriptor
-                }
-                return try relationalOperationOwnership(
-                    in: "drafts", idColumn: "id", ownerColumn: "owner_account_id",
-                    referenceID: input.recordID, payloadAccountID: input.accountID,
-                    database: database, resolutionMode: resolutionMode
-                )
-            case .rebuildIndex:
-                throw PlainpostError.validationFailed("A rebuild operation must use the search rebuild job kind.")
-            }
-        case .approvedDelivery, .denySend:
-            let input = try JSONDecoder().decode(PlainpostApprovalDecisionInput.self, from: data)
-            return .account(try requiredOwnerAccountID(
-                in: "send_requests", idColumn: "id", ownerColumn: "owner_account_id",
-                referenceID: input.requestID.rawValue, database: database
-            ))
-        case .mailboxFlag:
-            let input = try JSONDecoder().decode(PlainpostMailboxFlagInput.self, from: data)
-            let membership = try exactMailboxFlagMembership(input, database: database)
-            return try payloadAccountOwnership(
-                membership.accountID, database: database, resolutionMode: resolutionMode
-            )
-        case .mailboxArchive:
-            let input = try JSONDecoder().decode(PlainpostMailboxArchiveInput.self, from: data)
-            guard try archiveMembershipMatches(input: input, database: database) else {
-                throw PlainpostError.validationFailed("The archive operation account does not own the referenced mailbox message.")
-            }
-            return .account(input.accountID.rawValue)
-        case .searchRebuild:
-            let input = try JSONDecoder().decode(PlainpostAIOperationInput.self, from: data)
-            guard input.operation == .rebuildIndex else {
-                throw PlainpostError.validationFailed("The search rebuild payload is invalid.")
-            }
-            return .init(kind: .global, owner: nil)
-        }
-    }
-
-    private static func requiredConversationOwnerAccountID(
-        forConversationKey key: String,
-        selectedAccountID: String? = nil,
-        database: Database
-    ) throws -> String {
-        if key.hasPrefix("message_") {
-            return try requiredMessageRelationOwner(
-                messageID: String(key.dropFirst("message_".count)), database: database
-            )
-        }
-        if key.hasPrefix("legacy_subject_") {
-            let normalizedSubject = String(key.dropFirst("legacy_subject_".count))
-            let rows = try Row.fetchAll(
-                database,
-                sql: "SELECT DISTINCT \(smartInboxMessageAccountExpression(messageAlias: "m")) account_id, subject FROM messages m"
-            )
-            let owners = Set(rows.compactMap { row -> String? in
-                let subject: String = row["subject"]
-                guard MailThreading.normalizedSubject(subject) == normalizedSubject else { return nil }
-                let owner: String? = row["account_id"]
-                guard selectedAccountID == nil || owner == selectedAccountID else { return nil }
-                return owner
-            })
-            guard owners.count == 1, let owner = owners.first else {
-                throw PlainpostError.validationFailed("The active conversation owner could not be resolved.")
-            }
-            return owner
-        }
-        let owners = try String.fetchAll(
-            database,
-            sql: """
-                SELECT account_id FROM threads WHERE id = ? AND account_id IS NOT NULL
-                UNION
-                SELECT \(smartInboxMessageAccountExpression(messageAlias: "m"))
-                FROM messages m
-                WHERE (m.thread_id = ? OR m.id = ?)
-                  AND \(smartInboxMessageAccountExpression(messageAlias: "m")) IS NOT NULL
-                """,
-            arguments: [key, key, key]
-        )
-        let matchingOwners = selectedAccountID.map { selected in
-            owners.filter { $0 == selected }
-        } ?? owners
-        guard matchingOwners.count == 1, let owner = matchingOwners.first else {
-            throw PlainpostError.validationFailed("The active conversation owner could not be resolved.")
-        }
-        return owner
-    }
-
-    private static func requiredMessageRelationOwner(
-        messageID: String,
-        database: Database
-    ) throws -> String {
-        let ownership = try messageRelationOwnership(
-            messageID: messageID,
-            explicitAccountID: nil,
-            database: database
-        )
-        guard ownership.kind == .account, let owner = ownership.owner else {
-            throw PlainpostError.validationFailed("The operation owner could not be resolved.")
-        }
-        return owner
-    }
-
-    private static func conversationOperationOwnership(
-        input: PlainpostAIOperationInput,
-        requiredKind: PlainpostAIConversationReferenceKind?,
-        database: Database,
-        resolutionMode: OwnershipResolutionMode
-    ) throws -> OwnershipClassification {
-        if let referenceKind = input.conversationReferenceKind {
-            if let requiredKind, referenceKind != requiredKind {
-                throw PlainpostError.validationFailed("The AI operation conversation reference kind is invalid.")
-            }
-            if case .runtime = resolutionMode, input.accountID == nil {
-                throw PlainpostError.validationFailed("A new AI conversation operation requires an account context.")
-            }
-            switch referenceKind {
-            case .thread:
-                return try relationalOperationOwnership(
-                    in: "threads", idColumn: "id", ownerColumn: "account_id",
-                    referenceID: input.recordID,
-                    payloadAccountID: input.accountID,
-                    database: database,
-                    resolutionMode: resolutionMode
-                )
-            case .message:
-                return try messageRelationOwnership(
-                    messageID: input.recordID,
-                    explicitAccountID: input.accountID,
-                    database: database,
-                    resolutionMode: resolutionMode
-                )
-            }
-        }
-
-        guard case .migration(let explicit) = resolutionMode else {
-            throw PlainpostError.validationFailed("A new AI conversation operation requires an explicit reference kind.")
-        }
-        let threadExists = try Bool.fetchOne(
-            database,
-            sql: "SELECT EXISTS(SELECT 1 FROM threads WHERE id = ?)",
-            arguments: [input.recordID]
-        ) == true
-        let messageExists = try Bool.fetchOne(
-            database,
-            sql: "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?)",
-            arguments: [input.recordID]
-        ) == true
-        guard threadExists != messageExists else {
-            if !threadExists,
-               input.accountID == nil,
-               let explicit,
-               explicit.kind == .account,
-               let owner = explicit.owner {
-                return try payloadAccountOwnership(
-                    AccountID(owner), database: database, resolutionMode: resolutionMode
-                )
-            }
-            throw PlainpostError.validationFailed("A legacy AI conversation reference is ambiguous.")
-        }
-        if threadExists {
-            return try relationalOperationOwnership(
-                in: "threads", idColumn: "id", ownerColumn: "account_id",
-                referenceID: input.recordID,
-                payloadAccountID: input.accountID,
-                database: database,
-                resolutionMode: resolutionMode
-            )
-        }
-        return try messageRelationOwnership(
-            messageID: input.recordID,
-            explicitAccountID: input.accountID,
-            database: database,
-            resolutionMode: resolutionMode
-        )
-    }
-
-    private static func messageRelationOwnership(
-        messageID: String,
-        explicitAccountID: AccountID?,
-        database: Database,
-        resolutionMode: OwnershipResolutionMode = .runtime
-    ) throws -> OwnershipClassification {
-        guard try Bool.fetchOne(
-            database,
-            sql: "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?)",
-            arguments: [messageID]
-        ) == true else {
-            if let explicitAccountID,
-               case .migration = resolutionMode {
-                return try payloadAccountOwnership(
-                    explicitAccountID,
-                    database: database,
-                    resolutionMode: resolutionMode
-                )
-            }
-            throw PlainpostError.validationFailed("The operation owner could not be resolved.")
-        }
-        let membershipOwners = try String.fetchAll(
-            database,
-            sql: "SELECT DISTINCT account_id FROM mailbox_messages WHERE message_id = ? ORDER BY account_id",
-            arguments: [messageID]
-        )
-        let fallbackOwners = try String.fetchAll(
-            database,
-            sql: """
-                SELECT account_id FROM messages WHERE id = ? AND account_id IS NOT NULL
-                UNION
-                SELECT t.account_id
-                FROM messages m JOIN threads t ON t.id = m.thread_id
-                WHERE m.id = ? AND t.account_id IS NOT NULL
-                """,
-            arguments: [messageID, messageID]
-        )
-        if let explicitAccountID {
-            _ = try payloadAccountOwnership(
-                explicitAccountID, database: database, resolutionMode: resolutionMode
-            )
-            let explicit = explicitAccountID.rawValue
-            let matches = membershipOwners.isEmpty
-                ? Set(fallbackOwners) == Set([explicit])
-                : membershipOwners.contains(explicit)
-            guard matches else {
-                throw PlainpostError.validationFailed("The message does not belong to the explicit account context.")
-            }
-            return .account(explicit)
-        }
-        let candidates = membershipOwners.isEmpty ? fallbackOwners : membershipOwners
-        guard !candidates.isEmpty else {
-            throw PlainpostError.validationFailed("The operation owner could not be resolved.")
-        }
-        if Set(candidates).count > 1 { return .init(kind: .shared, owner: nil) }
-        guard let owner = candidates.first,
-              fallbackOwners.allSatisfy({ $0 == owner }) else {
-            return .init(kind: .shared, owner: nil)
-        }
-        return .account(owner)
-    }
-
-    private enum OwnershipResolutionMode {
-        case runtime
-        case migration(explicit: OwnershipClassification?)
-    }
-
-    private static func payloadAccountOwnership(
-        _ accountID: AccountID,
-        database: Database,
-        resolutionMode: OwnershipResolutionMode
-    ) throws -> OwnershipClassification {
-        let raw = accountID.rawValue
-        if try Bool.fetchOne(
-            database,
-            sql: "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?)",
-            arguments: [raw]
-        ) == true {
-            return .account(raw)
-        }
-        if case .migration(let explicit?) = resolutionMode,
-           explicit.kind == .account,
-           explicit.owner == raw {
-            return .account(raw)
-        }
-        throw PlainpostError.validationFailed("The operation account is unavailable.")
-    }
-
-    private static func relationalOperationOwnership(
-        in table: String,
-        idColumn: String,
-        ownerColumn: String,
-        referenceID: String,
-        payloadAccountID: AccountID?,
-        database: Database,
-        resolutionMode: OwnershipResolutionMode
-    ) throws -> OwnershipClassification {
-        if let owner: String = try String.fetchOne(
-            database,
-            sql: "SELECT \(ownerColumn) FROM \(table) WHERE \(idColumn) = ?",
-            arguments: [referenceID]
-        ) {
-            if let payloadAccountID, payloadAccountID.rawValue != owner {
-                throw PlainpostError.validationFailed("The operation account context conflicts with its referenced record.")
-            }
-            return try payloadAccountOwnership(
-                AccountID(owner), database: database, resolutionMode: resolutionMode
-            )
-        }
-        if let payloadAccountID,
-           case .migration = resolutionMode {
-            return try payloadAccountOwnership(
-                payloadAccountID,
-                database: database,
-                resolutionMode: resolutionMode
-            )
-        }
-        throw PlainpostError.validationFailed("The operation owner could not be resolved.")
-    }
-
-    private static func requiredOwnerAccountID(
-        in table: String,
-        idColumn: String,
-        ownerColumn: String,
-        referenceID: String,
-        database: Database
-    ) throws -> String {
-        guard let owner = try String.fetchOne(
-            database,
-            sql: "SELECT \(ownerColumn) FROM \(table) WHERE \(idColumn) = ?",
-            arguments: [referenceID]
-        ) else {
-            throw PlainpostError.validationFailed("The operation owner could not be resolved.")
-        }
-        return owner
-    }
-
-    private static func optionalAccountOwnership(
-        table: String,
-        idColumn: String,
-        ownerColumn: String,
-        referenceID: String,
-        database: Database
-    ) throws -> OwnershipClassification {
-        let owner = try String.fetchOne(
-            database,
-            sql: "SELECT \(ownerColumn) FROM \(table) WHERE \(idColumn) = ?",
-            arguments: [referenceID]
-        )
-        return owner.map(OwnershipClassification.account)
-            ?? .init(kind: .ambiguous, owner: nil)
-    }
-
-    private static func optionalJobOwnership(
-        jobID: String,
-        database: Database
-    ) throws -> OwnershipClassification? {
-        guard let row = try Row.fetchOne(
-            database,
-            sql: "SELECT owner_account_id, ownership_kind FROM durable_jobs WHERE id = ?",
-            arguments: [jobID]
-        ) else { return nil }
-        guard let kind = PersistedOwnershipKind(rawValue: row["ownership_kind"] as String) else {
-            throw PlainpostError.validationFailed("The job ownership descriptor is invalid.")
-        }
-        let owner: String? = row["owner_account_id"]
-        guard (kind == .account && owner != nil) || (kind != .account && owner == nil) else {
-            throw PlainpostError.validationFailed("The job ownership descriptor is invalid.")
-        }
-        return OwnershipClassification(kind: kind, owner: owner)
-    }
-
-    private static func requiredJobOwnership(
-        jobID: String,
-        database: Database
-    ) throws -> OwnershipClassification {
-        guard let ownership = try optionalJobOwnership(jobID: jobID, database: database) else {
-            throw PlainpostError.validationFailed("The artifact job is unavailable.")
-        }
-        return ownership
-    }
-
-    private static func requiredMailboxMutationOwner(
-        messageID: String,
-        database: Database
-    ) throws -> String {
-        guard try Bool.fetchOne(
-            database,
-            sql: "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?)",
-            arguments: [messageID]
-        ) == true else {
-            throw PlainpostError.validationFailed("The mailbox operation message is unavailable.")
-        }
-        let owners = try String.fetchAll(
-            database,
-            sql: """
-                SELECT DISTINCT mm.account_id
-                FROM mailbox_messages mm
-                JOIN messages m ON m.id = mm.message_id
-                WHERE mm.message_id = ?
-                  AND (m.account_id IS NULL OR m.account_id = mm.account_id)
-                """,
-            arguments: [messageID]
-        )
-        guard owners.count == 1, let owner = owners.first else {
-            throw PlainpostError.validationFailed("The mailbox operation owner could not be resolved.")
-        }
-        return owner
-    }
-
-    private static func archiveMembershipMatches(
-        input: PlainpostMailboxArchiveInput,
-        database: Database
-    ) throws -> Bool {
-        try Bool.fetchOne(
-            database,
-            sql: """
-                SELECT EXISTS(
-                    SELECT 1
-                    FROM mailbox_messages mm
-                    JOIN messages m ON m.id = mm.message_id
-                    WHERE mm.message_id = ?
-                      AND mm.account_id = ?
-                      AND mm.mailbox_path = ? COLLATE NOCASE
-                      AND mm.uid_validity = ?
-                      AND mm.uid = ?
-                      AND (m.account_id IS NULL OR m.account_id = mm.account_id)
-                )
-                """,
-            arguments: [
-                input.messageID.rawValue, input.accountID.rawValue,
-                input.sourceMailboxPath, input.uidValidity, input.uid,
-            ]
-        ) ?? false
-    }
-
-    private static func exactMailboxFlagMembership(
-        _ input: PlainpostMailboxFlagInput,
-        database: Database
-    ) throws -> MailboxMessageMembership {
-        guard let accountID = input.accountID,
-              let mailboxPath = input.mailboxPath,
-              let uidValidity = input.uidValidity,
-              let uid = input.uid else {
-            throw PlainpostError.validationFailed(
-                "A mailbox flag requires an exact mailbox membership."
-            )
-        }
-        guard let row = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT mm.account_id, mm.mailbox_path, mm.uid_validity, mm.uid, mm.message_id
-                FROM mailbox_messages mm
-                JOIN messages m ON m.id = mm.message_id
-                WHERE mm.message_id = ?
-                  AND mm.account_id = ?
-                  AND mm.mailbox_path = ? COLLATE NOCASE
-                  AND mm.uid_validity = ?
-                  AND mm.uid = ?
-                  AND (m.account_id IS NULL OR m.account_id = mm.account_id)
-                """,
-            arguments: [
-                input.messageID.rawValue, accountID.rawValue, mailboxPath, uidValidity, uid,
-            ]
-        ) else {
-            throw PlainpostError.validationFailed(
-                "The mailbox flag membership is unavailable or changed."
-            )
-        }
-        return MailboxMessageMembership(
-            accountID: AccountID(row["account_id"]),
-            mailboxPath: row["mailbox_path"],
-            uidValidity: row["uid_validity"],
-            uid: row["uid"],
-            messageID: MessageID(row["message_id"])
-        )
-    }
-
-    private static func mailboxFlagIdempotencyKey(_ input: PlainpostMailboxFlagInput) -> String {
-        "mailbox-flag:\(input.accountID?.rawValue ?? "missing-account"):\(input.mailboxPath ?? "missing-mailbox"):\(input.uidValidity.map(String.init) ?? "missing-validity"):\(input.uid.map(String.init) ?? "missing-uid"):\(input.messageID.rawValue):\(input.desiredSeen)\(input.expectedDirectSourceGeneration.map { ":direct-generation:\($0)" } ?? "")"
-    }
-
-    private static func canonicalMailboxFlagMembership(
-        messageID: MessageID,
-        accountID: AccountID,
-        database: Database
-    ) throws -> MailboxMessageMembership {
-        let rows = try Row.fetchAll(
-            database,
-            sql: """
-                SELECT mm.account_id, mm.mailbox_path, mm.uid_validity, mm.uid, mm.message_id
-                FROM mailbox_messages mm
-                JOIN messages m ON m.id = mm.message_id
-                WHERE mm.message_id = ?
-                  AND mm.account_id = ?
-                  AND mm.mailbox_path = m.mailbox_path COLLATE NOCASE
-                  AND (m.account_id IS NULL OR m.account_id = mm.account_id)
-                """,
-            arguments: [messageID.rawValue, accountID.rawValue]
-        )
-        guard rows.count == 1, let row = rows.first else {
-            throw PlainpostError.validationFailed(
-                "The canonical mailbox flag membership is unavailable or ambiguous."
-            )
-        }
-        return MailboxMessageMembership(
-            accountID: AccountID(row["account_id"]),
-            mailboxPath: row["mailbox_path"],
-            uidValidity: row["uid_validity"],
-            uid: row["uid"],
-            messageID: MessageID(row["message_id"])
-        )
-    }
-
-    private static func artifactRecordOwnership(
-        kind: String,
-        recordID: String,
-        database: Database
-    ) throws -> OwnershipClassification? {
-        if kind == "inbox-sync" {
-            let ownership = try optionalAccountOwnership(
-                table: "accounts", idColumn: "id", ownerColumn: "id",
-                referenceID: recordID, database: database
-            )
-            return ownership.kind == .account ? ownership : nil
-        }
-        guard let operation = PlainpostAIOperationKind(rawValue: kind) else { return nil }
-        switch operation {
-        case .summarizeThread, .answerThreadQuestion, .draftReply:
-            return try? OwnershipClassification.account(requiredConversationOwnerAccountID(
-                forConversationKey: recordID,
-                database: database
-            ))
-        case .summarizeMessage, .translateMessage, .classifyMessage:
-            return try? OwnershipClassification.account(requiredMessageRelationOwner(
-                messageID: recordID, database: database
-            ))
-        case .rewriteDraft:
-            let ownership = try optionalAccountOwnership(
-                table: "drafts", idColumn: "id", ownerColumn: "owner_account_id",
-                referenceID: recordID, database: database
-            )
-            return ownership.kind == .account ? ownership : nil
-        case .answerMailboxQuestion:
-            let ownership = try optionalAccountOwnership(
-                table: "accounts", idColumn: "id", ownerColumn: "id",
-                referenceID: recordID, database: database
-            )
-            return ownership.kind == .account ? ownership : nil
-        case .rebuildIndex:
-            return .init(kind: .global, owner: nil)
-        case .recategorizeInbox:
-            return nil
-        }
-    }
-
-    private static func validateResultArtifactOwnership(
-        database: Database,
-        jobID: String,
-        resultArtifactID: String?
-    ) throws {
-        guard let resultArtifactID else { return }
-        guard let row = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT j.owner_account_id job_owner, j.ownership_kind job_kind,
-                       a.owner_account_id artifact_owner, a.ownership_kind artifact_kind
-                FROM durable_jobs j
-                JOIN durable_operation_artifacts a ON a.id = ?
-                WHERE j.id = ?
-                """,
-            arguments: [resultArtifactID, jobID]
-        ) else {
-            throw PlainpostError.validationFailed("The result artifact is unavailable.")
-        }
-        let jobOwner: String? = row["job_owner"]
-        let artifactOwner: String? = row["artifact_owner"]
-        let jobKind: String = row["job_kind"]
-        let artifactKind: String = row["artifact_kind"]
-        guard jobOwner == artifactOwner, jobKind == artifactKind else {
-            throw PlainpostError.validationFailed("The result artifact ownership conflicts with its job.")
-        }
-    }
-
-    private enum PersistedOwnershipKind: String {
-        case account, global, shared, ambiguous
-    }
-
-    private struct OwnershipClassification {
-        let kind: PersistedOwnershipKind
-        let owner: String?
-
-        static func account(_ owner: String?) -> Self {
-            guard let owner else { return .init(kind: .ambiguous, owner: nil) }
-            return .init(kind: .account, owner: owner)
-        }
-    }
-
-    private static func validateStoredOwnership(
-        table: String,
-        identity: String,
-        storedOwner: String?,
-        storedKindRaw: String,
-        derived: OwnershipClassification?
-    ) throws -> OwnershipClassification {
-        guard let storedKind = PersistedOwnershipKind(rawValue: storedKindRaw) else {
-            throw PlainpostError.validationFailed("\(table) \(identity) has an invalid ownership kind.")
-        }
-        if let storedOwner {
-            guard storedKind == .account || storedKind == .ambiguous else {
-                throw PlainpostError.validationFailed("\(table) \(identity) conflicts with its explicit owner.")
-            }
-            if let derived {
-                guard derived.kind == .account, derived.owner == storedOwner else {
-                    throw PlainpostError.validationFailed("\(table) \(identity) conflicts with its explicit owner.")
-                }
-            }
-            return .account(storedOwner)
-        }
-        guard storedKind != .account else {
-            throw PlainpostError.validationFailed("\(table) \(identity) has an account descriptor without an owner.")
-        }
-        if let derived { return derived }
-        if storedKind == .global || storedKind == .shared {
-            return OwnershipClassification(kind: storedKind, owner: nil)
-        }
-        return OwnershipClassification(kind: .ambiguous, owner: nil)
-    }
-
-    private static func validateStoredArtifactOwnership(
-        identity: String,
-        storedOwner: String?,
-        storedKindRaw: String,
-        authoritative: OwnershipClassification?
-    ) throws -> OwnershipClassification {
-        guard let storedKind = PersistedOwnershipKind(rawValue: storedKindRaw) else {
-            throw PlainpostError.validationFailed(
-                "durable_operation_artifacts \(identity) has an invalid ownership kind."
-            )
-        }
-        let normalizedStoredKind: PersistedOwnershipKind = storedOwner != nil && storedKind == .ambiguous
-            ? .account
-            : storedKind
-        let stored = OwnershipClassification(kind: normalizedStoredKind, owner: storedOwner)
-        let isValidStoredDescriptor = (normalizedStoredKind == .account && storedOwner != nil)
-            || (normalizedStoredKind != .account && storedOwner == nil)
-        guard isValidStoredDescriptor else {
-            throw PlainpostError.validationFailed(
-                "durable_operation_artifacts \(identity) has an invalid ownership descriptor."
-            )
-        }
-        guard let authoritative else { return stored }
-        if normalizedStoredKind == .ambiguous { return authoritative }
-        guard stored.kind == authoritative.kind, stored.owner == authoritative.owner else {
-            throw PlainpostError.validationFailed(
-                "durable_operation_artifacts \(identity) conflicts with its authoritative owner."
-            )
-        }
-        return stored
     }
 
     private static func reconcileOwnershipV46(_ database: Database) throws {
@@ -18236,320 +13708,70 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             """)
     }
 
-    private static func accountDeletionOwnership(
-        accountID: AccountID,
-        requiresLiveAccount: Bool,
+    private static func deleteAccountData(
+        plan: LocalAccountDeletion.Plan,
+        accountEmail: String?,
+        corePurged: CorePurgedAccount? = nil,
         database: Database
-    ) throws -> AccountDeletionOwnership {
-        let liveAccountExists = try Row.fetchOne(
-            database,
-            sql: "SELECT id FROM accounts WHERE id = ?",
-            arguments: [accountID.rawValue]
-        ) != nil
-        guard !requiresLiveAccount || liveAccountExists else {
-            throw PlainpostError.notFound("Account not found.")
+    ) throws {
+        // `accountEmail`: the account's address while the registry had it (its signature defaults go by address); nil
+        // for an account the registry already dropped, whose address nothing here knows any more.
+        if let corePurged {
+            // The moved tables' rows went in the core (`PurgeAccountMail`): Swift writes none.
+            try deleteAccountData(
+                plan: plan, accountEmail: accountEmail, corePurged: corePurged, nodeMailbox: corePurged.nodeMailbox,
+                database: database)
+            return
         }
-
-        let ownerTables = [
-            "drafts", "send_requests", "durable_jobs", "operation_schedules",
-            "durable_operation_artifacts", "smart_inbox_work_items",
-            "mail_rule_run_items", "audit_entries",
-        ]
-        for table in ownerTables where try Int.fetchOne(
-            database,
-            sql: "SELECT COUNT(*) FROM \(table) WHERE ownership_kind = 'ambiguous'"
-        ) ?? 0 > 0 {
-            throw PlainpostError.validationFailed(
-                "Account deletion is blocked by ambiguous local ownership in \(table)."
-            )
-        }
-
-        let mailboxIDs = Set(try String.fetchAll(
-            database,
-            sql: "SELECT id FROM mailboxes WHERE account_id = ?",
-            arguments: [accountID.rawValue]
-        ))
-        let threadIDs = Set(try String.fetchAll(
-            database,
-            sql: "SELECT id FROM threads WHERE account_id = ?",
-            arguments: [accountID.rawValue]
-        ))
-        let messageIDs = Set(try String.fetchAll(
-            database,
-            sql: "SELECT id FROM messages WHERE account_id = ?",
-            arguments: [accountID.rawValue]
-        ))
-
-        let draftIDs = try ownedDraftIDs(accountID: accountID, database: database)
-        let sendRequestIDs = try ownedSendRequestIDs(
-            accountID: accountID,
-            draftIDs: draftIDs,
-            database: database
+        #if DEBUG
+        // Test seeding only: the store deletes the moved tables' rows itself (its caller checked
+        // `requireSwiftCoreTableWrites`). Production always has the core's purge (P4-f3).
+        let nodeMailbox = try String.fetchOne(
+            database, sql: "SELECT logical_mailbox_id FROM account_mail_sources WHERE account_id = ?",
+            arguments: [plan.accountID.rawValue]
         )
-        let ruleIDs = Set(try String.fetchAll(
-            database,
-            sql: "SELECT id FROM mail_rules WHERE scope_account_id = ?",
-            arguments: [accountID.rawValue]
-        ))
-        let labelIDs = Set(try String.fetchAll(
-            database,
-            sql: "SELECT id FROM mail_labels WHERE scope_account_id = ?",
-            arguments: [accountID.rawValue]
-        ))
-        var referenceIDs: Set<String> = [accountID.rawValue]
-        referenceIDs.formUnion(mailboxIDs)
-        referenceIDs.formUnion(threadIDs)
-        referenceIDs.formUnion(messageIDs)
-        referenceIDs.formUnion(draftIDs)
-        referenceIDs.formUnion(sendRequestIDs)
-        referenceIDs.formUnion(ruleIDs)
-        referenceIDs.formUnion(labelIDs)
-        let jobIDs = try ownedJobIDs(
-            accountID: accountID,
-            referenceIDs: referenceIDs,
-            messageIDs: messageIDs,
-            database: database
-        )
-        let scheduleIDs = try ownedScheduleIDs(
-            accountID: accountID,
-            referenceIDs: referenceIDs,
-            database: database
-        )
-        let artifactIDs = try ownedArtifactIDs(
-            accountID: accountID,
-            referenceIDs: referenceIDs.union(jobIDs).union(scheduleIDs),
-            database: database
-        )
-        let auditEntryIDs = try ownedAuditEntryIDs(
-            accountID: accountID,
-            referenceIDs: referenceIDs
-                .union(jobIDs)
-                .union(scheduleIDs)
-                .union(artifactIDs),
-            database: database
-        )
-        return AccountDeletionOwnership(
-            accountID: accountID,
-            mailboxIDs: mailboxIDs,
-            threadIDs: threadIDs,
-            messageIDs: messageIDs,
-            draftIDs: draftIDs,
-            sendRequestIDs: sendRequestIDs,
-            jobIDs: jobIDs,
-            scheduleIDs: scheduleIDs,
-            ruleIDs: ruleIDs,
-            labelIDs: labelIDs,
-            artifactIDs: artifactIDs,
-            auditEntryIDs: auditEntryIDs
-        )
-    }
-
-    private static func ownedDraftIDs(accountID: AccountID, database: Database) throws -> Set<String> {
-        var owned: Set<String> = []
-        for row in try Row.fetchAll(
-            database,
-            sql: "SELECT id, payload_json FROM drafts WHERE owner_account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        ) {
-            let id: String = row["id"]
-            let payload: String = row["payload_json"]
-            do {
-                guard try JSONDecoder().decode(Draft.self, from: Data(payload.utf8)).accountID == accountID else {
-                    throw PlainpostError.validationFailed("A draft owner does not match its payload.")
-                }
-                owned.insert(id)
-            } catch {
-                throw PlainpostError.validationFailed("An account-owned draft could not be decoded.")
-            }
-        }
-        return owned
-    }
-
-    private static func ownedSendRequestIDs(
-        accountID: AccountID,
-        draftIDs: Set<String>,
-        database: Database
-    ) throws -> Set<String> {
-        var owned: Set<String> = []
-        for row in try Row.fetchAll(
-            database,
-            sql: "SELECT id, payload_json FROM send_requests WHERE owner_account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        ) {
-            let id: String = row["id"]
-            let payload: String = row["payload_json"]
-            do {
-                let request = try JSONDecoder().decode(SendRequest.self, from: Data(payload.utf8))
-                if draftIDs.contains(request.draftID.rawValue) {
-                    owned.insert(id)
-                }
-            } catch {
-                throw PlainpostError.validationFailed("An account-owned send request could not be decoded.")
-            }
-        }
-        return owned
-    }
-
-    private static func ownedJobIDs(
-        accountID: AccountID,
-        referenceIDs: Set<String>,
-        messageIDs _: Set<String>,
-        database: Database
-    ) throws -> Set<String> {
-        var owned: Set<String> = []
-        for row in try Row.fetchAll(
-            database,
-            sql: """
-                SELECT id
-                FROM durable_jobs
-                WHERE ownership_kind = 'account' AND owner_account_id = ?
-                ORDER BY id
-                """,
-            arguments: [accountID.rawValue]
-        ) {
-            let id: String = row["id"]
-            owned.insert(id)
-        }
-        return owned
-    }
-
-    private static func ownedScheduleIDs(
-        accountID: AccountID,
-        referenceIDs: Set<String>,
-        database: Database
-    ) throws -> Set<String> {
-        var owned: Set<String> = []
-        for row in try Row.fetchAll(
-            database,
-            sql: "SELECT id, kind, payload_json FROM operation_schedules WHERE owner_account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        ) {
-            let id: String = row["id"]
-            let rawKind: String = row["kind"]
-            let payload: String = row["payload_json"]
-            guard let kind = PlainpostOperationKind(rawValue: rawKind) else {
-                throw PlainpostError.validationFailed("An account-owned schedule has an unknown kind.")
-            }
-            if try operationPayloadBelongs(
-                kind: kind,
-                payload: payload,
-                accountID: accountID,
-                referenceIDs: referenceIDs,
-                malformedIsOwned: true
-            ) {
-                owned.insert(id)
-            } else {
-                throw PlainpostError.validationFailed("A schedule owner does not match its payload.")
-            }
-        }
-        return owned
-    }
-
-    private static func operationPayloadBelongs(
-        kind: PlainpostOperationKind,
-        payload: String,
-        accountID: AccountID,
-        referenceIDs: Set<String>,
-        malformedIsOwned: Bool
-    ) throws -> Bool {
-        do {
-            switch kind {
-            case .inboxSync, .historicalSync:
-                return try JSONDecoder().decode(
-                    PlainpostInboxSyncInput.self,
-                    from: Data(payload.utf8)
-                ).accountID == accountID
-            case .aiOperation:
-                let input = try JSONDecoder().decode(PlainpostAIOperationInput.self, from: Data(payload.utf8))
-                if case .account(let scopedAccountID) = input.smartInboxRunRequest.scope,
-                   scopedAccountID == accountID {
-                    return true
-                }
-                return referenceIDs.contains(input.recordID)
-            case .approvedDelivery, .denySend:
-                let input = try JSONDecoder().decode(
-                    PlainpostApprovalDecisionInput.self,
-                    from: Data(payload.utf8)
-                )
-                return referenceIDs.contains(input.requestID.rawValue)
-            case .mailboxFlag:
-                let input = try JSONDecoder().decode(
-                    PlainpostMailboxFlagInput.self,
-                    from: Data(payload.utf8)
-                )
-                return referenceIDs.contains(input.messageID.rawValue)
-            case .mailboxArchive:
-                let input = try JSONDecoder().decode(
-                    PlainpostMailboxArchiveInput.self,
-                    from: Data(payload.utf8)
-                )
-                return input.accountID == accountID || referenceIDs.contains(input.messageID.rawValue)
-            case .searchRebuild:
-                return false
-            }
-        } catch {
-            if malformedIsOwned {
-                throw PlainpostError.validationFailed("An account-owned durable-operation input could not be decoded.")
-            }
-            return false
-        }
-    }
-
-    private static func ownedArtifactIDs(
-        accountID: AccountID,
-        referenceIDs: Set<String>,
-        database: Database
-    ) throws -> Set<String> {
-        var owned: Set<String> = []
-        for row in try Row.fetchAll(
-            database,
-            sql: "SELECT id FROM durable_operation_artifacts WHERE owner_account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        ) {
-            let id: String = row["id"]
-            owned.insert(id)
-        }
-        let ownedJobResults = try String.fetchAll(
-            database,
-            sql: "SELECT result_artifact_id FROM durable_jobs WHERE id IN (SELECT value FROM json_each(?)) AND result_artifact_id IS NOT NULL",
-            arguments: [String(decoding: try JSONEncoder().encode(referenceIDs.sorted()), as: UTF8.self)]
-        )
-        owned.formUnion(ownedJobResults)
-        let retainedReferences = Set(try String.fetchAll(
-            database,
-            sql: "SELECT result_artifact_id FROM durable_jobs WHERE id NOT IN (SELECT value FROM json_each(?)) AND result_artifact_id IS NOT NULL",
-            arguments: [String(decoding: try JSONEncoder().encode(referenceIDs.sorted()), as: UTF8.self)]
-        ))
-        owned.subtract(retainedReferences)
-        return owned
-    }
-
-    private static func ownedAuditEntryIDs(
-        accountID: AccountID,
-        referenceIDs: Set<String>,
-        database: Database
-    ) throws -> Set<String> {
-        var owned: Set<String> = []
-        for row in try Row.fetchAll(
-            database,
-            sql: "SELECT id FROM audit_entries WHERE owner_account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        ) {
-            let id: String = row["id"]
-            owned.insert(id)
-        }
-        return owned
+        try deleteAccountData(
+            plan: plan, accountEmail: accountEmail, corePurged: nil, nodeMailbox: nodeMailbox, database: database)
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
     private static func deleteAccountData(
         plan: LocalAccountDeletion.Plan,
+        accountEmail: String?,
+        corePurged: CorePurgedAccount?,
+        nodeMailbox: String?,
         database: Database
     ) throws {
         let accountID = plan.accountID.rawValue
+        let movedTablesHere = corePurged == nil
 
         // Message, thread, mailbox, and search mutations are the first SQLite
         // writes and execute only after the accepted immutable plan is revalidated.
-        try LocalAccountDeletion.executePlannedSurgeries(plan: plan, database: database)
+        if let corePurged {
+            try LocalAccountDeletion.executeSwiftOwnedSurgeries(plan: plan, purge: corePurged.purge, database: database)
+        } else {
+            #if DEBUG
+            try LocalAccountDeletion.executePlannedSurgeries(plan: plan, database: database)
+            // The registry row is the core's (CR-6); a seeding store deletes it as `DeleteAccount` would.
+            if try Self.coreRegistryAttached(database) {
+                try database.execute(sql: "DELETE FROM \(coreSchemaName).core_accounts WHERE account_id = ?", arguments: [accountID])
+            }
+            if try isSplit(database) {
+                // What the keys from Swift tables to `messages` and `drafts` cascaded before v109 (the
+                // change log's follow-ups in production): a seeding store says it outright.
+                for table in messageKeyedSwiftTables where try tableExists(database, schema: "main", table) {
+                    try database.execute(sql: "DELETE FROM main.\(quoted(table)) WHERE message_id NOT IN (SELECT id FROM messages)")
+                }
+                try database.execute(
+                    sql: "DELETE FROM main.durable_job_produced_drafts WHERE draft_id NOT IN (SELECT id FROM drafts)"
+                )
+            }
+            #else
+            throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+            #endif
+        }
 
         let jobIDs = Set(plan.directDeletion.jobIDs)
         try deleteRows(from: "durable_job_terminal_events", where: "job_id", matching: jobIDs, database: database)
@@ -18561,28 +13783,143 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try deleteRows(from: "operation_schedules", where: "id", matching: Set(plan.directDeletion.scheduleIDs), database: database)
 
         try deleteRows(from: "durable_jobs", where: "id", matching: jobIDs, database: database)
-        try database.execute(
-            sql: "DELETE FROM mail_rule_message_actions WHERE account_id = ?",
-            arguments: [accountID]
-        )
+        #if DEBUG
+        if movedTablesHere {
+            try database.execute(
+                sql: "DELETE FROM mail_rule_message_actions WHERE account_id = ?",
+                arguments: [accountID]
+            )
+        }
+        #endif
         try deleteRows(from: "audit_entries", where: "id", matching: Set(plan.directDeletion.auditEntryIDs), database: database)
 
-        try deleteRows(from: "send_requests", where: "id", matching: Set(plan.directDeletion.sendRequestIDs), database: database)
-        try deleteRows(from: "drafts", where: "id", matching: Set(plan.directDeletion.draftIDs), database: database)
-        try database.execute(sql: "DELETE FROM mailbox_sync_preferences WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM mailbox_sync_state WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM sync_preferences WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM account_sync_readiness WHERE account_id = ?", arguments: [accountID])
-        try deleteRows(from: "mail_rules", where: "id", matching: Set(plan.directDeletion.ruleIDs), database: database)
-        try deleteRows(from: "mail_labels", where: "id", matching: Set(plan.directDeletion.labelIDs), database: database)
-        // Notification state is account-scoped and must be erased in the same
-        // accepted deletion transaction as mail/account state.
-        try database.execute(sql: "DELETE FROM mac_new_mail_events WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM mac_new_mail_deliveries WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM local_notification_publications WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM local_notification_watermarks WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM local_notification_mailboxes WHERE account_id = ?", arguments: [accountID])
-        try database.execute(sql: "DELETE FROM accounts WHERE id = ?", arguments: [accountID])
+        #if DEBUG
+        if movedTablesHere {
+            try deleteRows(from: "send_requests", where: "id", matching: Set(plan.directDeletion.sendRequestIDs), database: database)
+            try deleteRows(from: "drafts", where: "id", matching: Set(plan.directDeletion.draftIDs), database: database)
+            try database.execute(sql: "DELETE FROM mailbox_sync_preferences WHERE account_id = ?", arguments: [accountID])
+            try database.execute(sql: "DELETE FROM mailbox_sync_state WHERE account_id = ?", arguments: [accountID])
+            try database.execute(sql: "DELETE FROM sync_preferences WHERE account_id = ?", arguments: [accountID])
+            try database.execute(sql: "DELETE FROM account_sync_readiness WHERE account_id = ?", arguments: [accountID])
+            // What the moved tables' keys to `accounts` cascaded before v109 (`PurgeAccountMail` does
+            // it in production): a seeding store says it outright.
+            if try isSplit(database) {
+                for table in [
+                    "account_mail_sources", "direct_send_intents", "mail_confirmed_changes", "mail_intent_batch_operations",
+                    "mail_intent_journal", "node_mirror_account_bootstrap", "node_mirror_message_links",
+                    "node_mirror_unread_counts", "node_send_intents",
+                ] {
+                    try database.execute(sql: "DELETE FROM \(table) WHERE account_id = ?", arguments: [accountID])
+                }
+                // The account's definitions' sync state (P6-u3), as `PurgeAccountMail` forgets it, before its labels go.
+                let quoted = "\"" + accountID + "\""
+                let rules = "SELECT id FROM core.core_mail_rules WHERE scope_account_id = ?"
+                let labelSplits = "SELECT 'label.' || id FROM core.mail_labels WHERE scope_account_id = ?"
+                // Other rules' Node statuses naming the account (noJunkFolderAccountIDs, lastError) go with their
+                // Node state, as `PurgeAccountMail` does.
+                let namedStatuses = "SELECT rule_id FROM core.core_mail_rule_status WHERE payload_json IS NOT NULL AND instr(payload_json, ?) > 0"
+                for (table, payload) in [("core_user_record_outbox", "payload"), ("core_user_record_remote", "parked_payload")] {
+                    try database.execute(
+                        sql: """
+                            DELETE FROM core.\(table)
+                            WHERE (kind IN ('mail_rule.v1', 'mail_rule_status.v1') AND record_id IN (\(rules)))
+                               OR (kind = 'mail_rule_status.v1' AND record_id IN (\(namedStatuses)))
+                               OR (kind = 'inbox_split.v1' AND record_id IN (\(labelSplits)))
+                               OR (\(payload) IS NOT NULL AND instr(CAST(\(payload) AS TEXT), ?) > 0)
+                            """,
+                        arguments: [accountID, quoted, accountID, quoted]
+                    )
+                }
+                try database.execute(
+                    sql: "DELETE FROM core.core_mail_rule_status WHERE rule_id IN (\(rules)) OR rule_id IN (\(namedStatuses))",
+                    arguments: [accountID, quoted]
+                )
+                try database.execute(sql: "DELETE FROM core.core_inbox_splits WHERE id IN (\(labelSplits))", arguments: [accountID])
+                try database.execute(sql: "DELETE FROM mail_labels WHERE scope_account_id = ?", arguments: [accountID])
+                // The account's definitions (P6-u3), as `PurgeAccountMail` deletes them.
+                try database.execute(sql: "DELETE FROM core.core_mail_rules WHERE scope_account_id = ?", arguments: [accountID])
+                try database.execute(sql: "DELETE FROM core.core_reminder_returns WHERE account_id = ?", arguments: [accountID])
+                try database.execute(
+                    sql: "DELETE FROM core.core_inbox_notification_policies WHERE account_id = ?", arguments: [accountID]
+                )
+            }
+        }
+        #endif
+        // The old rule sync's rows of the account's rules, and every one naming the account, on an app DB v118 hasn't
+        // reached yet (#82: it hands them to the core and drops the tables). The core keeps its own (`PurgeAccountMail`).
+        let ruleIDs = Set(plan.directDeletion.ruleIDs)
+        if try database.tableExists("mail_rule_sync_pending") {
+            // Existing-mail requests for the account's rules go too (their payload names the rule).
+            for ruleID in ruleIDs.sorted() {
+                try database.execute(
+                    sql: "DELETE FROM mail_rule_sync_pending WHERE record_kind = ? AND json_extract(payload_json, '$.ruleID') = ?",
+                    arguments: [MailRuleApplyRecordV1.kind, ruleID]
+                )
+            }
+            try deleteRows(from: "mail_rule_sync_pending", where: "record_id", matching: ruleIDs, database: database)
+        }
+        for (table, column) in [("mail_rule_sync_pending", "record_id"), ("mail_rule_sync_remote", "rule_id"), ("mail_rule_node_status", "rule_id")]
+        where try database.tableExists(table) {
+            if column == "rule_id" { try deleteRows(from: table, where: column, matching: ruleIDs, database: database) }
+            try database.execute(
+                sql: "DELETE FROM \(table) WHERE instr(payload_json, '\"' || ? || '\"') > 0",
+                arguments: [accountID]
+            )
+        }
+        // The account's labels' sync state, and every synced record naming the account (a label
+        // scoped to it, parked or waiting). The Node keeps its own copies.
+        // Their `label.<id>` splits go too (no tab for a label that isn't here); both come
+        // back from the Node once an account is added again.
+        let labelIDs = Set(plan.directDeletion.labelIDs).union(corePurged?.purge.labelIDs ?? [])
+        #if DEBUG
+        if movedTablesHere {
+            try deleteRows(from: "mail_labels", where: "id", matching: labelIDs, database: database)
+        }
+        #endif
+        let labelSplitIDs = Set(labelIDs.map { InboxSplitCatalog.labelSplitID(labelID: $0).rawValue })
+        try deleteRows(from: "inbox_splits", where: "id", matching: labelSplitIDs, database: database)
+        for ids in [labelIDs, labelSplitIDs] {
+            try deleteRows(from: "user_record_outbox", where: "record_id", matching: ids, database: database)
+            try deleteRows(from: "user_record_remote", where: "record_id", matching: ids, database: database)
+        }
+        try database.execute(
+            sql: "DELETE FROM user_record_outbox WHERE instr(payload_json, '\"' || ? || '\"') > 0",
+            arguments: [accountID]
+        )
+        try database.execute(
+            sql: "DELETE FROM user_record_remote WHERE instr(undecodable_payload, '\"' || ? || '\"') > 0",
+            arguments: [accountID]
+        )
+        // The caches and notification state keyed on the account (`AccountScopedTables`), in the same transaction.
+        try AccountJanitor.deleteAccountScopedRows(of: accountID, database: database)
+        let hadCalendarEventLinks = try forgetCalendarEventLinks(accountID: accountID, database: database)
+        #if DEBUG
+        if movedTablesHere {
+            try database.execute(sql: "DELETE FROM auto_done_log WHERE account_id = ?", arguments: [accountID])
+        }
+        #endif
+        let hadSignatureDefaults = try accountEmail.map {
+            try forgetSignatureDefaults(accountID: accountID, email: $0, database: database)
+        } ?? false
+        #if DEBUG
+        // An unsplit test store keeps its accounts in the app DB (it never runs v117).
+        if try tableExists(database, schema: "main", "accounts") {
+            try database.execute(sql: "DELETE FROM main.accounts WHERE id = ?", arguments: [accountID])
+        }
+        #endif
+        // The rules, splits, reminder returns and their re-pull are the core's (`PurgeAccountMail`, P6-u3); the
+        // account's labels are pulled again if an account comes back.
+        if !labelIDs.isEmpty {
+            try scheduleUserRecordRepullAfterAccountDeletion(kinds: [MailLabelRecordV1.kind], deletedAccountID: accountID, database: database)
+        }
+        if hadCalendarEventLinks {
+            try scheduleUserRecordRepullAfterAccountDeletion(
+                kinds: [CalendarEventLinkRecordV1.kind], deletedAccountID: accountID, database: database)
+        }
+        if hadSignatureDefaults {
+            try scheduleUserRecordRepullAfterAccountDeletion(
+                kinds: [SignatureDefaultsRecordV1.kind], deletedAccountID: accountID, database: database)
+        }
     }
 
     private static func deleteRows(
@@ -18597,112 +13934,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 arguments: [value]
             )
         }
-    }
-
-    package func readAccounts() throws -> [Account] {
-        try fetchRows("SELECT id, display_name, email, username, sent_mailbox, imap_host, imap_port, smtp_host, smtp_port FROM accounts ORDER BY id;").map { row in
-            Account(
-                id: AccountID(row["id"]),
-                displayName: row["display_name"],
-                email: EmailAddress(row["email"]),
-                username: row["username"],
-                sentMailbox: row["sent_mailbox"],
-                imapHost: row["imap_host"],
-                imapPort: UInt16(row["imap_port"] as Int),
-                smtpHost: row["smtp_host"],
-                smtpPort: row["smtp_port"]
-            )
-        }
-    }
-
-    private func readMailboxes() throws -> [Mailbox] {
-        try fetchRows("SELECT id, account_id, name, path, special_use FROM mailboxes ORDER BY id;").map { row in
-            Mailbox(
-                id: MailboxID(row["id"]),
-                accountID: AccountID(row["account_id"]),
-                name: row["name"],
-                path: row["path"],
-                specialUse: row["special_use"]
-            )
-        }
-    }
-
-    private func readThreads() throws -> [MailThread] {
-        try fetchRows("SELECT id, account_id, subject_normalized, participant_emails FROM threads ORDER BY id;")
-            .map(decodeThread)
-    }
-
-    private func decodeThread(_ row: Row) -> MailThread {
-        let participantEmails: String = row["participant_emails"]
-        return MailThread(
-            id: ThreadID(row["id"]),
-            accountID: AccountID(row["account_id"]),
-            subjectNormalized: row["subject_normalized"],
-            participantEmails: participantEmails.split(separator: "\n").map { EmailAddress(String($0)) }
-        )
-    }
-
-    private func readMessages() throws -> [MessageSummary] {
-        try fetchRows("SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text, body_html, smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted, sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email, to_emails, cc_emails FROM messages ORDER BY id;")
-            .map(decodeMessage)
-    }
-
-    private func decodeMessage(_ row: Row) -> MessageSummary {
-        let category: String = row["smart_category"]
-        let labels: String = row["labels_json"]
-        let referencesJSON: String = row["references_json"]
-        let toEmails: String = row["to_emails"]
-        let ccEmails: String = row["cc_emails"]
-        let sentAt: Double? = row["sent_at"]
-        return MessageSummary(
-            id: MessageID(row["id"]),
-            threadID: (row["thread_id"] as String?).map { ThreadID($0) },
-            from: EmailAddress(row["from_email"]),
-            fromDisplayName: row["from_display_name"],
-            subject: row["subject"],
-            preview: row["preview"],
-            smartCategory: SmartCategory(rawValue: category) ?? .unknown,
-            labels: parseLabelsJSON(labels),
-            isSeen: row["is_seen"],
-            mailboxPath: row["mailbox_path"],
-            isDeleted: row["is_deleted"],
-            body: row["body_text"],
-            bodyHTML: row["body_html"],
-            sentAt: sentAt.map(Date.init(timeIntervalSince1970:)),
-            rfcMessageID: row["rfc_message_id"],
-            inReplyTo: row["in_reply_to"],
-            references: parseLabelsJSON(referencesJSON),
-            replyTo: (row["reply_to_email"] as String?).map { EmailAddress($0) },
-            to: toEmails.split(separator: "\n").map { EmailAddress(String($0)) },
-            cc: ccEmails.split(separator: "\n").map { EmailAddress(String($0)) }
-        ).flagged(row.hasColumn("is_flagged") ? row["is_flagged"] : false)
-    }
-
-    private func decodeMailboxListMessage(_ row: Row) -> MailboxListMessage {
-        let category: String = row["smart_category"]
-        let priority: String = row["smart_priority"]
-        let labels: String = row["labels_json"]
-        let sentAt: Double? = row["sent_at"]
-        return MailboxListMessage(
-            id: MessageID(row["id"]),
-            threadID: (row["thread_id"] as String?).map { ThreadID($0) },
-            from: EmailAddress(row["from_email"]),
-            fromDisplayName: row["from_display_name"],
-            subject: row["subject"],
-            preview: row["preview"],
-            smartCategory: SmartCategory(rawValue: category) ?? .unknown,
-            smartPriority: SmartPriority(rawValue: priority) ?? .normal,
-            smartRequiresAction: row["smart_requires_action"],
-            smartConfidence: row["smart_confidence"],
-            labels: parseLabelsJSON(labels),
-            isSeen: row["is_seen"],
-            mailboxPath: row["mailbox_path"],
-            isDeleted: row["is_deleted"],
-            sentAt: sentAt.map(Date.init(timeIntervalSince1970:)),
-            accountID: row.hasColumn("owner_account_id")
-                ? (row["owner_account_id"] as String?).map { AccountID($0) } : nil,
-            isFlagged: row.hasColumn("is_flagged") ? row["is_flagged"] : false
-        )
     }
 
     private func readAuditEntries() throws -> [AuditEntry] {
@@ -18722,6 +13953,18 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     }
 
     private func saveDraft(_ draft: Draft) throws {
+        try saveDraft(draft, revision: DraftRevisionCheck())
+    }
+
+    /// Answers the saved revision: nil on the Swift seeding path, which keeps none (and checks none).
+    @discardableResult
+    private func saveDraft(_ draft: Draft, revision: DraftRevisionCheck) throws -> Int64? {
+        if let coreMailWriter {
+            return try coreMailWriter.saveDraft(draft, expectedHash: nil, expectedSourceGeneration: nil, revision: revision)
+                .revision
+        }
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         try execute(
             """
             INSERT OR REPLACE INTO drafts (id, payload_json, owner_account_id, ownership_kind)
@@ -18733,29 +13976,14 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
                 draft.accountID.rawValue,
             ]
         )
+        return nil
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
-    private func readDraft(id: DraftID) throws -> Draft? {
-        guard let row = try fetchRows("SELECT payload_json FROM drafts WHERE id = ?;", [id.rawValue]).first else {
-            return nil
-        }
-        return try decodeJSON(Draft.self, from: row["payload_json"])
-    }
-
-    private func readSendRequest(id: SendRequestID) throws -> SendRequest? {
-        guard let row = try fetchRows("SELECT payload_json FROM send_requests WHERE id = ?;", [id.rawValue]).first else {
-            return nil
-        }
-        return try decodeJSON(SendRequest.self, from: row["payload_json"])
-    }
-
-    private func readSendRequests() throws -> [SendRequest] {
-        try fetchRows("SELECT payload_json FROM send_requests ORDER BY id;").map { row in
-            try decodeJSON(SendRequest.self, from: row["payload_json"])
-        }
-    }
-
-    private static func refreshSearchProjectionIfIndexable(
+    #if DEBUG
+    package static func refreshSearchProjectionIfIndexable(
         messageID: MessageID,
         database: Database
     ) throws {
@@ -18787,7 +14015,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             )
         }
     }
+    #endif
 
+    #if DEBUG
     private static func moveCanonicalMailboxMembership(
         messageID: MessageID,
         accountID requestedAccountID: AccountID?,
@@ -18933,24 +14163,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
         return true
     }
-
-    /// Records a move to Trash that the provider confirmed on a path with no
-    /// Direct source to check (the Mac's direct route for a Node-backed account
-    /// in fallback). Keys the Trash copy like `.trash` in
-    /// `applyConfirmedMailboxAction`, never with the old Inbox UID.
-    public func recordConfirmedTrashMove(
-        membership: MailboxMessageMembership,
-        to trashMailbox: String,
-        uidValidity: Int?,
-        uid: Int?,
-        duplicateUIDs: [Int] = [],
-        actor: Actor
-    ) throws -> MessageSummary {
-        try recordConfirmedMove(
-            membership: membership, to: trashMailbox, uidValidity: uidValidity, uid: uid,
-            duplicateUIDs: duplicateUIDs, auditAction: "message.trash", actor: actor
-        )
-    }
+    #endif
 
     /// Records a provider-confirmed move (an archive or a move to Trash) on a
     /// path with no Direct source to check, keyed like `moveConfirmedMembership`.
@@ -18963,12 +14176,15 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         auditAction: String = "message.move",
         actor: Actor
     ) throws -> MessageSummary {
+        #if DEBUG
+        try requireSwiftCoreTableWrites()
         let message = try databasePool.write { database -> MessageSummary in
             guard let row = try Row.fetchOne(
                 database,
                 sql: """
-                    SELECT id, thread_id, from_email, from_display_name, subject, preview, body_text,
-                        body_html, smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted,
+                    SELECT id, thread_id, from_email, from_display_name, subject, preview,
+                        \(SQLiteMailStore.messageBodyColumnsSQL(database)),
+                        smart_category, labels_json, is_seen, is_flagged, mailbox_path, is_deleted,
                         sent_at, rfc_message_id, in_reply_to, references_json, reply_to_email,
                         to_emails, cc_emails
                     FROM messages WHERE id = ? LIMIT 1
@@ -18992,8 +14208,30 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try? flushAuditOutbox()
         MailStoreChangeSignal.post(scope: .mailbox)
         return message
+        #else
+        throw CoreWriteBoundaryError.noCoreWriter(function: #function)
+        #endif
     }
 
+    /// Records a move to Trash that the provider confirmed on a path with no
+    /// Direct source to check (the Mac's direct route for a Node-backed account
+    /// in fallback). Keys the Trash copy like `.trash` in
+    /// `applyConfirmedMailboxAction`, never with the old Inbox UID.
+    public func recordConfirmedTrashMove(
+        membership: MailboxMessageMembership,
+        to trashMailbox: String,
+        uidValidity: Int?,
+        uid: Int?,
+        duplicateUIDs: [Int] = [],
+        actor: Actor
+    ) throws -> MessageSummary {
+        try recordConfirmedMove(
+            membership: membership, to: trashMailbox, uidValidity: uidValidity, uid: uid,
+            duplicateUIDs: duplicateUIDs, auditAction: "message.trash", actor: actor
+        )
+    }
+
+    #if DEBUG
     /// Moves a provider-confirmed membership to `destinationMailboxPath` under
     /// the provider's new key, or a local one (UIDVALIDITY 0, negative UID)
     /// when the key is unknown or already taken. Unlike
@@ -19004,7 +14242,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     /// duplicate UIDs in `duplicateUIDs` (see `duplicateCopyUIDs`), plus any
     /// local-key copy there. A copy the server still holds stays, or the next
     /// sync would find its UID uncached and bring the message back.
-    private static func moveConfirmedMembership(
+    package static func moveConfirmedMembership(
         _ membership: MailboxMessageMembership,
         to destinationMailboxPath: String,
         providerKey: (uidValidity: Int, uid: Int)?,
@@ -19098,25 +14336,9 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
             arguments: [destinationMailboxPath, accountID, messageID, membership.mailboxPath]
         )
     }
+    #endif
 
-    private static func allocateLocalMailboxUID(
-        accountID: String,
-        mailboxPath: String,
-        database: Database
-    ) throws -> Int {
-        let minimumUID = try Int.fetchOne(
-            database,
-            sql: """
-                SELECT MIN(uid) FROM mailbox_messages
-                WHERE account_id = ? AND mailbox_path = ? COLLATE NOCASE
-                  AND uid_validity = 0 AND uid < 0
-                """,
-            arguments: [accountID, mailboxPath]
-        ) ?? 0
-        return minimumUID - 1
-    }
-
-    private func appendAudit(actorID: String, action: String, targetType: String, targetID: String) throws {
+    package func appendAudit(actorID: String, action: String, targetType: String, targetID: String) throws {
         try databasePool.write { database in
             try insertAudit(
                 database: database,
@@ -19136,7 +14358,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         return (persisted + pending).filter { seen.insert($0.id).inserted }
     }
 
-    private func flushAuditOutbox() throws {
+    func flushAuditOutbox() throws {
         let batchSize = 500
         try auditLog.drainAll(
             loadNextBatch: { [databasePool] in
@@ -19178,7 +14400,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
-    private static func addColumnIfMissing(
+    static func addColumnIfMissing(
         database: Database,
         table: String,
         column: String,
@@ -19188,7 +14410,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         try database.execute(sql: "ALTER TABLE \(table) ADD COLUMN \(column) \(definition)")
     }
 
-    private func fetchRows(_ sql: String, _ values: [String?] = []) throws -> [Row] {
+    func fetchRows(_ sql: String, _ values: [String?] = []) throws -> [Row] {
         do {
             return try databasePool.read { database in
                 try Row.fetchAll(database, sql: sql, arguments: StatementArguments(values))
@@ -19198,7 +14420,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         }
     }
 
-    func databaseError(_ error: Error) -> any Error {
+    package func databaseError(_ error: Error) -> any Error {
         if let databaseError = error as? DatabaseError {
             let primaryResultCode = databaseError.extendedResultCode.primaryResultCode
             if primaryResultCode == .SQLITE_BUSY || primaryResultCode == .SQLITE_LOCKED {
@@ -19213,14 +14435,6 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         return PlainpostError.validationFailed("Local database operation failed: \(error.localizedDescription)")
     }
 
-    private static func mailboxSearchPattern(_ query: String) -> String {
-        let escaped = query
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
-        return "%\(escaped)%"
-    }
-
     private func encodeJSON<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -19228,7 +14442,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func decodeJSON<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
+    func decodeJSON<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
         guard let data = json.data(using: .utf8) else {
             throw PlainpostError.validationFailed("Invalid JSON payload.")
         }
@@ -19236,7 +14450,7 @@ public final class SQLiteMailStore: AccountRepository, MailboxRepository, Messag
     }
 }
 
-private func labelsJSON(_ labels: [String]) -> String {
+func labelsJSON(_ labels: [String]) -> String {
     guard
         let data = try? JSONSerialization.data(withJSONObject: labels, options: [.sortedKeys])
     else {
@@ -19262,7 +14476,7 @@ private func sanitizedSearchSnippet(_ value: String) -> String {
     })
 }
 
-private func parseLabelsJSON(_ json: String) -> [String] {
+func parseLabelsJSON(_ json: String) -> [String] {
     guard
         let data = json.data(using: .utf8),
         let labels = try? JSONSerialization.jsonObject(with: data) as? [String]
@@ -19270,4 +14484,11 @@ private func parseLabelsJSON(_ json: String) -> [String] {
         return []
     }
     return labels
+}
+
+/// The Swift mailbox-flag job's payload, as v15 reads it from rows of a kind gone since phase 4
+/// (P4-g). The migration's source stays byte for byte as it shipped (LegacyPairingStorageMigrationTests).
+private struct PlainpostMailboxFlagInput: Decodable {
+    let messageID: MessageID
+    let desiredSeen: Bool
 }

@@ -31,9 +31,16 @@ public struct AICapabilities: Equatable, Codable, Sendable {
 
 public struct AIGenerationRequest: Equatable, Codable, Sendable {
     public let prompt: String
+    /// Which feature asks, and for which account and agent run: what the gateway's usage record carries.
+    public let context: ModelCallContext
 
-    public init(prompt: String) {
+    public init(prompt: String, context: ModelCallContext = .none) {
         self.prompt = prompt
+        self.context = context
+    }
+
+    public init(prompt: String, feature: ModelFeature, accountID: AccountID? = nil, runID: String? = nil) {
+        self.init(prompt: prompt, context: ModelCallContext(feature: feature, accountID: accountID, runID: runID))
     }
 }
 
@@ -332,36 +339,68 @@ public struct LocalAIProviderSelection: Equatable, Sendable {
     public let ollamaBaseURL: URL?
     public let ollamaChatModelID: String
     public let ollamaEmbeddingModelID: String
-    /// OpenRouter's key and model. Nil reads them from the Keychain when OpenRouter resolves.
-    public let openRouter: OpenRouterConfiguration?
+    /// The chosen remote vendor's key and models. Nil reads them from that vendor's Keychain
+    /// item when it resolves; ignored for a local provider.
+    public let remote: RemoteAIConfiguration?
 
     public init(
         providerID: String = "deterministic",
         ollamaBaseURL: URL? = nil,
         ollamaChatModelID: String = "qwen3:8b",
         ollamaEmbeddingModelID: String = "mxbai-embed-large",
-        openRouter: OpenRouterConfiguration? = nil
+        remote: RemoteAIConfiguration? = nil
     ) {
         self.providerID = providerID
         self.ollamaBaseURL = ollamaBaseURL
         self.ollamaChatModelID = ollamaChatModelID
         self.ollamaEmbeddingModelID = ollamaEmbeddingModelID
-        self.openRouter = openRouter
+        self.remote = remote
+    }
+}
+
+/// Why no AI provider was built.
+public enum AIUnavailableError: LocalizedError, Equatable, Sendable {
+    /// The user turned AI off: nothing is sent to any model.
+    case off
+
+    public var errorDescription: String? {
+        switch self {
+        case .off: "AI is off. Turn it on in Settings › AI."
+        }
     }
 }
 
 public enum LocalAIProviderResolver {
+    /// The provider choice "Off": no provider exists for it.
+    public static let offProviderID = "off"
+    /// Where the app keeps the chosen provider (its own defaults; the Mac service reads the
+    /// app's domain).
+    public static let selectedProviderDefaultsKey = "Plainpost.ai.selectedProviderID"
+
+    /// Whether each call with this provider costs the user money.
+    public static func isPaid(_ providerID: String) -> Bool {
+        RemoteAIVendor(providerID: providerID) != nil
+    }
+
+    /// Whether the user turned AI off, read from the app's defaults.
+    public static func isTurnedOff(in defaults: UserDefaults?) -> Bool {
+        defaults?.string(forKey: selectedProviderDefaultsKey) == offProviderID
+    }
+
     public static func resolve(
         _ selection: LocalAIProviderSelection,
-        openRouterStore: any OpenRouterConfigurationStoring = KeychainOpenRouterConfigurationStore.shared
+        remoteStore: (RemoteAIVendor) -> any RemoteAIConfigurationStoring = KeychainRemoteAIConfigurationStore.shared(for:)
     ) throws -> AIProvider {
-        switch selection.providerID {
-        case OpenRouterConfiguration.providerID:
-            guard let configuration = selection.openRouter ?? openRouterStore.load(),
+        if let vendor = RemoteAIVendor(providerID: selection.providerID) {
+            guard let configuration = (selection.remote ?? remoteStore(vendor).load())?.filledIn(for: vendor),
                   configuration.isComplete else {
                 throw AIProviderError.unavailable
             }
-            return OpenRouterProvider(configuration: configuration)
+            return RemoteAIProvider(vendor: vendor, configuration: configuration)
+        }
+        switch selection.providerID {
+        case offProviderID:
+            throw AIUnavailableError.off
         case "deterministic":
             return DeterministicAIProvider()
         case "foundation":
@@ -395,6 +434,14 @@ public protocol AIProvider: Sendable {
     func classify(_ request: AIClassificationRequest) async throws -> AIClassificationResponse
     func classifyBatch(_ request: AIClassificationBatchRequest) async throws -> AIClassificationBatchResponse
     func translate(_ request: AITranslationRequest) async throws -> AITranslationResponse
+    /// Translates like `translate(_:)` and also hands over each segment as soon as it is
+    /// ready. A provider that can't stream reports them all when the reply is in. The
+    /// response may hold fewer segments than the request; the caller decides what to do
+    /// about the ones left out.
+    func translate(
+        _ request: AITranslationRequest,
+        onSegment: @escaping @Sendable (AITranslatedSegment) -> Void
+    ) async throws -> AITranslationResponse
     func generateStructured(_ request: AIStructuredGenerationRequest) async throws -> AIStructuredGenerationResponse
 }
 
@@ -477,6 +524,24 @@ public struct DeterministicAIProvider: AIProvider {
     public init() {}
 
     public func generate(_ request: AIGenerationRequest) async throws -> AIGenerationResponse {
+        if request.prompt.hasPrefix(ComposeAIPrompts.marker) {
+            return AIGenerationResponse(
+                text: Self.composeRewrite(of: request.prompt),
+                modelID: "deterministic-local",
+                localOnly: true
+            )
+        }
+        if request.prompt.hasPrefix(WritingStyleLearner.notesMarker) {
+            return AIGenerationResponse(
+                text: "Short sentences. Opens with Hi. Signs off with Best.", modelID: "deterministic-local", localOnly: true
+            )
+        }
+        if request.prompt.hasPrefix(WritingStyleLearner.finalMarker) || request.prompt.hasPrefix(WritingStyleLearner.mergeMarker) {
+            return AIGenerationResponse(
+                text: "Writes short, friendly emails. Opens with \"Hi\" and the first name, and signs off with \"Best,\". Rarely uses exclamation marks.",
+                modelID: "deterministic-local", localOnly: true
+            )
+        }
         let prompt = request.prompt.lowercased()
         let text: String
         if prompt.contains("you are ask mail") {
@@ -491,6 +556,16 @@ public struct DeterministicAIProvider: AIProvider {
             text = "Alice asked about availability. Reply with availability."
         }
         return AIGenerationResponse(text: text, modelID: "deterministic-local", localOnly: true)
+    }
+
+    /// The text in the prompt's <text> block with " (revised)" after it, so UI tests can see
+    /// the body change; a fixed sentence when there is no text (Adjust from nothing).
+    static func composeRewrite(of prompt: String) -> String {
+        guard let start = prompt.range(of: "<text>\n", options: .backwards),
+              let end = prompt.range(of: "\n</text>", options: .backwards),
+              start.upperBound <= end.lowerBound else { return "Tuesday works for me." }
+        let text = String(prompt[start.upperBound..<end.lowerBound])
+        return text.isEmpty ? "Tuesday works for me." : "\(text) (revised)"
     }
 
     public func embed(_ request: AIEmbeddingRequest) async throws -> AIEmbeddingResponse {
@@ -541,16 +616,32 @@ public struct FoundationModelsAIProvider: AIProvider {
         maxContextTokens: 4096,
         runsLocally: true
     )
+    /// Routes every request and keeps its call count and duration (the model reports no tokens).
+    private let gateway: any ModelGateway
 
-    public init() {}
+    public init(gateway: any ModelGateway = ModelGateways.device) {
+        self.gateway = gateway
+    }
+
+    /// Calls carry mail unless the caller says otherwise; the provider can't tell which prompts hold it.
+    private static func call(_ feature: ModelFeature, priority: ModelPriority? = nil,
+                             context: ModelCallContext = .none) -> ModelCall {
+        ModelCall.mailContent(feature, priority: priority).applying(context)
+    }
+
+    private var metering: FoundationModelsMetering { FoundationModelsMetering(gateway: gateway, model: chatModelID) }
 
     public func generate(_ request: AIGenerationRequest) async throws -> AIGenerationResponse {
+        try await generate(request, call: Self.call(.generate, context: request.context))
+    }
+
+    private func generate(_ request: AIGenerationRequest, call: ModelCall) async throws -> AIGenerationResponse {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, iOS 26.0, *) {
             guard FoundationModelsAvailability.current() == .available else {
                 throw AIProviderError.unavailable
             }
-            let text = try await serializedFoundationResponse(to: request.prompt)
+            let text = try await serializedFoundationResponse(to: request.prompt, metered: metering.for(call))
             return AIGenerationResponse(text: text, modelID: "apple-foundation-system", localOnly: true)
         }
         #endif
@@ -563,7 +654,10 @@ public struct FoundationModelsAIProvider: AIProvider {
     }
 
     public func classify(_ request: AIClassificationRequest) async throws -> AIClassificationResponse {
-        let generation = try await generate(AIGenerationRequest(prompt: smartInboxClassificationPrompt(for: request.message)))
+        let generation = try await generate(
+            AIGenerationRequest(prompt: smartInboxClassificationPrompt(for: request.message)),
+            call: Self.call(.smartInbox, priority: .direct)
+        )
         guard let category = smartInboxCategory(from: generation.text) else {
             throw AIProviderError.unavailable
         }
@@ -581,7 +675,8 @@ public struct FoundationModelsAIProvider: AIProvider {
                 throw AIProviderError.unavailable
             }
             let batch = try await serializedFoundationBatchResponse(
-                to: SmartInboxClassificationPrompt.render(request)
+                to: SmartInboxClassificationPrompt.render(request),
+                metered: metering.for(Self.call(.smartInbox, priority: .bulk))
             )
             return AIClassificationBatchResponse(results: batch.results.map { item in
                 AIClassificationCandidate(
@@ -609,7 +704,8 @@ public struct FoundationModelsAIProvider: AIProvider {
             }
             let translations = try await serializedFoundationTranslationResponse(
                 to: foundationTranslationPrompt(request),
-                segmentCount: request.segments.count
+                segmentCount: request.segments.count,
+                metered: metering.for(Self.call(.translate))
             )
             return AITranslationResponse(
                 segments: try aligningFoundationTranslations(translations, to: request),
@@ -626,12 +722,27 @@ public struct FoundationModelsAIProvider: AIProvider {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, iOS 26.0, *) {
             guard FoundationModelsAvailability.current() == .available else { throw AIProviderError.unavailable }
-            let json = try await serializedFoundationStructuredResponse(to: request.prompt, schema: request.schema)
+            let json = try await serializedFoundationStructuredResponse(
+                to: request.prompt, schema: request.schema, metered: metering.for(Self.call(.structured, context: request.context))
+            )
             return AIStructuredGenerationResponse(json: Data(json.utf8), modelID: chatModelID, localOnly: true)
         }
         #endif
         throw AIProviderError.unavailable
     }
+}
+
+/// Routes on-device calls through the model gateway and records their count and duration.
+struct FoundationModelsMetering: Sendable {
+    let gateway: any ModelGateway
+    let model: String
+
+    struct Metered: Sendable {
+        let metering: FoundationModelsMetering
+        let call: ModelCall
+    }
+
+    func `for`(_ call: ModelCall) -> Metered { Metered(metering: self, call: call) }
 }
 
 #if canImport(FoundationModels)
@@ -665,18 +776,28 @@ private struct FoundationTranslationResponse {
     var translations: [String]
 }
 
+/// Runs `operation` alone on the on-device model. With `metered`, the call is routed first
+/// and its duration (inside the gate, so waiting doesn't count) recorded once the gate is free.
 func withFoundationModelsRequest<T>(
+    metered: FoundationModelsMetering.Metered? = nil,
     _ operation: () async throws -> T
 ) async throws -> T {
     let gate = FoundationModelsRequestGate.shared
     try await gate.acquire()
+    var meter: ModelCallMeter?
     do {
         try Task.checkCancellation()
+        if let metered {
+            meter = try ModelCallMeter(metered.metering.gateway, call: metered.call, provider: .foundation,
+                                       model: metered.metering.model)
+        }
         let value = try await operation()
         await gate.release()
+        await meter?.finish(tokens: nil, error: nil)
         return value
     } catch {
         await gate.release()
+        await meter?.finish(tokens: nil, error: error)
         if #available(macOS 26.0, iOS 26.0, *) {
             if let providerError = foundationModelsProviderError(from: error) {
                 throw providerError
@@ -702,8 +823,10 @@ func foundationModelsProviderError(from error: any Error) -> AIProviderError? {
 }
 
 @available(macOS 26.0, iOS 26.0, *)
-private func serializedFoundationResponse(to prompt: String) async throws -> String {
-    try await withFoundationModelsRequest {
+private func serializedFoundationResponse(
+    to prompt: String, metered: FoundationModelsMetering.Metered
+) async throws -> String {
+    try await withFoundationModelsRequest(metered: metered) {
         let session = LanguageModelSession(model: SystemLanguageModel.default)
         let response = try await session.respond(to: prompt)
         return response.content
@@ -711,8 +834,10 @@ private func serializedFoundationResponse(to prompt: String) async throws -> Str
 }
 
 @available(macOS 26.0, iOS 26.0, *)
-private func serializedFoundationBatchResponse(to prompt: String) async throws -> FoundationSmartInboxBatch {
-    try await withFoundationModelsRequest {
+private func serializedFoundationBatchResponse(
+    to prompt: String, metered: FoundationModelsMetering.Metered
+) async throws -> FoundationSmartInboxBatch {
+    try await withFoundationModelsRequest(metered: metered) {
         let session = LanguageModelSession(model: SystemLanguageModel.default)
         let response = try await session.respond(to: prompt, generating: FoundationSmartInboxBatch.self)
         return response.content
@@ -722,9 +847,10 @@ private func serializedFoundationBatchResponse(to prompt: String) async throws -
 @available(macOS 26.0, iOS 26.0, *)
 private func serializedFoundationTranslationResponse(
     to prompt: String,
-    segmentCount: Int
+    segmentCount: Int,
+    metered: FoundationModelsMetering.Metered
 ) async throws -> [String] {
-    try await withFoundationModelsRequest {
+    try await withFoundationModelsRequest(metered: metered) {
         let session = LanguageModelSession(model: SystemLanguageModel.default)
         let schema = GenerationSchema(
             type: FoundationTranslationResponse.self,
@@ -773,8 +899,10 @@ private func dynamicSchema(_ schema: AIStructuredSchema, name: String) -> Dynami
 }
 
 @available(macOS 26.0, iOS 26.0, *)
-private func serializedFoundationStructuredResponse(to prompt: String, schema: AIStructuredSchema) async throws -> String {
-    try await withFoundationModelsRequest {
+private func serializedFoundationStructuredResponse(
+    to prompt: String, schema: AIStructuredSchema, metered: FoundationModelsMetering.Metered
+) async throws -> String {
+    try await withFoundationModelsRequest(metered: metered) {
         let session = LanguageModelSession(model: SystemLanguageModel.default)
         let generationSchema = try GenerationSchema(root: dynamicSchema(schema, name: "Root"), dependencies: [])
         let response = try await session.respond(to: prompt, schema: generationSchema)
@@ -1080,21 +1208,27 @@ public final class SmartInboxRecategorizationService<Store: MessageRepository & 
     ) async throws -> SmartInboxRecategorizationResult {
         var categorizedMessageCount = 0
         var failedMessageCount = 0
-        let messages = store.messages.filter { !$0.isDeleted }
+        // The headers, then the bodies a page at a time: the mailbox's every body is never read at once.
+        let all = store.messagesWithoutBodies
+        let headers = all.filter { !$0.isDeleted }
         var updates: [MessageCategoryUpdate] = []
+        var done = 0
 
-        for (index, message) in messages.enumerated() {
-            do {
-                let result = try await provider.classify(AIClassificationRequest(message: message))
-                updates.append(MessageCategoryUpdate(messageID: message.id, category: result.category))
-                categorizedMessageCount += 1
-            } catch {
-                failedMessageCount += 1
+        try await store.forEachWholeMessagePage(of: headers) { page in
+            for message in page {
+                do {
+                    let result = try await provider.classify(AIClassificationRequest(message: message))
+                    updates.append(MessageCategoryUpdate(messageID: message.id, category: result.category))
+                    categorizedMessageCount += 1
+                } catch {
+                    failedMessageCount += 1
+                }
+                done += 1
+                progress(done, headers.count)
             }
-            progress(index + 1, messages.count)
         }
 
-        if categorizedMessageCount == 0, !store.messages.isEmpty {
+        if categorizedMessageCount == 0, !all.isEmpty {
             throw AIProviderError.unavailable
         }
 
@@ -1134,15 +1268,21 @@ public enum SummaryStyle: String, Codable, Sendable {
     case short
     case detailed
     case actionPoints = "action_points"
+    /// The line under a conversation's subject.
+    case oneLine = "one_line"
 }
 
 public struct SummarizeThreadInput: Equatable, Sendable {
     public let threadID: ThreadID
     public let style: SummaryStyle
+    /// The language the summary is written in ("English"): the reader's translation language.
+    /// Nil writes it in the thread's own language.
+    public let languageName: String?
 
-    public init(threadID: ThreadID, style: SummaryStyle) {
+    public init(threadID: ThreadID, style: SummaryStyle, languageName: String? = nil) {
         self.threadID = threadID
         self.style = style
+        self.languageName = languageName
     }
 }
 
@@ -1275,6 +1415,8 @@ public enum RewriteMode: String, Codable, Sendable {
     case makeFriendly = "make_friendly"
     case makeFormal = "make_formal"
     case makeClearer = "make_clearer"
+    case breakIntoParagraphs = "break_into_paragraphs"
+    case makeNeutral = "make_neutral"
 }
 
 public struct RewriteDraftInput: Equatable, Sendable {
@@ -1406,9 +1548,11 @@ public final class LocalAIIndexService<Store: LocalAIStore>: @unchecked Sendable
             localOnly: provider.capabilities.runsLocally
         )
 
-        try await index.indexMessages(store.messages, actor: actor, progress: progress)
+        // The index reads the subject and preview only (indexText): no body is read.
+        let messages = store.messagesWithoutBodies
+        try await index.indexMessages(messages, actor: actor, progress: progress)
         let modelID: String?
-        if let first = store.messages.first {
+        if let first = messages.first {
             let response = try await provider.embed(AIEmbeddingRequest(text: "\(first.subject) \(first.preview)"))
             modelID = response.modelID
         } else {
@@ -1417,7 +1561,7 @@ public final class LocalAIIndexService<Store: LocalAIStore>: @unchecked Sendable
 
         snapshot = AIIndexStatusSnapshot(
             state: .ready,
-            indexedMessageCount: store.messages.count,
+            indexedMessageCount: messages.count,
             providerID: provider.id,
             modelID: modelID,
             isStale: false,
@@ -1526,20 +1670,41 @@ public final class LocalAIService<Store: LocalAIStore> {
     private let provider: AIProvider
     private let store: Store
     private let selectedMessages: [MessageSummary]?
+    private let writingStyle: String?
+    private let profile: WriterProfile?
+    private let timeZone: TimeZone
 
-    public init(provider: AIProvider, store: Store, selectedMessages: [MessageSummary]? = nil) {
+    /// `writingStyle` is the user's learned or edited style and `profile` who they write as;
+    /// every reply draft is written with both.
+    public init(
+        provider: AIProvider, store: Store, selectedMessages: [MessageSummary]? = nil,
+        writingStyle: String? = nil, profile: WriterProfile? = nil, timeZone: TimeZone = .current
+    ) {
         self.provider = provider
         self.store = store
         self.selectedMessages = selectedMessages
+        self.writingStyle = writingStyle
+        self.profile = profile
+        self.timeZone = timeZone
     }
 
-    private var messages: [MessageSummary] { selectedMessages ?? store.messages }
+    /// The messages `isIncluded` picks: from `selectedMessages`, else from the store's headers, read whole by id
+    /// (`wholeMessages(where:)`): never the mailbox's every body.
+    private func selectedMessages(where isIncluded: (MessageSummary) -> Bool) throws -> [MessageSummary] {
+        if let selectedMessages { return selectedMessages.filter(isIncluded) }
+        return try store.wholeMessages(where: isIncluded)
+    }
+
+    private func selectedMessage(_ id: MessageID) throws -> MessageSummary? {
+        if let selectedMessages { return selectedMessages.first { $0.id == id } }
+        return try store.wholeMessages(ids: [id]).first
+    }
 
     public func summarizeThread(_ input: SummarizeThreadInput, actor: Actor) async throws -> ThreadSummary {
         try AIUsagePolicy.validateSummary(actor: actor)
 
         let threadMessages = Self.chronologicallySorted(
-            messages.filter { MailThreading.conversationKey(for: $0) == input.threadID.rawValue }
+            try selectedMessages(where: { MailThreading.listGroupKey(for: $0) == input.threadID.rawValue })
         )
         guard !threadMessages.isEmpty else {
             throw AIProviderError.notFound("Thread not found.")
@@ -1548,9 +1713,11 @@ public final class LocalAIService<Store: LocalAIStore> {
             AIGenerationRequest(
                 prompt: Self.summaryPrompt(
                     style: input.style,
+                    languageName: input.languageName,
                     messages: threadMessages,
                     maxContextTokens: provider.capabilities.maxContextTokens
-                )
+                ),
+                feature: .summary
             )
         )
         return ThreadSummary(
@@ -1566,7 +1733,7 @@ public final class LocalAIService<Store: LocalAIStore> {
     public func summarizeMessage(_ input: SummarizeMessageInput, actor: Actor) async throws -> EmailSummary {
         try AIUsagePolicy.validateSummary(actor: actor)
 
-        guard let message = messages.first(where: { $0.id == input.messageID }) else {
+        guard let message = try selectedMessage(input.messageID) else {
             throw AIProviderError.notFound("Message not found.")
         }
         let response = try await provider.generate(
@@ -1575,7 +1742,8 @@ public final class LocalAIService<Store: LocalAIStore> {
                     style: input.style,
                     messages: [message],
                     maxContextTokens: provider.capabilities.maxContextTokens
-                )
+                ),
+                feature: .summary
             )
         )
         return EmailSummary(
@@ -1593,7 +1761,7 @@ public final class LocalAIService<Store: LocalAIStore> {
         try AIUsagePolicy.validateSummary(actor: actor)
 
         let threadMessages = Self.chronologicallySorted(
-            messages.filter { MailThreading.conversationKey(for: $0) == input.threadID.rawValue }
+            try selectedMessages(where: { MailThreading.listGroupKey(for: $0) == input.threadID.rawValue })
         )
         guard !threadMessages.isEmpty else {
             throw AIProviderError.notFound("Thread not found.")
@@ -1609,7 +1777,8 @@ public final class LocalAIService<Store: LocalAIStore> {
                     priorTurns: input.priorTurns,
                     messages: threadMessages,
                     maxContextTokens: provider.capabilities.maxContextTokens
-                )
+                ),
+                feature: .askMail
             )
         )
         return ThreadQuestionAnswer(
@@ -1622,11 +1791,17 @@ public final class LocalAIService<Store: LocalAIStore> {
 
     private static func summaryPrompt(
         style: SummaryStyle,
+        languageName: String? = nil,
         messages: [MessageSummary],
         maxContextTokens: Int
     ) -> String {
+        let request = style == .oneLine
+            ? "Summarize this email thread in one sentence of at most 25 words. Reply with only that sentence."
+            : "Summarize this email thread in a concise \(style.rawValue) format."
+        let language = languageName.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : " Write the summary in \($0), whatever language the messages are in." } ?? ""
         let instructions = """
-        Summarize this email thread in a concise \(style.rawValue) format. Include only information present in the messages. State decisions, requests, and next actions when they are explicit. Do not invent details.
+        \(request) Include only information present in the messages. State decisions, requests, and next actions when they are explicit. Do not invent details.\(language)
         The thread contains \(messages.count) messages. Consider every message in chronological order.
         """
         let threadContext = formattedThreadContext(
@@ -1655,7 +1830,7 @@ public final class LocalAIService<Store: LocalAIStore> {
             Subject: \(compactText(message.subject, limit: 140))
             Content:
             """
-            return (header, compactText(message.body.isEmpty ? message.preview : message.body))
+            return (header, compactText(message.promptText))
         }
         let separatorCharacterCount = max(0, messages.count - 1) * 2
         let fixedCharacterCount = normalizedMessages.reduce(0) { $0 + $1.0.count }
@@ -1767,9 +1942,10 @@ public final class LocalAIService<Store: LocalAIStore> {
         expectedDirectSourceGeneration: Int64? = nil
     ) async throws -> Draft {
         try AIUsagePolicy.validateDraftReply(actor: actor)
+        let ownAddresses = Set(store.accounts.map { $0.email.rawValue.lowercased() })
 
         if let messageID = input.messageID {
-            guard let source = messages.first(where: { $0.id == messageID }) else {
+            guard let source = try selectedMessage(messageID) else {
                 throw AIProviderError.notFound("Message not found.")
             }
             guard let accountID = input.accountID,
@@ -1777,14 +1953,26 @@ public final class LocalAIService<Store: LocalAIStore> {
             else {
                 throw AIProviderError.notFound("Message account not found.")
             }
+            // The whole conversation is context, and the draft answers its newest message sent to
+            // the user, whichever message the request names.
+            let key = MailThreading.listGroupKey(for: source)
+            let found = try selectedMessages(where: { MailThreading.listGroupKey(for: $0) == key })
+            let conversation = promptConversation(found.isEmpty ? [source] : found)
+            let answered = answeredMessage(
+                in: conversation, accountID: account.id,
+                ownAddresses: ownAddresses.union([account.email.rawValue.lowercased()])
+            ) ?? source
             let response = try await provider.generate(
-                AIGenerationRequest(prompt: Self.replyPrompt(input: input, messages: [source]))
+                AIGenerationRequest(prompt: replyPrompt(input: input, conversation: conversation, answering: answered), feature: .draftReply, accountID: input.accountID)
             )
             let base = try ReplyDraftFactory().makeDraft(
-                source: source,
+                source: answered,
                 account: account,
                 actor: actor,
-                id: input.outputDraftID ?? DraftID("drf_ai_\(messageID.rawValue)")
+                id: input.outputDraftID ?? DraftID("drf_ai_\(messageID.rawValue)"),
+                kind: .reply,
+                ownAddresses: ownAddresses,
+                inSentFolder: store.isInSentFolder(answered, accountID: account.id)
             )
             let draft = base.applying(DraftPatch(
                     bodyPlain: response.text,
@@ -1801,24 +1989,32 @@ public final class LocalAIService<Store: LocalAIStore> {
         guard let threadID = input.threadID else {
             throw AIProviderError.notFound("Reply source not found.")
         }
-        let threadMessages = messages.filter { $0.threadID == threadID }
+        let threadMessages = promptConversation(try selectedMessages(where: { $0.threadID == threadID }))
         let account = store.accounts.first { $0.id == store.threads.first(where: { $0.id == threadID })?.accountID }
-        guard let thread = store.threads.first(where: { $0.id == threadID }), !threadMessages.isEmpty else {
+        guard let thread = store.threads.first(where: { $0.id == threadID }), !threadMessages.isEmpty,
+              let answered = answeredMessage(
+                  in: threadMessages, accountID: thread.accountID,
+                  ownAddresses: ownAddresses.union(account.map { [$0.email.rawValue.lowercased()] } ?? [])
+              )
+        else {
             throw AIProviderError.notFound("Thread not found.")
         }
-        let recipient = thread.participantEmails.first(where: {
-            $0.rawValue.caseInsensitiveCompare(account?.email.rawValue ?? "me@example.com") != .orderedSame
-        })
+        // Recipients follow the answered message, by the same rule as any reply: its sender, or,
+        // when every message is the user's own, the people they wrote to.
+        let (to, cc) = Self.replyRecipients(
+            answering: answered, account: account, accountID: thread.accountID,
+            replyAll: input.replyAll, store: store, actor: actor
+        )
 
         let response = try await provider.generate(
-            AIGenerationRequest(prompt: Self.replyPrompt(input: input, messages: threadMessages))
+            AIGenerationRequest(prompt: replyPrompt(input: input, conversation: threadMessages, answering: answered), feature: .draftReply, accountID: input.accountID)
         )
         let draft = Draft(
             id: input.outputDraftID ?? DraftID("drf_ai_\(threadID.rawValue)"),
             accountID: thread.accountID,
             from: account?.email ?? EmailAddress("me@example.com"),
-            to: recipient.map { [$0] } ?? [],
-            cc: [],
+            to: to,
+            cc: cc,
             bcc: [],
             subject: "Re: \(thread.subjectNormalized.capitalized)",
             bodyPlain: response.text,
@@ -1834,26 +2030,57 @@ public final class LocalAIService<Store: LocalAIStore> {
         return try store.createDraft(draft, actor: actor)
     }
 
-    private static func replyPrompt(input: DraftReplyInput, messages: [MessageSummary]) -> String {
-        let context = messages.suffix(8).enumerated().map { offset, message in
-            """
-            Message \(offset + 1)
-            From: \(compactText(message.from.rawValue, limit: 120))
-            Subject: \(compactText(message.subject, limit: 140))
-            Content: \(compactText(message.body.isEmpty ? message.preview : message.body, limit: 700))
-            """
-        }.joined(separator: "\n\n")
-        let instructions = input.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
-        return """
-        draft_reply
-        Write an editable \(input.tone.rawValue) email reply using only the thread context below.
-        Write the reply in the same language as the newest message in the thread.
-        Do not invent facts, commitments, dates, or attachments.
-        Return only the reply body, without a subject line or commentary.
-        \(instructions.isEmpty ? "" : "User instructions: \(instructions)")
+    /// The newest message in `conversation` sent to the user: not from one of their addresses and
+    /// not filed in Sent. The newest message when every one is theirs.
+    private func answeredMessage(
+        in conversation: [MessageSummary], accountID: AccountID, ownAddresses: Set<String>
+    ) -> MessageSummary? {
+        ReplyPromptBuilder.answeredMessage(in: conversation) { message in
+            ReplyAddressPolicy.isOwnMessage(
+                sender: message.from, ownAddresses: ownAddresses,
+                inSentFolder: store.isInSentFolder(message, accountID: accountID)
+            )
+        }
+    }
 
-        \(context)
-        """
+    /// Trash and Spam don't go to the provider, unless the whole conversation is there and the
+    /// user asked about it from there.
+    private func promptConversation(_ conversation: [MessageSummary]) -> [MessageSummary] {
+        let kept = conversation.filter { !store.isExcludedFromPrompts($0.id) }
+        return kept.isEmpty ? conversation : kept
+    }
+
+    private func replyPrompt(input: DraftReplyInput, conversation: [MessageSummary], answering: MessageSummary) -> String {
+        ReplyPromptBuilder.prompt(
+            tone: input.tone, instructions: input.instructions, writingStyle: writingStyle, profile: profile,
+            conversation: conversation, answering: answering.id,
+            maxContextTokens: provider.capabilities.maxContextTokens, timeZone: timeZone
+        )
+    }
+
+    /// To and Cc for a reply to `answered`. Empty when it has no safe reply address, and for a
+    /// message the user sent to nobody.
+    private static func replyRecipients(
+        answering newest: MessageSummary, account: Account?, accountID: AccountID,
+        replyAll: Bool, store: Store, actor: Actor
+    ) -> (to: [EmailAddress], cc: [EmailAddress]) {
+        let ownAddresses = Set(store.accounts.map { $0.email.rawValue.lowercased() })
+        let replyAccount = account ?? Account(
+            id: accountID, displayName: "", email: EmailAddress("me@example.com"), imapHost: "", smtpHost: ""
+        )
+        let inSentFolder = store.isInSentFolder(newest, accountID: accountID)
+        if newest.to.isEmpty,
+           ReplyAddressPolicy.isOwnMessage(
+               sender: newest.from, ownAddresses: ownAddresses.union([replyAccount.email.rawValue.lowercased()]),
+               inSentFolder: inSentFolder
+           ) {
+            return ([], [])
+        }
+        guard let draft = try? ReplyDraftFactory().makeDraft(
+            source: newest, account: replyAccount, actor: actor, id: DraftID("drf_ai_recipients"),
+            kind: replyAll ? .replyAll : .reply, ownAddresses: ownAddresses, inSentFolder: inSentFolder
+        ) else { return ([], []) }
+        return (draft.to, draft.cc)
     }
 
     public func rewriteDraft(_ input: RewriteDraftInput, actor: Actor) async throws -> DraftRevision {
@@ -1861,7 +2088,7 @@ public final class LocalAIService<Store: LocalAIStore> {
 
         let draft = try store.draft(id: input.draftID)
         let response = try await provider.generate(
-            AIGenerationRequest(prompt: "rewrite \(input.mode.rawValue) \(draft.bodyPlain)")
+            AIGenerationRequest(prompt: "rewrite \(input.mode.rawValue) \(draft.bodyPlain)", feature: .writingHelp, accountID: draft.accountID)
         )
         return DraftRevision(
             draftID: draft.id,
@@ -1874,7 +2101,7 @@ public final class LocalAIService<Store: LocalAIStore> {
     public func classifyMessage(_ input: ClassifyMessageInput, actor: Actor) async throws -> MessageClassification {
         try AIUsagePolicy.validateClassification(actor: actor)
 
-        guard let message = messages.first(where: { $0.id == input.messageID }) else {
+        guard let message = try selectedMessage(input.messageID) else {
             throw AIProviderError.notFound("Message not found.")
         }
         let response = try await provider.classify(AIClassificationRequest(message: message))

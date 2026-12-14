@@ -1,0 +1,50 @@
+{
+  "fill" : {
+    "linear-gradient" : [
+      "display-p3:0.12000,0.36000,0.92000,1.00000",
+      "display-p3:0.02000,0.14000,0.46000,1.00000"
+    ],
+    "orientation" : {
+      "start" : { "x" : 0.5, "y" : 0 },
+      "stop" : { "x" : 0.5, "y" : 1 }
+    }
+  },
+  "groups" : [
+    {
+      "name" : "Flap",
+      "layers" : [
+        { "glass" : true, "image-name" : "05-flap.svg", "name" : "Flap" }
+      ],
+      "lighting" : "individual",
+      "shadow" : { "kind" : "neutral", "opacity" : 0.45 },
+      "specular" : true,
+      "translucency" : { "enabled" : true, "value" : 0.25 }
+    },
+    {
+      "name" : "Pockets",
+      "layers" : [
+        { "glass" : true, "image-name" : "04-right-pocket.svg", "name" : "Right Pocket" },
+        { "glass" : true, "image-name" : "03-left-pocket.svg", "name" : "Left Pocket" }
+      ],
+      "lighting" : "individual",
+      "shadow" : { "kind" : "neutral", "opacity" : 0.35 },
+      "specular" : true,
+      "translucency" : { "enabled" : true, "value" : 0.2 }
+    },
+    {
+      "name" : "Interior",
+      "layers" : [
+        { "glass" : true, "image-name" : "02-seal.svg", "name" : "Seal" },
+        { "glass" : false, "image-name" : "01-interior.svg", "name" : "Interior" }
+      ],
+      "lighting" : "individual",
+      "shadow" : { "kind" : "layer-color", "opacity" : 0.5 },
+      "specular" : true,
+      "translucency" : { "enabled" : false, "value" : 0 }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [],
+    "squares" : "shared"
+  }
+}

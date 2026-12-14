@@ -2,22 +2,37 @@ import XCTest
 @testable import PlainpostCore
 @testable import PlainpostDB
 @testable import PlainpostOperations
+import PlainpostCoreBridge
 import PlainpostTestSupport
 import PlainpostRuntimeTestSupport
 import PlainpostSecrets
 @testable import PlainpostUI
+import PlainpostNodeSeeding
 
 final class AuditLogViewModelTests: XCTestCase {
+    /// An approved-delivery job's payload for a real send request (its owner is the draft's account).
+    private func approvedDeliveryPayload(in store: SQLiteMailStore) throws -> String {
+        let draft = try store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
+        let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "fixture")
+        let input = PlainpostApprovalDecisionInput(requestID: request.id, actorID: PlainpostFixtures.guiUser.id)
+        return String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
+    }
+
+    /// The SMTP sends go through the Go core, like the apps' (`CoreSMTPClient`).
+    override func setUp() async throws {
+        try await super.setUp()
+        PlainpostCoreRuntime.startForTesting()
+    }
+
     /// On a route where `runtimeDependencies` is set (the shape iOS always uses, since its
     /// one on-device database and rotating audit log hold every Direct and Sync Node account),
-    /// the raw `auditLogURL` stays nil, but the view model can still export the selected
-    /// account's own entries so iOS has something safe to share. See the fuller isolation
-    /// coverage in `PlainpostAppRuntimeTests.testSelectedDirectAuditViewDoesNotShowOtherAccountOrRawCombinedFile`.
+    /// the raw `auditLogURL` stays nil, but the view model can still export the Direct
+    /// accounts' own entries so iOS has something safe to share. See the fuller isolation
+    /// coverage in `PlainpostAppRuntimeTests.testDeviceWideAuditViewShowsDirectAccountsOnlyAndHidesTheRawCombinedFile`.
     @MainActor
     func testDirectRouteExportsOwnEntriesWithoutExposingTheRawCombinedFile() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-direct-route-export-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-direct-route-export")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let account = PlainpostFixtures.personalAccount
         let seed = try SQLiteMailStore(path: databaseURL.path)
         try seed.migrate()
@@ -39,7 +54,7 @@ final class AuditLogViewModelTests: XCTestCase {
         )
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: account.id,
+                databaseURL: databaseURL,
                 runtimeDependencies: InMemoryAppRuntimeDependencies(
                     credentials: InMemoryCredentialVault()
                 )
@@ -182,9 +197,8 @@ final class AuditLogViewModelTests: XCTestCase {
 
     @MainActor
     private func assertDisabledSmartInboxDiagnostics(running: Bool) async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-disabled-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-disabled")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let organizerInput = PlainpostAIOperationInput(
@@ -218,10 +232,8 @@ final class AuditLogViewModelTests: XCTestCase {
         ))
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
         let sync = try store.enqueueJob(.init(
-            kind: .inboxSync,
-            payloadJSON: String(decoding: try JSONEncoder().encode(PlainpostInboxSyncInput(
-                accountID: PlainpostFixtures.personalAccount.id, trigger: .manual, scope: .recent
-            )), as: UTF8.self), idempotencyKey: "ordinary-sync"
+            kind: .approvedDelivery,
+            payloadJSON: try approvedDeliveryPayload(in: store), idempotencyKey: "ordinary-delivery"
         ))
         let settings = AIProviderSettingsViewModel(
             statuses: [], selectedProviderID: "foundation",
@@ -239,7 +251,7 @@ final class AuditLogViewModelTests: XCTestCase {
         try await viewModel.refreshOperations()
         let originalRows = viewModel.operationRows
         func activeOperations() -> [OperationActivityRowModel] {
-            TroubleshootingSettingsPage.reconciledActiveOperations(
+            AdvancedSettingsPage.reconciledActiveOperations(
                 viewModel.operationRows,
                 smartInboxActivity: activity.presentation,
                 smartInboxEnabled: maintenance.smartInboxEnabled
@@ -260,7 +272,7 @@ final class AuditLogViewModelTests: XCTestCase {
         XCTAssertEqual(presented.resultDetail, "Smart Inbox is disabled. Turn it on to resume organizing.")
         XCTAssertEqual(presented.current, originalOrganizer.current)
         XCTAssertEqual(presented.total, originalOrganizer.total)
-        XCTAssertFalse(OperationActivityRow(operation: presented).showsIndeterminateProgress)
+        XCTAssertEqual(OperationActivityPresentation.statusKind(presented), .attention, "paused: no spinner")
         XCTAssertEqual(queuedOperationCount(), 2)
         XCTAssertEqual(viewModel.operationRows, originalRows, "Presentation must not mutate durable diagnostics rows")
         XCTAssertEqual(try store.job(id: organizer.id).state, running ? .running : .queued)
@@ -280,9 +292,8 @@ final class AuditLogViewModelTests: XCTestCase {
 
     @MainActor
     func testDiagnosticsShowsPausedOrganizerReasonAndRetainedProgress() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-paused-progress-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-paused-progress")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let input = PlainpostAIOperationInput(
@@ -321,9 +332,8 @@ final class AuditLogViewModelTests: XCTestCase {
 
     @MainActor
     func testDiagnosticsShowsSpecificMessageTranslationPauseReason() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-paused-translation-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-paused-translation")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let message = MessageSummary(
@@ -386,9 +396,8 @@ final class AuditLogViewModelTests: XCTestCase {
             ("mail-sync-failed", "Waiting for successful mail sync"),
             ("credentials-unavailable", "Waiting for Mail Keychain"),
         ] {
-            let databaseURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("audit-\(reason)-\(UUID().uuidString).sqlite")
-            defer { try? FileManager.default.removeItem(at: databaseURL) }
+            let databaseURL = SQLiteTestFiles.databaseURL("audit-\(reason)")
+            defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
             let store = try SQLiteMailStore(path: databaseURL.path)
             try store.migrate()
             let input = PlainpostAIOperationInput(
@@ -421,113 +430,7 @@ final class AuditLogViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testDiagnosticsKeepsTerminalFailedSyncRecentWhileOrganizerIsReleased() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-blocking-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let account = Account(
-            id: AccountID("acc_blocked"),
-            displayName: "Blocked",
-            email: EmailAddress("blocked@example.com"),
-            imapHost: "imap.example.com",
-            smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([account])
-        let initialSync = try store.enqueueCoalescedInboxSyncJob(
-            .init(accountID: account.id, trigger: .manual, scope: .recent)
-        )
-        let runningInitialSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.completeJob(
-            id: initialSync.id,
-            leaseToken: try XCTUnwrap(runningInitialSync.leaseToken),
-            resultArtifactID: nil
-        )
-        let organizerInput = PlainpostAIOperationInput(
-            operation: .recategorizeInbox,
-            recordID: "",
-            providerID: "foundation"
-        )
-        let organizerPayload = try JSONEncoder().encode(organizerInput)
-        let organizer = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .aiOperation,
-                payloadJSON: String(decoding: organizerPayload, as: UTF8.self),
-                priority: organizerInput.operation.priority,
-                idempotencyKey: "blocking-sync-organizer"
-            )
-        )
-        let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        try store.pauseJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-            reason: "mail-sync-failed",
-            progress: .init(current: 1, total: 2, phase: "paused", label: "Smart Inbox")
-        )
-        let failedSync = try store.enqueueCoalescedInboxSyncJob(
-            .init(accountID: account.id, trigger: .manual, scope: .recent)
-        )
-        let runningFailedSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.failJob(
-            id: failedSync.id,
-            leaseToken: try XCTUnwrap(runningFailedSync.leaseToken),
-            code: "TEST",
-            message: "failed",
-            retryAt: nil
-        )
-
-        let viewModel = AuditLogViewModel(
-            log: AuditLogService(repository: store),
-            jobs: store,
-            accountEmails: { [account] in [account.id: account.email.rawValue] }
-        )
-        try await viewModel.refreshOperations()
-
-        let queuedOrganizer = try XCTUnwrap(
-            viewModel.operationRows.first(where: { $0.id == organizer.id })
-        )
-        XCTAssertEqual(queuedOrganizer.state, .queued)
-        XCTAssertEqual(queuedOrganizer.resultDetail, "Waiting for the background worker")
-
-        let queuedFailedSyncEvent = try XCTUnwrap(
-            viewModel.operationRows.first(where: { $0.id == failedSync.id })
-        )
-        XCTAssertEqual(queuedFailedSyncEvent.state, .failed)
-        XCTAssertEqual(queuedFailedSyncEvent.accountEmail, "blocked@example.com")
-
-        let resumedOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        XCTAssertEqual(resumedOrganizer.id, organizer.id)
-        try await viewModel.refreshOperations()
-
-        XCTAssertEqual(
-            viewModel.operationRows.first(where: { $0.id == organizer.id })?.state,
-            .running
-        )
-        XCTAssertEqual(
-            viewModel.operationRows.first(where: { $0.id == failedSync.id })?.state,
-            .failed
-        )
-
-        try store.completeJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(resumedOrganizer.leaseToken),
-            resultArtifactID: nil
-        )
-        try await viewModel.refreshOperations()
-
-        XCTAssertEqual(
-            viewModel.operationRows.first(where: { $0.id == organizer.id })?.state,
-            .completed
-        )
-        XCTAssertEqual(
-            viewModel.operationRows.first(where: { $0.id == failedSync.id })?.state,
-            .failed
-        )
-    }
-
-    @MainActor
-    func testDiagnosticsNamesBlockingAccountForBothMailSyncPauseReasons() async throws {
+    func testDiagnosticsExplainsBothLegacyMailSyncPauseReasons() async throws {
         let now = Date(timeIntervalSince1970: 1_752_102_500)
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -568,13 +471,6 @@ final class AuditLogViewModelTests: XCTestCase {
                 offset: 0,
                 limit: AuditLogViewModel.operationPageSize
             ),
-            blockers: [
-                .init(
-                    accountID: AccountID("acc_blocked"),
-                    accountEmail: "blocked@example.com",
-                    state: .waitingForSuccessfulSync
-                ),
-            ]
         )
         let viewModel = AuditLogViewModel(log: AuditLogService(repository: AuditEntrySnapshotRepository()), jobs: repository)
 
@@ -582,11 +478,11 @@ final class AuditLogViewModelTests: XCTestCase {
 
         XCTAssertEqual(
             viewModel.operationRows.first(where: { $0.id == waiting.id })?.resultDetail,
-            "Waiting for mail sync (blocked@example.com)"
+            "Waiting for mail sync"
         )
         XCTAssertEqual(
             viewModel.operationRows.first(where: { $0.id == failed.id })?.resultDetail,
-            "Waiting for successful mail sync (blocked@example.com)"
+            "Waiting for successful mail sync"
         )
     }
 
@@ -637,8 +533,7 @@ final class AuditLogViewModelTests: XCTestCase {
                 totalTerminalCount: 0,
                 offset: 0,
                 limit: AuditLogViewModel.operationPageSize
-            ),
-            blockers: []
+            )
         )
         let viewModel = AuditLogViewModel(
             log: AuditLogService(repository: AuditEntrySnapshotRepository()),
@@ -663,8 +558,8 @@ final class AuditLogViewModelTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_752_102_600)
         let retry = PlainpostDurableJob(
             id: "retry-connection-limit",
-            kind: .inboxSync,
-            payloadJSON: plainpostTestInboxSyncPayloadJSON,
+            kind: .approvedDelivery,
+            payloadJSON: plainpostTestApprovedDeliveryPayloadJSON,
             state: .queued,
             attempt: 2,
             maxAttempts: 5,
@@ -676,8 +571,8 @@ final class AuditLogViewModelTests: XCTestCase {
         )
         let failed = PlainpostDurableJob(
             id: "failed-throttled",
-            kind: .inboxSync,
-            payloadJSON: plainpostTestInboxSyncPayloadJSON,
+            kind: .approvedDelivery,
+            payloadJSON: plainpostTestApprovedDeliveryPayloadJSON,
             state: .failed,
             attempt: 5,
             maxAttempts: 5,
@@ -695,8 +590,7 @@ final class AuditLogViewModelTests: XCTestCase {
                 totalTerminalCount: 1,
                 offset: 0,
                 limit: AuditLogViewModel.operationPageSize
-            ),
-            blockers: []
+            )
         )
         let viewModel = AuditLogViewModel(log: AuditLogService(repository: AuditEntrySnapshotRepository()), jobs: repository)
 
@@ -737,8 +631,7 @@ final class AuditLogViewModelTests: XCTestCase {
                 totalTerminalCount: 1,
                 offset: 0,
                 limit: AuditLogViewModel.operationPageSize
-            ),
-            blockers: []
+            )
         )
         let viewModel = AuditLogViewModel(
             log: AuditLogService(repository: AuditEntrySnapshotRepository()),
@@ -754,54 +647,6 @@ final class AuditLogViewModelTests: XCTestCase {
             row.resultDetail,
             "Some messages could not be classified. Plainpost will try them again after the messages or AI setup change."
         )
-    }
-
-    @MainActor
-    func testDiagnosticsBuildsRowsAndResolvesAccountsOffMainActor() async throws {
-        let now = Date(timeIntervalSince1970: 1_754_202_400)
-        let accountID = AccountID("account-off-main")
-        let inboxPayload = String(
-            decoding: try JSONEncoder().encode(
-                PlainpostInboxSyncInput(
-                    accountID: accountID,
-                    trigger: .schedule,
-                    scope: .incremental
-                )
-            ),
-            as: UTF8.self
-        )
-        let inboxSync = PlainpostDurableJob(
-            id: "off-main-inbox-sync",
-            kind: .inboxSync,
-            payloadJSON: inboxPayload,
-            state: .completed,
-            idempotencyKey: "off-main-inbox-sync",
-            createdAt: now.addingTimeInterval(-5),
-            updatedAt: now
-        )
-        let lookup = ThreadRecordingAccountLookup(email: "off-main@example.com")
-        let repository = DiagnosticsRowsRepository(
-            page: .init(
-                activeJobs: [],
-                terminalJobs: [inboxSync],
-                anchor: .init(updatedAt: now, id: inboxSync.id),
-                totalTerminalCount: 1,
-                offset: 0,
-                limit: AuditLogViewModel.operationPageSize
-            ),
-            blockers: []
-        )
-        let viewModel = AuditLogViewModel(
-            log: AuditLogService(repository: AuditEntrySnapshotRepository()),
-            jobs: repository,
-            accountEmails: { [accountID] in [accountID: lookup.resolve()] }
-        )
-
-        try await viewModel.refreshOperationsInBackground(now: now)
-
-        XCTAssertEqual(lookup.callCount, 1)
-        XCTAssertFalse(lookup.wasResolvedOnMainThread)
-        XCTAssertEqual(viewModel.operationRows.first?.accountEmail, "off-main@example.com")
     }
 
     @MainActor
@@ -843,8 +688,7 @@ final class AuditLogViewModelTests: XCTestCase {
                     offset: 20,
                     limit: AuditLogViewModel.operationPageSize
                 ),
-            ],
-            blockers: []
+            ]
         )
         let viewModel = AuditLogViewModel(log: AuditLogService(repository: AuditEntrySnapshotRepository()), jobs: repository)
         try await viewModel.refreshOperationsInBackground(now: now)
@@ -907,8 +751,7 @@ final class AuditLogViewModelTests: XCTestCase {
                     offset: 20,
                     limit: AuditLogViewModel.operationPageSize
                 ),
-            ],
-            blockers: []
+            ]
         )
         let viewModel = AuditLogViewModel(
             log: AuditLogService(repository: AuditEntrySnapshotRepository()),
@@ -956,8 +799,7 @@ final class AuditLogViewModelTests: XCTestCase {
                 totalTerminalCount: 1,
                 offset: 0,
                 limit: AuditLogViewModel.operationPageSize
-            ),
-            blockers: []
+            )
         )
         let viewModel = AuditLogViewModel(
             log: AuditLogService(repository: AuditEntrySnapshotRepository()),
@@ -1004,7 +846,7 @@ final class AuditLogViewModelTests: XCTestCase {
         func terminal(_ id: String, updatedAt: Date) -> PlainpostDurableJob {
             PlainpostDurableJob(
                 id: id,
-                kind: .inboxSync,
+                kind: .approvedDelivery,
                 payloadJSON: payloadJSON,
                 state: .completed,
                 idempotencyKey: id,
@@ -1037,33 +879,27 @@ final class AuditLogViewModelTests: XCTestCase {
                     offset: 20,
                     limit: AuditLogViewModel.operationPageSize
                 ),
-            ],
-            blockers: []
-        )
-        let accountSnapshot = OneShotAccountSnapshotGate(
-            values: [accountID: "stale-off-main@example.com"]
+            ]
         )
         let viewModel = AuditLogViewModel(
             log: AuditLogService(repository: AuditEntrySnapshotRepository()),
-            jobs: repository,
-            accountEmails: { accountSnapshot.snapshot() }
+            jobs: repository
         )
         try await viewModel.refreshOperationsInBackground(now: now)
-        accountSnapshot.holdNextSnapshot()
+        repository.holdNextPageLoad()
 
         let staleRefresh = Task {
             try await viewModel.refreshOperationsInBackground(now: now)
         }
-        await accountSnapshot.waitForHeldSnapshot()
+        await repository.waitForHeldPageLoad()
         XCTAssertTrue(viewModel.isLoadingOperations)
 
         try await viewModel.loadOlderOperations(now: now)
         XCTAssertEqual(viewModel.operationPageOffset, 20)
         XCTAssertEqual(viewModel.operationRows.first?.id, secondPageJobs[0].id)
-        XCTAssertEqual(viewModel.operationRows.first?.accountEmail, "stale-off-main@example.com")
         XCTAssertFalse(viewModel.isLoadingOperations)
 
-        accountSnapshot.releaseHeldSnapshot()
+        repository.releaseHeldPageLoad()
         try await staleRefresh.value
 
         XCTAssertEqual(viewModel.operationPageOffset, 20)
@@ -1149,7 +985,6 @@ final class AuditLogViewModelTests: XCTestCase {
             detail: nil,
             providerID: nil,
             modelID: nil,
-            accountEmail: nil,
             resultDetail: nil,
             current: 0,
             total: nil,
@@ -1158,8 +993,8 @@ final class AuditLogViewModelTests: XCTestCase {
         )
         let newerJob = PlainpostDurableJob(
             id: "operation-newer",
-            kind: .inboxSync,
-            payloadJSON: plainpostTestInboxSyncPayloadJSON,
+            kind: .approvedDelivery,
+            payloadJSON: plainpostTestApprovedDeliveryPayloadJSON,
             state: .completed,
             idempotencyKey: "operation-newer",
             createdAt: now,
@@ -1167,8 +1002,8 @@ final class AuditLogViewModelTests: XCTestCase {
         )
         let olderJob = PlainpostDurableJob(
             id: "operation-older",
-            kind: .inboxSync,
-            payloadJSON: plainpostTestInboxSyncPayloadJSON,
+            kind: .approvedDelivery,
+            payloadJSON: plainpostTestApprovedDeliveryPayloadJSON,
             state: .completed,
             idempotencyKey: "operation-older",
             createdAt: now.addingTimeInterval(-1),
@@ -1193,8 +1028,7 @@ final class AuditLogViewModelTests: XCTestCase {
                     offset: 0,
                     limit: AuditLogViewModel.operationPageSize
                 ),
-            ],
-            blockers: []
+            ]
         )
         repository.holdNextPageLoad()
         let viewModel = AuditLogViewModel(
@@ -1248,7 +1082,6 @@ final class AuditLogViewModelTests: XCTestCase {
             detail: nil,
             providerID: nil,
             modelID: nil,
-            accountEmail: nil,
             resultDetail: nil,
             current: 0,
             total: nil,
@@ -1257,8 +1090,8 @@ final class AuditLogViewModelTests: XCTestCase {
         )
         let replacementJob = PlainpostDurableJob(
             id: "operation-cancel-audit-replacement",
-            kind: .inboxSync,
-            payloadJSON: plainpostTestInboxSyncPayloadJSON,
+            kind: .approvedDelivery,
+            payloadJSON: plainpostTestApprovedDeliveryPayloadJSON,
             state: .completed,
             idempotencyKey: "operation-cancel-audit-replacement",
             createdAt: now,
@@ -1273,8 +1106,7 @@ final class AuditLogViewModelTests: XCTestCase {
                 totalTerminalCount: 1,
                 offset: 0,
                 limit: AuditLogViewModel.operationPageSize
-            ),
-            blockers: []
+            )
         )
         let viewModel = AuditLogViewModel(
             log: log,
@@ -1325,7 +1157,6 @@ final class AuditLogViewModelTests: XCTestCase {
             detail: nil,
             providerID: nil,
             modelID: nil,
-            accountEmail: nil,
             resultDetail: nil,
             current: 0,
             total: nil,
@@ -1334,8 +1165,8 @@ final class AuditLogViewModelTests: XCTestCase {
         )
         let replacementJob = PlainpostDurableJob(
             id: "operation-cancel-operation-replacement",
-            kind: .inboxSync,
-            payloadJSON: plainpostTestInboxSyncPayloadJSON,
+            kind: .approvedDelivery,
+            payloadJSON: plainpostTestApprovedDeliveryPayloadJSON,
             state: .completed,
             idempotencyKey: "operation-cancel-operation-replacement",
             createdAt: now,
@@ -1349,8 +1180,7 @@ final class AuditLogViewModelTests: XCTestCase {
                 totalTerminalCount: 1,
                 offset: 0,
                 limit: AuditLogViewModel.operationPageSize
-            ),
-            blockers: []
+            )
         )
         repository.holdNextPageLoad()
         let viewModel = AuditLogViewModel(
@@ -1379,9 +1209,8 @@ final class AuditLogViewModelTests: XCTestCase {
 
     @MainActor
     func testDiagnosticsMapsDurableAIProgress() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-progress-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-progress")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let input = PlainpostAIOperationInput(
@@ -1453,9 +1282,8 @@ final class AuditLogViewModelTests: XCTestCase {
 
     @MainActor
     func testDiagnosticsKeepsOlderActiveWorkAlongsideTwentyRecentJobs() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-active-jobs-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-active-jobs")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -1467,14 +1295,11 @@ final class AuditLogViewModelTests: XCTestCase {
         )
         try store.cacheThread(diagnosticThread)
 
-        let activePayloadJSON = String(
-            decoding: try JSONEncoder().encode(
-                PlainpostInboxSyncInput(accountID: PlainpostFixtures.personalAccount.id, trigger: .manual)
-            ),
-            as: UTF8.self
-        )
         _ = try store.enqueueJob(
-            PlainpostJobRequest(kind: .inboxSync, payloadJSON: activePayloadJSON, idempotencyKey: "older-active")
+            PlainpostJobRequest(
+                kind: .approvedDelivery, payloadJSON: try approvedDeliveryPayload(in: store),
+                idempotencyKey: "older-active"
+            )
         )
         let active = try XCTUnwrap(store.claimNextJob())
         XCTAssertEqual(active.state, .running)
@@ -1512,9 +1337,8 @@ final class AuditLogViewModelTests: XCTestCase {
 
     @MainActor
     func testDiagnosticsNavigatesTwentyEventPages() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-pagination-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-pagination")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
 
@@ -1568,9 +1392,8 @@ final class AuditLogViewModelTests: XCTestCase {
 
     @MainActor
     func testDiagnosticsPaginationLabelsAndNavigation() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("audit-pagination-labels-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("audit-pagination-labels")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let now = Date(timeIntervalSince1970: 1_754_022_400)
@@ -1646,49 +1469,6 @@ final class AuditLogViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.rows[0].targetSummary, "send_request srq_1")
         XCTAssertFalse(viewModel.rows.description.contains("secret"))
     }
-
-    @MainActor
-    func testAuditLogShowsAgentRequestAndApprovalEventsAfterLocalSMTPDelivery() async throws {
-        let server = LocalSMTPServer(username: "me@example.com", password: "secret")
-        try await server.start()
-        defer { server.stop() }
-
-        let store = InMemoryMailStore()
-        let draft = try store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
-        let request = try store.requestSend(
-            draftID: draft.id,
-            actor: PlainpostFixtures.codexActor,
-            reason: "Audit E2E"
-        )
-
-        let approval = ApprovalQueueViewModel(
-            queue: ApprovalQueueService(
-                store: store,
-                smtpClient: PlaintextSMTPClient(host: "127.0.0.1", port: server.port)
-            )
-        )
-        try await approval.approve(
-            requestID: request.id.rawValue,
-            username: "me@example.com",
-            password: "secret"
-        )
-
-        let accepted = await server.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1)
-
-        let audit = AuditLogViewModel(
-            log: AuditLogService(repository: AuditEntrySnapshotRepository(auditEntries: store.auditEntries))
-        )
-        try await audit.refresh()
-
-        XCTAssertEqual(
-            audit.rows.map(\.action),
-            ["send.sent", "message.sent_copy", "send.sending", "send.approved", "send.request", "draft.create"]
-        )
-        XCTAssertEqual(audit.rows.first?.actorID, "local-user")
-        XCTAssertEqual(audit.rows.last?.actorID, "codex")
-        XCTAssertTrue(audit.rows.allSatisfy { !$0.targetSummary.contains("secret") })
-    }
 }
 
 private struct AuditEntrySnapshotRepository: AuditRepository, Sendable {
@@ -1701,32 +1481,6 @@ private struct AuditEntrySnapshotRepository: AuditRepository, Sendable {
 
 private func requireSendable<Value: Sendable>(_: Value) {}
 
-private final class ThreadRecordingAccountLookup: @unchecked Sendable {
-    private let email: String
-    private let lock = NSLock()
-    private var calls = 0
-    private var resolvedOnMainThread = false
-
-    init(email: String) {
-        self.email = email
-    }
-
-    var callCount: Int {
-        lock.withLock { calls }
-    }
-
-    var wasResolvedOnMainThread: Bool {
-        lock.withLock { resolvedOnMainThread }
-    }
-
-    func resolve() -> String {
-        lock.withLock {
-            calls += 1
-            resolvedOnMainThread = resolvedOnMainThread || Thread.isMainThread
-        }
-        return email
-    }
-}
 
 private final class ThreadRecordingAuditLog: AuditLogHandling, @unchecked Sendable {
     private let values: [AuditLogRowModel]
@@ -1811,58 +1565,6 @@ private final class SequencedAuditLog: AuditLogHandling, @unchecked Sendable {
     }
 }
 
-private final class OneShotAccountSnapshotGate: @unchecked Sendable {
-    private let values: [AccountID: String]
-    private let lock = NSLock()
-    private let release = DispatchSemaphore(value: 0)
-    private var shouldHoldNextSnapshot = false
-    private var hasHeldSnapshot = false
-    private var heldSnapshotWaiters: [CheckedContinuation<Void, Never>] = []
-
-    init(values: [AccountID: String]) {
-        self.values = values
-    }
-
-    func holdNextSnapshot() {
-        lock.withLock { shouldHoldNextSnapshot = true }
-    }
-
-    func waitForHeldSnapshot() async {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if hasHeldSnapshot {
-                lock.unlock()
-                continuation.resume()
-            } else {
-                heldSnapshotWaiters.append(continuation)
-                lock.unlock()
-            }
-        }
-    }
-
-    func releaseHeldSnapshot() {
-        release.signal()
-    }
-
-    func snapshot() -> [AccountID: String] {
-        let shouldHold = lock.withLock { () -> Bool in
-            guard shouldHoldNextSnapshot else { return false }
-            shouldHoldNextSnapshot = false
-            return true
-        }
-        if shouldHold {
-            let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                hasHeldSnapshot = true
-                let captured = heldSnapshotWaiters
-                heldSnapshotWaiters.removeAll()
-                return captured
-            }
-            waiters.forEach { $0.resume() }
-            _ = release.wait(timeout: .now() + 3)
-        }
-        return values
-    }
-}
 
 private enum DiagnosticsRowsRepositoryError: Error {
     case unsupported
@@ -1871,7 +1573,6 @@ private enum DiagnosticsRowsRepositoryError: Error {
 private final class DiagnosticsRowsRepository: DurableJobRepository, @unchecked Sendable {
     private let pages: [Int: PlainpostDiagnosticsJobPage]
     private let pagesInCallOrder: [PlainpostDiagnosticsJobPage]
-    private let blockers: [PlainpostSyncBlocker]
     private let pageLoadLock = NSLock()
     private let heldPageLoadRelease = DispatchSemaphore(value: 0)
     private var shouldHoldNextPageLoad = false
@@ -1879,22 +1580,19 @@ private final class DiagnosticsRowsRepository: DurableJobRepository, @unchecked 
     private var heldPageLoadWaiters: [CheckedContinuation<Void, Never>] = []
     private var pageCallIndex = 0
 
-    init(page: PlainpostDiagnosticsJobPage, blockers: [PlainpostSyncBlocker]) {
+    init(page: PlainpostDiagnosticsJobPage) {
         pages = [page.offset: page]
         pagesInCallOrder = []
-        self.blockers = blockers
     }
 
-    init(pages: [Int: PlainpostDiagnosticsJobPage], blockers: [PlainpostSyncBlocker]) {
+    init(pages: [Int: PlainpostDiagnosticsJobPage]) {
         self.pages = pages
         pagesInCallOrder = []
-        self.blockers = blockers
     }
 
-    init(pagesInCallOrder: [PlainpostDiagnosticsJobPage], blockers: [PlainpostSyncBlocker]) {
+    init(pagesInCallOrder: [PlainpostDiagnosticsJobPage]) {
         pages = [:]
         self.pagesInCallOrder = pagesInCallOrder
-        self.blockers = blockers
     }
 
     func holdNextPageLoad() {
@@ -1973,10 +1671,6 @@ private final class DiagnosticsRowsRepository: DurableJobRepository, @unchecked 
             throw DiagnosticsRowsRepositoryError.unsupported
         }
         return page
-    }
-
-    func smartInboxSyncBlockers() throws -> [PlainpostSyncBlocker] {
-        blockers
     }
 
     func claimNextJob(now: Date, leaseDuration: TimeInterval) throws -> PlainpostDurableJob? {

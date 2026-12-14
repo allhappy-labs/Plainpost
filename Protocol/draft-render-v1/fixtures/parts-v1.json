@@ -1,0 +1,156 @@
+{
+  "kind": "draft-render-v1.vectors",
+  "schemaVersion": 1,
+  "description": "MailboxHeaderFormat.parts(of:): a recipient value split into its address and (unquoted) name. Captured from Swift; readers: Tests/PlainpostCoreTests/DraftRenderVectorTests.swift, Services/PlainpostGo/core/mail/compose/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "bare",
+      "doc": "A bare address.",
+      "input": {
+        "value": "anna@example.test"
+      },
+      "expect": {
+        "address": "anna@example.test"
+      }
+    },
+    {
+      "id": "bare-trimmed",
+      "doc": "Whitespace around is trimmed.",
+      "input": {
+        "value": "  anna@example.test\n"
+      },
+      "expect": {
+        "address": "anna@example.test"
+      }
+    },
+    {
+      "id": "named",
+      "doc": "Name <address>.",
+      "input": {
+        "value": "Anna Berg <anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test",
+        "name": "Anna Berg"
+      }
+    },
+    {
+      "id": "quoted-name",
+      "doc": "A quoted name is unquoted.",
+      "input": {
+        "value": "\"Berg, Anna\" <anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test",
+        "name": "Berg, Anna"
+      }
+    },
+    {
+      "id": "quoted-escapes",
+      "doc": "Backslash escapes in a quoted name.",
+      "input": {
+        "value": "\"a \\\"b\\\" \\\\ c\" <anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test",
+        "name": "a \"b\" \\ c"
+      }
+    },
+    {
+      "id": "no-space",
+      "doc": "No space before <.",
+      "input": {
+        "value": "Anna<anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test",
+        "name": "Anna"
+      }
+    },
+    {
+      "id": "inner-spaces",
+      "doc": "Spaces inside the brackets are trimmed.",
+      "input": {
+        "value": "Anna < anna@example.test >"
+      },
+      "expect": {
+        "address": "anna@example.test",
+        "name": "Anna"
+      }
+    },
+    {
+      "id": "empty-brackets",
+      "doc": "Empty brackets: the whole value is the address.",
+      "input": {
+        "value": "Anna <>"
+      },
+      "expect": {
+        "address": "Anna <>"
+      }
+    },
+    {
+      "id": "only-brackets",
+      "doc": "<address> alone: no name.",
+      "input": {
+        "value": "<anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test"
+      }
+    },
+    {
+      "id": "two-brackets",
+      "doc": "The last < counts.",
+      "input": {
+        "value": "A <b> <anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test",
+        "name": "A <b>"
+      }
+    },
+    {
+      "id": "no-closing",
+      "doc": "No closing >: a bare value.",
+      "input": {
+        "value": "Anna <anna@example.test"
+      },
+      "expect": {
+        "address": "Anna <anna@example.test"
+      }
+    },
+    {
+      "id": "single-quote-char",
+      "doc": "A lone quote is not a quoted name.",
+      "input": {
+        "value": "\" <anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test",
+        "name": "\""
+      }
+    },
+    {
+      "id": "parts-unicode-name",
+      "doc": "A non-ASCII name.",
+      "input": {
+        "value": "Jürgen Müller <j@example.test>"
+      },
+      "expect": {
+        "address": "j@example.test",
+        "name": "Jürgen Müller"
+      }
+    },
+    {
+      "id": "empty-quoted",
+      "doc": "An empty quoted name is no name.",
+      "input": {
+        "value": "\"\" <anna@example.test>"
+      },
+      "expect": {
+        "address": "anna@example.test"
+      }
+    }
+  ]
+}

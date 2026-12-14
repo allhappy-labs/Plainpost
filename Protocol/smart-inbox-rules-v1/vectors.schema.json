@@ -1,0 +1,468 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/smart-inbox-rules-v1/vectors.schema.json",
+  "title": "smart-inbox-rules-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/smart_inbox_rules.py, expects captured from Swift). Only the deterministic triage is here: the model's classification isn't a contract.",
+  "$defs": {
+    "category": {
+      "enum": [
+        "personal", "notification", "newsletter", "receipt", "security", "finance", "travel", "support", "social", "system",
+        "invitation", "invitation_response", "unknown"
+      ]
+    },
+    "category-v1.input": {
+      "$comment": "headers maps a header name (any case) to its value; only Auto-Submitted, List-Unsubscribe and Precedence are read.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "subject", "headers", "bodyPreview"],
+      "properties": {
+        "from": { "type": "string" },
+        "subject": { "type": "string" },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "bodyPreview": { "type": "string" }
+      }
+    },
+    "category-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category"],
+      "properties": { "category": { "$ref": "#/$defs/category" } }
+    },
+    "criterionField": { "enum": ["sender", "domain", "recipient", "subjectContains", "label", "query"] },
+    "action": { "enum": ["skipInbox", "markAsRead", "suppressNotification", "moveToJunk"] },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "value"],
+      "properties": {
+        "field": { "$ref": "#/$defs/criterionField" },
+        "value": { "type": "string" }
+      }
+    },
+    "source": {
+      "oneOf": [
+        {
+          "$comment": "Categories are a set: duplicates collapse, and a saved split lists them sorted. A category this build doesn't know makes the split unreadable: it is absent (P5-T2a).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "categories"],
+          "properties": { "kind": { "const": "category" }, "categories": { "type": "array", "items": { "type": "string" } } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "labelID"],
+          "properties": { "kind": { "const": "label" }, "labelID": { "type": "string" } }
+        },
+        {
+          "$comment": "Every criterion must match.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "criteria"],
+          "properties": { "kind": { "const": "filter" }, "criteria": { "type": "array", "items": { "$ref": "#/$defs/criterion" } } }
+        },
+        {
+          "$comment": "A source kind this build doesn't know (a newer device's split): the split is unreadable and absent (P5-T2a).",
+          "type": "object",
+          "required": ["kind"],
+          "additionalProperties": false,
+          "properties": { "kind": { "type": "string", "pattern": "^(?!(category|label|filter)$)" } }
+        }
+      ]
+    },
+    "split-validation-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "source"],
+      "properties": { "id": { "type": "string", "minLength": 1 }, "title": { "type": "string" }, "source": { "$ref": "#/$defs/source" } }
+    },
+    "split-validation-v1.expect": {
+      "$comment": "The split as saved (title trimmed; senders and recipients as EmailAddress.normalized, domains lowercased, other values trimmed), or the first reason it's refused: id, then title, then source.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["split"],
+          "properties": {
+            "split": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "title", "source"],
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "title": { "type": "string", "minLength": 1, "maxLength": 32 },
+                "source": { "$ref": "#/$defs/source" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["error"],
+          "properties": {
+            "error": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["code"],
+                  "properties": { "code": { "enum": ["missingTitle", "titleTooLong", "reservedID", "emptyCategories", "noCriteria", "tooManyCriteria"] } }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["code", "field"],
+                  "properties": { "code": { "const": "invalidCriterion" }, "field": { "$ref": "#/$defs/criterionField" } }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "split": {
+      "$comment": "A split as stored, unvalidated.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "source", "position", "alsoShowInImportant"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "source": { "$ref": "#/$defs/source" },
+        "position": { "type": "number" },
+        "alsoShowInImportant": { "type": "boolean" }
+      }
+    },
+    "split-assignment-v1.input": {
+      "$comment": "splits are used as stored, unvalidated. Query criteria are left out: the search index answers them, and search-query-v1 pins their grammar. A message's category is its stored raw value; one this build doesn't know reads as unknown. writtenIn: the account's own address sent a live message in the conversation. returnedReminder: a reminder on it came back and hasn't been seen.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["splits", "overrides", "message"],
+      "properties": {
+        "splits": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/split" }
+        },
+        "overrides": {
+          "$comment": "A sender pinned to a tab in every account: target is a split id or important.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["address", "target"],
+            "properties": { "address": { "type": "string" }, "target": { "type": "string", "minLength": 1 } }
+          }
+        },
+        "message": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sender", "to", "cc", "subject", "category", "labelIDs", "writtenIn", "returnedReminder"],
+          "properties": {
+            "sender": { "type": "string" },
+            "to": { "type": "array", "items": { "type": "string" } },
+            "cc": { "type": "array", "items": { "type": "string" } },
+            "subject": { "type": "string" },
+            "category": { "type": "string" },
+            "labelIDs": { "type": "array", "items": { "type": "string" } },
+            "writtenIn": { "type": "boolean" },
+            "returnedReminder": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "split-assignment-v1.expect": {
+      "$comment": "tabs: important, then the splits by (position, id). assignment: a returned reminder → important, then sender overrides naming a live tab, then written-in → important, then the first matching split, else important. shownInImportant: the Important tab lists it (important, or a split that also shows there).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tabs", "assignment", "shownInImportant"],
+      "properties": {
+        "tabs": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "assignment": { "type": "string", "minLength": 1 },
+        "shownInImportant": { "type": "boolean" }
+      }
+    },
+    "scope": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "allAccounts" } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "accountID"],
+          "properties": { "kind": { "const": "account" }, "accountID": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "operator", "value"],
+      "properties": {
+        "field": { "enum": ["from", "recipients", "subject", "thread"] },
+        "operator": { "enum": ["emailIs", "domainIs", "contains", "threadIs"] },
+        "value": { "type": "string" }
+      }
+    },
+    "ruleFields": {
+      "$comment": "A mail rule's fields the vectors read: a condition's value is trimmed when read; actions are a set, written sorted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "isEnabled", "scope", "conditions", "actions", "labelIDs"],
+      "properties": {
+        "name": { "type": "string" },
+        "isEnabled": { "type": "boolean" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "conditions": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
+        "labelIDs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "isEnabled", "scope", "conditions", "actions", "labelIDs"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "isEnabled": { "type": "boolean" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "conditions": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
+        "labelIDs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+    "messageIDs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rfcMessageID", "inReplyTo", "references"],
+      "properties": {
+        "rfcMessageID": { "type": ["string", "null"] },
+        "inReplyTo": { "type": ["string", "null"] },
+        "references": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ruleID": { "type": "object", "additionalProperties": false, "required": ["ruleID"], "properties": { "ruleID": { "type": ["string", "null"] } } },
+    "ruleIDs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ruleIDs"],
+      "properties": { "ruleIDs": { "type": "array", "items": { "type": "string" } } }
+    },
+    "createdRule": {
+      "$comment": "The rule a factory makes, without its random id and its timestamps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule"],
+      "properties": { "rule": { "$ref": "#/$defs/ruleFields" } }
+    },
+    "muteTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "rootMessageID", "subject", "accountID"],
+          "properties": {
+            "kind": { "const": "thread" },
+            "rootMessageID": { "type": "string" },
+            "subject": { "type": "string" },
+            "accountID": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "address"],
+          "properties": { "kind": { "const": "sender" }, "address": { "type": "string" } }
+        }
+      ]
+    },
+    "mute-v1.input": {
+      "$comment": "rule: MuteRuleFactory.rule(for: target). target: MailRule.muteTarget. root: MuteRuleFactory.rootMessageID(of: messages, oldest first). index: the rules MuteRuleIndex keeps. threadRule: MuteRuleIndex.threadRule(matching: messages, accountID:). rootRule: threadRule(rootMessageID:accountID:). senderRule: senderRule(address:).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "target"],
+          "properties": { "op": { "const": "rule" }, "target": { "$ref": "#/$defs/muteTarget" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "rule"],
+          "properties": { "op": { "const": "target" }, "rule": { "$ref": "#/$defs/rule" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "messages"],
+          "properties": { "op": { "const": "root" }, "messages": { "type": "array", "items": { "$ref": "#/$defs/messageIDs" } } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "rules"],
+          "properties": { "op": { "const": "index" }, "rules": { "$ref": "#/$defs/rules" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "rules", "messages"],
+          "properties": {
+            "op": { "const": "threadRule" },
+            "rules": { "$ref": "#/$defs/rules" },
+            "messages": { "type": "array", "items": { "$ref": "#/$defs/messageIDs" } },
+            "accountID": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "rules", "rootMessageID"],
+          "properties": {
+            "op": { "const": "rootRule" },
+            "rules": { "$ref": "#/$defs/rules" },
+            "rootMessageID": { "type": "string" },
+            "accountID": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "rules", "address"],
+          "properties": { "op": { "const": "senderRule" }, "rules": { "$ref": "#/$defs/rules" }, "address": { "type": "string" } }
+        }
+      ]
+    },
+    "mute-v1.expect": {
+      "oneOf": [
+        { "$ref": "#/$defs/createdRule" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["target"],
+          "properties": { "target": { "oneOf": [{ "$ref": "#/$defs/muteTarget" }, { "type": "null" }] } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rootMessageID"],
+          "properties": { "rootMessageID": { "type": ["string", "null"] } }
+        },
+        { "$ref": "#/$defs/ruleIDs" },
+        { "$ref": "#/$defs/ruleID" }
+      ]
+    },
+    "block-v1.input": {
+      "$comment": "rule: BlockRuleFactory.rule(for: target, scope:). isBlockRule: BlockRuleFactory.isBlockRule. sameRules: BlockRuleFactory.sameBlockRuleIDs(as: ruleID, in: rules). match: BlockRuleIndex.rule(matching: sender, accountID:).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "target", "scope"],
+          "properties": {
+            "op": { "const": "rule" },
+            "target": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "value"],
+              "properties": { "kind": { "enum": ["sender", "domain"] }, "value": { "type": "string" } }
+            },
+            "scope": { "$ref": "#/$defs/scope" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "rule"],
+          "properties": { "op": { "const": "isBlockRule" }, "rule": { "$ref": "#/$defs/rule" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "ruleID", "rules"],
+          "properties": { "op": { "const": "sameRules" }, "ruleID": { "type": "string" }, "rules": { "$ref": "#/$defs/rules" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "rules", "sender", "accountID"],
+          "properties": {
+            "op": { "const": "match" },
+            "rules": { "$ref": "#/$defs/rules" },
+            "sender": { "type": "string" },
+            "accountID": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "block-v1.expect": {
+      "oneOf": [
+        { "$ref": "#/$defs/createdRule" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["isBlockRule"],
+          "properties": { "isBlockRule": { "type": "boolean" } }
+        },
+        { "$ref": "#/$defs/ruleIDs" },
+        { "$ref": "#/$defs/ruleID" }
+      ]
+    },
+    "notificationPolicy": { "enum": ["important", "all", "none"] },
+    "notification-record-v1.input": {
+      "$comment": "policies are each account's alert choice, in order: a later row for the same canonical address wins. splits and overrides as in split-assignment-v1, each override with the time it was set (the newest pins are kept first). smartInboxEnabled false means there's no Important tab.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policies", "splits", "overrides", "smartInboxEnabled"],
+      "properties": {
+        "policies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["address", "policy"],
+            "properties": { "address": { "type": "string" }, "policy": { "$ref": "#/$defs/notificationPolicy" } }
+          }
+        },
+        "splits": { "type": "array", "items": { "$ref": "#/$defs/split" } },
+        "overrides": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["address", "target", "updatedAt"],
+            "properties": {
+              "address": { "type": "string" },
+              "target": { "type": "string", "minLength": 1 },
+              "updatedAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" }
+            }
+          }
+        },
+        "smartInboxEnabled": { "type": "boolean" }
+      }
+    },
+    "notification-record-v1.expect": {
+      "$comment": "NotificationMailFilterRecord's JSON, accounts by NotificationMailFilter.canonical address, with each set as a sorted array: claimingCategories are category raw values, the pins canonical senders.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accounts"],
+      "properties": {
+        "accounts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["policy", "claimingCategories", "pinnedImportant", "pinnedElsewhere"],
+            "properties": {
+              "policy": { "$ref": "#/$defs/notificationPolicy" },
+              "claimingCategories": { "type": "array", "items": { "$ref": "#/$defs/category" } },
+              "pinnedImportant": { "type": "array", "items": { "type": "string" } },
+              "pinnedElsewhere": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

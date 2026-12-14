@@ -31,9 +31,8 @@ import PlainpostTestSupport
 }
 
 @Test func configuredOllamaModelIdentityIsDurableAcrossBatchExecution() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-ollama-model-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-ollama-model")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let store = try SQLiteMailStore(path: databaseURL.path)
     try store.migrate()
     for index in 0..<4 {
@@ -76,7 +75,7 @@ import PlainpostTestSupport
         store: store,
         credentials: InMemoryCredentialVault(),
         environment: ["PLAINPOST_OLLAMA_CHAT_MODEL": "ignored-after-enqueue:1b"],
-        allowedJobKinds: [.aiOperation, .searchRebuild],
+        allowedJobKinds: [.aiOperation],
         aiProviderResolver: { _ in provider }
     )
 
@@ -103,9 +102,8 @@ import PlainpostTestSupport
 }
 
 @Test func typedIdentityCanonicalizesMismatchedProviderAcrossExecutionAndProvenance() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-provider-identity-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-provider-identity")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let store = try SQLiteMailStore(path: databaseURL.path)
     try store.migrate()
     for index in 0..<2 {
@@ -157,7 +155,7 @@ import PlainpostTestSupport
     let runtime = LocalOperationRuntime(
         store: store,
         credentials: InMemoryCredentialVault(),
-        allowedJobKinds: [.aiOperation, .searchRebuild],
+        allowedJobKinds: [.aiOperation],
         aiProviderResolver: { input in
             selectionRecorder.append(input.providerID)
             return provider
@@ -182,9 +180,8 @@ import PlainpostTestSupport
 }
 
 @Test func smartInboxProviderResolutionReusesOnlyTheFullDurableClassifierIdentity() throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-provider-cache-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-provider-cache")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let store = try SQLiteMailStore(path: databaseURL.path)
     try store.migrate()
     let provider = ControlledBatchProvider(providerID: "foundation")
@@ -221,9 +218,8 @@ import PlainpostTestSupport
 }
 
 @Test func smartInboxProviderResolutionDoesNotReuseFailureOrNonLocalProvider() throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-provider-cache-failure-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-provider-cache-failure")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let store = try SQLiteMailStore(path: databaseURL.path)
     try store.migrate()
     let input = smartInboxProviderInput(modelID: "model-a")
@@ -271,9 +267,8 @@ import PlainpostTestSupport
 }
 
 @Test func simultaneousSmartInboxProviderResolutionIsSingleFlight() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-provider-single-flight-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-provider-single-flight")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let store = try SQLiteMailStore(path: databaseURL.path)
     try store.migrate()
     let input = smartInboxProviderInput(modelID: "model-a")
@@ -312,9 +307,8 @@ import PlainpostTestSupport
 }
 
 @Test func smartInboxProviderResolutionRejectsReentrancyWithoutDeadlock() throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-provider-reentrancy-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-provider-reentrancy")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let store = try SQLiteMailStore(path: databaseURL.path)
     try store.migrate()
     let input = smartInboxProviderInput(modelID: "model-a")
@@ -626,9 +620,8 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
 }
 
 @Test func accountScopedRunReconcilesOnlyThatAccountsMessageAndLabels() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-account-scope-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-account-scope")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let store = try SQLiteMailStore(path: databaseURL.path)
     try store.migrate()
     let accountA = Account(
@@ -722,28 +715,7 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
         return
     }
     for account in [accountA, accountB] {
-        let syncInput = PlainpostInboxSyncInput(
-            accountID: account.id,
-            trigger: .manual
-        )
-        _ = try store.enqueueJob(
-            .init(
-                kind: .inboxSync,
-                payloadJSON: String(
-                    decoding: try JSONEncoder().encode(syncInput),
-                    as: UTF8.self
-                ),
-                priority: 100,
-                idempotencyKey: "account-scope-sync-\(account.id.rawValue)"
-            )
-        )
-        let maybeSync = try store.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        let sync = try #require(maybeSync)
-        try store.completeJob(
-            id: sync.id,
-            leaseToken: try #require(sync.leaseToken),
-            resultArtifactID: nil
-        )
+        try seedSyncReadiness(store: store, databaseURL: databaseURL, accountID: account.id)
     }
     let runtime = LocalOperationRuntime(
         store: store,
@@ -757,9 +729,10 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
     #expect(completed.id == job.id)
     #expect(completed.state == .completed)
     #expect(await provider.requestIDs() == [["account_0_message"]])
+    // The account's own label, and the all-accounts built-ins every account's mail can get; not B's.
     #expect(
-        await provider.requests().first?.labels.map(\.id)
-            == ["account-a-label"]
+        await Set(provider.requests().first?.labels.map(\.id) ?? [])
+            == ["account-a-label", "builtin.marketing", "builtin.news", "builtin.pitch", "builtin.social"]
     )
     let messages = try store.smartInboxListMessages()
     #expect(
@@ -795,9 +768,8 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
 }
 
 @Test func nonLocalClientFailsBeforeSmartInboxBodyInputQuery() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-nonlocal-read-gate-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-nonlocal-read-gate")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let inputReads = LockedReadCounter()
     let store = try SQLiteMailStore(
         path: databaseURL.path,
@@ -853,9 +825,8 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
 }
 
 @Test func nonLocalQueuedClientFailsBeforeSmartInboxBodyInputQuery() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-nonlocal-queued-read-gate-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-nonlocal-queued-read-gate")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let inputReads = LockedReadCounter()
     let store = try SQLiteMailStore(
         path: databaseURL.path,
@@ -903,9 +874,8 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
 }
 
 @Test func precomputedSmartInboxEnqueueDoesNotReadBodyAgain() throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-precomputed-enqueue-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-precomputed-enqueue")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let inputReads = LockedReadCounter()
     let store = try SQLiteMailStore(
         path: databaseURL.path,
@@ -947,9 +917,8 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
 }
 
 @Test func v28RequeuesLegacyPreparedRerunAndRebuildsItAfterRelaunch() async throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-v28-relaunch-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-v28-relaunch")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let provider = ControlledBatchProvider()
     let input = PlainpostAIOperationInput(
         operation: .recategorizeInbox,
@@ -1104,9 +1073,8 @@ func deterministicFoundationFailureUsesConservativeFallbackWithoutDurableRetry(
 }
 
 @Test func v28CancelsLegacyRunningPreparationWhenCancellationWasRequested() throws {
-    let databaseURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-v28-cancelled-\(UUID().uuidString).sqlite")
-    defer { try? FileManager.default.removeItem(at: databaseURL) }
+    let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-v28-cancelled")
+    defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
     let input = PlainpostAIOperationInput(
         operation: .recategorizeInbox,
         recordID: "",
@@ -1413,22 +1381,6 @@ private func seedSmartInboxEnabledPolicy(_ enabled: Bool, at databaseURL: URL) t
 
 }
 
-@Test func smartInboxPolicyOffRetainsOrdinaryInboxAndHistoryClaims() throws {
-    let context = try BatchRuntimeContext(messageCount: 2, provider: ControlledBatchProvider())
-    try context.store.setSmartInboxEnabled(false)
-    let accountID = try #require(context.store.accounts.first?.id)
-    for kind: PlainpostOperationKind in [.inboxSync, .historicalSync] {
-        let input = PlainpostInboxSyncInput(accountID: accountID, trigger: .manual, scope: kind == .historicalSync ? .completeHistory : .incremental)
-        let queued = try context.store.enqueueJob(.init(kind: kind,
-            payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-            priority: 100, idempotencyKey: "disabled-sync-\(kind.rawValue)"))
-        let running = try #require(try context.store.claimNextJob(allowedKinds: [kind]))
-        #expect(running.id == queued.id)
-        try context.store.completeJob(id: running.id, leaseToken: try #require(running.leaseToken), resultArtifactID: nil)
-        #expect(try context.store.job(id: queued.id).state == .completed)
-    }
-}
-
 @Test func smartInboxPolicyAtomicWriteFencePreservesPriorClassificationAndPendingWork() throws {
     let context = try BatchRuntimeContext(messageCount: 2, provider: ControlledBatchProvider(), enriched: true)
     let previous = try context.store.smartInboxClassificationCache()
@@ -1655,7 +1607,7 @@ private actor SmartInboxOwnerCompletion {
         try context.store.claimNextJob(
             now: leaseStart,
             leaseDuration: 10,
-            allowedKinds: [.aiOperation, .searchRebuild]
+            allowedKinds: [.aiOperation]
         )
     )
     #expect(running.id == queued.id)
@@ -1667,11 +1619,11 @@ private actor SmartInboxOwnerCompletion {
     let reopenedRuntime = LocalOperationRuntime(
         store: reopenedStore,
         credentials: InMemoryCredentialVault(),
-        allowedJobKinds: [.aiOperation, .searchRebuild],
+        allowedJobKinds: [.aiOperation],
         aiProviderResolver: { [provider] _ in provider }
     )
     let recovery = try reopenedStore.recoverBackgroundAgentJobs(
-        allowedKinds: [.aiOperation, .searchRebuild],
+        allowedKinds: [.aiOperation],
         now: leaseStart.addingTimeInterval(11)
     )
     let paused = try reopenedStore.job(id: running.id)
@@ -2043,8 +1995,7 @@ private final class BatchRuntimeContext {
         initialConfidence: Double? = nil
     ) throws {
         self.provider = provider
-        databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-batch-runtime-\(UUID().uuidString).sqlite")
+        databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-batch-runtime")
         store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         for index in 0..<messageCount {
@@ -2074,7 +2025,7 @@ private final class BatchRuntimeContext {
         }
     }
 
-    deinit { try? FileManager.default.removeItem(at: databaseURL) }
+    deinit { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
 
     func saveProfile(maxMessages: Int) throws {
         try store.saveSmartInboxBatchProfile(
@@ -2127,7 +2078,7 @@ private final class BatchRuntimeContext {
         LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { [provider] _ in provider }
         )
     }
@@ -2212,6 +2163,7 @@ private func storedSmartInboxWork(
           let database else {
         throw PlainpostError.validationFailed("Unable to open Smart Inbox work database.")
     }
+    TestCoreStore.attach(database, databasePath: databaseURL.path)
     defer { sqlite3_close(database) }
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(
@@ -2250,6 +2202,7 @@ private func executeBatchRuntimeSQL(_ sql: String, at databaseURL: URL) throws {
             userInfo: [NSLocalizedDescriptionKey: "Unable to open test database."]
         )
     }
+    TestCoreStore.attach(database, databasePath: databaseURL.path)
     defer { sqlite3_close(database) }
     var errorMessage: UnsafeMutablePointer<CChar>?
     guard sqlite3_exec(database, sql, nil, nil, &errorMessage) == SQLITE_OK else {

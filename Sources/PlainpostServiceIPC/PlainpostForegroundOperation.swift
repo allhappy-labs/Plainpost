@@ -108,10 +108,13 @@ public struct PlainpostGoogleAccountSetupPayload: Codable, Sendable, CustomStrin
     public let refreshToken: String
     /// Seconds since 1970.
     public let accessTokenExpiresAt: Double
+    /// The scopes Google granted, from the token answer (`GoogleTokenGrant.grantedScopes`); nil from an app that
+    /// predates it (read as mail only).
+    public let grantedScopes: [String]?
 
     public init(
         displayName: String, email: String, identity: String, accessToken: String,
-        refreshToken: String, accessTokenExpiresAt: Double
+        refreshToken: String, accessTokenExpiresAt: Double, grantedScopes: [String]? = nil
     ) {
         self.displayName = displayName
         self.email = email
@@ -119,6 +122,7 @@ public struct PlainpostGoogleAccountSetupPayload: Codable, Sendable, CustomStrin
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.accessTokenExpiresAt = accessTokenExpiresAt
+        self.grantedScopes = grantedScopes
     }
 
     public var description: String {
@@ -134,10 +138,104 @@ public struct PlainpostGoogleAccountSetupPayload: Codable, Sendable, CustomStrin
                 "displayName": displayName,
                 "email": email,
                 "identity": identity,
+                "grantedScopes": grantedScopes as Any,
                 "tokens": "<redacted>",
             ],
             displayStyle: .struct
         )
+    }
+}
+
+/// Microsoft mail setup on the Mac. The app captured the authorization code on
+/// its loopback redirect; the service exchanges it (with the PKCE verifier and
+/// the exact redirect), checks the Graph identity and is the only holder of
+/// the refresh token.
+public struct PlainpostMicrosoftAccountSetupPayload: Codable, Sendable, CustomStringConvertible,
+    CustomDebugStringConvertible, CustomReflectable
+{
+    public let displayName: String
+    public let email: String
+    public let code: String
+    public let verifier: String
+    public let redirectURI: String
+
+    public init(displayName: String, email: String, code: String, verifier: String, redirectURI: String) {
+        self.displayName = displayName
+        self.email = email
+        self.code = code
+        self.verifier = verifier
+        self.redirectURI = redirectURI
+    }
+
+    public var description: String {
+        "PlainpostMicrosoftAccountSetupPayload(email: \(email), authorization: <redacted>)"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(
+            self,
+            children: ["displayName": displayName, "email": email, "redirectURI": redirectURI,
+                       "authorization": "<redacted>"],
+            displayStyle: .struct)
+    }
+}
+
+/// Microsoft "sign in again" for an existing Direct Microsoft account.
+public struct PlainpostMicrosoftCredentialReplacementPayload: Codable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable
+{
+    public let accountID: String
+    public let email: String
+    public let code: String
+    public let verifier: String
+    public let redirectURI: String
+
+    public init(accountID: String, email: String, code: String, verifier: String, redirectURI: String) {
+        self.accountID = accountID
+        self.email = email
+        self.code = code
+        self.verifier = verifier
+        self.redirectURI = redirectURI
+    }
+
+    public var description: String {
+        "PlainpostMicrosoftCredentialReplacementPayload(accountID: \(accountID), authorization: <redacted>)"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(
+            self,
+            children: ["accountID": accountID, "email": email, "redirectURI": redirectURI,
+                       "authorization": "<redacted>"],
+            displayStyle: .struct)
+    }
+}
+
+/// "Use an App Password": a Gmail account signed in with Google switches to a
+/// Google app password, which the service verifies on IMAP and SMTP first.
+public struct PlainpostGoogleAppPasswordSwitchPayload: Codable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable
+{
+    public let accountID: String
+    public let appPassword: String
+
+    public init(accountID: String, appPassword: String) {
+        self.accountID = accountID
+        self.appPassword = appPassword
+    }
+
+    public var description: String {
+        "PlainpostGoogleAppPasswordSwitchPayload(accountID: \(accountID), credentials: <redacted>)"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(self, children: ["accountID": accountID, "credentials": "<redacted>"], displayStyle: .struct)
     }
 }
 
@@ -152,16 +250,20 @@ public struct PlainpostGoogleCredentialReplacementPayload: Codable, Sendable,
     public let refreshToken: String
     /// Seconds since 1970.
     public let accessTokenExpiresAt: Double
+    /// The scopes Google granted (`GoogleTokenGrant.grantedScopes`): an Allow calendar access grant carries mail and
+    /// calendar. Nil from an app that predates it (read as mail only).
+    public let grantedScopes: [String]?
 
     public init(
         accountID: String, identity: String, accessToken: String, refreshToken: String,
-        accessTokenExpiresAt: Double
+        accessTokenExpiresAt: Double, grantedScopes: [String]? = nil
     ) {
         self.accountID = accountID
         self.identity = identity
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.accessTokenExpiresAt = accessTokenExpiresAt
+        self.grantedScopes = grantedScopes
     }
 
     public var description: String {
@@ -176,6 +278,7 @@ public struct PlainpostGoogleCredentialReplacementPayload: Codable, Sendable,
             children: [
                 "accountID": accountID,
                 "identity": identity,
+                "grantedScopes": grantedScopes as Any,
                 "tokens": "<redacted>",
             ],
             displayStyle: .struct
@@ -337,6 +440,47 @@ public struct PlainpostMailActionPayload: Codable, Equatable, Sendable {
     }
 }
 
+/// Send Later's upload: the app asks the service to save draft `draftID` (already in the
+/// shared store) on the account's Sync Node.
+public struct PlainpostNodeDraftUploadPayload: Codable, Equatable, Sendable {
+    public let draftID: String
+    /// The content hash of the draft the app saved; the service refuses another.
+    public let expectedHash: String
+    /// The Node revision a scheduled edit started from; nil for a first upload.
+    public let baseRevision: String?
+
+    public init(draftID: String, expectedHash: String, baseRevision: String? = nil) {
+        self.draftID = draftID
+        self.expectedHash = expectedHash
+        self.baseRevision = baseRevision
+    }
+}
+
+public struct PlainpostNodeDraftUploadSemanticResult: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable { case confirmed, nodeUnreachable, failed }
+    public let draftID: String
+    public let state: State
+    public let message: String?
+    /// A confirmed save's Node revision once filed and the digest of the content it saved,
+    /// which a scheduled send pins. Optional on the wire: an older service omits them.
+    public let revision: String?
+    public let digest: String?
+
+    public init(draftID: String, state: State, message: String?, pin: NodeDraftPin? = nil) {
+        self.draftID = draftID
+        self.state = state
+        self.message = message
+        self.revision = pin?.revision
+        self.digest = pin?.digest
+    }
+
+    /// Both halves, or no pin.
+    public var pin: NodeDraftPin? {
+        guard let revision, let digest else { return nil }
+        return NodeDraftPin(revision: revision, digest: digest)
+    }
+}
+
 public struct PlainpostMailActionSemanticResult: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case messageID, seen, mailboxPath, isDeleted, waitingForNode, deleteOutcome
@@ -377,18 +521,6 @@ public struct PlainpostMailActionSemanticResult: Codable, Equatable, Sendable {
     }
 }
 
-public struct PlainpostLabelMutationPayload: Codable, Equatable, Sendable {
-    public let labelID: String
-    public let messageID: String
-    public let selected: Bool
-
-    public init(labelID: String, messageID: String, selected: Bool) {
-        self.labelID = labelID
-        self.messageID = messageID
-        self.selected = selected
-    }
-}
-
 public enum PlainpostForegroundOperation: Sendable {
     public static let schemaVersion = 1
     public static let maximumPayloadBytes = 262_144
@@ -404,20 +536,19 @@ public enum PlainpostForegroundOperation: Sendable {
     case replaceAccountCredentials(PlainpostAccountCredentialReplacementPayload)
     case googleAccountAdd(PlainpostGoogleAccountSetupPayload)
     case replaceGoogleAccountCredential(PlainpostGoogleCredentialReplacementPayload)
+    case microsoftAccountAdd(PlainpostMicrosoftAccountSetupPayload)
+    case replaceMicrosoftAccountCredential(PlainpostMicrosoftCredentialReplacementPayload)
+    case switchGoogleAccountToAppPassword(PlainpostGoogleAppPasswordSwitchPayload)
     case deleteAccount(PlainpostAccountDeletionPayload)
     case deliverDirectDraft(PlainpostDirectDraftDeliveryPayload)
     case deliverBrowserReply(PlainpostBrowserReplyDeliveryPayload)
-    case archive(PlainpostMailActionPayload)
+    /// The apps' Delete Permanently (D8: an erase stays provider first; only `permanent`), the app's alone. Every
+    /// other mail change is a `PerformAction` over the core channel: the apps' person and Ask Mail (agent-actions
+    /// slices 6, 9), MCP (slice 7), the CLI's own commands (slice 8), the Mac's open and the browser extension's
+    /// (section 16). The archive, label, flag, move, label command, archive batch and read-state kinds are retired and
+    /// refused.
     case delete(PlainpostMailActionPayload)
-    case markRead(PlainpostMailActionPayload)
-    case markUnread(PlainpostMailActionPayload)
-    case flag(PlainpostMailActionPayload)
-    case unflag(PlainpostMailActionPayload)
-    /// `archiveMailbox` names the destination folder (its path).
-    case move(PlainpostMailActionPayload)
-    case addLabel(PlainpostLabelMutationPayload)
-    case removeLabel(PlainpostLabelMutationPayload)
-    case labelCommand(PlainpostLabelMutationPayload)
+    case uploadNodeDraft(PlainpostNodeDraftUploadPayload)
 
     public var kind: PlainpostForegroundOperationKind {
         switch self {
@@ -432,19 +563,14 @@ public enum PlainpostForegroundOperation: Sendable {
         case .replaceAccountCredentials: .replaceAccountCredentials
         case .googleAccountAdd: .googleAccountAdd
         case .replaceGoogleAccountCredential: .replaceGoogleAccountCredential
+        case .microsoftAccountAdd: .microsoftAccountAdd
+        case .replaceMicrosoftAccountCredential: .replaceMicrosoftAccountCredential
+        case .switchGoogleAccountToAppPassword: .switchGoogleAccountToAppPassword
         case .deleteAccount: .deleteAccount
         case .deliverDirectDraft: .deliverDirectDraft
         case .deliverBrowserReply: .deliverBrowserReply
-        case .archive: .archive
         case .delete: .delete
-        case .markRead: .markRead
-        case .markUnread: .markUnread
-        case .flag: .flag
-        case .unflag: .unflag
-        case .move: .move
-        case .addLabel: .addLabel
-        case .removeLabel: .removeLabel
-        case .labelCommand: .labelCommand
+        case .uploadNodeDraft: .uploadNodeDraft
         }
     }
 
@@ -458,14 +584,15 @@ public enum PlainpostForegroundOperation: Sendable {
         case .replaceAccountCredentials(let value): payload = try Self.encode(value)
         case .googleAccountAdd(let value): payload = try Self.encode(value)
         case .replaceGoogleAccountCredential(let value): payload = try Self.encode(value)
+        case .microsoftAccountAdd(let value): payload = try Self.encode(value)
+        case .replaceMicrosoftAccountCredential(let value): payload = try Self.encode(value)
+        case .switchGoogleAccountToAppPassword(let value): payload = try Self.encode(value)
         case .deleteAccount(let value): payload = try Self.encode(value)
         case .deliverDirectDraft(let value): payload = try Self.encode(value)
         case .deliverBrowserReply(let value): payload = try Self.encode(value)
-        case .archive(let value), .delete(let value), .markRead(let value), .markUnread(let value),
-            .flag(let value), .unflag(let value), .move(let value):
+        case .delete(let value):
             payload = try Self.encode(value)
-        case .addLabel(let value), .removeLabel(let value), .labelCommand(let value):
-            payload = try Self.encode(value)
+        case .uploadNodeDraft(let value): payload = try Self.encode(value)
         }
         guard
             let request = PlainpostForegroundOperationRequestDTO(
@@ -492,19 +619,24 @@ public enum PlainpostForegroundOperation: Sendable {
         case .googleAccountAdd: self = .googleAccountAdd(try Self.decode(payload))
         case .replaceGoogleAccountCredential:
             self = .replaceGoogleAccountCredential(try Self.decode(payload))
+        case .microsoftAccountAdd: self = .microsoftAccountAdd(try Self.decode(payload))
+        case .replaceMicrosoftAccountCredential:
+            self = .replaceMicrosoftAccountCredential(try Self.decode(payload))
+        case .switchGoogleAccountToAppPassword:
+            self = .switchGoogleAccountToAppPassword(try Self.decode(payload))
         case .deleteAccount: self = .deleteAccount(try Self.decode(payload))
         case .deliverDirectDraft: self = .deliverDirectDraft(try Self.decode(payload))
         case .deliverBrowserReply: self = .deliverBrowserReply(try Self.decode(payload))
-        case .archive: self = .archive(try Self.decode(payload))
         case .delete: self = .delete(try Self.decode(payload))
-        case .markRead: self = .markRead(try Self.decode(payload))
-        case .markUnread: self = .markUnread(try Self.decode(payload))
-        case .flag: self = .flag(try Self.decode(payload))
-        case .unflag: self = .unflag(try Self.decode(payload))
-        case .move: self = .move(try Self.decode(payload))
-        case .addLabel: self = .addLabel(try Self.decode(payload))
-        case .removeLabel: self = .removeLabel(try Self.decode(payload))
-        case .labelCommand: self = .labelCommand(try Self.decode(payload))
+        // Retired (agent-actions section 16): the Mac's open and the Local API's read state are PerformActions.
+        case .markRead, .markUnread: throw PlainpostForegroundOperationError.invalidEnvelope
+        // Retired (client-runtime A5): the star and Move go store first over the core channel.
+        case .flag, .unflag, .move: throw PlainpostForegroundOperationError.invalidEnvelope
+        // Retired (agent-actions slice 9): a person's labels and batches are PerformActions over the core channel.
+        case .labelCommand, .journalArchiveBatch, .dispatchArchiveBatch: throw PlainpostForegroundOperationError.invalidEnvelope
+        // Retired (agent-actions slice 8): the CLI's Done and labels are the person's PerformActions too.
+        case .archive, .addLabel, .removeLabel: throw PlainpostForegroundOperationError.invalidEnvelope
+        case .uploadNodeDraft: self = .uploadNodeDraft(try Self.decode(payload))
         @unknown default: throw PlainpostForegroundOperationError.invalidEnvelope
         }
         try validate()
@@ -560,6 +692,19 @@ public enum PlainpostForegroundOperation: Sendable {
             try Self.requireToken(input.accessToken)
             try Self.requireToken(input.refreshToken)
             try Self.require(input.accessTokenExpiresAt.isFinite && input.accessTokenExpiresAt > 0)
+        case .microsoftAccountAdd(let input):
+            try Self.requireBounded(input.displayName, maximum: 512)
+            try Self.requireIdentity(input.email)
+            try Self.requireMicrosoftAuthorization(
+                code: input.code, verifier: input.verifier, redirectURI: input.redirectURI)
+        case .replaceMicrosoftAccountCredential(let input):
+            try Self.requireStableID(input.accountID)
+            try Self.requireIdentity(input.email)
+            try Self.requireMicrosoftAuthorization(
+                code: input.code, verifier: input.verifier, redirectURI: input.redirectURI)
+        case .switchGoogleAccountToAppPassword(let input):
+            try Self.requireStableID(input.accountID)
+            try Self.requireBounded(input.appPassword, maximum: 1_024)
         case .deleteAccount(let input):
             try Self.requireStableID(input.accountID)
         case .deliverDirectDraft(let input):
@@ -570,46 +715,27 @@ public enum PlainpostForegroundOperation: Sendable {
             try Self.requireStableID(input.draftID)
             try Self.requireBounded(input.expectedHash, maximum: 512)
             try Self.requireBounded(input.idempotencyKey, maximum: 128)
-        case .archive(let input):
-            try Self.requireStableID(input.messageID)
-            try Self.requireStableMailbox(input.archiveMailbox ?? "Archive")
-            try Self.requireSourceCopy(input)
-            try Self.require(!input.permanent)
         case .delete(let input):
+            // Only an erase (agent-actions slice 8): a move to Trash is `mail.trash` on the core channel.
             try Self.requireStableID(input.messageID)
-            try Self.require(input.archiveMailbox == nil)
+            try Self.require(input.permanent && input.archiveMailbox == nil)
             try Self.requireSourceCopy(input)
-        case .markRead(let input), .markUnread(let input):
-            try Self.requireStableID(input.messageID)
-            try Self.require(input.archiveMailbox == nil)
-            try Self.require(!input.permanent && input.sourceMailbox == nil && input.sourceUID == nil)
-        case .flag(let input), .unflag(let input):
-            try Self.requireStableID(input.messageID)
-            try Self.require(input.archiveMailbox == nil && !input.permanent)
-            try Self.requireSourceCopy(input)
-        case .move(let input):
-            try Self.requireStableID(input.messageID)
-            guard let destination = input.archiveMailbox else { throw PlainpostForegroundOperationError.invalidEnvelope }
-            try Self.requireStableMailbox(destination)
-            try Self.require(!input.permanent)
-            try Self.requireSourceCopy(input)
-        case .addLabel(let input), .removeLabel(let input), .labelCommand(let input):
-            try Self.requireStableID(input.labelID)
-            try Self.requireStableID(input.messageID)
+        case .uploadNodeDraft(let input):
+            try Self.requireStableID(input.draftID)
+            try Self.requireBounded(input.expectedHash, maximum: 512)
+            try Self.require(input.baseRevision.map { UInt64($0) != nil } ?? true)
         }
     }
 
     private static func validate(_ input: PlainpostAIOperationInput) throws {
         switch input.operation {
         case .summarizeThread, .summarizeMessage, .translateMessage, .answerThreadQuestion,
-            .answerMailboxQuestion, .draftReply, .rewriteDraft, .classifyMessage:
+            .answerMailboxQuestion, .draftReply, .rewriteDraft, .classifyMessage, .autoDraft:
             try requireStableID(input.recordID)
         case .recategorizeInbox:
             try require(input.recordID.isEmpty)
-        case .rebuildIndex:
-            if !input.recordID.isEmpty {
-                try requireStableID(input.recordID)
-            }
+        case .learnWritingStyle:
+            try require(input.recordID == WritingStyle.recordID)
         }
         try requireBounded(input.providerID, maximum: 512)
         if let modelID = input.modelID { try requireBounded(modelID, maximum: 512) }
@@ -666,6 +792,19 @@ public enum PlainpostForegroundOperation: Sendable {
         )
     }
 
+    /// A Microsoft code, its PKCE verifier (RFC 7636: 43–128 unreserved
+    /// characters) and a bounded http(s)/custom redirect. The service checks
+    /// the redirect against its own client before any exchange.
+    private static func requireMicrosoftAuthorization(code: String, verifier: String, redirectURI: String) throws {
+        try requireToken(code)
+        try require((43...128).contains(verifier.utf8.count))
+        try require(verifier.unicodeScalars.allSatisfy {
+            CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~").contains($0)
+        })
+        try requireBounded(redirectURI, maximum: 512)
+        try require(URLComponents(string: redirectURI)?.scheme != nil)
+    }
+
     private static func requireIdentity(_ value: String) throws {
         try requireBounded(value, maximum: 320)
         try require(value.contains("@"))
@@ -709,19 +848,14 @@ public enum PlainpostForegroundOperationResult: Sendable {
     case replaceAccountCredentials
     case googleAccountAdd(PlainpostAccountSetupSemanticResult)
     case replaceGoogleAccountCredential
+    case microsoftAccountAdd(PlainpostAccountSetupSemanticResult)
+    case replaceMicrosoftAccountCredential
+    case switchGoogleAccountToAppPassword
     case deleteAccount
     case deliverDirectDraft(PlainpostDirectDraftDeliverySemanticResult)
     case deliverBrowserReply(PlainpostBrowserReplyDeliverySemanticResult)
-    case archive(PlainpostMailActionSemanticResult)
     case delete(PlainpostMailActionSemanticResult)
-    case markRead(PlainpostMailActionSemanticResult)
-    case markUnread(PlainpostMailActionSemanticResult)
-    case flag(PlainpostMailActionSemanticResult)
-    case unflag(PlainpostMailActionSemanticResult)
-    case move(PlainpostMailActionSemanticResult)
-    case addLabel
-    case removeLabel
-    case labelCommand
+    case uploadNodeDraft(PlainpostNodeDraftUploadSemanticResult)
 
     public var kind: PlainpostForegroundOperationKind {
         switch self {
@@ -736,19 +870,14 @@ public enum PlainpostForegroundOperationResult: Sendable {
         case .replaceAccountCredentials: .replaceAccountCredentials
         case .googleAccountAdd: .googleAccountAdd
         case .replaceGoogleAccountCredential: .replaceGoogleAccountCredential
+        case .microsoftAccountAdd: .microsoftAccountAdd
+        case .replaceMicrosoftAccountCredential: .replaceMicrosoftAccountCredential
+        case .switchGoogleAccountToAppPassword: .switchGoogleAccountToAppPassword
         case .deleteAccount: .deleteAccount
         case .deliverDirectDraft: .deliverDirectDraft
         case .deliverBrowserReply: .deliverBrowserReply
-        case .archive: .archive
         case .delete: .delete
-        case .markRead: .markRead
-        case .markUnread: .markUnread
-        case .flag: .flag
-        case .unflag: .unflag
-        case .move: .move
-        case .addLabel: .addLabel
-        case .removeLabel: .removeLabel
-        case .labelCommand: .labelCommand
+        case .uploadNodeDraft: .uploadNodeDraft
         }
     }
 
@@ -757,33 +886,12 @@ public enum PlainpostForegroundOperationResult: Sendable {
     ) -> Bool {
         guard kind == operation.kind else { return false }
         switch (self, operation) {
-        case let (.archive(result), .archive(input)):
-            return result.messageID == input.messageID
-                && ArchiveMailbox.answers(result.mailboxPath, requested: input.archiveMailbox)
-                && !result.isDeleted
         case let (.delete(result), .delete(input)):
-            guard result.messageID == input.messageID else { return false }
-            if input.permanent {
-                // Only an erase answers an explicit Delete Permanently. The message
-                // may remain (another copy, say in Sent), so isDeleted isn't required.
-                return result.deleteOutcome == .deletedPermanently
-            }
-            switch result.deleteOutcome {
-            case .movedToTrash?, .alreadyInTrash?:
-                // A plain delete succeeds by moving to Trash, or finding it there.
-                return !result.isDeleted
-            case .deletedPermanently?:
-                return false // a plain delete never erases
-            case nil:
-                // A Sync Node delete (or an older peer) reports it as deleted.
-                return result.isDeleted
-            }
-        case let (.markRead(result), .markRead(input)):
-            return result.messageID == input.messageID
-                && result.seen == true
-        case let (.markUnread(result), .markUnread(input)):
-            return result.messageID == input.messageID
-                && result.seen == false
+            // Only an erase answers a Delete Permanently (the only delete left). The message may remain (another
+            // copy, say in Sent), so isDeleted isn't required.
+            return result.messageID == input.messageID && input.permanent && result.deleteOutcome == .deletedPermanently
+        case let (.uploadNodeDraft(result), .uploadNodeDraft(input)):
+            return result.draftID == input.draftID
         default:
             return true
         }
@@ -795,16 +903,16 @@ public enum PlainpostForegroundOperationResult: Sendable {
         case .inboxSync(let value), .historicalSync(let value): payload = try Self.encode(value)
         case .ai(let value), .translateMessage(let value): payload = try Self.encode(value)
         case .approveSend, .denySend, .replaceAccountCredentials, .replaceGoogleAccountCredential,
-            .deleteAccount, .addLabel, .removeLabel,
-            .labelCommand:
+            .replaceMicrosoftAccountCredential, .switchGoogleAccountToAppPassword, .deleteAccount:
             payload = try Self.encode(PlainpostEmptySemanticPayload())
-        case .accountAdd(let value), .googleAccountAdd(let value): payload = try Self.encode(value)
+        case .accountAdd(let value), .googleAccountAdd(let value), .microsoftAccountAdd(let value):
+            payload = try Self.encode(value)
         case .accountTest(let value): payload = try Self.encode(value)
         case .deliverDirectDraft(let value): payload = try Self.encode(value)
         case .deliverBrowserReply(let value): payload = try Self.encode(value)
-        case .archive(let value), .delete(let value), .markRead(let value), .markUnread(let value),
-            .flag(let value), .unflag(let value), .move(let value):
+        case .delete(let value):
             payload = try Self.encode(value)
+        case .uploadNodeDraft(let value): payload = try Self.encode(value)
         }
         guard
             let response = PlainpostForegroundOperationResultDTO(
@@ -840,27 +948,25 @@ public enum PlainpostForegroundOperationResult: Sendable {
         case .replaceGoogleAccountCredential:
             try Self.decodeEmpty(payload)
             self = .replaceGoogleAccountCredential
+        case .microsoftAccountAdd: self = .microsoftAccountAdd(try Self.decode(payload))
+        case .replaceMicrosoftAccountCredential:
+            try Self.decodeEmpty(payload)
+            self = .replaceMicrosoftAccountCredential
+        case .switchGoogleAccountToAppPassword:
+            try Self.decodeEmpty(payload)
+            self = .switchGoogleAccountToAppPassword
         case .deleteAccount:
             try Self.decodeEmpty(payload)
             self = .deleteAccount
         case .deliverDirectDraft: self = .deliverDirectDraft(try Self.decode(payload))
         case .deliverBrowserReply: self = .deliverBrowserReply(try Self.decode(payload))
-        case .archive: self = .archive(try Self.decode(payload))
         case .delete: self = .delete(try Self.decode(payload))
-        case .markRead: self = .markRead(try Self.decode(payload))
-        case .markUnread: self = .markUnread(try Self.decode(payload))
-        case .flag: self = .flag(try Self.decode(payload))
-        case .unflag: self = .unflag(try Self.decode(payload))
-        case .move: self = .move(try Self.decode(payload))
-        case .addLabel:
-            try Self.decodeEmpty(payload)
-            self = .addLabel
-        case .removeLabel:
-            try Self.decodeEmpty(payload)
-            self = .removeLabel
-        case .labelCommand:
-            try Self.decodeEmpty(payload)
-            self = .labelCommand
+        // Retired (client-runtime A5): the star and Move go store first over the core channel.
+        case .flag, .unflag, .move: throw PlainpostForegroundOperationError.invalidEnvelope
+        // Retired (agent-actions slices 8 and 9, section 16).
+        case .labelCommand, .journalArchiveBatch, .dispatchArchiveBatch, .archive, .addLabel, .removeLabel, .markRead, .markUnread:
+            throw PlainpostForegroundOperationError.invalidEnvelope
+        case .uploadNodeDraft: self = .uploadNodeDraft(try Self.decode(payload))
         @unknown default: throw PlainpostForegroundOperationError.invalidEnvelope
         }
     }
@@ -913,7 +1019,13 @@ public final class PlainpostServiceOperationAdapter: PlainpostOperationClientPro
     {
         let operation: PlainpostForegroundOperation =
             input.operation == .translateMessage ? .translateMessage(input) : .ai(input)
-        let result = try await serviceClient.perform(operation)
+        let result: PlainpostForegroundOperationResult
+        do {
+            result = try await serviceClient.perform(operation)
+        } catch PlainpostServiceClientError.aiProviderFailed(let failure) {
+            // Same error the iPhone's in-process runtime throws, so every AI screen reads one shape.
+            throw PlainpostError.validationFailed(failure.message)
+        }
         switch result {
         case .ai(let value), .translateMessage(let value): return value
         default: throw PlainpostForegroundOperationError.unexpectedResult
@@ -935,6 +1047,26 @@ public final class PlainpostServiceOperationAdapter: PlainpostOperationClientPro
         )
         guard case .ai = try await serviceClient.perform(.ai(enqueueInput))
         else { throw PlainpostForegroundOperationError.unexpectedResult }
+    }
+
+    public func enqueueWritingStyleLearning(_ input: PlainpostAIOperationInput) async throws -> String {
+        let enqueueInput = PlainpostAIOperationInput(
+            operation: .learnWritingStyle, recordID: WritingStyle.recordID, providerID: input.providerID,
+            modelID: input.modelID, enqueueOnly: true
+        )
+        guard case .ai(let result) = try await serviceClient.perform(.ai(enqueueInput))
+        else { throw PlainpostForegroundOperationError.unexpectedResult }
+        return result.jobID
+    }
+
+    public func enqueueAutoDrafts(messageIDs: [MessageID], providerID: String) async throws {
+        for messageID in messageIDs {
+            let input = PlainpostAIOperationInput(
+                operation: .autoDraft, recordID: messageID.rawValue, providerID: providerID, enqueueOnly: true
+            )
+            guard case .ai = try await serviceClient.perform(.ai(input))
+            else { throw PlainpostForegroundOperationError.unexpectedResult }
+        }
     }
 
     public func approveSend(requestID: SendRequestID, approvedBy: String) async throws {

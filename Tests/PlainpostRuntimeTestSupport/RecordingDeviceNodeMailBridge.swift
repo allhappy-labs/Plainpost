@@ -30,9 +30,33 @@ public actor RecordingDeviceNodeMailBridge: DeviceNodeMailBridging {
         await onWake?()
     }
 
+    /// The runtime's work after a pass that brought mail in; `mirrored(_:)` runs it.
+    public private(set) var afterMirroring: (@Sendable ([AccountID]) async -> Void)?
+    public func setAfterMirroring(_ work: (@Sendable ([AccountID]) async -> Void)?) { afterMirroring = work }
+    /// Stands in for a mirror pass that brought mail in for `accountIDs`.
+    public func mirrored(_ accountIDs: [AccountID]) async { await afterMirroring?(accountIDs) }
+
+    /// What `mirrorPasses` answers; nil answers an idle mirror whose every wake ran a pass that has ended (as a real
+    /// mirror's woken pass does).
+    public var passes: (@Sendable () -> DeviceNodeMirrorPasses)?
+    public func setPasses(_ passes: @escaping @Sendable () -> DeviceNodeMirrorPasses) { self.passes = passes }
+    public var mirrorPasses: DeviceNodeMirrorPasses { passes?() ?? DeviceNodeMirrorPasses(inFlight: false, finished: mirrorWakes) }
+
+    public private(set) var mirrorWakes = 0
+    public func wakeMirror() async {
+        mirrorWakes += 1
+        await onWake?()
+    }
+
+    /// Runs inside each perform, after it is recorded and before it answers: as the Node's
+    /// round trip would, it can hold the answer back.
+    public var onPerform: (@Sendable () async -> Void)?
+    public func setOnPerform(_ hook: @escaping @Sendable () async -> Void) { onPerform = hook }
+
     public func perform(_ kind: MailIntentKind, messageID: MessageID, folder: String?) async throws -> DeviceNodeMailOutcome {
         performed.append((kind, messageID))
         performedFolders.append(folder)
+        await onPerform?()
         return outcome
     }
 

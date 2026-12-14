@@ -13,11 +13,11 @@ final class AskMailActionCoordinatorTests: XCTestCase {
         let recorder = Recorder()
         let coordinator = AskMailActionCoordinator(
             sleep: { _ in try await grace.sleep() },
-            perform: { _, id in await recorder.append(id); return true })
+            perform: perEach { _, id in await recorder.append(id); return true })
         coordinator.apply(.markRead, blockID: "b", sections: markReadSection())
-        await grace.entered.wait()
+        await bounded("grace.entered") { await grace.entered.wait() }
         grace.release()
-        await coordinator.waitForIdle()
+        await bounded("the coordinator goes idle") { await coordinator.waitForIdle() }
         let performed = await recorder.ids
         XCTAssertEqual(performed, [MessageID("a")], "control: the same setup performs when nobody taps Undo")
         XCTAssertEqual(grace.outcome, .released)
@@ -28,14 +28,14 @@ final class AskMailActionCoordinatorTests: XCTestCase {
         let recorder = Recorder()
         let coordinator = AskMailActionCoordinator(
             sleep: { _ in try await grace.sleep() },
-            perform: { _, id in await recorder.append(id); return true })
+            perform: perEach { _, id in await recorder.append(id); return true })
         coordinator.apply(.markRead, blockID: "b", sections: markReadSection())
         XCTAssertEqual(coordinator.receipts["b/n"]?.text, "Marked 1 notification read")
         XCTAssertEqual(coordinator.receipts["b/n"]?.canUndo, true)
-        await grace.entered.wait()
+        await bounded("grace.entered") { await grace.entered.wait() }
 
         coordinator.undo(blockID: "b", sectionID: "n")
-        await grace.exited.wait()
+        await bounded("grace.exited") { await grace.exited.wait() }
         grace.release()
 
         // Undo cancelled the grace sleep itself, so the commit task ended on its cancellation path.
@@ -46,59 +46,62 @@ final class AskMailActionCoordinatorTests: XCTestCase {
     }
 
     func testBatchSettledFiresOncePerCommittedSectionAndNotForUndone() async {
-        let sleeps = FirstSleepWaitsForCancellation()
+        // Every grace sleep waits for the test to open the gate or for its task's cancellation (Undo): which task
+        // reaches its sleep first is up to the scheduler, so nothing here depends on that order.
+        let sleeps = GraceGate()
         let recorder = Recorder()
-        var settled = 0
         let coordinator = AskMailActionCoordinator(
             sleep: { _ in try await sleeps.sleep() },
-            perform: { _, id in await recorder.append(id); return id != MessageID("gone") },
-            onBatchSettled: { settled += 1 })
+            perform: perEach { _, id in await recorder.append(id); return id != MessageID("gone") })
         coordinator.apply(.markRead, blockID: "b", sections: [(id: "u", noun: "notifications",
             messageIDs: [MessageID("undone")], total: 1)])
         coordinator.undo(blockID: "b", sectionID: "u")
         coordinator.apply(.archive, blockID: "b", sections: [(id: "l", noun: "newsletters",
             messageIDs: [MessageID("a"), MessageID("gone"), MessageID("c")], total: 3)])
-        await coordinator.waitForIdle()
+        // The undone action's sleep ends on its cancellation, before the gate opens.
+        await bounded("the undone action's grace sleep ends cancelled") { await sleeps.cancelled(1) }
+        sleeps.open()
+        await bounded("the committed action finishes") { await coordinator.waitForIdle() }
 
-        XCTAssertEqual(settled, 1)
         let ids = await recorder.ids
         XCTAssertEqual(ids, [MessageID("a"), MessageID("gone"), MessageID("c")])
-        XCTAssertEqual(coordinator.receipts["b/l"]?.text, "Archived 2 of 3 newsletters · 1 failed")
+        XCTAssertEqual(coordinator.receipts["b/l"]?.text, "Marked 2 of 3 newsletters Done · 1 failed")
+        XCTAssertNil(coordinator.receipts["b/u"])
     }
 
     func testCommitSkipsFailedMessagesAndReportsAppliedCount() async {
         let coordinator = AskMailActionCoordinator(
             sleep: { _ in },
-            perform: { _, id in id != MessageID("gone") })
+            perform: perEach { _, id in id != MessageID("gone") })
         coordinator.apply(.archive, blockID: "b", sections: [(id: "l", noun: "newsletters",
             messageIDs: [MessageID("a"), MessageID("gone"), MessageID("c")], total: 3)])
-        await coordinator.waitForIdle()
+        await bounded("the coordinator goes idle") { await coordinator.waitForIdle() }
         XCTAssertEqual(coordinator.receipts["b/l"]?.phase, .done(applied: 2))
-        XCTAssertEqual(coordinator.receipts["b/l"]?.text, "Archived 2 of 3 newsletters · 1 failed")
+        XCTAssertEqual(coordinator.receipts["b/l"]?.text, "Marked 2 of 3 newsletters Done · 1 failed")
         XCTAssertEqual(coordinator.receipts["b/l"]?.canUndo, false)
     }
 
     func testPendingActionSurvivesReset() async {
         let counter = Counter()
-        let coordinator = AskMailActionCoordinator(sleep: { _ in }, perform: { _, _ in await counter.increment(); return true })
+        let coordinator = AskMailActionCoordinator(sleep: { _ in }, perform: perEach { _, _ in await counter.increment(); return true })
         coordinator.apply(.markRead, blockID: "b", sections: [(id: "n", noun: "notifications", messageIDs: [MessageID("a")], total: 1)])
         coordinator.reset()
-        await coordinator.waitForIdle()
+        await bounded("the coordinator goes idle") { await coordinator.waitForIdle() }
         let performed = await counter.value
         XCTAssertEqual(performed, 1)
     }
 
     func testResetDropsFinishedReceipts() async {
-        let coordinator = AskMailActionCoordinator(sleep: { _ in }, perform: { _, _ in true })
+        let coordinator = AskMailActionCoordinator(sleep: { _ in }, perform: perEach { _, _ in true })
         coordinator.apply(.markRead, blockID: "b", sections: [(id: "n", noun: "notifications", messageIDs: [MessageID("a")], total: 1)])
-        await coordinator.waitForIdle()
+        await bounded("the coordinator goes idle") { await coordinator.waitForIdle() }
         XCTAssertEqual(coordinator.receipts["b/n"]?.phase, .done(applied: 1))
         coordinator.reset()
         XCTAssertNil(coordinator.receipts["b/n"])
     }
 
     func testMarkUnreadText() {
-        let coordinator = AskMailActionCoordinator(sleep: { _ in try await Task.sleep(for: .seconds(60)) }, perform: { _, _ in true })
+        let coordinator = AskMailActionCoordinator(sleep: { _ in try await Task.sleep(for: .seconds(60)) }, perform: perEach { _, _ in true })
         coordinator.apply(.markUnread, blockID: "b", sections: [(id: "n", noun: "notifications", messageIDs: [MessageID("a")], total: 1)])
         XCTAssertEqual(coordinator.receipts["b/n"]?.text, "Marked 1 notification unread")
         coordinator.undo(blockID: "b", sectionID: "n")
@@ -116,7 +119,7 @@ final class AskMailActionCoordinatorTests: XCTestCase {
     }
 
     func testPartialSelectionText() {
-        let coordinator = AskMailActionCoordinator(sleep: { _ in try await Task.sleep(for: .seconds(60)) }, perform: { _, _ in true })
+        let coordinator = AskMailActionCoordinator(sleep: { _ in try await Task.sleep(for: .seconds(60)) }, perform: perEach { _, _ in true })
         coordinator.apply(.markRead, blockID: "b", sections: [(id: "n", noun: "notifications",
             messageIDs: (0..<20).map { MessageID("m\($0)") }, total: 21)])
         XCTAssertEqual(coordinator.receipts["b/n"]?.text, "Marked 20 of 21 notifications read")
@@ -128,15 +131,15 @@ final class AskMailActionCoordinatorTests: XCTestCase {
         let recorder = Recorder()
         let coordinator = AskMailActionCoordinator(
             sleep: { _ in },
-            perform: { _, id in await recorder.append(id); return true })
+            perform: perEach { _, id in await recorder.append(id); return true })
         coordinator.apply(.markRead, blockID: "b", sections: [(id: "n", noun: "notifications", messageIDs: [MessageID("a")], total: 1)])
         let succeeded = coordinator.apply(.archive, blockID: "b", sections: [(id: "n", noun: "newsletters", messageIDs: [MessageID("z")], total: 1)])
         XCTAssertTrue(succeeded)
-        await coordinator.waitForIdle()
+        await bounded("the coordinator goes idle") { await coordinator.waitForIdle() }
         let ids = await recorder.ids
         XCTAssertEqual(ids, [MessageID("z")])
         XCTAssertEqual(coordinator.receipts["b/n"]?.phase, .done(applied: 1))
-        XCTAssertEqual(coordinator.receipts["b/n"]?.text, "Archived 1 newsletter")
+        XCTAssertEqual(coordinator.receipts["b/n"]?.text, "Marked 1 newsletter Done")
     }
 
     func testReapplyWhileApplyingIsRefused() async {
@@ -144,21 +147,21 @@ final class AskMailActionCoordinatorTests: XCTestCase {
         let recorder = Recorder()
         let coordinator = AskMailActionCoordinator(
             sleep: { _ in },
-            perform: { _, id in
+            perform: perEach { _, id in
                 if id == MessageID("a") { await gate.pass() }
                 await recorder.append(id)
                 return true
             })
         coordinator.apply(.markRead, blockID: "b", sections: [(id: "n", noun: "notifications",
             messageIDs: [MessageID("a"), MessageID("b")], total: 2)])
-        await gate.entered.wait()
+        await bounded("gate.entered") { await gate.entered.wait() }
         XCTAssertEqual(coordinator.receipts["b/n"]?.phase, .applying)
 
         let succeeded = coordinator.apply(.archive, blockID: "b", sections: [(id: "n", noun: "notifications", messageIDs: [MessageID("z")], total: 1)])
         XCTAssertFalse(succeeded)
 
         gate.release()
-        await coordinator.waitForIdle()
+        await bounded("the coordinator goes idle") { await coordinator.waitForIdle() }
         let ids = await recorder.ids
         XCTAssertEqual(ids, [MessageID("a"), MessageID("b")])
         XCTAssertEqual(coordinator.receipts["b/n"]?.phase, .done(applied: 2))
@@ -170,13 +173,13 @@ final class AskMailActionCoordinatorTests: XCTestCase {
         let recorder = Recorder()
         let coordinator = AskMailActionCoordinator(
             sleep: { _ in },
-            perform: { _, id in
+            perform: perEach { _, id in
                 await gate.pass()
                 await recorder.append(id)
                 return true
             })
         coordinator.apply(.markRead, blockID: "b", sections: [(id: "n", noun: "notifications", messageIDs: [MessageID("a")], total: 1)])
-        await gate.entered.wait()
+        await bounded("gate.entered") { await gate.entered.wait() }
         XCTAssertEqual(coordinator.receipts["b/n"]?.phase, .applying)
         XCTAssertEqual(coordinator.receipts["b/n"]?.canUndo, false)
 
@@ -184,10 +187,23 @@ final class AskMailActionCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.receipts["b/n"]?.phase, .applying)
 
         gate.release()
-        await coordinator.waitForIdle()
+        await bounded("the coordinator goes idle") { await coordinator.waitForIdle() }
         let ids = await recorder.ids
         XCTAssertEqual(ids, [MessageID("a")])
         XCTAssertEqual(coordinator.receipts["b/n"]?.phase, .done(applied: 1))
+    }
+
+    /// Waits for `operation` for at most `timeout` seconds: a lost wake-up fails the test instead of hanging the run
+    /// (this class once hung an iOS run for 27 to 67 minutes).
+    private func bounded(
+        _ what: String, timeout: TimeInterval = 10, _ operation: @escaping @MainActor () async -> Void
+    ) async {
+        let done = expectation(description: what)
+        Task { @MainActor in
+            await operation()
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: timeout)
     }
 }
 
@@ -198,13 +214,72 @@ private actor Recorder {
     func append(_ id: MessageID) { ids.append(id) }
 }
 
-/// The first grace sleep lasts until its task is cancelled (the undone action); later ones end at once.
-private final class FirstSleepWaitsForCancellation: @unchecked Sendable {
+/// Grace sleeps that last until `open()` or until their task is cancelled (Undo), whichever comes first: one
+/// already cancelled when it starts ends at once. `cancelled(_:)` waits until that many have ended cancelled.
+private final class GraceGate: @unchecked Sendable {
     private let lock = NSLock()
-    private var calls = 0
+    private var isOpen = false
+    private var sleeping: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var cancelledBeforeWaiting: Set<UUID> = []
+    private var cancelledCount = 0
+    private var cancelledWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
     func sleep() async throws {
-        let isFirst = lock.withLock { calls += 1; return calls == 1 }
-        if isFirst { try await Task.sleep(for: .seconds(3600)) }
+        let id = UUID()
+        do {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    let outcome: Result<Void, Error>? = lock.withLock {
+                        if cancelledBeforeWaiting.remove(id) != nil { return .failure(CancellationError()) }
+                        if isOpen { return .success(()) }
+                        sleeping[id] = continuation
+                        return nil
+                    }
+                    if let outcome { continuation.resume(with: outcome) }
+                }
+            } onCancel: {
+                // Cancelled before the sleep stored its continuation (the handler runs at once for a task that is
+                // already cancelled): the sleep sees the mark and ends cancelled instead of waiting.
+                let waiting: CheckedContinuation<Void, Error>? = lock.withLock {
+                    if let waiting = sleeping.removeValue(forKey: id) { return waiting }
+                    cancelledBeforeWaiting.insert(id)
+                    return nil
+                }
+                waiting?.resume(throwing: CancellationError())
+            }
+        } catch {
+            noteCancelled()
+            throw error
+        }
+    }
+
+    func open() {
+        let toResume: [CheckedContinuation<Void, Error>] = lock.withLock {
+            isOpen = true
+            defer { sleeping = [:] }
+            return Array(sleeping.values)
+        }
+        toResume.forEach { $0.resume() }
+    }
+
+    func cancelled(_ count: Int) async {
+        await withCheckedContinuation { continuation in
+            let reached = lock.withLock {
+                if cancelledCount < count { cancelledWaiters.append((count, continuation)) }
+                return cancelledCount >= count
+            }
+            if reached { continuation.resume() }
+        }
+    }
+
+    private func noteCancelled() {
+        let ready: [CheckedContinuation<Void, Never>] = lock.withLock {
+            cancelledCount += 1
+            let ready = cancelledWaiters.filter { $0.count <= cancelledCount }.map(\.continuation)
+            cancelledWaiters.removeAll { $0.count <= cancelledCount }
+            return ready
+        }
+        ready.forEach { $0.resume() }
     }
 }
 
@@ -295,3 +370,16 @@ private final class PerformGate: @unchecked Sendable {
     func release() { released.open() }
 }
 
+
+/// A section's action as each of its messages answers it: the coordinator sends a section as one call (one
+/// `PerformAction`, agent-actions slice 9) and counts what changed.
+@MainActor
+private func perEach(
+    _ body: @escaping @MainActor (InboxMailAction, MessageID) async -> Bool
+) -> @MainActor (InboxMailAction, [MessageID]) async -> Int {
+    { action, ids in
+        var applied = 0
+        for id in ids where await body(action, id) { applied += 1 }
+        return applied
+    }
+}

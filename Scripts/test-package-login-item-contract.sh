@@ -142,6 +142,7 @@ prepare_packaging_fixture() {
     copy_repository_file Support/PlainpostBackgroundAgent/Info.plist
     copy_repository_file Support/PlainpostService/Info.plist
     copy_repository_file Support/PlainpostService/PlainpostService.entitlements
+    copy_repository_file Support/PlainpostApp/Resources/PlainpostNotification.caf
     write_executable .build/debug/PlainpostBackgroundAgent "background-agent sentinel"
     write_executable .build/debug/PlainpostBrowserBridge "browser-bridge sentinel"
     write_executable .build/debug/PlainpostService "service sentinel"
@@ -149,6 +150,8 @@ prepare_packaging_fixture() {
     native_app="$fixture_root/.build/xcode-derived/Build/Products/Debug/Plainpost.app"
     /bin/mkdir -p "$native_app/Contents/MacOS"
     /bin/cp "$repo_root/Support/PlainpostApp/Info.plist" "$native_app/Contents/Info.plist"
+    /bin/mkdir -p "$native_app/Contents/Resources"
+    printf 'icon sentinel' > "$native_app/Contents/Resources/AppIcon.icns"
     write_executable \
         .build/xcode-derived/Build/Products/Debug/Plainpost.app/Contents/MacOS/Plainpost \
         "native-app sentinel"
@@ -162,6 +165,7 @@ prepare_packaging_fixture() {
 run_packaging() {
     script_arguments=()
     run_fixture_script package-app-bundle.sh \
+        "$@" \
         PLAINPOST_PACKAGE_TEST_MODE=1 \
         PLAINPOST_PACKAGE_TEST_ROOT="$fixture_root" \
         PLAINPOST_RUNTIME_STOP_TEST_MODE=1 \
@@ -170,7 +174,8 @@ run_packaging() {
         PLAINPOST_CODESIGN_IDENTITY= \
         PLAINPOST_PACKAGE_TEST_XCODEBUILD_COMMAND="$fixture_root/fake-xcodebuild.sh" \
         PLAINPOST_PACKAGE_TEST_CODESIGN_COMMAND="$fixture_root/fake-codesign.sh" \
-        PLAINPOST_PACKAGE_TEST_PROFILE_DECODER_COMMAND="$fixture_root/fake-profile-decoder.sh"
+        PLAINPOST_PACKAGE_TEST_PROFILE_DECODER_COMMAND="$fixture_root/fake-profile-decoder.sh" \
+        "$@"
 }
 
 # --- 1. The package carries the login item next to the service agent. ------
@@ -215,6 +220,17 @@ require_plist_value "$service_plist" \
     BundleProgram "Contents/Library/Helpers/PlainpostService.app/Contents/MacOS/PlainpostService"
 pass "service agent keeps RunAtLoad and KeepAlive for mirror uptime"
 
+# The service posts this Mac's Send Later and follow-up alerts (#95): its
+# bundle carries the app's icon and alert sound.
+service_helper="$packaged_bundle/Contents/Library/Helpers/PlainpostService.app"
+require_plist_value "$service_helper/Contents/Info.plist" CFBundleIconFile AppIcon
+[[ "$(/bin/cat "$service_helper/Contents/Resources/AppIcon.icns")" == "icon sentinel" ]] ||
+    fail "the service helper lacks the app's icon"
+/usr/bin/cmp -s "$service_helper/Contents/Resources/PlainpostNotification.caf" \
+    "$repo_root/Support/PlainpostApp/Resources/PlainpostNotification.caf" ||
+    fail "the service helper lacks the app's alert sound"
+pass "service helper carries the app's icon and alert sound for its alerts"
+
 # The app registers exactly the names packaging writes.
 swift_source="$repo_root/Sources/PlainpostCore/PlainpostLoginLaunch.swift"
 /usr/bin/grep -Fq "public static let label = \"$login_label\"" "$swift_source" ||
@@ -224,6 +240,51 @@ swift_source="$repo_root/Sources/PlainpostCore/PlainpostLoginLaunch.swift"
 /usr/bin/grep -Fq 'public static let argument = "--launched-at-login"' "$swift_source" ||
     fail "PlainpostLoginLaunch.argument does not match the packaged argument"
 pass "app login-launch identifiers match the packaged plist"
+
+# --- 1b. Microsoft sign-in keys: only with a valid client ID. -------------
+# Unset means Plainpost's own registration, so no Mac build loses sign-in.
+packaged_app_info="$packaged_bundle/Contents/Info.plist"
+require_plist_value "$packaged_app_info" PlainpostMicrosoftMacOAuthClientID fb30335a-e71a-4f58-a161-2d85c77dae7d
+prepare_packaging_fixture
+run_packaging PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID=
+[[ "$script_status" -eq 0 ]] || fail "packaging without a Microsoft client failed: $script_output"
+packaged_app_info="$packaged_bundle/Contents/Info.plist"
+if plist_value "$packaged_app_info" PlainpostMicrosoftMacOAuthClientID >/dev/null; then
+    fail "a build with an empty PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID carries a Microsoft client"
+fi
+microsoft_fixture_client="00000000-1111-4222-8333-444444444444"
+prepare_packaging_fixture
+run_packaging PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID="$microsoft_fixture_client"
+[[ "$script_status" -eq 0 ]] || fail "packaging with a Microsoft client failed: $script_output"
+packaged_app_info="$packaged_bundle/Contents/Info.plist"
+require_plist_value "$packaged_app_info" PlainpostMicrosoftMacOAuthClientID "$microsoft_fixture_client"
+require_plist_value "$packaged_app_info" PlainpostMicrosoftMacOAuthPersonalAudience YES
+prepare_packaging_fixture
+run_packaging PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID='not-a-client; Delete :CFBundleIdentifier'
+[[ "$script_status" -ne 0 ]] || fail "a malformed Microsoft client ID was packaged"
+[[ "$script_output" == *"must be the Entra application (client) ID"* ]] ||
+    fail "unexpected refusal for a malformed Microsoft client: $script_output"
+prepare_packaging_fixture
+run_packaging PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID="$microsoft_fixture_client" \
+    PLAINPOST_MICROSOFT_OAUTH_PERSONAL_AUDIENCE=NO
+[[ "$script_status" -ne 0 ]] || fail "a work-only Microsoft audience was packaged; Plainpost requires YES"
+[[ "$script_output" == *"PLAINPOST_MICROSOFT_OAUTH_PERSONAL_AUDIENCE must be YES"* ]] ||
+    fail "unexpected refusal for a work-only Microsoft audience: $script_output"
+pass "the Microsoft Mac client is packaged only from a valid client ID with personal accounts"
+
+# The Plainpost Sync beta key is packaged only when PLAINPOST_HOSTED_SYNC_BETA=1.
+prepare_packaging_fixture
+run_packaging
+[[ "$script_status" -eq 0 ]] || fail "fixture packaging failed: $script_output"
+if plist_value "$packaged_bundle/Contents/Info.plist" PlainpostHostedSyncBeta >/dev/null; then
+    fail "the package carries PlainpostHostedSyncBeta without PLAINPOST_HOSTED_SYNC_BETA=1"
+fi
+prepare_packaging_fixture
+run_packaging PLAINPOST_HOSTED_SYNC_BETA=1
+[[ "$script_status" -eq 0 ]] || fail "beta fixture packaging failed: $script_output"
+require_plist_type "$packaged_bundle/Contents/Info.plist" PlainpostHostedSyncBeta bool
+require_plist_value "$packaged_bundle/Contents/Info.plist" PlainpostHostedSyncBeta true
+pass "the Plainpost Sync beta key is packaged only for PLAINPOST_HOSTED_SYNC_BETA=1"
 
 # --- 2. An unsafe executable name never reaches the login plist. ----------
 # '../Info.plist' names a file that exists, so only the name check stops it.

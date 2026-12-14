@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PlainpostTestSupport
 import PlainpostCore
 import PlainpostDB
 
@@ -73,17 +74,14 @@ final class MailSearchServiceTransportTests: XCTestCase {
         )
     }
 
-    func testIndexStateAndRebuildReturnCanonicalReadyState() async throws {
+    func testIndexStateReturnsCanonicalReadyState() async throws {
         let fixture = try MailSearchServiceTransportFixture()
         defer { fixture.removeArtifacts() }
         let service = try fixture.makeSearchService()
 
-        let before = await service.indexState()
-        try await service.rebuildIndex()
-        let after = await service.indexState()
+        let state = await service.indexState()
 
-        XCTAssertEqual(before, .ready)
-        XCTAssertEqual(after, .ready)
+        XCTAssertEqual(state, .ready)
     }
 
     func testInvalidQueryPreservesCanonicalCodeAndUTF16RangeWithoutQueryText() async throws {
@@ -147,39 +145,17 @@ final class MailSearchServiceTransportTests: XCTestCase {
         }
     }
 
-    func testCursorAuthenticationUsesPersistedOwnerOnlyDatabaseSecret() async throws {
+    /// The cursor is signed with the key the core's file holds (`core_store_meta.search_cursor_key`; decision 2),
+    /// so the CLI writes no key file of its own beside the database (P5-S2b retired it).
+    func testCursorKeyLivesInTheCoreFileNotBesideTheDatabase() async throws {
         let fixture = try MailSearchServiceTransportFixture()
         defer { fixture.removeArtifacts() }
-        let keyURL = URL(fileURLWithPath: fixture.databasePath)
-            .appendingPathExtension("search-cursor-key")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: keyURL.path))
-
-        _ = try await fixture.makeSearchService().search(
+        let page = try await fixture.makeSearchService().search(
             MailSearchRequest(query: "project", mode: .messages, limit: 1)
         )
-
-        XCTAssertTrue(FileManager.default.fileExists(atPath: keyURL.path))
-        XCTAssertEqual(try Data(contentsOf: keyURL).count, 32)
-        let attributes = try FileManager.default.attributesOfItem(atPath: keyURL.path)
-        let permissions = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber)
-        XCTAssertEqual(permissions.intValue & 0o777, 0o600)
-    }
-
-    func testCursorKeyPublicationFailsClosedWhenParentDirectoryCannotBeSynced() throws {
-        let fixture = try MailSearchServiceTransportFixture()
-        defer { fixture.removeArtifacts() }
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o300],
-            ofItemAtPath: fixture.directory.path
-        )
-        defer {
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o700],
-                ofItemAtPath: fixture.directory.path
-            )
-        }
-
-        XCTAssertThrowsError(try fixture.makeSearchService())
+        XCTAssertNotNil(page.nextCursor)
+        let keyURL = URL(fileURLWithPath: fixture.databasePath).appendingPathExtension("search-cursor-key")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: keyURL.path))
     }
 
     func testUnavailableDatabaseReturnsCanonicalCodeWithoutQueryOrSnippet() throws {
@@ -365,11 +341,8 @@ private final class MailSearchServiceTransportFixture {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func makeSearchService() throws -> SQLiteMailSearchService {
-        try SQLiteMailSearchService(
-            store: store,
-            databasePath: databasePath
-        )
+    func makeSearchService() throws -> CoreMailSearchService {
+        CoreMailSearchService(store: store)
     }
 
     private func insert(_ message: MessageSummary, uid: Int) throws {
@@ -412,7 +385,7 @@ private enum MailSearchCLIProcess {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        process.waitUntilExit()
+        try process.waitForExit()
 
         return Result(
             status: process.terminationStatus,

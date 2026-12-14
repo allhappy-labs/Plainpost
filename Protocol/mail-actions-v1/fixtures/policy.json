@@ -1,0 +1,3048 @@
+{
+  "kind": "mail-actions-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Decide: an action's catalogue entry, the actor, its grant, the run's context and the facts the core derived → verdict, reason and card. The default matrix of the agent-actions design, section 4.2, with owner decision O1 B (scoped); the external row is origin agent on a surface other than agent_chat (team-foundations design, section 7). entry is a catalogue ID, or an entry of a later slice written out. Go reader: core/policy/actionpolicy TestVectorMailActionPolicy. Swift reader: MailActionsBridgeVectorTests (PlainpostCoreBridgeTests), through the core (DebugMailActionVector) on macOS and iOS.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "human-archive-allows",
+      "doc": "A person's archive runs.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "human-bulk-archive-allows",
+      "doc": "A person's bulk archive runs: no threshold for people.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "human-trash-allows",
+      "doc": "A person's trash runs (Undo puts it back).",
+      "input": {
+        "entry": "mail.trash",
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "human-send-allows",
+      "doc": "A person's Send button is its own confirmation; Undo Send covers it.",
+      "input": {
+        "entry": {
+          "id": "draft.send",
+          "toolName": "send_draft",
+          "capability": "send",
+          "effect": "core",
+          "targets": {
+            "kind": "draft",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "cancel"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "draft_1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "human-erase-confirms",
+      "doc": "Erase asks even a person.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "erase",
+        "card": {
+          "targetCount": 2
+        }
+      }
+    },
+    {
+      "id": "human-cli-archive-allows",
+      "doc": "The person at a terminal is a human actor too.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "human",
+          "surface": "cli"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "human-taint-ignored",
+      "doc": "Taint binds agents, not a person's own action.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": []
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "human-unattended-erase-queues",
+      "doc": "A confirm nobody can answer now waits in the approval queue.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "human",
+          "surface": "cli"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "erase",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "human-confirm-always-entry-confirms",
+      "doc": "An entry that always confirms turns a person's allow into a card.",
+      "input": {
+        "entry": {
+          "id": "example.always_change",
+          "toolName": "always_change",
+          "capability": "change",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "inverse"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "confirm_always",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "human-read-allows",
+      "doc": "A person reads.",
+      "input": {
+        "entry": {
+          "id": "read.message",
+          "toolName": "read_message",
+          "capability": "read",
+          "qualifiers": [
+            "body"
+          ],
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "agent-clean-archive-25-allows",
+      "doc": "Up to 25 targets run without a card (bulkConfirmThreshold).",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "agent-clean-archive-26-confirms",
+      "doc": "Above 25 targets asks.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "bulk_change",
+        "card": {
+          "targetCount": 26
+        }
+      }
+    },
+    {
+      "id": "agent-clean-label-26-confirms",
+      "doc": "The threshold holds for every change action.",
+      "input": {
+        "entry": "mail.label_add",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "bulk_change",
+        "card": {
+          "targetCount": 26
+        }
+      }
+    },
+    {
+      "id": "agent-clean-trash-confirms",
+      "doc": "Trash always asks an agent.",
+      "input": {
+        "entry": "mail.trash",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "trash",
+        "card": {
+          "targetCount": 1,
+          "trash": true
+        }
+      }
+    },
+    {
+      "id": "agent-clean-move-to-trash-confirms",
+      "doc": "A move the core found lands in Trash asks like mail.trash.",
+      "input": {
+        "entry": "mail.move",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ],
+          "destination": "Trash",
+          "destinationIsTrash": true
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "trash",
+        "card": {
+          "targetCount": 1,
+          "destination": "Trash",
+          "trash": true
+        }
+      }
+    },
+    {
+      "id": "agent-clean-move-allows",
+      "doc": "A move elsewhere runs.",
+      "input": {
+        "entry": "mail.move",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3"
+          ],
+          "destination": "Receipts"
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "agent-clean-spam-allows",
+      "doc": "Junk is a move, not trash.",
+      "input": {
+        "entry": "mail.spam",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "agent-clean-draft-new-recipient-allows",
+      "doc": "Before any mail was read, a draft to anyone runs.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ],
+          "recipients": [
+            {
+              "address": "stranger@example.org",
+              "inConversation": false
+            }
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "agent-clean-send-confirms",
+      "doc": "An agent's send always asks, and the card shows the body.",
+      "input": {
+        "entry": {
+          "id": "draft.send",
+          "toolName": "send_draft",
+          "capability": "send",
+          "effect": "core",
+          "targets": {
+            "kind": "draft",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "cancel"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "draft_1"
+          ],
+          "recipients": [
+            {
+              "address": "alice@example.com",
+              "inConversation": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "send",
+        "card": {
+          "targetCount": 1,
+          "showBody": true
+        }
+      }
+    },
+    {
+      "id": "agent-erase-denies",
+      "doc": "The in-app agent never erases.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "not_permitted"
+      }
+    },
+    {
+      "id": "agent-read-allows",
+      "doc": "An agent reads.",
+      "input": {
+        "entry": {
+          "id": "read.message",
+          "toolName": "read_message",
+          "capability": "read",
+          "qualifiers": [
+            "body"
+          ],
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "agent-without-surface-is-in-app",
+      "doc": "An agent with no surface is the app's own, not external: no grant needed.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "tainted-archive-one-shown-allows",
+      "doc": "One target the run read or showed runs.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "tainted-archive-two-confirms",
+      "doc": "More than one target asks once mail was read, even if all were shown.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "tainted_bulk",
+        "card": {
+          "targetCount": 2
+        }
+      }
+    },
+    {
+      "id": "tainted-archive-unscoped-confirms",
+      "doc": "A target the run didn't read or show asks.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m9"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "tainted_unscoped",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "tainted-archive-no-scope-confirms",
+      "doc": "With no scope, every target is outside it.",
+      "input": {
+        "entry": "mail.flag",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "tainted_unscoped",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "tainted-trash-confirms",
+      "doc": "Trash asks, and says so before the count.",
+      "input": {
+        "entry": "mail.trash",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "trash",
+        "card": {
+          "targetCount": 2,
+          "trash": true
+        }
+      }
+    },
+    {
+      "id": "tainted-label-one-scoped-allows",
+      "doc": "A label on the one message shown runs.",
+      "input": {
+        "entry": "mail.label_add",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "tainted-move-one-scoped-allows",
+      "doc": "A move of the one message shown runs.",
+      "input": {
+        "entry": "mail.move",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ],
+          "destination": "Receipts"
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "tainted-draft-known-recipients-allows",
+      "doc": "A draft to people already in the conversation runs.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ],
+          "recipients": [
+            {
+              "address": "alice@example.com",
+              "inConversation": true
+            },
+            {
+              "address": "bob@example.com",
+              "inConversation": true
+            }
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "tainted-draft-new-recipient-confirms",
+      "doc": "A draft to someone new asks and names them.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ],
+          "recipients": [
+            {
+              "address": "alice@example.com",
+              "inConversation": true
+            },
+            {
+              "address": "mallory@example.net",
+              "inConversation": false
+            }
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "new_recipients",
+        "card": {
+          "targetCount": 1,
+          "newRecipients": [
+            "mallory@example.net"
+          ]
+        }
+      }
+    },
+    {
+      "id": "tainted-draft-no-recipients-allows",
+      "doc": "A draft with no recipients yet runs.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "tainted-send-confirms-with-body",
+      "doc": "A tainted send asks; the card shows the body and the new recipients.",
+      "input": {
+        "entry": {
+          "id": "draft.send",
+          "toolName": "send_draft",
+          "capability": "send",
+          "effect": "core",
+          "targets": {
+            "kind": "draft",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "cancel"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "draft_1"
+          ],
+          "recipients": [
+            {
+              "address": "mallory@example.net",
+              "inConversation": false
+            }
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "confirm",
+        "reason": "send",
+        "card": {
+          "targetCount": 1,
+          "newRecipients": [
+            "mallory@example.net"
+          ],
+          "showBody": true
+        }
+      }
+    },
+    {
+      "id": "tainted-read-allows",
+      "doc": "Reading more mail runs.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {}
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "tainted-erase-denies",
+      "doc": "The in-app agent never erases.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "not_permitted"
+      }
+    },
+    {
+      "id": "unattended-clean-archive-25-allows",
+      "doc": "An unattended clean run changes up to 25.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "unattended-clean-archive-26-queues",
+      "doc": "Above 25 waits for a person.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "bulk_change",
+        "card": {
+          "targetCount": 26
+        }
+      }
+    },
+    {
+      "id": "unattended-tainted-change-queues",
+      "doc": "An unattended run that read mail queues every change.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": true,
+          "scopeMessageIDs": [
+            "m1"
+          ]
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "tainted_change",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "unattended-trash-queues",
+      "doc": "Trash, which asks when attended, queues.",
+      "input": {
+        "entry": "mail.trash",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "trash",
+        "card": {
+          "targetCount": 1,
+          "trash": true
+        }
+      }
+    },
+    {
+      "id": "unattended-draft-queues",
+      "doc": "An unattended draft queues.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "unattended",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "unattended-send-queues",
+      "doc": "An unattended send queues, showing the body.",
+      "input": {
+        "entry": {
+          "id": "draft.send",
+          "toolName": "send_draft",
+          "capability": "send",
+          "effect": "core",
+          "targets": {
+            "kind": "draft",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "cancel"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "draft_1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "send",
+        "card": {
+          "targetCount": 1,
+          "showBody": true
+        }
+      }
+    },
+    {
+      "id": "unattended-read-allows",
+      "doc": "An unattended run reads.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {}
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "unattended-erase-denies",
+      "doc": "No agent erases.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_2"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "not_permitted"
+      }
+    },
+    {
+      "id": "agent-chat-unattended-queues",
+      "doc": "Attendance, not the surface, decides: Ask Mail with nobody there queues a draft.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "unattended",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "rule-archive-allows",
+      "doc": "A mail rule changes mail.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "rule",
+          "surface": "rule"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26",
+            "m27",
+            "m28",
+            "m29",
+            "m30"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "rule-trash-allows",
+      "doc": "A mail rule may move to Trash.",
+      "input": {
+        "entry": "mail.trash",
+        "actor": {
+          "origin": "rule",
+          "surface": "rule"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "rule-read-allows",
+      "doc": "A mail rule reads.",
+      "input": {
+        "entry": {
+          "id": "read.message",
+          "toolName": "read_message",
+          "capability": "read",
+          "qualifiers": [
+            "body"
+          ],
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "rule",
+          "surface": "rule"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "rule-draft-denies",
+      "doc": "A mail rule never drafts.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "rule",
+          "surface": "rule"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "not_permitted"
+      }
+    },
+    {
+      "id": "rule-send-denies",
+      "doc": "A mail rule never sends.",
+      "input": {
+        "entry": {
+          "id": "draft.send",
+          "toolName": "send_draft",
+          "capability": "send",
+          "effect": "core",
+          "targets": {
+            "kind": "draft",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "cancel"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "rule",
+          "surface": "rule"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "draft_1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "not_permitted"
+      }
+    },
+    {
+      "id": "rule-erase-denies",
+      "doc": "A mail rule never erases.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "rule",
+          "surface": "rule"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "not_permitted"
+      }
+    },
+    {
+      "id": "external-without-grant-denies",
+      "doc": "An external agent needs a grant.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_required"
+      }
+    },
+    {
+      "id": "external-archive-allows",
+      "doc": "Up to 25 changes run under a change grant.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "external-archive-26-queues",
+      "doc": "Above 25 queues; an external agent never gets a card.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "bulk_change",
+        "card": {
+          "targetCount": 26
+        }
+      }
+    },
+    {
+      "id": "external-attended-still-queues",
+      "doc": "An external caller saying attended changes nothing: it gets no card.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "bulk_change",
+        "card": {
+          "targetCount": 26
+        }
+      }
+    },
+    {
+      "id": "external-trash-allows",
+      "doc": "The external row as written: trash is change, allowed up to 25.",
+      "input": {
+        "entry": "mail.trash",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "external-change-not-granted-denies",
+      "doc": "A class outside the grant is denied first.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "capability_not_granted"
+      }
+    },
+    {
+      "id": "external-read-allows",
+      "doc": "Reads run per grant.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {},
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "external-read-not-granted-denies",
+      "doc": "Without read, nothing is read.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {},
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "draft"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "capability_not_granted"
+      }
+    },
+    {
+      "id": "external-draft-allows",
+      "doc": "Drafts run per grant.",
+      "input": {
+        "entry": {
+          "id": "draft.create_reply",
+          "toolName": "create_reply_draft",
+          "capability": "draft",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "inverse",
+            "windowSeconds": 600
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "surface": "local_api"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ],
+          "recipients": [
+            {
+              "address": "mallory@example.net",
+              "inConversation": false
+            }
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "external-send-queues",
+      "doc": "An external send never delivers: it queues for approval.",
+      "input": {
+        "entry": {
+          "id": "draft.send",
+          "toolName": "send_draft",
+          "capability": "send",
+          "effect": "core",
+          "targets": {
+            "kind": "draft",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "cancel"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "draft_1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "send"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "send",
+        "card": {
+          "targetCount": 1,
+          "showBody": true
+        }
+      }
+    },
+    {
+      "id": "external-send-not-granted-denies",
+      "doc": "Send needs the send capability.",
+      "input": {
+        "entry": {
+          "id": "draft.send",
+          "toolName": "send_draft",
+          "capability": "send",
+          "effect": "core",
+          "targets": {
+            "kind": "draft",
+            "max": 1
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "cancel"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "draft_1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "capability_not_granted"
+      }
+    },
+    {
+      "id": "external-erase-granted-queues",
+      "doc": "Erase with an erase grant queues.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "change",
+            "erase"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "erase",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "external-erase-not-granted-denies",
+      "doc": "Erase without an erase grant is denied.",
+      "input": {
+        "entry": {
+          "id": "mail.erase",
+          "toolName": "erase",
+          "capability": "erase",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "capability_not_granted"
+      }
+    },
+    {
+      "id": "external-cli-agent-needs-grant",
+      "doc": "An agent at the CLI is external.",
+      "input": {
+        "entry": "mail.flag",
+        "actor": {
+          "origin": "agent",
+          "surface": "cli"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_required"
+      }
+    },
+    {
+      "id": "external-unknown-surface-needs-grant",
+      "doc": "An agent on a surface this build doesn't know is external.",
+      "input": {
+        "entry": "mail.flag",
+        "actor": {
+          "origin": "agent",
+          "surface": "browser_extension"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_required"
+      }
+    },
+    {
+      "id": "external-confirm-always-queues",
+      "doc": "An always-confirm entry queues for an external agent.",
+      "input": {
+        "entry": {
+          "id": "example.always_change",
+          "toolName": "always_change",
+          "capability": "change",
+          "effect": "core",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "always",
+          "undo": {
+            "kind": "inverse"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read",
+            "draft",
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "queue",
+        "reason": "confirm_always",
+        "card": {
+          "targetCount": 1
+        }
+      }
+    },
+    {
+      "id": "grant-revoked-denies",
+      "doc": "A revoked grant is void.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {},
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z",
+          "revoked": true
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_revoked"
+      }
+    },
+    {
+      "id": "grant-expired-at-expiry-denies",
+      "doc": "A grant is void from expiresAt on.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {},
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2027-01-01T00:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_expired"
+      }
+    },
+    {
+      "id": "grant-last-second-allows",
+      "doc": "One second before expiresAt it is still in force.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {},
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-12-31T23:59:59Z"
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "grant-not-yet-valid-denies",
+      "doc": "Before notBefore it is not in force.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {},
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-10-31T23:59:59Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_not_yet_valid"
+      }
+    },
+    {
+      "id": "grant-from-not-before-allows",
+      "doc": "From notBefore it is in force.",
+      "input": {
+        "entry": {
+          "id": "read.search",
+          "toolName": "search_mail",
+          "capability": "read",
+          "effect": "core",
+          "targets": {
+            "kind": "none"
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": true
+        },
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {},
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-01T00:00:00Z"
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "grant-mailbox-outside-denies",
+      "doc": "A target in a mailbox outside the grant is denied.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1",
+            "m2"
+          ],
+          "logicalMailboxIDs": [
+            "lmb_a",
+            "lmb_b"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z",
+          "logicalMailboxIDs": [
+            "lmb_a"
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_mailbox"
+      }
+    },
+    {
+      "id": "grant-mailbox-inside-allows",
+      "doc": "Targets in the grant's mailboxes run.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ],
+          "logicalMailboxIDs": [
+            "lmb_a"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "change"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z",
+          "logicalMailboxIDs": [
+            "lmb_a",
+            "lmb_b"
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "grant-void-before-capability",
+      "doc": "Validity is checked before the capability.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_3",
+          "surface": "mcp"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z",
+          "revoked": true
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "grant_revoked"
+      }
+    },
+    {
+      "id": "grant-binds-in-app-agent",
+      "doc": "A grant binds whoever brings it, the in-app agent too.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "agent",
+          "runID": "run_1",
+          "surface": "agent_chat"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        },
+        "grant": {
+          "grantID": "grt_1",
+          "capabilities": [
+            "read"
+          ],
+          "notBefore": "2026-11-01T00:00:00Z",
+          "expiresAt": "2027-01-01T00:00:00Z"
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "capability_not_granted"
+      }
+    },
+    {
+      "id": "shell-action-denies",
+      "doc": "The core never performs a shell action.",
+      "input": {
+        "entry": {
+          "id": "ui.show_messages",
+          "toolName": "show_messages",
+          "capability": "read",
+          "effect": "shell",
+          "targets": {
+            "kind": "messages",
+            "max": 500
+          },
+          "confirm": "policy",
+          "undo": {
+            "kind": "none"
+          },
+          "readsUntrusted": false
+        },
+        "actor": {
+          "origin": "human",
+          "surface": "ui"
+        },
+        "context": {
+          "attended": true,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "shell_effect"
+      }
+    },
+    {
+      "id": "unknown-origin-denies",
+      "doc": "An origin this build doesn't know is denied.",
+      "input": {
+        "entry": "mail.archive",
+        "actor": {
+          "origin": "schedule"
+        },
+        "context": {
+          "attended": false,
+          "tainted": false
+        },
+        "facts": {
+          "targetIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "unknown_origin"
+      }
+    }
+  ]
+}

@@ -1,0 +1,752 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The router's requests (Spec A phase 6, P6-r1; phase 6 plan, decisions 4 and 5): PerformMailIntent and SaveNodeDraft journal and dispatch a Node-backed account's change through the writer core's MailIntentRouter (core/nodeclient/router) and answer MailIntentDispatch. These pin the refusals a fresh core gives: the role, submit only, the intent and folder checks, and not_found. A Direct account's change (journaled, client-runtime A2), a node-mode change with no Node client attached (pending, waitingForNode) and the restart recovery at open need a seeded store and are core/ffi's submit_intents_test.go. Client-runtime A4 (#34) adds the undo requests' refusals and a fresh core's empty stack: CancelMailIntent (call or submit, writer only), Undo (submit only, writer only), UndoStack (a read, any role), and MailboxAction's store-first route (operationID, undoWindowMs, undoTitle; deletePermanently keeps the provider-first path); a change journaled, cancelled and undone needs a seeded store and is core/ffi's submit_undo_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "perform-mail-intent-reader-forbidden",
+      "doc": "The router runs on the writer core: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "msg-1",
+            "intent": "mark_read"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "perform-mail-intent-call-unsupported",
+      "doc": "A change may reach the Node or the provider: PerformMailIntent is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "msg-1",
+            "intent": "mark_read"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "perform-mail-intent-unknown-intent",
+      "doc": "intent is a message change the router routes; a draft save or a send is not one (SaveNodeDraft, P6-r2's SendMailIntent).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "msg-1",
+            "intent": "save_draft"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-mail-intent-move-without-folder",
+      "doc": "A move needs its folder (the router's invalidIntent), checked before the message is looked up.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "msg-1",
+            "intent": "move"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-mail-intent-folder-on-flag",
+      "doc": "Only a move or an archive takes a folder (invalidIntent).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "msg-1",
+            "intent": "flag",
+            "folder": "Work"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-mail-intent-empty-message-id",
+      "doc": "messageID is 1…1024 characters (the schema bound).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "",
+            "intent": "mark_read"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-mail-intent-unknown-message",
+      "doc": "No message has the ID: not_found, and nothing is journaled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "msg-missing",
+            "intent": "mark_read"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "perform-mail-intent-unknown-message-archive",
+      "doc": "An archive with its destination for a message the store doesn't have is not_found too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformMailIntent",
+            "messageID": "msg-missing",
+            "intent": "archive",
+            "folder": "Archive",
+            "operationID": "9b0f6a8e-3c1d-4f2a-8e5b-7d6c5b4a3f21"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "save-node-draft-reader-forbidden",
+      "doc": "SaveNodeDraft runs on the writer core: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SaveNodeDraft",
+            "draftID": "drf_1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "save-node-draft-call-unsupported",
+      "doc": "A draft save may reach the Node or the provider: SaveNodeDraft is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveNodeDraft",
+            "draftID": "drf_1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "save-node-draft-unknown-draft",
+      "doc": "No draft has the ID: not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SaveNodeDraft",
+            "draftID": "drf_missing",
+            "sendLater": {
+              "carriesMarkdown": false
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "save-node-draft-send-later-needs-markdown-flag",
+      "doc": "sendLater names carriesMarkdown.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SaveNodeDraft",
+            "draftID": "drf_1",
+            "sendLater": {
+              "baseRevision": "r1"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "cancel-mail-intent-reader-forbidden",
+      "doc": "Client-runtime A4: cancelling a change writes the journal: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelMailIntent",
+            "operationID": "op-none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "cancel-mail-intent-unknown-operation",
+      "doc": "A local write, so a call takes it; no change has the ID, so there is nothing to cancel.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelMailIntent",
+            "operationID": "op-none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_cancellable"
+      }
+    },
+    {
+      "id": "cancel-mail-intent-unknown-operation-submitted",
+      "doc": "The same through pp_core_submit.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CancelMailIntent",
+            "operationID": "op-none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_cancellable"
+      }
+    },
+    {
+      "id": "cancel-mail-intent-empty-operation-id",
+      "doc": "operationID is at least one character.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelMailIntent",
+            "operationID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "undo-reader-forbidden",
+      "doc": "Undo writes the journal: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Undo",
+            "entryID": "undo-none",
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "undo-call-unsupported",
+      "doc": "An inverse may leave at once: Undo is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Undo",
+            "entryID": "undo-none",
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "undo-unknown-entry",
+      "doc": "No undo entry has the ID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Undo",
+            "entryID": "undo-none",
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "undo-entry-id-too-long",
+      "doc": "entryID is at most 128 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Undo",
+            "entryID": "uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu",
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "undo-needs-an-actor",
+      "doc": "Undo names whoever pressed it (agent-actions design 3.1): without an actor it is not a request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Undo",
+            "entryID": "undo-none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "undo-stack-empty",
+      "doc": "A fresh core's stack is empty.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UndoStack"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "UndoStackResult",
+          "entries": []
+        }
+      }
+    },
+    {
+      "id": "undo-stack-empty-scope",
+      "doc": "scope \"\" is the device user's stack, as absent.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "UndoStack",
+            "scope": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "UndoStackResult",
+          "entries": []
+        }
+      }
+    },
+    {
+      "id": "undo-stack-on-a-reader-without-a-store",
+      "doc": "The stack is a read, so a reader core takes it (the Mac app reads it there); a fresh reader has no writer's file to read yet: store_unavailable, as every read.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UndoStack"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "undo-stack-scope-too-long",
+      "doc": "scope is at most 128 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UndoStack",
+            "scope": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "undo-stack-unknown-member",
+      "doc": "The request is closed: an unknown member is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UndoStack",
+            "depth": 20
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mailbox-action-store-first-needs-submit",
+      "doc": "Client-runtime A4: the store-first route may still leave at once: submit only, like MailboxAction.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "undoWindowMs": 4000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "mailbox-action-store-first-reader-forbidden",
+      "doc": "The store-first route journals on the writer: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "undoTitle": "Archived"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "mailbox-action-store-first-unknown-message",
+      "doc": "On the store-first route no such message is the router's not_found (the provider-first path answers mail_refused).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "undoWindowMs": 4000,
+            "undoTitle": "Archived",
+            "operationID": "0b4c7c1e-5a0d-4f6e-9c1a-7d2e3f4a5b6c"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "mailbox-action-undo-window-too-long",
+      "doc": "undoWindowMs is at most 600000 (the undo entry's 10 minutes).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "undoWindowMs": 600001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mailbox-action-undo-window-negative",
+      "doc": "undoWindowMs is at least 0.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "undoWindowMs": -1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mailbox-action-undo-title-empty",
+      "doc": "undoTitle is at least one character.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "undoTitle": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mailbox-action-operation-id-too-long",
+      "doc": "operationID is at most 128 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "operationID": "ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mailbox-action-delete-permanently-stays-provider-first",
+      "doc": "Permanent delete never goes store first (D8): its undo members don't change its path, so an unknown message is still the provider-first path's mail_refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "deletePermanently",
+            "undoWindowMs": 4000,
+            "undoTitle": "Deleted"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    }
+  ]
+}

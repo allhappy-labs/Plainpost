@@ -22,7 +22,7 @@ public enum AskMailListComposer {
     public static func row(_ message: MessageSummary, tag: String?) -> AskMailMessageRow {
         AskMailMessageRow(
             messageID: message.id,
-            conversationKey: MailThreading.conversationKey(for: message),
+            conversationKey: MailThreading.listGroupKey(for: message),
             mailboxPath: message.mailboxPath,
             sender: senderName(message),
             senderAddress: message.from.rawValue,

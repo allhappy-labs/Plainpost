@@ -1,0 +1,10 @@
+ALTER TABLE node_schema_migrations DROP CONSTRAINT IF EXISTS node_schema_migrations_version_check;
+ALTER TABLE node_accounts ADD COLUMN IF NOT EXISTS singleton BOOLEAN NOT NULL DEFAULT true;
+CREATE UNIQUE INDEX IF NOT EXISTS node_account_singleton ON node_accounts(singleton);
+CREATE TABLE IF NOT EXISTS node_threads (account_id UUID NOT NULL REFERENCES node_accounts(id) ON DELETE CASCADE, id TEXT NOT NULL CHECK(length(id) BETWEEN 1 AND 512), PRIMARY KEY(account_id,id));
+ALTER TABLE node_messages ADD CONSTRAINT node_messages_thread_fk FOREIGN KEY(account_id,thread_id) REFERENCES node_threads(account_id,id) ON DELETE RESTRICT;
+CREATE TABLE IF NOT EXISTS node_message_bodies (account_id UUID NOT NULL, message_id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(account_id,message_id), FOREIGN KEY(account_id,message_id) REFERENCES node_messages(account_id,id) ON DELETE CASCADE);
+ALTER TABLE node_memberships ADD CONSTRAINT node_memberships_provider_fk FOREIGN KEY(account_id,logical_mailbox,provider_mailbox_id,epoch) REFERENCES node_provider_mailboxes(account_id,logical_mailbox,provider_mailbox_id,epoch) ON DELETE RESTRICT;
+ALTER TABLE node_notification_watermarks ADD CONSTRAINT node_watermark_client_fk FOREIGN KEY(account_id,client_id) REFERENCES node_clients(account_id,id) ON DELETE CASCADE;
+ALTER TABLE node_tombstones ADD COLUMN IF NOT EXISTS retained_until TIMESTAMPTZ;
+ALTER TABLE node_operations ADD CONSTRAINT node_operation_state_transition CHECK (NOT reconciled OR state <> 'delivery_uncertain');

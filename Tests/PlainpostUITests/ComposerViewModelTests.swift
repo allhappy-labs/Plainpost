@@ -104,7 +104,7 @@ final class ComposerViewModelTests: XCTestCase {
         )
         let input = ComposerDraftInput(to: "alice@example.com", cc: "", bcc: "", subject: "Node", bodyPlain: "Body")
         let first = try await handler.saveDraft(input: input)
-        handler.restoreDraftSession(draftID: first.id.rawValue)
+        handler.restoreDraftSession(draftID: first.id.rawValue, revision: nil)
         let restored = try await handler.saveDraft(input: input)
         XCTAssertEqual(restored.id, first.id)
         XCTAssertEqual(generatedIDs.count, 1)
@@ -557,7 +557,7 @@ final class ComposerViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.lastDraftID, "drf_composer_request")
         XCTAssertTrue(viewModel.isSendScheduled)
-        XCTAssertEqual(viewModel.statusMessage, "Sending in 10s")
+        XCTAssertEqual(viewModel.statusMessage, "Sending in 5s")
         XCTAssertFalse(viewModel.canSend)
         XCTAssertEqual(scheduler.scheduledDrafts.map(\.subject), ["Delayed"])
         XCTAssertEqual(scheduler.scheduledDrafts.first?.bcc.map(\.rawValue), ["audit@example.com"])
@@ -642,7 +642,7 @@ final class ComposerViewModelTests: XCTestCase {
         let failures = await viewModel.importAttachments(
             from: [URL(fileURLWithPath: "/picked/huge.mov"), URL(fileURLWithPath: "/picked/gone.txt")]
         ) { url, _ in
-            if url.lastPathComponent == "huge.mov" { throw MobileAttachmentImport.Failure.fileTooLarge }
+            if url.lastPathComponent == "huge.mov" { throw AttachmentImport.Failure.fileTooLarge }
             throw CocoaError(.fileReadNoSuchFile)
         }
         XCTAssertEqual(failures, [
@@ -878,6 +878,26 @@ final class ComposerViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.hasUnsavedChanges)
     }
 
+    @MainActor
+    func testUndoingAnAIBodyAfterAnotherEditOrASaveStaysUnsaved() async throws {
+        let composer = ComposerViewModel.preview()
+        composer.prepareNewMessage()
+        composer.to = "maria@northwind.example"
+        composer.subject = "Re: Planning"
+        composer.bodyMarkdown = "My own words"
+        try await composer.saveDraft()
+
+        composer.applyAIDraftBody("AI words")
+        composer.subject = "Re: Planning, edited"
+        composer.undoAIDraftBody("My own words")
+        XCTAssertTrue(composer.hasUnsavedChanges, "the subject edit is still unsaved")
+
+        composer.applyAIDraftBody("AI words")
+        try await composer.saveDraft()
+        composer.undoAIDraftBody("My own words")
+        XCTAssertTrue(composer.hasUnsavedChanges, "the saved draft holds the AI body, so Undo is an edit")
+    }
+
     /// Ledger Task 21: Undo in the undo-send window reopens the draft as saved, not as unsaved
     /// changes.
     @MainActor
@@ -930,6 +950,56 @@ final class ComposerViewModelTests: XCTestCase {
     // and doesn't exercise the SwiftUI modifier at all. That behaviour is covered end-to-end by
     // `testDeferredNotificationLineShowsInCompose` (MobileMailUITests.swift), which drives a real
     // composer with unsaved changes through a real notification tap. Final-review Minor 5.
+
+    // MARK: AI body edits (compose writing menu)
+
+    @MainActor
+    func testAnAIEditThroughTheEditorUndoesToTheSavedState() async throws {
+        let composer = ComposerViewModel.preview()
+        composer.prepareNewMessage()
+        composer.to = "maria@northwind.example"
+        composer.subject = "Plans"
+        composer.bodyMarkdown = "see you tuesday"
+        try await composer.saveDraft()
+        XCTAssertFalse(composer.hasUnsavedChanges)
+
+        let applied = composer.applyAIBodyEdit {
+            composer.bodyMarkdown = "See you Tuesday."
+            return true
+        }
+
+        XCTAssertTrue(applied)
+        XCTAssertTrue(composer.hasUnsavedChanges)
+        composer.undoAIDraftBody("see you tuesday")
+        XCTAssertEqual(composer.bodyMarkdown, "see you tuesday")
+        XCTAssertFalse(composer.hasUnsavedChanges, "back to what was saved")
+    }
+
+    @MainActor
+    func testAnAIEditThatChangedNothingIsNotRecorded() {
+        let composer = ComposerViewModel.preview()
+        composer.prepareNewMessage()
+        composer.bodyMarkdown = "Mine"
+        XCTAssertFalse(composer.applyAIBodyEdit { false })
+        XCTAssertFalse(composer.applyAIBodyEdit { true }, "no edit happened, so nothing to undo")
+        XCTAssertEqual(composer.bodyMarkdown, "Mine")
+    }
+
+    @MainActor
+    func testSaveAndSendWaitWhileAIWritesTheBody() {
+        let composer = ComposerViewModel.preview()
+        composer.prepareNewMessage()
+        composer.to = "maria@northwind.example"
+        composer.subject = "Plans"
+        composer.bodyMarkdown = "Ready"
+        XCTAssertTrue(composer.canSend)
+        XCTAssertTrue(composer.canSaveDraft)
+        composer.isDraftingAIBody = true
+        XCTAssertFalse(composer.canSend)
+        XCTAssertFalse(composer.canSaveDraft, "a save now would keep a body that's about to change")
+        composer.isDraftingAIBody = false
+        XCTAssertTrue(composer.canSaveDraft)
+    }
 }
 
 private actor RecordingMutationCapability: MailMutationServing {
@@ -1089,5 +1159,48 @@ final class BlockingAttachmentReader: @unchecked Sendable {
         while lock.withLock({ existing.count }) < count {
             try? await Task.sleep(for: .milliseconds(5))
         }
+    }
+}
+
+/// Every AI reply saves as AI-written, Reply All too.
+@MainActor
+final class ComposerAIReplyTests: XCTestCase {
+    private let context = ComposerReplyContext(
+        sourceThreadID: ThreadID("t1"), sourceMessageID: MessageID("m1"), rfcMessageID: "<m1@x>", references: [],
+        recipient: "a@x.example", subject: "S", senderName: "A", dateLabel: "", quotedBody: "", cc: ["b@x.example"]
+    )
+
+    func testAIReplyIsMarkedAIGeneratedWithStatusAndUndo() {
+        let composer = ComposerViewModel.preview()
+        composer.prepareAIDraftReply(context: context, bodyMarkdown: "Yes.")
+        XCTAssertTrue(composer.aiGenerated)
+        XCTAssertNotNil(composer.aiBodyUndo)
+        XCTAssertEqual(composer.statusMessage, "AI draft ready for review")
+    }
+
+    func testAIReplyAllKeepsCcAndIsTreatedTheSame() {
+        let composer = ComposerViewModel.preview()
+        composer.prepareAIDraftReplyAll(context: context, bodyMarkdown: "Yes.")
+        XCTAssertEqual(composer.cc, "b@x.example")
+        XCTAssertTrue(composer.bodyMarkdown.contains("Yes."))
+        XCTAssertTrue(composer.aiGenerated)
+        XCTAssertNotNil(composer.aiBodyUndo)
+        XCTAssertEqual(composer.statusMessage, "AI draft ready for review")
+    }
+
+    func testAPlainReplyIsNot() {
+        let composer = ComposerViewModel.preview()
+        composer.prepareAIDraftReply(context: context, bodyMarkdown: "Yes.")
+        composer.prepareReply(context: context)
+        XCTAssertFalse(composer.aiGenerated)
+    }
+
+    func testBuilderCarriesTheMark() throws {
+        let actor = Actor(id: "local-user", kind: .user, displayName: "Me", permissions: .guiUser)
+        let draft = try ComposerDraftBuilder.makeDraft(
+            input: ComposerDraftInput(to: "a@x.example", cc: "", bcc: "", subject: "S", bodyPlain: "Hi", aiGenerated: true),
+            id: DraftID("d"), accountID: AccountID("acc"), from: EmailAddress("me@x.example"), actor: actor
+        )
+        XCTAssertTrue(draft.aiGenerated)
     }
 }

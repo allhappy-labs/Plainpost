@@ -51,7 +51,36 @@ enum AccountP256SEC1Validator {
     private static let modulus = words("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF")
     private static let curveB = words("5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B")
 
+    /// The check is pure and the arithmetic below is slow, while the same keys come back every time
+    /// a device's stored history is decoded, so a point that passed isn't worked out again. Only
+    /// public keys that passed are held; a point that fails is always recomputed.
     static func isValidUncompressedPoint(_ encoded: Data) -> Bool {
+        if validPoints.contains(encoded) { return true }
+        guard computeIsValid(encoded) else { return false }
+        validPoints.insert(encoded)
+        return true
+    }
+
+    private static let validPoints = KnownValidPoints()
+
+    private final class KnownValidPoints: @unchecked Sendable {
+        private let lock = NSLock()
+        private var points = Set<Data>()
+        private let limit = 2048
+
+        func contains(_ point: Data) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return points.contains(point)
+        }
+
+        func insert(_ point: Data) {
+            lock.lock(); defer { lock.unlock() }
+            if points.count >= limit { points.removeAll(keepingCapacity: true) }
+            points.insert(point)
+        }
+    }
+
+    private static func computeIsValid(_ encoded: Data) -> Bool {
         guard encoded.count == 65, encoded.first == 0x04 else { return false }
         let x = coordinate(Data(encoded[1..<33]))
         let y = coordinate(Data(encoded[33..<65]))

@@ -5,6 +5,8 @@ import PlainpostAccountProtocol
 import PlainpostAccountRuntime
 import PlainpostCore
 import PlainpostOperations
+import PlainpostNodeTransport
+import PlainpostServiceIPC
 @_spi(DesignPreview) import PlainpostUI
 
 enum MailboxToolbarFixtureScenario: CaseIterable {
@@ -13,17 +15,6 @@ enum MailboxToolbarFixtureScenario: CaseIterable {
     case splitBoard
 
     static let all = allCases
-
-    var selectedInboxMode: InboxDisplayMode {
-        switch self {
-        case .focusedList:
-            .focusedList
-        case .board:
-            .simpleList
-        case .splitBoard:
-            .unreadCards
-        }
-    }
 
     func renderWidth(for configurationSize: CGSize) -> CGFloat {
         configurationSize.width
@@ -73,22 +64,13 @@ struct PlainpostDesignSnapshot {
         // (Task-driven state) to settle, so they are built up front rather
         // than inside a scenario closure, which this renderer calls
         // synchronously.
-        let syncNodeNotConnectedSession = try await syncNodeSessionNotConnected()
-        let syncNodeReadyToConnectSession = try await syncNodeSessionReadyToConnect()
-        let syncNodeConnectedSession = try await syncNodeSessionEnrolled(presentation: .connected)
-        let syncNodeConnectionFailedSession = try await syncNodeSessionEnrolled(presentation: .connectionFailed)
-        let syncNodeOutdatedProfileSession = try await syncNodeSessionOutdatedProfile()
-        let syncNodeGenericFailureSession = try await syncNodeSessionGenericFailure()
-        let syncNodeCommitUncertainModel = try await SyncNodeDesignFixture().commitUncertainModel()
-        let syncNodeCommitUncertainSession = try await syncNodeSessionFromModel(syncNodeCommitUncertainModel)
+        let syncNodeEntryPage = await syncNodePage(.none)
+        let syncNodeConnectedPage = await syncNodePage(designNodeAccountMember)
+        var unreachableState = designNodeAccountMember
+        unreachableState.sync = .unreachable
+        let syncNodeUnreachablePage = await syncNodePage(unreachableState)
+        let syncNodeMissingPage = await syncNodePage(designNodeAccountMissing)
         let syncNodeConnectedStatus = try syncNodeStatusViewModel()
-        let syncNodeUnreachableSession = try await syncNodeSessionEnrolled(presentation: .connected)
-        let syncNodeUnreachableStatus = try syncNodeStatusViewModel(reachability: "unreachable")
-        let syncNodeReplaceableSession = try await syncNodeSessionEnrolled(presentation: .connected, withReplaceableProfile: true)
-        let syncNodeMatchingConfirmationModel = try await SyncNodeDesignFixture().matchingStringConfirmationModel()
-        let syncNodeMatchingConfirmationSession = try await syncNodeSessionFromModel(syncNodeMatchingConfirmationModel)
-        let syncNodeActivationUncertainModel = try await SyncNodeDesignFixture().activationUncertainModel()
-        let syncNodeActivationUncertainSession = try await syncNodeSessionFromModel(syncNodeActivationUncertainModel)
 
         // Calendar design previews are compiled only in debug builds.
         #if DEBUG
@@ -97,6 +79,7 @@ struct PlainpostDesignSnapshot {
             ("calendar-overlap", { CalendarDesignPreview.view(scenario: "overlap") }),
             ("calendar-all-day", { CalendarDesignPreview.view(scenario: "all-day") }),
             ("calendar-all-day-details", { CalendarDesignPreview.allDayDetailsView() }),
+            ("calendar-invite-details", { CalendarDesignPreview.inviteDetailsView() }),
             ("calendar-reconnect", { CalendarDesignPreview.reconnectView() }),
             ("calendar-narrow", { CalendarDesignPreview.view(scenario: "normal") }),
             ("calendar-invitation-actionable", { ThreadInvitationDesignPreview.view(scenario: "actionable") }),
@@ -115,18 +98,7 @@ struct PlainpostDesignSnapshot {
                 {
                     mailboxSnapshot(
                         fixedSmartInboxNow: fixedSmartInboxNow,
-                        initialSelectedMessageID: nil,
-                        initialSmartInboxBundle: nil
-                    )
-                }
-            ),
-            (
-                "01b-smart-inbox-newsletters",
-                {
-                    mailboxSnapshot(
-                        fixedSmartInboxNow: fixedSmartInboxNow,
-                        initialSelectedMessageID: nil,
-                        initialSmartInboxBundle: .newsletters
+                        initialSelectedMessageID: nil
                     )
                 }
             ),
@@ -135,8 +107,7 @@ struct PlainpostDesignSnapshot {
                 {
                     mailboxSnapshot(
                         fixedSmartInboxNow: fixedSmartInboxNow,
-                        initialSelectedMessageID: "jessica-intro",
-                        initialSmartInboxBundle: nil
+                        initialSelectedMessageID: "jessica-intro"
                     )
                 }
             ),
@@ -146,8 +117,7 @@ struct PlainpostDesignSnapshot {
                     mailboxSnapshot(
                         fixedSmartInboxNow: fixedSmartInboxNow,
                         initialSelectedMessageID: nil,
-                        initialListSelectedMessageID: "jessica-intro",
-                        initialSmartInboxBundle: nil
+                        initialListSelectedMessageID: "jessica-intro"
                     )
                 }
             ),
@@ -202,8 +172,8 @@ struct PlainpostDesignSnapshot {
                 }
             ),
             (
-                "02-settings-smart-inbox",
-                { settingsPreview(destination: .section(.smartInbox)) }
+                "02-settings-ai",
+                { settingsPreview(destination: .section(.ai)) }
             ),
             (
                 "03-approval-queue",
@@ -222,34 +192,6 @@ struct PlainpostDesignSnapshot {
                 { AnyView(AccountSetupWorkspace(viewModel: .preview())) }
             ),
             (
-                "06b-gmail-sign-in",
-                { AnyView(AccountSetupWorkspace(viewModel: .gmailPreview())) }
-            ),
-            (
-                "06c-gmail-account-empty",
-                { AnyView(AccountSetupWorkspace(viewModel: .gmailEmptyPreview())) }
-            ),
-            (
-                "06d-gmail-identity-mismatch",
-                { AnyView(AccountSetupWorkspace(viewModel: .gmailFailurePreview())) }
-            ),
-            (
-                "06e-gmail-verifying",
-                { AnyView(AccountSetupWorkspace(viewModel: .gmailConnectingPreview())) }
-            ),
-            (
-                "06f-gmail-waiting-for-browser",
-                { AnyView(AccountSetupWorkspace(viewModel: .gmailWaitingForBrowserPreview())) }
-            ),
-            (
-                "06h-gmail-sign-in-unavailable",
-                { AnyView(AccountSetupWorkspace(viewModel: .gmailUnavailablePreview())) }
-            ),
-            (
-                "06g-other-account-setup",
-                { AnyView(AccountSetupWorkspace(viewModel: .otherPreview())) }
-            ),
-            (
                 "07-connected-account",
                 { settingsPreview(destination: .account(AccountID("acc_preview")), connected: true) }
             ),
@@ -259,7 +201,7 @@ struct PlainpostDesignSnapshot {
             ),
             (
                 "08-drafts",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .drafts, initialInboxMode: "Classic")) }
+                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .drafts)) }
             ),
             (
                 "09-rules-labels",
@@ -314,66 +256,28 @@ struct PlainpostDesignSnapshot {
                 }
             ),
             (
-                "10-plainpost-account",
-                { settingsPreview(destination: .section(.plainpostAccount)) }
+                "11-settings-general",
+                { settingsPreview(destination: .section(.general)) }
             ),
             (
-                "10-security-privacy",
-                { securityPrivacyPreview(loadState: .loaded, populated: true) }
-            ),
-            (
-                "10b-security-privacy-empty",
-                { securityPrivacyPreview(loadState: .loaded) }
-            ),
-            (
-                "10c-security-privacy-loading",
-                { securityPrivacyPreview(loadState: .loading) }
-            ),
-            (
-                "10d-security-privacy-failed",
-                {
-                    securityPrivacyPreview(
-                        loadState: .failed(
-                            message: "Account security couldn’t be loaded."
-                        )
-                    )
-                }
-            ),
-            (
-                "11-notifications",
-                { settingsPreview(destination: .section(.notifications)) }
-            ),
-            (
-                "13-troubleshooting",
-                { settingsPreview(destination: .section(.troubleshooting)) }
+                "13-advanced",
+                { settingsPreview(destination: .section(.advanced)) }
             ),
             (
                 "14-all-inboxes",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .allInboxes, initialInboxMode: "Classic")) }
-            ),
-            (
-                "15-personal",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .personal, initialInboxMode: "Classic")) }
-            ),
-            (
-                "16-notifications-mailbox",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .notifications, initialInboxMode: "Classic")) }
-            ),
-            (
-                "17-newsletters",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .newsletters, initialInboxMode: "Classic")) }
+                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .allInboxes)) }
             ),
             (
                 "18-sent",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .sent, initialInboxMode: "Classic")) }
+                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .sent)) }
             ),
             (
                 "19-archive",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .archive, initialInboxMode: "Classic")) }
+                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .archive)) }
             ),
             (
                 "20-trash",
-                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .trash, initialInboxMode: "Classic")) }
+                { AnyView(PlainpostRootView(viewModel: .designPreview(), initialDestination: .trash)) }
             ),
             (
                 "21-ai-index-status",
@@ -381,91 +285,7 @@ struct PlainpostDesignSnapshot {
             ),
             (
                 "22-empty-reader",
-                { AnyView(PlainpostRootView(viewModel: emptyReaderPreview(), initialDestination: .personal, initialInboxMode: "Classic")) }
-            ),
-            (
-                "23-ask-mail-inspector",
-                {
-                    AnyView(
-                        HStack(spacing: 0) {
-                            Color(nsColor: .windowBackgroundColor)
-                            AskMailInspectorWorkspace(
-                                viewModel: .designPreview(),
-                                activeContext: AskMailActiveContext(
-                                    conversationKey: "thr_intro",
-                                    subject: "Introduction: Max and Emily",
-                                    messageIDs: [MessageID("jessica-intro")]
-                                ),
-                                close: {}
-                            )
-                            .frame(width: 360)
-                            .background(.regularMaterial)
-                        }
-                    )
-                }
-            ),
-            ("23b-ask-mail-upcoming", { askMailInspectorFixture(.designPreview(turns: [AskMailSnapshotFixtures.upcoming])) }),
-            ("23c-ask-mail-quote-draft", { askMailInspectorFixture(.designPreview(turns: AskMailSnapshotFixtures.quoteDraft)) }),
-            ("23d-ask-mail-empty", { askMailInspectorFixture(.designPreview(turns: [], starters: AskMailSnapshotFixtures.starters)) }),
-            ("23e-ask-mail-no-match", { askMailInspectorFixture(.designPreview(turns: [AskMailSnapshotFixtures.noMatch])) }),
-            (
-                "23f-ask-mail-working",
-                { askMailInspectorFixture(.designPreview(turns: [], pendingQuestion: "What do I need to deal with this week?")) }
-            ),
-            (
-                "31-ask-mail-root-open",
-                {
-                    let askMail = AskMailViewModel.designPreview()
-                    return AnyView(
-                        HStack(spacing: 0) {
-                            ZStack(alignment: .leading) {
-                                PlainpostRootView(
-                                    viewModel: .designPreview(),
-                                    aiAssistant: .designPreview(),
-                                    askMail: askMail,
-                                    initialSelectedMessageID: "jessica-intro",
-                                    showsAIInspector: false
-                                )
-
-                                // NavigationSplitView's sidebar column is blank in the
-                                // headless NSHostingView renderer, so draw the production
-                                // sidebar over its reserved 190-point region for this fixture.
-                                PlainpostSidebar(
-                                    selection: .constant(.smartInbox),
-                                    viewModel: .designPreview()
-                                )
-                                .frame(width: 190)
-                                .frame(maxHeight: .infinity)
-                                .background(.regularMaterial)
-                            }
-                            .overlay(alignment: .topTrailing) {
-                                // NSHostingView also omits SwiftUI's window toolbar. Keep this
-                                // visible fixture-local strip aligned with the reader title area.
-                                headlessMailboxToolbarFixture(
-                                    selectedInboxMode: .focusedList,
-                                    showsBack: false,
-                                    showsMessageActions: true
-                                )
-                                    .padding(.top, 8)
-                                    .padding(.trailing, 10)
-                            }
-                            .frame(width: 912)
-
-                            AskMailInspectorWorkspace(
-                                viewModel: askMail,
-                                activeContext: AskMailActiveContext(
-                                    conversationKey: "thr_intro",
-                                    subject: "Introduction: Max and Emily",
-                                    messageIDs: [MessageID("jessica-intro")]
-                                ),
-                                close: {}
-                            )
-                            .frame(width: 360)
-                            .background(.regularMaterial)
-                        }
-                        .frame(width: 1_272)
-                    )
-                }
+                { AnyView(PlainpostRootView(viewModel: emptyReaderPreview(), initialDestination: .allInboxes)) }
             ),
             (
                 "25-account-sidebar-two-accounts",
@@ -559,11 +379,11 @@ struct PlainpostDesignSnapshot {
             ),
             (
                 "34-search-rebuilding",
-                { AnyView(MailSearchWorkspace(viewModel: .designRebuilding(), close: {}, openResult: { _ in }, rebuildIndex: {}, forceSearchFocusAppearance: true)) }
+                { AnyView(MailSearchWorkspace(viewModel: .designRebuilding(), close: {}, openResult: { _ in }, forceSearchFocusAppearance: true)) }
             ),
             (
                 "35-search-unavailable",
-                { AnyView(MailSearchWorkspace(viewModel: .designUnavailable(), close: {}, openResult: { _ in }, rebuildIndex: {}, forceSearchFocusAppearance: true)) }
+                { AnyView(MailSearchWorkspace(viewModel: .designUnavailable(), close: {}, openResult: { _ in }, forceSearchFocusAppearance: true)) }
             ),
             (
                 "32-undo-send-pending",
@@ -583,32 +403,12 @@ struct PlainpostDesignSnapshot {
             // Sync Node and Node-backed mail account snapshots. Render just
             // this set with `PLAINPOST_SNAPSHOT_ONLY=9`.
             (
-                "90-sync-node-not-connected",
-                { syncNodeSettingsPreview(session: syncNodeNotConnectedSession) }
-            ),
-            (
-                "91-sync-node-ready-to-connect",
-                { syncNodeSettingsPreview(session: syncNodeReadyToConnectSession) }
+                "90-sync-node-entry-points",
+                { syncNodeSettingsPreview(page: syncNodeEntryPage) }
             ),
             (
                 "92-sync-node-connected",
-                { syncNodeSettingsPreview(session: syncNodeConnectedSession, nodeSettings: syncNodeConnectedStatus) }
-            ),
-            (
-                "93-sync-node-connection-failed",
-                { syncNodeSettingsPreview(session: syncNodeConnectionFailedSession) }
-            ),
-            (
-                "94-sync-node-outdated-server-setup",
-                { syncNodeSettingsPreview(session: syncNodeOutdatedProfileSession) }
-            ),
-            (
-                "95-sync-node-generic-failure",
-                { syncNodeSettingsPreview(session: syncNodeGenericFailureSession) }
-            ),
-            (
-                "96-sync-node-commit-uncertain",
-                { syncNodeSettingsPreview(session: syncNodeCommitUncertainSession) }
+                { syncNodeSettingsPreview(page: syncNodeConnectedPage, nodeSettings: syncNodeConnectedStatus) }
             ),
             (
                 "97-node-account-ready",
@@ -620,19 +420,11 @@ struct PlainpostDesignSnapshot {
             ),
             (
                 "98-sync-node-connected-unreachable",
-                { syncNodeSettingsPreview(session: syncNodeUnreachableSession, nodeSettings: syncNodeUnreachableStatus) }
+                { syncNodeSettingsPreview(page: syncNodeUnreachablePage) }
             ),
             (
-                "99-sync-node-connected-replaceable",
-                { syncNodeSettingsPreview(session: syncNodeReplaceableSession, nodeSettings: syncNodeConnectedStatus) }
-            ),
-            (
-                "9a-sync-node-matching-confirmation",
-                { syncNodeSettingsPreview(session: syncNodeMatchingConfirmationSession) }
-            ),
-            (
-                "9b-sync-node-activation-uncertain",
-                { syncNodeSettingsPreview(session: syncNodeActivationUncertainSession) }
+                "99-sync-node-membership-missing",
+                { syncNodeSettingsPreview(page: syncNodeMissingPage) }
             )
         ]
 
@@ -705,7 +497,6 @@ struct PlainpostDesignSnapshot {
                 try render(
                     view: AnyView(
                         headlessMailboxToolbarFixture(
-                            selectedInboxMode: scenario.selectedInboxMode,
                             showsBack: showsBack,
                             showsMessageActions: showsMessageActions,
                             width: scenario.renderWidth(for: configuration.size)
@@ -723,18 +514,6 @@ struct PlainpostDesignSnapshot {
         }
     }
 
-    /// An Ask Mail inspector at the mockup's Mac inspector width beside a blank mailbox column.
-    private static func askMailInspectorFixture(_ viewModel: AskMailViewModel) -> AnyView {
-        AnyView(
-            HStack(spacing: 0) {
-                Color(nsColor: .windowBackgroundColor)
-                AskMailInspectorWorkspace(viewModel: viewModel, close: {})
-                    .frame(width: 384)
-                    .background(.regularMaterial)
-            }
-        )
-    }
-
     private static func outputDirectoryURL() -> URL {
         if let argument = CommandLine.arguments.dropFirst().first {
             return URL(fileURLWithPath: argument, isDirectory: true)
@@ -745,8 +524,7 @@ struct PlainpostDesignSnapshot {
     private static func mailboxSnapshot(
         fixedSmartInboxNow: Date,
         initialSelectedMessageID: String?,
-        initialListSelectedMessageID: String? = nil,
-        initialSmartInboxBundle: SmartInboxDisplayBundle?
+        initialListSelectedMessageID: String? = nil
     ) -> AnyView {
         AnyView(
             PlainpostRootView(
@@ -754,15 +532,12 @@ struct PlainpostDesignSnapshot {
                 aiAssistant: .designPreview(),
                 initialSelectedMessageID: initialSelectedMessageID,
                 initialListSelectedMessageID: initialListSelectedMessageID,
-                initialInboxMode: .focusedList,
-                initialSmartInboxBundle: initialSmartInboxBundle,
                 designNow: fixedSmartInboxNow
             )
         )
     }
 
     private static func headlessMailboxToolbarFixture(
-        selectedInboxMode: InboxDisplayMode,
         showsBack: Bool,
         showsMessageActions: Bool,
         width: CGFloat = 900
@@ -781,27 +556,6 @@ struct PlainpostDesignSnapshot {
                     .foregroundStyle(.secondary)
             }
             .fixedSize()
-
-            Picker(
-                "Inbox view",
-                selection: .constant(selectedInboxMode.rawValue)
-            ) {
-                ForEach(
-                    InboxDisplayMode.segmentedDisplayOrder,
-                    id: \.rawValue
-                ) { mode in
-                    Label(
-                        mode.segmentedTitle,
-                        systemImage: mode.segmentedSystemImage
-                    )
-                    .labelStyle(.iconOnly)
-                    .tag(mode.rawValue)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 120)
-            .controlSize(.regular)
 
             if showsMessageActions {
                 ControlGroup {
@@ -891,7 +645,6 @@ struct PlainpostDesignSnapshot {
                     viewModel: preview,
                     aiAssistant: .designPreview(),
                     initialSelectedMessageID: "jessica-intro",
-                    initialSmartInboxBundle: nil,
                     designNow: designNow,
                     smartInboxActivityPresentation: presentation
                 )
@@ -919,7 +672,6 @@ struct PlainpostDesignSnapshot {
                     viewModel: preview,
                     aiAssistant: .designPreview(),
                     initialSelectedMessageID: "jessica-intro",
-                    initialSmartInboxBundle: nil,
                     designNow: designNow
                 )
 
@@ -940,7 +692,6 @@ struct PlainpostDesignSnapshot {
         return InboxViewModel(
             chrome: preview.chrome,
             sidebarItems: preview.sidebarItems,
-            smartCards: preview.smartCards,
             classicRows: preview.classicRows,
             selectedThread: preview.selectedThread,
             aiIndexStatus: preview.aiIndexStatus,
@@ -953,7 +704,6 @@ struct PlainpostDesignSnapshot {
         return InboxViewModel(
             chrome: preview.chrome,
             sidebarItems: preview.sidebarItems,
-            smartCards: preview.smartCards,
             classicRows: preview.classicRows,
             selectedThread: ThreadDetailModel(
                 subject: "No Thread",
@@ -989,7 +739,6 @@ struct PlainpostDesignSnapshot {
         return InboxViewModel(
             chrome: preview.chrome,
             sidebarItems: preview.sidebarItems,
-            smartCards: preview.smartCards,
             classicRows: preview.classicRows,
             selectedThread: ThreadDetailModel(
                 subject: "Intro Emily <> Max",
@@ -1046,70 +795,6 @@ struct PlainpostDesignSnapshot {
                 maintenance: .preview(accountSetup: accountSetup)
             )
             .mailContactDirectory(ContactDirectoryModel.designPreview())
-        )
-    }
-
-    private static func securityPrivacyPreview(
-        loadState: AccountSecurityViewModel.LoadState,
-        populated: Bool = false
-    ) -> AnyView {
-        let devices: [AccountLifecycleDeviceSummary]
-        let events: [AccountSecurityEventV1]
-
-        if populated {
-            devices = [
-                AccountLifecycleDeviceSummary(
-                    id: try! AccountDeviceID(
-                        "11111111-2222-4333-8444-555555555555"
-                    ),
-                    platform: .macos,
-                    isCurrentDevice: true,
-                    localLabel: "Office Mac",
-                    status: "active",
-                    lastSecurityEventAt: "2026-09-07T14:20:00Z"
-                ),
-                AccountLifecycleDeviceSummary(
-                    id: try! AccountDeviceID(
-                        "66666666-7777-4888-8999-aaaaaaaaaaaa"
-                    ),
-                    platform: .ios,
-                    isCurrentDevice: false,
-                    localLabel: "Personal iPhone",
-                    status: "active",
-                    lastSecurityEventAt: "2026-09-06T18:45:00Z"
-                ),
-            ]
-            events = [
-                try! AccountSecurityEventV1(
-                    handle: Data(repeating: 0x11, count: 32),
-                    category: .deviceAdded,
-                    actorHandle: Data(repeating: 0x21, count: 32),
-                    targetHandle: Data(repeating: 0x31, count: 32),
-                    platform: .ios,
-                    status: "active",
-                    occurredAt: "2026-09-06T18:45:00Z"
-                ),
-                try! AccountSecurityEventV1(
-                    handle: Data(repeating: 0x12, count: 32),
-                    category: .deviceSuspended,
-                    actorHandle: Data(repeating: 0x22, count: 32),
-                    targetHandle: Data(repeating: 0x32, count: 32),
-                    platform: .macos,
-                    status: "suspended",
-                    occurredAt: "2026-09-02T08:10:00Z"
-                ),
-            ]
-        } else {
-            devices = []
-            events = []
-        }
-
-        return AnyView(
-            AccountSecuritySettingsDesignPreview(
-                loadState: loadState,
-                devices: devices,
-                events: events
-            )
         )
     }
 
@@ -1261,148 +946,4 @@ struct PlainpostDesignSnapshot {
 
 enum SnapshotError: Error {
     case couldNotCaptureWindow
-}
-
-/// Fixed Ask Mail answers mirroring `docs/design/ask-mail-mockups/a-result-blocks.html`.
-@MainActor
-enum AskMailSnapshotFixtures {
-    static let now = Date()
-
-    static func source(_ id: String, sender: String, subject: String, daysAgo: Double, snippet: String) -> MailKnowledgeSource {
-        MailKnowledgeSource(
-            id: id, messageID: MessageID(id), conversationKey: "thr_\(id)", mailboxPath: "INBOX",
-            subject: subject, sender: sender, sentAt: now.addingTimeInterval(-daysAgo * 86_400), snippet: snippet
-        )
-    }
-
-    static func row(_ source: MailKnowledgeSource, address: String) -> AskMailMessageRow {
-        AskMailMessageRow(
-            messageID: source.messageID, conversationKey: source.conversationKey, mailboxPath: source.mailboxPath,
-            sender: source.sender, senderAddress: address, subject: source.subject, snippet: source.snippet,
-            sentAt: source.sentAt, isUnread: true, tag: nil
-        )
-    }
-
-    static let invoice = source("marco-invoice", sender: "Marco Rossi", subject: "Invoice for September", daysAgo: 2,
-                                snippet: "Hi Oleh, attached is the invoice for the September sprint.")
-    static let flight = source("swiss-booking", sender: "Swiss International Air Lines", subject: "Your booking LX 318 is confirmed",
-                               daysAgo: 1, snippet: "Zurich → London Heathrow · Thu 2 Oct · 07:40")
-    static let viewing = source("lena-viewing", sender: "Lena Brandt", subject: "Re: Flat viewing on Saturday", daysAgo: 0,
-                                snippet: "Works for me — can you bring the signed form?")
-    static let anna = source("anna-q4", sender: "Anna Keller", subject: "Q4 plan: can you review by Friday?", daysAgo: 1,
-                             snippet: "Could you look at the Q4 plan before Friday?")
-    static let deposit1 = source("lena-deposit-1", sender: "Lena Brandt", subject: "Flat deposit", daysAgo: 16,
-                                 snippet: "The landlord asks for a deposit of two months' rent.")
-    static let deposit2 = source("lena-deposit-2", sender: "Lena Brandt", subject: "Re: Flat deposit", daysAgo: 9,
-                                 snippet: "Good news: they're fine with SwissCaution instead of cash.")
-
-    static let upcoming = AskMailTurn(
-        question: "What do I need to deal with this week?",
-        answer: AskMailAnswer(
-            text: "Three things have a date this week: **Marco's invoice** is due Friday [1], you **fly to London** on Thursday [2], and the **flat viewing** with Lena is on Saturday [3].",
-            citations: [
-                AskMailCitation(number: 1, source: invoice),
-                AskMailCitation(number: 2, source: flight),
-                AskMailCitation(number: 3, source: viewing)
-            ],
-            blocks: [
-                .card(AskMailCardBlock(
-                    id: "card-invoice", kind: .invoice, title: "Marco Rossi", badge: "Due Fri", hero: "CHF 2,400.00",
-                    subtitle: "September sprint · due Friday 3 October",
-                    fields: [
-                        AskMailCardField(label: "Invoice", value: "2026-09-14"),
-                        AskMailCardField(label: "Account", value: "CH93 … 4410"),
-                        AskMailCardField(label: "Terms", value: "14 days")
-                    ],
-                    source: invoice, calendarItem: nil,
-                    reminderItem: AskMailReminderItem(title: "Pay Marco's invoice", due: now.addingTimeInterval(3 * 86_400), notes: nil)
-                )),
-                .card(AskMailCardBlock(
-                    id: "card-flight", kind: .flight, title: "Swiss LX 318", badge: "Thu", hero: "ZRH → LHR",
-                    subtitle: "Thursday 2 October · 07:40 – 08:25",
-                    fields: [
-                        AskMailCardField(label: "Booking", value: "KX7P2Q"),
-                        AskMailCardField(label: "Seat", value: "14A"),
-                        AskMailCardField(label: "Bag", value: "1 × 23 kg")
-                    ],
-                    source: flight,
-                    calendarItem: AskMailCalendarItem(title: "LX 318 ZRH → LHR", start: now.addingTimeInterval(2 * 86_400),
-                                                      end: nil, location: "Zurich Airport", notes: nil),
-                    reminderItem: AskMailReminderItem(title: "Check in for LX 318", due: now.addingTimeInterval(86_400), notes: nil)
-                )),
-                .messages(AskMailMessageListBlock(
-                    id: "waiting", title: "Waiting on you", icon: .person, tint: .orange,
-                    sections: [AskMailMessageSection(
-                        id: "waiting", title: "Questions for you", tint: .orange, totalCount: 2, summary: "Lena, Anna",
-                        rows: [row(viewing, address: "lena@brandt.example"), row(anna, address: "anna@keller.example")],
-                        actionMessageIDs: [viewing.messageID, anna.messageID]
-                    )],
-                    bulkActions: [], rowAction: .reply
-                ))
-            ],
-            searched: [AskMailSearchToken(label: "Next 7 days"), AskMailSearchToken(label: "Inbox")]
-        )
-    )
-
-    static let quoteDraft: [AskMailTurn] = [
-        AskMailTurn(
-            question: "What did we agree about the flat deposit?",
-            answer: AskMailAnswer(
-                text: "The deposit is **two months' rent, CHF 4,800**, due by 15 October [1]. Lena later confirmed the landlord accepts a **SwissCaution guarantee** instead of cash [2].",
-                citations: [AskMailCitation(number: 1, source: deposit1), AskMailCitation(number: 2, source: deposit2)],
-                blocks: [.quotes(AskMailQuoteBlock(id: "quotes", quotes: [
-                    AskMailQuote(
-                        number: 1, source: deposit1,
-                        excerpt: "The landlord asks for a deposit of two months' rent (CHF 4,800) paid into a blocked account by 15 October, before the keys are handed over.",
-                        highlight: "a deposit of two months' rent (CHF 4,800) paid into a blocked account by 15 October"
-                    ),
-                    AskMailQuote(
-                        number: 2, source: deposit2,
-                        excerpt: "Good news: they're fine with SwissCaution instead of cash, just send me the certificate once you have it.",
-                        highlight: "they're fine with SwissCaution instead of cash"
-                    )
-                ]))]
-            )
-        ),
-        AskMailTurn(
-            question: "Draft a reply saying I'll go with SwissCaution",
-            answer: AskMailAnswer(
-                text: "Here's a reply to Lena [1].\n\nEdit it, then open it in Compose to send.",
-                citations: [AskMailCitation(number: 1, source: deposit2)],
-                blocks: [.draft(AskMailDraftBlock(
-                    id: "draft", replyToMessageID: deposit2.messageID, recipientName: "Lena Brandt",
-                    recipientAddress: "lena@brandt.example", subject: "Re: Flat deposit",
-                    body: "Hi Lena,\n\nThanks for checking with the landlord. I'll go with the SwissCaution guarantee and send you the certificate this week.\n\nBest,\nOleh"
-                ))]
-            )
-        )
-    ]
-
-    static let noMatch = AskMailTurn(
-        question: "What did Tom say about the offsite?",
-        answer: AskMailAnswer(
-            text: "I couldn't find any mail from Tom that mentions an offsite.",
-            blocks: [.options(AskMailOptionsBlock(id: "widen", title: "Try instead", options: [
-                AskMailOption(label: "Search all time", detail: "+3 years", question: "What did Tom say about the offsite? (any date)"),
-                AskMailOption(label: "Include \u{201C}retreat\u{201D} and \u{201C}team trip\u{201D}", detail: "4 matches",
-                              question: "What did Tom say about the offsite, retreat or team trip?"),
-                AskMailOption(label: "A different Tom", detail: "Tom Weber", question: "What did Tom Weber say about the offsite?")
-            ]))],
-            searched: [
-                AskMailSearchToken(label: "From Tom Hughes"),
-                AskMailSearchToken(label: "\u{201C}offsite\u{201D}"),
-                AskMailSearchToken(label: "Last 12 months")
-            ],
-            insufficientEvidence: true
-        )
-    )
-
-    static let starters = [
-        AskMailStarter(id: "due", count: "3", title: "Things due this week", detail: "An invoice, a flight and a flat viewing",
-                       question: "What do I need to deal with this week?"),
-        AskMailStarter(id: "unread", count: "52", title: "Unread messages", detail: "46 look automated",
-                       question: "Clean up my unread mail"),
-        AskMailStarter(id: "questions", count: "2", title: "Questions for you", detail: "From Lena and Anna",
-                       question: "Who is waiting on a reply from me?")
-    ]
 }

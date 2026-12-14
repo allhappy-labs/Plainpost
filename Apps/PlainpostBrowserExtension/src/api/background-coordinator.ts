@@ -517,6 +517,10 @@ class TerminalHandoffConflict extends PlainpostAPIError {
 }
 
 function serializableError(error: unknown): PlainpostBackgroundError {
-  if (error instanceof PlainpostAPIError) return { code: error.code, message: error.message };
+  if (error instanceof PlainpostAPIError) {
+    return error.pairing
+      ? { code: error.code, message: error.message, pairing: error.pairing }
+      : { code: error.code, message: error.message };
+  }
   return { code: 'UNAVAILABLE', message: 'Plainpost is unavailable.' };
 }

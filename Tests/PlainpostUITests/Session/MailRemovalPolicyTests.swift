@@ -24,7 +24,7 @@ final class MailRemovalPolicyTests: XCTestCase {
     func testSecondaryIsTheOtherOfTheTwo() {
         XCTAssertEqual(MailRemovalPolicy.secondaryAction(for: .archive), .delete)
         XCTAssertEqual(MailRemovalPolicy.secondaryAction(for: .delete), .archive)
-        XCTAssertEqual(MailRemovalPolicy.title(for: .archive), "Archive")
+        XCTAssertEqual(MailRemovalPolicy.title(for: .archive), "Done")
         XCTAssertEqual(MailRemovalPolicy.systemImage(for: .delete), "trash")
     }
 }

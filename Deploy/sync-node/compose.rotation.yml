@@ -1,0 +1,14 @@
+# Temporary rotation overlay. Use only with a current N+1 key and previous N
+# key mounted as distinct mode-0600 files, then remove it after stable N+1.
+services:
+  sync-node:
+    environment:
+      PLAINPOST_NODE_PREVIOUS_MASTER_KEY_FILE: /run/secrets/master_key_previous
+      PLAINPOST_NODE_PREVIOUS_MASTER_KEY_VERSION: ${PLAINPOST_NODE_PREVIOUS_MASTER_KEY_VERSION:?set the previous key version}
+    volumes:
+      - type: bind
+        source: ./secrets/master_key_previous
+        target: /run/secrets/master_key_previous
+        read_only: true
+        bind:
+          create_host_path: false

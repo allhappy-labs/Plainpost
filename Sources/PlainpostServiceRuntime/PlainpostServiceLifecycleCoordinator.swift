@@ -1,3 +1,4 @@
+import os
 import PlainpostSecrets
 import PlainpostServiceIPC
 
@@ -42,6 +43,7 @@ public actor PlainpostServiceLifecycleCoordinator {
     ] = []
     private var shutdownWaiters: [CheckedContinuation<Void, Never>] = []
     private var lastFailure: CredentialVaultError?
+    private static let logger = Logger(subsystem: "com.marynavdovenko.Plainpost", category: "service-lifecycle")
 
     public init(
         vaultSession: VaultSession,
@@ -154,7 +156,14 @@ public actor PlainpostServiceLifecycleCoordinator {
             guard case .active = phase else {
                 throw CredentialVaultError.locked
             }
-            try await recoverAfterUnlock()
+            do { try await recoverAfterUnlock() } catch let error as CredentialVaultError {
+                // The vault itself failed: relock.
+                throw error
+            } catch {
+                // Anything else (a store read failing, say) keeps the deletion's intent for the next unlock or
+                // launch; it must not lock the person out of their mail.
+                Self.logger.error("Finishing interrupted account deletions failed, trying again at the next unlock: \(String(describing: error), privacy: .public)")
+            }
             guard case .active = phase else {
                 throw CredentialVaultError.locked
             }

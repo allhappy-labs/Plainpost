@@ -102,6 +102,9 @@ public struct SendRequest: Equatable, Codable, Sendable {
 }
 
 public struct SendRequestPolicy: Sendable {
+    /// How long an agent's send request waits for review before it expires.
+    public static let approvalLifetime: TimeInterval = 24 * 60 * 60
+
     public init() {}
 
     public func requestSend(draft: Draft, actor: Actor, reason: String?) throws -> SendRequest {
@@ -144,7 +147,7 @@ public struct SendRequestPolicy: Sendable {
             reason: reason,
             approvedBy: nil,
             approvedDraftHash: nil,
-            expiresAt: Date().addingTimeInterval(24 * 60 * 60)
+            expiresAt: Date().addingTimeInterval(Self.approvalLifetime)
         )
     }
 

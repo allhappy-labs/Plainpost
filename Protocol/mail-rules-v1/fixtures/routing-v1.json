@@ -1,0 +1,276 @@
+{
+  "kind": "mail-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Where one account's mail rules run (core-account-registry design §3, CR-9; spec D8): the pass (newMail: the core's sync pass; existingMail: Apply to Existing and Block's existing mail) and the account's source, mode and its Node's last read capabilities in, the route out (device, node, or none with a reason). Go reads it in core/policy/rules (TestVectorRuleRouting) through Route; the core answers MailRuleRoutes and runs its sync pass with it. Swift asks the core (MailRuleRoutes) and has no routing of its own; Swift reads it in PlainpostOperationsTests MailRuleRoutingVectorTests, each case's source seeded in a device store and routed by the core.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "new-mail-direct-runs-on-device",
+      "doc": "A Direct account's new mail gets its rules in the core's sync pass.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "direct"
+        }
+      },
+      "expect": {
+        "route": "device"
+      }
+    },
+    {
+      "id": "new-mail-node-mode-runs-on-node",
+      "doc": "A Node account following its Node: the Node runs its rules (spec D8).",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "node",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "node"
+      }
+    },
+    {
+      "id": "new-mail-fallback-still-on-node",
+      "doc": "In fallback the device syncs the account itself, but its Node still reads the provider and runs the rules: the device records nothing, or they would run twice.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "node"
+      }
+    },
+    {
+      "id": "new-mail-fallback-older-node-on-device",
+      "doc": "In fallback with an older Node that runs no rules (no rules.v1 read), the device runs them, as before Nodes ran rules.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "device"
+      }
+    },
+    {
+      "id": "new-mail-fallback-empty-capabilities-on-device",
+      "doc": "An empty capability list was read: the Node certainly runs none.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": []
+        }
+      },
+      "expect": {
+        "route": "device"
+      }
+    },
+    {
+      "id": "new-mail-node-mode-older-node-none",
+      "doc": "An older Node's account in node mode: its mail comes from the Node, the device runs nothing on it.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "node",
+          "nodeCapabilities": [
+            "mail.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "nodeLacksFeature"
+      }
+    },
+    {
+      "id": "new-mail-node-connecting-none",
+      "doc": "The Node's capabilities weren't read yet: it may run the rules, so the device doesn't.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "node",
+          "nodeCapabilities": null
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "connecting"
+      }
+    },
+    {
+      "id": "new-mail-fallback-connecting-none",
+      "doc": "Fallback before any capability read: not certain, the device leaves the rules to the Node.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": null
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "connecting"
+      }
+    },
+    {
+      "id": "new-mail-unknown-source-none",
+      "doc": "A source that couldn't be read is never taken for Direct.",
+      "input": {
+        "pass": "newMail",
+        "account": {
+          "source": "unknown"
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "checkFailed"
+      }
+    },
+    {
+      "id": "existing-mail-direct-on-device",
+      "doc": "Apply to Existing moves a Direct account's mail on the device.",
+      "input": {
+        "pass": "existingMail",
+        "account": {
+          "source": "direct"
+        }
+      },
+      "expect": {
+        "route": "device"
+      }
+    },
+    {
+      "id": "existing-mail-node-mode-on-node",
+      "doc": "A Node account's existing mail goes to its Node as one mail_rule_apply.v1 request.",
+      "input": {
+        "pass": "existingMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "node",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "node"
+      }
+    },
+    {
+      "id": "existing-mail-fallback-on-node",
+      "doc": "In fallback the request still goes to the Node (held in the outbox until it is reachable); the device never moves it.",
+      "input": {
+        "pass": "existingMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "node"
+      }
+    },
+    {
+      "id": "existing-mail-older-node-none",
+      "doc": "An older Node takes no apply request, and the device doesn't move a Node account's mail.",
+      "input": {
+        "pass": "existingMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "node",
+          "nodeCapabilities": [
+            "mail.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "nodeLacksFeature"
+      }
+    },
+    {
+      "id": "existing-mail-fallback-older-node-none",
+      "doc": "Fallback doesn't make an older Node's account the device's to move.",
+      "input": {
+        "pass": "existingMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "templates.v1"
+          ]
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "nodeLacksFeature"
+      }
+    },
+    {
+      "id": "existing-mail-connecting-none",
+      "doc": "Capabilities not read yet: nothing is sent or moved.",
+      "input": {
+        "pass": "existingMail",
+        "account": {
+          "source": "nodeBacked",
+          "mode": "node",
+          "nodeCapabilities": null
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "connecting"
+      }
+    },
+    {
+      "id": "existing-mail-unknown-source-none",
+      "doc": "An unreadable source moves nothing.",
+      "input": {
+        "pass": "existingMail",
+        "account": {
+          "source": "unknown"
+        }
+      },
+      "expect": {
+        "route": "none",
+        "reason": "checkFailed"
+      }
+    }
+  ]
+}

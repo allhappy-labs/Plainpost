@@ -22,7 +22,7 @@ final class ScopedAccountCache: @unchecked Sendable {
             ) { [weak self] notification in
                 switch MailStoreChangeSignal.scope(from: notification) {
                 case .accounts, .all: self?.invalidate()
-                case .mailbox, .operations: break
+                case .mailbox, .operations, .jobProgress: break
                 }
             }
             observations.append((center, token))

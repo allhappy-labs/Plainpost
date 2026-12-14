@@ -1,0 +1,267 @@
+{
+  "kind": "conversation-objects-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Object IDs: the single-valued derivation and the append UUIDv4 form. Go reader: core/policy/convobjects TestVectorConversationObjectIDs.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "single-id-derivation",
+      "doc": "s. + hex(SHA-256(\"plainpost.conversation-object.v1\" 0x00 scope 0x00 objectKind 0x00 owner 0x00 anchor))[:40], the scope in its base64url form.",
+      "input": {
+        "op": "single",
+        "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+        "objectKind": "assignment",
+        "owner": "team_support",
+        "conversationKey": "cv1_1111111111111111111111111111111111111111"
+      },
+      "expect": {
+        "objectID": "s.522d3c6edfdb98374df84d236945fc3139e84699"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "single-id-differs-by-scope",
+      "doc": "Changing scope changes the ID.",
+      "input": {
+        "op": "single",
+        "scope": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+        "objectKind": "assignment",
+        "owner": "team_support",
+        "conversationKey": "cv1_1111111111111111111111111111111111111111"
+      },
+      "expect": {
+        "objectID": "s.b41cb502f8354c39b73434c727e9c125335bd3d2"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "single-id-differs-by-kind",
+      "doc": "Changing objectKind changes the ID.",
+      "input": {
+        "op": "single",
+        "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+        "objectKind": "status",
+        "owner": "team_support",
+        "conversationKey": "cv1_1111111111111111111111111111111111111111"
+      },
+      "expect": {
+        "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "single-id-differs-by-owner",
+      "doc": "Changing owner changes the ID.",
+      "input": {
+        "op": "single",
+        "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+        "objectKind": "assignment",
+        "owner": "mem_alice",
+        "conversationKey": "cv1_1111111111111111111111111111111111111111"
+      },
+      "expect": {
+        "objectID": "s.5b06c3cea20d606fd8cd265eeaaae38ce129d760"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "single-id-differs-by-anchor",
+      "doc": "Changing conversationKey changes the ID.",
+      "input": {
+        "op": "single",
+        "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+        "objectKind": "assignment",
+        "owner": "team_support",
+        "conversationKey": "cv1_2222222222222222222222222222222222222222"
+      },
+      "expect": {
+        "objectID": "s.ef9e86d99f92156e3cc4ac02db3eb216d44cbc31"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "single-id-fields-separated-a",
+      "doc": "Fields are NUL-separated: kind pin, owner _x …",
+      "input": {
+        "op": "single",
+        "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+        "objectKind": "pin",
+        "owner": "_x",
+        "conversationKey": "cv1_1111111111111111111111111111111111111111"
+      },
+      "expect": {
+        "objectID": "s.fbd63fe49ed0faa9c4742585633a3076f2119170"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "single-id-fields-separated-b",
+      "doc": "… differs from kind pin_, owner x.",
+      "input": {
+        "op": "single",
+        "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+        "objectKind": "pin_",
+        "owner": "x",
+        "conversationKey": "cv1_1111111111111111111111111111111111111111"
+      },
+      "expect": {
+        "objectID": "s.6769d26c16cb65386b2dcd1a5e492065cea24f70"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-from-zero-random",
+      "doc": "a. + a lowercase UUIDv4 from 16 random bytes (version and variant bits set).",
+      "input": {
+        "op": "appendFromRandom",
+        "randomHex": "00000000000000000000000000000000"
+      },
+      "expect": {
+        "objectID": "a.00000000-0000-4000-8000-000000000000"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-from-ones-random",
+      "doc": "a. + a lowercase UUIDv4 from 16 random bytes (version and variant bits set).",
+      "input": {
+        "op": "appendFromRandom",
+        "randomHex": "ffffffffffffffffffffffffffffffff"
+      },
+      "expect": {
+        "objectID": "a.ffffffff-ffff-4fff-bfff-ffffffffffff"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-from-random",
+      "doc": "a. + a lowercase UUIDv4 from 16 random bytes (version and variant bits set).",
+      "input": {
+        "op": "appendFromRandom",
+        "randomHex": "0123456789abcdef0123456789abcdef"
+      },
+      "expect": {
+        "objectID": "a.01234567-89ab-4def-8123-456789abcdef"
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-is-uuid",
+      "doc": "An append ID is a. and a lowercase UUIDv4 with the RFC 9562 variant.",
+      "input": {
+        "op": "validAppend",
+        "objectID": "a.0f8e2c1a-5b3d-4e7f-9a1b-2c3d4e5f6a7b"
+      },
+      "expect": {
+        "valid": true
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-variant-b",
+      "doc": "An append ID is a. and a lowercase UUIDv4 with the RFC 9562 variant.",
+      "input": {
+        "op": "validAppend",
+        "objectID": "a.ffffffff-ffff-4fff-bfff-ffffffffffff"
+      },
+      "expect": {
+        "valid": true
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-uppercase-refused",
+      "doc": "Not an append ID.",
+      "input": {
+        "op": "validAppend",
+        "objectID": "a.0F8E2C1A-5B3D-4E7F-9A1B-2C3D4E5F6A7B"
+      },
+      "expect": {
+        "valid": false
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-version-1-refused",
+      "doc": "Not an append ID.",
+      "input": {
+        "op": "validAppend",
+        "objectID": "a.0f8e2c1a-5b3d-1e7f-9a1b-2c3d4e5f6a7b"
+      },
+      "expect": {
+        "valid": false
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-variant-refused",
+      "doc": "Not an append ID.",
+      "input": {
+        "op": "validAppend",
+        "objectID": "a.0f8e2c1a-5b3d-4e7f-ca1b-2c3d4e5f6a7b"
+      },
+      "expect": {
+        "valid": false
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-no-dashes-refused",
+      "doc": "Not an append ID.",
+      "input": {
+        "op": "validAppend",
+        "objectID": "a.0f8e2c1a5b3d4e7f9a1b2c3d4e5f6a7b"
+      },
+      "expect": {
+        "valid": false
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "append-id-wrong-prefix-refused",
+      "doc": "Not an append ID.",
+      "input": {
+        "op": "validAppend",
+        "objectID": "s.0f8e2c1a-5b3d-4e7f-9a1b-2c3d4e5f6a7b"
+      },
+      "expect": {
+        "valid": false
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    }
+  ]
+}

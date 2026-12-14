@@ -1,0 +1,86 @@
+{
+  "kind": "oauth-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The OAuth scopes Plainpost asks Google and Microsoft for, sorted: at consent (the sign-in page; consent says which Google consent: a new sign-in, a sign-in again or the calendar-only one, and includeGrantedScopes whether it sets include_granted_scopes=true) and on each token-endpoint call (the request's scope parameter; [] when the call names none). The apps sign in with the same consent in Direct mode and for the Node (the Node's Microsoft scopes reach the apps through GET /v1/mail/providers/microsoft/capabilities and must equal these). Readers: Swift Tests/PlainpostAccountsTests/OAuthVectorTests.swift (the apps' token clients and consent, captured from the requests they send) and Tests/PlainpostNodeTransportTests/OAuthNodeVectorTests.swift (the Microsoft consent the apps accept from a Node); Go Services/PlainpostGo/core/provider/oauth_vector_test.go (TestVectorOAuthScopes, captured from the Node's token requests). appScopes is the apps' answer where it deliberately differs from the Node's.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "google-consent-new-sign-in-mail-and-calendar",
+      "doc": "A new Google sign-in asks for mail and calendar together: https://mail.google.com/ (IMAP and SMTP need the full mail scope) and the two narrow calendar scopes the Node's own Google Calendar asks for (calendar.calendarlist.readonly, calendar.events; never auth/calendar). Google's granular consent may grant less: the token answer's scopes decide (granted-scopes-v1), and the core keeps a credential for exactly the scopes granted (credential-v1)",
+      "input": { "provider": "google", "request": "consent", "consent": "new-sign-in" },
+      "expect": {
+        "scopes": [
+          "https://mail.google.com/",
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+          "https://www.googleapis.com/auth/calendar.events"
+        ],
+        "includeGrantedScopes": false
+      }
+    },
+    {
+      "id": "google-consent-sign-in-again",
+      "doc": "Sign in again for an existing Google account asks for the mail scope with include_granted_scopes=true: the new grant keeps every scope the account still had (its calendar included) without asking for calendar anew, and the core keeps a credential for what was granted (credential-v1)",
+      "input": { "provider": "google", "request": "consent", "consent": "sign-in-again" },
+      "expect": {
+        "scopes": ["https://mail.google.com/"],
+        "includeGrantedScopes": true
+      }
+    },
+    {
+      "id": "google-consent-calendar-only",
+      "doc": "Connect Google Calendar (SPEC-H 8.1: Gmail mail signs in with an app password, Google sign-in is for Calendar only) asks for the two calendar scopes alone, without include_granted_scopes, for any Google account whatever its mail signs in with: the grant is the calendar's own (the core keeps it as the account's calendar grant, googleCalendarRefreshToken) and never holds the mail scope",
+      "input": { "provider": "google", "request": "consent", "consent": "calendar" },
+      "expect": {
+        "scopes": [
+          "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+          "https://www.googleapis.com/auth/calendar.events"
+        ],
+        "includeGrantedScopes": false
+      }
+    },
+    {
+      "id": "google-code-exchange-names-no-scope",
+      "doc": "Redeeming a Google authorization code names no scope: the code already carries the consented one",
+      "input": { "provider": "google", "request": "code-exchange" },
+      "expect": { "scopes": [] }
+    },
+    {
+      "id": "google-refresh-narrows-to-mail-on-the-node-only",
+      "doc": "A refresh of a mail-only Gmail credential (every Node credential: the Node's own Google Calendar keeps its grant apart) names the mail scope, because the Node's Desktop client is shared with Google Calendar and a grant may hold both; the apps' refresh names none, so the new access token keeps every scope granted (mail and, once allowed, calendar), which is deliberate and pinned by the apps' own token-client tests. A credential holding the calendar scopes refreshes without narrowing (credential-v1)",
+      "input": { "provider": "google", "request": "refresh" },
+      "expect": { "scopes": ["https://mail.google.com/"], "appScopes": [] }
+    },
+    {
+      "id": "microsoft-consent-covers-graph-and-exchange",
+      "doc": "Microsoft consent asks once for both resources: Graph (Mail.Send to send, User.Read to prove the identity), Exchange (IMAP and SMTP) and offline_access for a refresh token",
+      "input": { "provider": "microsoft", "request": "consent" },
+      "expect": {
+        "scopes": [
+          "https://graph.microsoft.com/Mail.Send",
+          "https://graph.microsoft.com/User.Read",
+          "https://outlook.office.com/IMAP.AccessAsUser.All",
+          "https://outlook.office.com/SMTP.Send",
+          "offline_access"
+        ]
+      }
+    },
+    {
+      "id": "microsoft-code-exchange-asks-for-exchange",
+      "doc": "Redeeming a Microsoft code asks for an Exchange token (IMAP and SMTP): one token call names one resource",
+      "input": { "provider": "microsoft", "request": "code-exchange" },
+      "expect": { "scopes": ["https://outlook.office.com/IMAP.AccessAsUser.All", "https://outlook.office.com/SMTP.Send"] }
+    },
+    {
+      "id": "microsoft-refresh-asks-for-exchange",
+      "doc": "The mailbox refresh asks for an Exchange token (IMAP and SMTP), the token every Microsoft account needs",
+      "input": { "provider": "microsoft", "request": "refresh" },
+      "expect": { "scopes": ["https://outlook.office.com/IMAP.AccessAsUser.All", "https://outlook.office.com/SMTP.Send"] }
+    },
+    {
+      "id": "microsoft-graph-refresh-asks-for-graph",
+      "doc": "The Graph refresh (identity and Graph sending) asks for User.Read and Mail.Send with the same refresh token",
+      "input": { "provider": "microsoft", "request": "graph-refresh" },
+      "expect": { "scopes": ["https://graph.microsoft.com/Mail.Send", "https://graph.microsoft.com/User.Read"] }
+    }
+  ]
+}

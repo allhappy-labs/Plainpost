@@ -75,7 +75,8 @@ private enum LegacyRenderer {
     }
 
     private static func clean(_ text: String) -> String {
-        text.replacing(pattern: #"(?is)<!--.*?-->"#, with: "")
+        text.replacing(pattern: #"(?is)(<style\b[^>]*>\s*)<!--((?:(?!</style)(?!<!--).)*?)-->(\s*</style)"#, with: "$1$2$3")
+            .replacing(pattern: #"(?is)<!--.*?-->"#, with: "")
             .replacing(pattern: #"(?im)^.*\*\|[^|]+\|\*.*$"#, with: "")
             .replacing(pattern: #"(?is)\*\|[^|]+\|\*"#, with: "")
     }

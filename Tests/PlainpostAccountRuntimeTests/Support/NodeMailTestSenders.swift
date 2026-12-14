@@ -20,6 +20,12 @@ struct NodeMailTestRequest: Equatable, Sendable {
 enum NodeMailTestSenderError: Error, Equatable {
     case missingAuthorityEpoch
     case noMutation
+    case invalidBase64
+}
+
+private func decodedData(_ value: Data?) throws -> Data {
+    guard let value else { throw NodeMailTestSenderError.invalidBase64 }
+    return value
 }
 
 /// A multi-account Node: `ada@example.test` (primary, logical mailbox 0x01…)
@@ -76,6 +82,16 @@ actor TwoAccountNodeSender: NodeSessionStreamingRequestSending, NodeMutationOper
     }
     func draftStateReads(_ draftID: String) -> Int { backend.draftStateReads[draftID, default: 0] }
     func advanceDraftRevision(_ draftID: String) { backend.advanceDraftRevision(draftID) }
+    /// The Node now reports this draft as `send_scheduled` (a Send Later job holds it).
+    func holdDraft(_ draftID: String) { backend.holdDraft(draftID) }
+    func acceptDraftUploads() { backend.acceptsDraftUploads = true }
+    func failUploadCompletions(_ status: Int, _ category: NodeSyncProblem, reason: NodeSyncProblemReason? = nil, times: Int) {
+        backend.failingCompletions = (status, category, reason, times)
+    }
+    func uploadChunkCount() -> Int { backend.uploadChunkCount }
+    func referencedSave(_ draftID: String) -> Data? { backend.referencedSaves[draftID] }
+    /// Drops what an upload received after `bytes`, as a dropped connection leaves it.
+    func truncateUploads(to bytes: Int) { backend.uploads = backend.uploads.mapValues { $0.prefix(bytes) } }
     func setState(_ state: NodeSyncMailAccountState, for logicalMailboxID: LogicalMailboxID) { backend.setState(state, for: logicalMailboxID) }
     /// Removes an account; removing the primary promotes the next account, as the Node does.
     func removeAccount(_ logicalMailboxID: LogicalMailboxID) { backend.removeAccount(logicalMailboxID) }
@@ -138,7 +154,7 @@ struct NodeMailTestAccount: Sendable {
     func message() -> NodeSyncMessage {
         NodeSyncMessage(
             attachments: [NodeSyncAttachment(contentDigest: nil, contentID: nil, disposition: "attachment", filename: "note.txt", id: attachmentID, mime: "text/plain", size: "4")],
-            bcc: [], cc: [], flags: ["seen"],
+            bcc: [], cc: [], conversationKey: "cv1_0123456789abcdef0123456789abcdef01234567", flags: ["seen"],
             from: [NodeSyncAddress(displayName: "Sender", mailbox: "sender@example.test")],
             htmlBody: NodeSyncBody(state: .absent, value: nil), id: messageID,
             inReplyTo: [], labels: ["INBOX"], receivedAt: "2026-09-01T10:00:00Z", references: [],
@@ -193,6 +209,7 @@ struct NodeMailTestBackend: Sendable {
     private(set) var mutationLogicalMailboxIDs: [LogicalMailboxID] = []
     private(set) var draftStateReads: [String: Int] = [:]
     private var draftRevisions: [String: UInt64] = [:]
+    private var heldDraftIDs: Set<String> = []
     var legacyStatusState: String?
     private let url = URL(string: "https://node.example.ts.net:443")!
 
@@ -221,6 +238,50 @@ struct NodeMailTestBackend: Sendable {
         draftRevisions[draftID, default: 0] += 2
     }
 
+    mutating func holdDraft(_ draftID: String) {
+        heldDraftIDs.insert(draftID)
+    }
+
+    /// Draft uploads, keyed by digest: the received prefix. Only a Node that `acceptsDraftUploads`
+    /// has the routes; another answers 404, like a Node from before them.
+    var acceptsDraftUploads = false
+    var uploads: [Data: Data] = [:]
+    var uploadChunkCount = 0
+    /// The next completing pieces answer this problem instead (and drop the upload, as a
+    /// digest mismatch does), this many times.
+    var failingCompletions: (status: Int, category: NodeSyncProblem, reason: NodeSyncProblemReason?, times: Int)?
+    /// Referenced saves applied, with the bytes their upload held.
+    var referencedSaves: [String: Data] = [:]
+
+    private mutating func handleDraftUpload(path: String, body: Data) throws -> NodeHTTPResponse {
+        guard acceptsDraftUploads else { return response(404, Data()) }
+        struct Read: Decodable { let digest: String; let totalBytes: Int }
+        struct Chunk: Decodable { let chunk: String; let digest: String; let offset: Int; let totalBytes: Int }
+        let digest: Data
+        let total: Int
+        if path == "/v1/draft-uploads/read" {
+            let read = try JSONDecoder().decode(Read.self, from: body)
+            digest = try decodedData(NodeSyncCodec.decodeBase64URLForPlatform(read.digest))
+            total = read.totalBytes
+        } else {
+            let chunk = try JSONDecoder().decode(Chunk.self, from: body)
+            digest = try decodedData(NodeSyncCodec.decodeBase64URLForPlatform(chunk.digest))
+            total = chunk.totalBytes
+            uploadChunkCount += 1
+            var received = uploads[digest] ?? Data()
+            guard chunk.offset == received.count else { return try problem(409, .conflict) }
+            received.append(try decodedData(NodeSyncCodec.decodeBase64URLForPlatform(chunk.chunk)))
+            if received.count == total, let failing = failingCompletions, failing.times > 0 {
+                failingCompletions = failing.times > 1 ? (failing.status, failing.category, failing.reason, failing.times - 1) : nil
+                uploads[digest] = nil
+                return response(failing.status, try NodeSyncCodec.encodeProblem(NodeSyncProblemResult(category: failing.category, reason: failing.reason)))
+            }
+            uploads[digest] = received
+        }
+        let status = NodeSyncDraftUploadStatus(digest: digest, receivedBytes: uploads[digest]?.count ?? 0, totalBytes: total)
+        return response(200, try NodeSyncPlatformCodec.encodeDraftUploadStatus(status))
+    }
+
     mutating func handle(method: String, path: String, body: Data) throws -> NodeHTTPResponse {
         requests.append(NodeMailTestRequest(method: method, path: path, body: body))
         if path.hasPrefix("/v1/mail/") && !multiAccount { return response(404, Data()) }
@@ -247,9 +308,9 @@ struct NodeMailTestBackend: Sendable {
             let messages = accounts.first(where: \.primary).map { [$0.message()] } ?? []
             return response(200, try NodeSyncCodec.encodeSnapshotPage(try NodeSyncSnapshotPage(messages: messages, nextCursor: "", revision: "1")))
         case "/v1/search":
-            let request = try NodeSyncCodec.decodeSearchRequest(body)
+            let request = try NodeSyncCodec.decodeSearchRequestV2(body)
             guard request.logicalMailboxIDs.allSatisfy({ account($0) != nil }) else { return try problem(403, .unauthorized) }
-            return response(200, try NodeSyncCodec.encodeSearchPage(try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "1")))
+            return response(200, try NodeSyncCodec.encodeSearchPageV2(try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "1", bodySearched: true, owners: [])))
         case "/v1/status":
             let primary = accounts.first(where: \.primary)
             let status = try NodeSyncStatusResult(
@@ -267,7 +328,14 @@ struct NodeMailTestBackend: Sendable {
             guard let owner = account(operation.unsigned.logicalMailboxID),
                   owner.authorityEpoch == operation.unsigned.authorityEpoch else { return try problem(403, .unauthorized) }
             mutationLogicalMailboxIDs.append(operation.unsigned.logicalMailboxID)
-            if case let .saveDraft(draftID, expectedRevision, _, _) = operation.unsigned.operation, let expected = UInt64(expectedRevision) {
+            if case let .saveDraftReference(draftID, _, digest, bytes, _, _) = operation.unsigned.operation {
+                guard let uploaded = uploads[digest], uploaded.count == bytes else {
+                    let rejected = try NodeSyncMutationResult(idempotencyKey: operation.unsigned.idempotencyKey, state: "rejected")
+                    return response(200, try NodeSyncCodec.encodeMutationResult(rejected))
+                }
+                referencedSaves[draftID] = uploaded
+            }
+            if let (draftID, expectedRevision) = operation.unsigned.operation.draftSave, let expected = UInt64(expectedRevision) {
                 draftRevisions[draftID] = expected + 2
             }
             let result = try NodeSyncMutationResult(idempotencyKey: operation.unsigned.idempotencyKey, state: "applied")
@@ -285,11 +353,13 @@ struct NodeMailTestBackend: Sendable {
             let id = try Self.messageID(fromToken: String(segments[1]))
             guard let owner = account(scope), owner.messageID == id else { return try problem(404, .conflict) }
             return response(200, try NodeSyncCodec.encodeMessageResult(try NodeSyncMessageResult(message: owner.message())))
+        case "/v1/draft-uploads/read", "/v1/draft-uploads/chunk":
+            return try handleDraftUpload(path: path, body: body)
         case let path where path.hasPrefix("/v1/drafts/"):
             let draftID = String(path.dropFirst("/v1/drafts/".count))
             draftStateReads[draftID, default: 0] += 1
             let revision = draftRevisions[draftID] ?? 0
-            let state = try NodeSyncDraftState(draftID: draftID, revision: String(revision), state: revision == 0 ? "local" : "appended")
+            let state = try NodeSyncDraftState(draftID: draftID, revision: String(revision), state: revision == 0 ? "local" : (heldDraftIDs.contains(draftID) ? "send_scheduled" : "appended"))
             return response(200, try NodeSyncCodec.encodeDraftState(state))
         default:
             return response(404, Data())

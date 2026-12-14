@@ -1,0 +1,68 @@
+{
+  "kind": "body-text-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The display text of a plain-text body: EmailBodyRenderer.render(.plainText(text)).safeText (comments and merge-tag lines go, whitespace normalises per line; markup stays). Captured from Swift; the Go port is bodytext.PlainText. Readers: Tests/PlainpostCoreTests/BodyTextVectorTests.swift (Swift), Services/PlainpostGo/core/mail/bodytext/vector_test.go (Go, package bodytext).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "plain-crlf-and-blank-lines",
+      "doc": "CRLF becomes LF; blank lines collapse; edges trim.",
+      "input": {
+        "text": "Hi\r\n\r\n\r\nthere  \t friend\r\n\r\n"
+      },
+      "expect": {
+        "text": "Hi\n\nthere friend"
+      }
+    },
+    {
+      "id": "plain-comments-and-merge-tags",
+      "doc": "Comments and merge-tag lines go from plain text too.",
+      "input": {
+        "text": "Hello <!-- x --> world\nDear *|FNAME|*\nBye"
+      },
+      "expect": {
+        "text": "Hello world\n\nBye"
+      }
+    },
+    {
+      "id": "plain-markup-kept",
+      "doc": "Tags and entities in plain text stay.",
+      "input": {
+        "text": "<b>bold</b> &amp; more"
+      },
+      "expect": {
+        "text": "<b>bold</b> &amp; more"
+      }
+    },
+    {
+      "id": "plain-comment-wrapped-style",
+      "doc": "A comment-wrapped style loses only its markers.",
+      "input": {
+        "text": "<style><!-- a --></style>"
+      },
+      "expect": {
+        "text": "<style> a </style>"
+      }
+    },
+    {
+      "id": "plain-nbsp-kept",
+      "doc": "NBSP is not collapsed.",
+      "input": {
+        "text": "a\u00a0\u00a0b"
+      },
+      "expect": {
+        "text": "a\u00a0\u00a0b"
+      }
+    },
+    {
+      "id": "plain-crlf-before-combining-mark",
+      "doc": "A CRLF followed by a combining mark is not replaced (the mark joins the match's last character), but the LF still splits the line.",
+      "input": {
+        "text": "x\r\n\u0301y\r\nz"
+      },
+      "expect": {
+        "text": "x\r\n\u0301y\nz"
+      }
+    }
+  ]
+}

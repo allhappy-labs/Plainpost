@@ -1,0 +1,315 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/provider-failure-v1/vectors.schema.json",
+  "title": "provider-failure-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Input: one provider outcome: a transcript of Protocol/provider-fixtures/smtp-transcripts.json (a submitCases or cases id), a condition with no transcript (smtp), a Graph sendMail with no answer (graph), or an OAuth, Gmail profile or Graph /me answer (oauth). Expect: the core's ProviderFailure (kind and facts; an absent field is zero) and the Swift error the apps' adapter maps it to, as today's Swift code throws for the same outcome. imap-xoauth2-refusals.json has its own input (challenged, the tagged NO answer) and expect (the core's error, the Swift error) for a refused IMAP XOAUTH2 sign-in. imap-login-refusals.json has its own input (the tagged NO answer) and expect (the core's error, the Swift error) for a refused IMAP password LOGIN.",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "transcript": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "smtp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "condition",
+            "mechanism"
+          ],
+          "properties": {
+            "condition": {
+              "enum": [
+                "connectRefused",
+                "tlsUntrusted",
+                "greetingTimeout",
+                "cancelledBeforeData",
+                "invalidCredentialCharacters"
+              ]
+            },
+            "mechanism": {
+              "enum": [
+                "plain",
+                "xoauth2"
+              ]
+            }
+          }
+        },
+        "graph": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "transport"
+          ],
+          "properties": {
+            "transport": {
+              "enum": [
+                "refused",
+                "dropAfterRequest"
+              ]
+            }
+          }
+        },
+        "oauth": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "provider",
+            "call"
+          ],
+          "properties": {
+            "provider": {
+              "enum": [
+                "google",
+                "microsoft"
+              ]
+            },
+            "call": {
+              "enum": [
+                "exchange",
+                "refresh",
+                "profile",
+                "verify"
+              ]
+            },
+            "status": {
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 599
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "retryAfter": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "transport": {
+              "const": "refused"
+            }
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "transcript"
+          ]
+        },
+        {
+          "required": [
+            "smtp"
+          ]
+        },
+        {
+          "required": [
+            "graph"
+          ]
+        },
+        {
+          "required": [
+            "oauth"
+          ]
+        }
+      ]
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "authFailed",
+            "authDisabled",
+            "mechanismUnavailable",
+            "invalidCredentialCharacters",
+            "recipientRejected",
+            "rejected",
+            "tooLarge",
+            "smtpUTF8Unavailable",
+            "resourceLimit",
+            "unavailable",
+            "uncertain",
+            "tls",
+            "timeout",
+            "cancelled"
+          ]
+        },
+        "phase": {
+          "enum": [
+            "connect",
+            "tls",
+            "ehlo",
+            "auth",
+            "mail",
+            "rcpt",
+            "data",
+            "final",
+            "http"
+          ]
+        },
+        "smtpCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 599
+        },
+        "enhancedCode": {
+          "type": "string",
+          "pattern": "^[245]\\.[0-9]{1,3}\\.[0-9]{1,3}$"
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1
+        },
+        "httpStatus": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 599
+        },
+        "requestWritten": {
+          "type": "boolean"
+        },
+        "retryAfterSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "failure",
+        "swift"
+      ],
+      "properties": {
+        "failure": {
+          "$ref": "#/$defs/failure"
+        },
+        "swift": {
+          "enum": [
+            "SMTPClientError.authenticationFailed",
+            "SMTPClientError.tlsFailed",
+            "SMTPClientError.resourceLimit",
+            "SMTPClientError.smtpUTF8Unavailable",
+            "SMTPClientError.deliveryUncertain",
+            "SMTPClientError.recipientRejected",
+            "SMTPClientError.unexpectedResponse",
+            "SMTPClientError.refusedBeforeData",
+            "SMTPClientError.unreachableBeforeData",
+            "MailAuthenticationError.rejected",
+            "MailAuthenticationError.temporarilyRefused",
+            "MailAuthenticationError.mechanismUnavailable",
+            "MailAuthenticationError.invalidCredentialCharacters",
+            "GoogleOAuthError.invalidGrant",
+            "GoogleOAuthError.notConfigured",
+            "GoogleOAuthError.scopeMissing",
+            "GoogleOAuthError.gmailAPIUnavailable",
+            "GoogleOAuthError.gmailAccessDenied",
+            "GoogleOAuthError.invalidResponse",
+            "GoogleOAuthError.unavailable",
+            "MicrosoftOAuthError.invalidGrant",
+            "MicrosoftOAuthError.notConfigured",
+            "MicrosoftOAuthError.scopeMissing",
+            "MicrosoftOAuthError.invalidResponse",
+            "MicrosoftOAuthError.unavailable",
+            "CancellationError"
+          ]
+        }
+      }
+    },
+    "imap-xoauth2-refusals.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "challenged",
+        "response"
+      ],
+      "properties": {
+        "challenged": {
+          "type": "boolean"
+        },
+        "response": {
+          "type": "string",
+          "pattern": "^NO ",
+          "minLength": 4,
+          "maxLength": 512
+        }
+      }
+    },
+    "imap-xoauth2-refusals.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "core",
+        "swift"
+      ],
+      "properties": {
+        "core": {
+          "enum": [
+            "authentication",
+            "unavailable"
+          ]
+        },
+        "swift": {
+          "enum": [
+            "MailAuthenticationError.rejected",
+            "IMAPClientError.throttled",
+            "IMAPClientError.connectionLimit"
+          ]
+        }
+      }
+    },
+    "imap-login-refusals.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "response"
+      ],
+      "properties": {
+        "response": {
+          "type": "string",
+          "pattern": "^NO( |$)",
+          "minLength": 2,
+          "maxLength": 512
+        }
+      }
+    },
+    "imap-login-refusals.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "core",
+        "swift"
+      ],
+      "properties": {
+        "core": {
+          "enum": [
+            "authentication",
+            "unavailable"
+          ]
+        },
+        "swift": {
+          "enum": [
+            "IMAPClientError.authenticationFailed",
+            "IMAPClientError.throttled",
+            "IMAPClientError.connectionLimit"
+          ]
+        }
+      }
+    }
+  }
+}

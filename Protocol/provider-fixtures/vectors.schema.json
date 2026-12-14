@@ -1,0 +1,980 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "plainpost/provider-fixtures/vectors.schema.json",
+  "description": "The new-style vector files of provider-fixtures: the calendar provider transcripts (P7-v4), fixtures/caldav-transcripts-v1.json and fixtures/google-calendar-transcripts-v1.json, and the device's Google path (P7-g1, the calendar's own grant since SPEC-H 8.1), fixtures/google-calendar-device-transcripts-v1.json. Each case: input.steps are client operations on one provider client, input.exchanges the recorded HTTP request/answer pairs a replay serves in order (placeholders {{origin}}, {{basic-credentials}}, {{access-token-N}}, … stand for the replay's live values), expect.steps one outcome per step. The flat IMAP/SMTP/MIME fixtures beside this file keep their own *.schema.json.",
+  "$defs": {
+    "headers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "target"
+      ],
+      "properties": {
+        "method": {
+          "type": "string",
+          "enum": [
+            "GET",
+            "PUT",
+            "POST",
+            "PATCH",
+            "PROPFIND",
+            "REPORT",
+            "OPTIONS",
+            "DELETE"
+          ]
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(/|https://)"
+        },
+        "headers": {
+          "$ref": "#/$defs/headers"
+        },
+        "body": {
+          "type": "string"
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "headers": {
+          "$ref": "#/$defs/headers"
+        },
+        "body": {
+          "type": "string"
+        }
+      }
+    },
+    "exchange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "response"
+      ],
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/request"
+        },
+        "response": {
+          "$ref": "#/$defs/response"
+        }
+      }
+    },
+    "errorOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chain"
+      ],
+      "properties": {
+        "chain": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "is": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "conflict",
+              "notFound",
+              "alreadyCreated",
+              "schedulingUnavailable",
+              "invalid",
+              "deadline",
+              "notDispatched",
+              "delivery",
+              "attempted",
+              "backoff"
+            ]
+          },
+          "minItems": 1
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 599
+        },
+        "retryAfterSeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deliveryOwner": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "checkpointFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "enum": [
+            "none",
+            "previous",
+            "literal"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "sync",
+            "etag"
+          ]
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "caldavCollection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "connection",
+        "providerID",
+        "writable",
+        "scheduling",
+        "syncCollection"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "connection": {
+          "type": "string",
+          "minLength": 1
+        },
+        "providerID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "scheduling": {
+          "type": "boolean"
+        },
+        "syncCollection": {
+          "type": "boolean"
+        }
+      }
+    },
+    "caldavResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerID"
+      ],
+      "properties": {
+        "providerID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string"
+        },
+        "scheduleTag": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        }
+      }
+    },
+    "caldavStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "collections",
+            "fetch",
+            "get",
+            "put",
+            "create",
+            "respond",
+            "respondPrepared"
+          ]
+        },
+        "collection": {
+          "$ref": "#/$defs/caldavCollection"
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/checkpointFrom"
+        },
+        "href": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resource": {
+          "$ref": "#/$defs/caldavResource"
+        },
+        "prepared": {
+          "$ref": "#/$defs/caldavResource"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "attendee": {
+          "type": "string",
+          "minLength": 1
+        },
+        "participation": {
+          "type": "string",
+          "enum": [
+            "needsAction",
+            "accepted",
+            "tentative",
+            "declined"
+          ]
+        },
+        "fenceRefuses": {
+          "type": "boolean"
+        }
+      }
+    },
+    "caldavResourceOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerID"
+      ],
+      "properties": {
+        "providerID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string"
+        },
+        "scheduleTag": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "string"
+        }
+      }
+    },
+    "caldavOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "collections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "providerID",
+              "name",
+              "color",
+              "timezone",
+              "writable",
+              "scheduling",
+              "syncCollection",
+              "unreadable"
+            ],
+            "properties": {
+              "providerID": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "writable": {
+                "type": "boolean"
+              },
+              "scheduling": {
+                "type": "boolean"
+              },
+              "syncCollection": {
+                "type": "boolean"
+              },
+              "unreadable": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "batch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "resources",
+            "complete",
+            "reset",
+            "mode"
+          ],
+          "properties": {
+            "resources": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/caldavResourceOut"
+              }
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "reset": {
+              "type": "boolean"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "sync",
+                "etag"
+              ]
+            },
+            "token": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "string",
+              "enum": [
+                "kept",
+                "new"
+              ]
+            }
+          }
+        },
+        "resource": {
+          "$ref": "#/$defs/caldavResourceOut"
+        },
+        "error": {
+          "$ref": "#/$defs/errorOutcome"
+        }
+      }
+    },
+    "caldav-transcripts-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "endpoint",
+        "steps",
+        "exchanges"
+      ],
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/caldavStep"
+          },
+          "minItems": 1
+        },
+        "exchanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/exchange"
+          }
+        },
+        "approvedOrigins": {
+          "$comment": "The client's approved redirect origins (CAL-5): {{home-origin}} is a second name the replay server answers to.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "caldav-transcripts-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/caldavOutcome"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "googleCollection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "connection",
+        "providerID"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "connection": {
+          "type": "string",
+          "minLength": 1
+        },
+        "providerID": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "googleResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerID",
+        "data"
+      ],
+      "properties": {
+        "providerID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "googleStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "collections",
+            "fetch",
+            "get",
+            "put",
+            "create",
+            "respond",
+            "respondPrepared",
+            "exchange",
+            "revoke"
+          ]
+        },
+        "collection": {
+          "$ref": "#/$defs/googleCollection"
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/checkpointFrom"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resource": {
+          "$ref": "#/$defs/googleResource"
+        },
+        "prepared": {
+          "$ref": "#/$defs/googleResource"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "attendee": {
+          "type": "string",
+          "minLength": 1
+        },
+        "participation": {
+          "type": "string",
+          "enum": [
+            "needsAction",
+            "accepted",
+            "tentative",
+            "declined"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "refuseGmailScopes": {
+          "type": "boolean"
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "googleResourceOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerID",
+        "data"
+      ],
+      "properties": {
+        "providerID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "string"
+        }
+      }
+    },
+    "googleOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "collections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "providerID",
+              "name",
+              "color",
+              "timezone",
+              "writable",
+              "scheduling",
+              "syncCollection",
+              "unreadable",
+              "meet"
+            ],
+            "properties": {
+              "providerID": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string"
+              },
+              "color": {
+                "type": "string"
+              },
+              "timezone": {
+                "type": "string"
+              },
+              "writable": {
+                "type": "boolean"
+              },
+              "scheduling": {
+                "type": "boolean"
+              },
+              "syncCollection": {
+                "type": "boolean"
+              },
+              "unreadable": {
+                "type": "boolean"
+              },
+              "meet": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "batch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "resources",
+            "complete",
+            "reset",
+            "token"
+          ],
+          "properties": {
+            "resources": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/googleResourceOut"
+              }
+            },
+            "complete": {
+              "type": "boolean"
+            },
+            "reset": {
+              "type": "boolean"
+            },
+            "token": {
+              "type": "string"
+            },
+            "generation": {
+              "type": "string",
+              "enum": [
+                "kept",
+                "new"
+              ]
+            }
+          }
+        },
+        "resource": {
+          "$ref": "#/$defs/googleResourceOut"
+        },
+        "credential": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "email",
+            "accessToken",
+            "refreshToken",
+            "scopes"
+          ],
+          "properties": {
+            "email": {
+              "type": "string"
+            },
+            "accessToken": {
+              "type": "string",
+              "pattern": "^\\{\\{"
+            },
+            "refreshToken": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "error": {
+          "$ref": "#/$defs/errorOutcome"
+        }
+      }
+    },
+    "google-calendar-transcripts-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps",
+        "exchanges"
+      ],
+      "properties": {
+        "credential": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accessToken",
+            "scopes"
+          ],
+          "properties": {
+            "accessToken": {
+              "type": "string",
+              "pattern": "^\\{\\{[a-z0-9-]+\\}\\}$"
+            },
+            "refreshToken": {
+              "type": "string",
+              "pattern": "^\\{\\{[a-z0-9-]+\\}\\}$"
+            },
+            "expired": {
+              "type": "boolean"
+            },
+            "scopes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "persist": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "fail",
+            "failOnce"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/googleStep"
+          },
+          "minItems": 1
+        },
+        "exchanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/exchange"
+          }
+        }
+      }
+    },
+    "google-calendar-transcripts-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/googleOutcome"
+          },
+          "minItems": 1
+        },
+        "persisted": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "accessToken",
+              "refreshToken",
+              "scopes"
+            ],
+            "properties": {
+              "accessToken": {
+                "type": "string",
+                "pattern": "^\\{\\{"
+              },
+              "refreshToken": {
+                "type": "string"
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "googleDeviceOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "collections": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "address": {
+          "type": "string",
+          "minLength": 1
+        },
+        "credential": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "mailTokens": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\{\\{[a-z0-9-]+\\}\\}$"
+          },
+          "minItems": 1
+        },
+        "access": {
+          "type": "string",
+          "enum": [
+            "needsCalendarAccess",
+            "signInAgain"
+          ]
+        },
+        "setupCode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "error": {
+          "$ref": "#/$defs/errorOutcome"
+        },
+        "concurrent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/googleDeviceOutcome"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "google-calendar-device-transcripts-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "auth",
+        "steps",
+        "exchanges"
+      ],
+      "properties": {
+        "auth": {
+          "type": "string",
+          "enum": [
+            "password",
+            "oauthGoogle"
+          ]
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "mail",
+              "calendar"
+            ]
+          }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "op"
+            ],
+            "properties": {
+              "op": {
+                "type": "string",
+                "enum": [
+                  "setup",
+                  "install",
+                  "collections",
+                  "fetch",
+                  "mail",
+                  "concurrent",
+                  "disconnect",
+                  "reregister"
+                ]
+              },
+              "mailRefusesFirst": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "exchanges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/exchange"
+          }
+        }
+      }
+    },
+    "google-calendar-device-transcripts-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps",
+        "refreshes",
+        "accountState",
+        "refreshToken",
+        "calendarGrant"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/googleDeviceOutcome"
+          }
+        },
+        "refreshes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "accountState": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "needsSignIn",
+            "unavailable"
+          ]
+        },
+        "refreshToken": {
+          "type": "string",
+          "pattern": "^(\\{\\{[a-z0-9-]+\\}\\})?$"
+        },
+        "calendarGrant": {
+          "type": "string",
+          "pattern": "^(\\{\\{[a-z0-9-]+\\}\\})?$"
+        }
+      }
+    }
+  }
+}

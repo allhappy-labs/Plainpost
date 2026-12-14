@@ -1,0 +1,138 @@
+{
+  "kind": "hosted-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A typed sign-in code → what the app sends: white space and dashes (U+002D, U+2010-U+2015, U+2212) removed, then exactly 8 ASCII digits, else null (the app says the code doesn't work without sending it). Readers: Go TestVectorHostedSessionCodeInput (hostedwire.NormalizeEmailSignInCode); Swift HostedSessionWireVectorTests (Tests/PlainpostUITests, macOS and iOS).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "code-plain",
+      "doc": "What the app sends for a typed \"12345678\".",
+      "input": {
+        "typed": "12345678"
+      },
+      "expect": {
+        "code": "12345678"
+      }
+    },
+    {
+      "id": "code-grouped",
+      "doc": "What the app sends for a typed \"1234 5678\".",
+      "input": {
+        "typed": "1234 5678"
+      },
+      "expect": {
+        "code": "12345678"
+      }
+    },
+    {
+      "id": "code-dashed",
+      "doc": "What the app sends for a typed \"1234-5678\".",
+      "input": {
+        "typed": "1234-5678"
+      },
+      "expect": {
+        "code": "12345678"
+      }
+    },
+    {
+      "id": "code-padded",
+      "doc": "What the app sends for a typed \"  1234 5678\\n\".",
+      "input": {
+        "typed": "  1234 5678\n"
+      },
+      "expect": {
+        "code": "12345678"
+      }
+    },
+    {
+      "id": "code-en-dash",
+      "doc": "What the app sends for a typed \"1234–5678\".",
+      "input": {
+        "typed": "1234–5678"
+      },
+      "expect": {
+        "code": "12345678"
+      }
+    },
+    {
+      "id": "code-no-break-space",
+      "doc": "What the app sends for a typed \"1234\\u00a05678\".",
+      "input": {
+        "typed": "1234 5678"
+      },
+      "expect": {
+        "code": "12345678"
+      }
+    },
+    {
+      "id": "code-short",
+      "doc": "What the app sends for a typed \"1234567\".",
+      "input": {
+        "typed": "1234567"
+      },
+      "expect": {
+        "code": null
+      }
+    },
+    {
+      "id": "code-long",
+      "doc": "What the app sends for a typed \"123456789\".",
+      "input": {
+        "typed": "123456789"
+      },
+      "expect": {
+        "code": null
+      }
+    },
+    {
+      "id": "code-letter",
+      "doc": "What the app sends for a typed \"1234567a\".",
+      "input": {
+        "typed": "1234567a"
+      },
+      "expect": {
+        "code": null
+      }
+    },
+    {
+      "id": "code-full-width",
+      "doc": "What the app sends for a typed \"１２３４５６７８\".",
+      "input": {
+        "typed": "１２３４５６７８"
+      },
+      "expect": {
+        "code": null
+      }
+    },
+    {
+      "id": "code-empty",
+      "doc": "What the app sends for a typed \"\".",
+      "input": {
+        "typed": ""
+      },
+      "expect": {
+        "code": null
+      }
+    },
+    {
+      "id": "code-leading-zeros",
+      "doc": "What the app sends for a typed \"0000 0001\".",
+      "input": {
+        "typed": "0000 0001"
+      },
+      "expect": {
+        "code": "00000001"
+      }
+    },
+    {
+      "id": "code-arabic-indic",
+      "doc": "What the app sends for a typed \"١٢٣٤٥٦٧٨\".",
+      "input": {
+        "typed": "١٢٣٤٥٦٧٨"
+      },
+      "expect": {
+        "code": null
+      }
+    }
+  ]
+}

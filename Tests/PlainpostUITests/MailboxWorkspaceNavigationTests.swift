@@ -2,11 +2,11 @@ import XCTest
 @testable import PlainpostUI
 
 final class MailboxWorkspaceNavigationTests: XCTestCase {
-    private let overview = MailboxListContext.smartInboxOverview
+    private let overview = MailboxListContext.mailbox(destination: .smartInbox)
 
     @MainActor
     func testNativeSettledVisibilityOrderRestoresLeadingTargetAfterReaderBack() throws {
-        let section = MailboxScrollSectionID.smartInboxToday
+        let section = MailboxScrollSectionID.mailbox
         let items = [
             MailboxScrollItem(id: "message-a", sectionID: section),
             MailboxScrollItem(id: "message-b", sectionID: section),
@@ -88,17 +88,6 @@ final class MailboxWorkspaceNavigationTests: XCTestCase {
             state.consumeRestoration(for: overview),
             .exact(contentOffsetY: 240, selectedMessageID: "b")
         )
-    }
-
-    func testReaderBackReturnsToTheBundleThatOpenedTheConversation() {
-        let bundle = MailboxListContext.smartInboxBundle(.newsletters)
-        var state = MailboxWorkspaceNavigationState(initialContext: overview)
-        state.showList(bundle)
-        state.openReader(messageID: "newsletter-message", from: bundle)
-
-        state.returnFromReader()
-
-        XCTAssertEqual(state.route, .list(bundle))
     }
 
     func testReaderBackUsesNearestSurvivingNeighborWhenAnchorDisappears() {
@@ -187,203 +176,12 @@ final class MailboxWorkspaceNavigationTests: XCTestCase {
         )
     }
 
-    func testRemovedLastHistoricalRowPrefersPredecessorFromSameSection() {
-        let yesterday = MailboxScrollSectionID.smartInboxHistorical(.yesterday)
-        let thisWeek = MailboxScrollSectionID.smartInboxHistorical(.thisWeek)
-        var state = MailboxWorkspaceNavigationState(initialContext: overview)
-        state.save(
-            MailboxScrollLocation(
-                anchorID: "message-yesterday-last",
-                anchorViewportOffset: -7,
-                contentOffsetY: 320,
-                orderedItems: [
-                    .init(id: "message-yesterday-first", sectionID: yesterday),
-                    .init(id: "message-yesterday-last", sectionID: yesterday),
-                    .init(id: "message-this-week-first", sectionID: thisWeek),
-                    .init(id: "message-this-week-selected", sectionID: thisWeek),
-                ],
-                selectedMessageID: "this-week-selected"
-            ),
-            for: overview
-        )
-
-        state.prepareRefreshRestoration(
-            for: overview,
-            availableItems: [
-                .init(id: "message-yesterday-first", sectionID: yesterday),
-                .init(id: "message-this-week-first", sectionID: thisWeek),
-                .init(id: "message-this-week-selected", sectionID: thisWeek),
-            ],
-            availableMessageIDs: [
-                "yesterday-first",
-                "this-week-first",
-                "this-week-selected",
-            ]
-        )
-
-        XCTAssertEqual(
-            state.consumeRestoration(for: overview),
-            .anchor(
-                id: "message-yesterday-first",
-                viewportOffset: -7,
-                selectedMessageID: "this-week-selected"
-            )
-        )
-    }
-
-    func testSmartBundleRestorationSurvivesInsertedAndRemovedRows() {
-        let context = MailboxListContext.smartInboxBundle(.newsletters)
-        let section = MailboxScrollSectionID.smartInboxBundle(.newsletters)
-        var state = MailboxWorkspaceNavigationState(initialContext: context)
-        state.save(
-            MailboxScrollLocation(
-                anchorID: "message-middle",
-                anchorViewportOffset: -5,
-                contentOffsetY: 180,
-                orderedItems: [
-                    .init(id: "message-first", sectionID: section),
-                    .init(id: "message-middle", sectionID: section),
-                    .init(id: "message-selected", sectionID: section),
-                ],
-                selectedMessageID: "selected"
-            ),
-            for: context
-        )
-
-        state.prepareRefreshRestoration(
-            for: context,
-            availableItems: [
-                .init(id: "message-inserted", sectionID: section),
-                .init(id: "message-first", sectionID: section),
-                .init(id: "message-selected", sectionID: section),
-            ],
-            availableMessageIDs: ["inserted", "first", "selected"]
-        )
-
-        XCTAssertEqual(
-            state.consumeRestoration(for: context),
-            .anchor(
-                id: "message-selected",
-                viewportOffset: -5,
-                selectedMessageID: "selected"
-            )
-        )
-    }
-
-    func testSameSectionRestorationRejectsNeighborThatMovedSections() {
-        let yesterday = MailboxScrollSectionID.smartInboxHistorical(.yesterday)
-        let thisWeek = MailboxScrollSectionID.smartInboxHistorical(.thisWeek)
-        var state = MailboxWorkspaceNavigationState(initialContext: overview)
-        state.save(
-            MailboxScrollLocation(
-                anchorID: "message-anchor",
-                anchorViewportOffset: -6,
-                contentOffsetY: 240,
-                orderedItems: [
-                    .init(id: "message-anchor", sectionID: yesterday),
-                    .init(id: "message-moved", sectionID: yesterday),
-                    .init(id: "message-current-neighbor", sectionID: yesterday),
-                ],
-                selectedMessageID: nil
-            ),
-            for: overview
-        )
-
-        state.prepareRefreshRestoration(
-            for: overview,
-            availableItems: [
-                .init(id: "message-moved", sectionID: thisWeek),
-                .init(id: "message-current-neighbor", sectionID: yesterday),
-            ],
-            availableMessageIDs: ["moved", "current-neighbor"]
-        )
-
-        XCTAssertEqual(
-            state.consumeRestoration(for: overview),
-            .anchor(
-                id: "message-current-neighbor",
-                viewportOffset: -6,
-                selectedMessageID: nil
-            )
-        )
-    }
-
-    func testLocationsRemainIndependentAcrossMailboxAndBundleContexts() {
-        let simple = MailboxListContext.mailbox(
-            destination: .allInboxes,
-            mode: .simpleList
-        )
-        let newsletters = MailboxListContext.smartInboxBundle(.newsletters)
-        var state = MailboxWorkspaceNavigationState(initialContext: simple)
-
-        state.save(.fixture(anchorID: "all-1", y: 100), for: simple)
-        state.save(.fixture(anchorID: "news-1", y: 400), for: newsletters)
-
-        XCTAssertEqual(state.location(for: simple).contentOffsetY, 100)
-        XCTAssertEqual(state.location(for: newsletters).contentOffsetY, 400)
-    }
-
-    func testSmartInboxOverviewAndBundleMaintainIndependentLocations() {
-        let newsletters = MailboxListContext.smartInboxBundle(.newsletters)
-        var state = MailboxWorkspaceNavigationState(initialContext: overview)
-
-        state.save(
-            .fixture(anchorID: "message-overview", y: 120),
-            for: overview
-        )
-        state.showList(newsletters)
-        state.save(
-            .fixture(anchorID: "message-newsletter", y: 460),
-            for: newsletters
-        )
-        state.showList(overview)
-        state.prepareListRestoration(
-            for: overview,
-            availableScrollIDs: ["message-overview"],
-            availableMessageIDs: ["overview"]
-        )
-
-        XCTAssertEqual(
-            state.consumeRestoration(for: overview),
-            .exact(contentOffsetY: 120, selectedMessageID: nil)
-        )
-        XCTAssertEqual(
-            state.location(for: newsletters).contentOffsetY,
-            460
-        )
-    }
-
-    func testDisplayModesRemainIndependentByMailboxDestination() {
-        var state = MailboxWorkspaceNavigationState(
-            initialContext: .smartInboxOverview
-        )
-
-        state.remember(.simpleList, for: .allInboxes)
-        state.remember(.unreadCards, for: .newsletters)
-
-        XCTAssertEqual(
-            state.rememberedMode(for: .allInboxes, fallback: .focusedList),
-            .simpleList
-        )
-        XCTAssertEqual(
-            state.rememberedMode(for: .newsletters, fallback: .focusedList),
-            .unreadCards
-        )
-        XCTAssertEqual(
-            state.rememberedMode(for: .archive, fallback: .focusedList),
-            .focusedList
-        )
-    }
-
     func testReturningToPriorMailboxQueuesItsSavedLocation() {
-        let all = MailboxListContext.mailbox(
-            destination: .allInboxes,
-            mode: .simpleList
-        )
+        let all = MailboxListContext.mailbox(destination: .allInboxes)
         var state = MailboxWorkspaceNavigationState(initialContext: all)
         state.save(.fixture(anchorID: "message-a", y: 180), for: all)
 
-        state.showList(.smartInboxOverview)
+        state.showList(.mailbox(destination: .smartInbox))
         state.showList(all)
         state.prepareListRestoration(
             for: all,
@@ -423,39 +221,6 @@ final class MailboxWorkspaceNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testDisplayModeSetterCapturesActiveScrollBeforeMutation() throws {
-        let runtime = activeScrollRuntime()
-        var mode = InboxDisplayMode.focusedList.rawValue
-        var events: [String] = []
-        var capturedLocation: MailboxScrollLocation?
-
-        MailboxNavigationBoundarySetter.setDisplayMode(
-            from: mode,
-            to: InboxDisplayMode.simpleList.rawValue,
-            runtime: runtime,
-            selectedMessageID: "c",
-            capture: { location in
-                events.append("capture-\(mode)")
-                capturedLocation = location
-            },
-            assign: { newMode in
-                events.append("assign-\(newMode)")
-                mode = newMode
-            }
-        )
-
-        XCTAssertEqual(
-            events,
-            ["capture-focused_list", "assign-simple_list"]
-        )
-        XCTAssertEqual(mode, InboxDisplayMode.simpleList.rawValue)
-        let location = try XCTUnwrap(capturedLocation)
-        XCTAssertEqual(location.anchorID, "message-c")
-        XCTAssertEqual(location.contentOffsetY, 612)
-        XCTAssertEqual(location.selectedMessageID, "c")
-    }
-
-    @MainActor
     func testSidebarDestinationSetterCapturesActiveScrollBeforeMutation() throws {
         let runtime = activeScrollRuntime()
         var destination = PlainpostDestination.smartInbox
@@ -489,57 +254,12 @@ final class MailboxWorkspaceNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testProgrammaticDestinationAndModeSetterCapturesBeforeEitherMutation() throws {
-        let runtime = activeScrollRuntime()
-        var destination = PlainpostDestination.smartInbox
-        var mode = InboxDisplayMode.focusedList.rawValue
-        var events: [String] = []
-        var capturedLocation: MailboxScrollLocation?
-
-        MailboxNavigationBoundarySetter.setDestinationAndDisplayMode(
-            from: destination,
-            currentDisplayMode: mode,
-            to: .drafts,
-            displayMode: InboxDisplayMode.simpleList.rawValue,
-            runtime: runtime,
-            selectedMessageID: "c",
-            capture: { location in
-                events.append(
-                    "capture-\(destination.rawValue)-\(mode)"
-                )
-                capturedLocation = location
-            },
-            assign: { newDestination, newMode in
-                events.append(
-                    "assign-\(newDestination.rawValue)-\(newMode)"
-                )
-                destination = newDestination
-                mode = newMode
-            }
-        )
-
-        XCTAssertEqual(
-            events,
-            [
-                "capture-smartInbox-focused_list",
-                "assign-drafts-simple_list",
-            ]
-        )
-        XCTAssertEqual(destination, .drafts)
-        XCTAssertEqual(mode, InboxDisplayMode.simpleList.rawValue)
-        let location = try XCTUnwrap(capturedLocation)
-        XCTAssertEqual(location.anchorID, "message-c")
-        XCTAssertEqual(location.contentOffsetY, 612)
-        XCTAssertEqual(location.selectedMessageID, "c")
-    }
-
-    @MainActor
     private func activeScrollRuntime() -> MailboxScrollRuntime {
         let runtime = MailboxScrollRuntime()
         runtime.updateOrderedItems([
-            .init(id: "message-a", sectionID: .smartInboxToday),
-            .init(id: "message-b", sectionID: .smartInboxToday),
-            .init(id: "message-c", sectionID: .smartInboxToday),
+            .init(id: "message-a", sectionID: .mailbox),
+            .init(id: "message-b", sectionID: .mailbox),
+            .init(id: "message-c", sectionID: .mailbox),
         ])
         runtime.updateVisibleIDs(["message-b", "message-c"])
         runtime.updateContentOffset(420)

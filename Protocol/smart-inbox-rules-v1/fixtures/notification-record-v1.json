@@ -1,0 +1,1230 @@
+{
+  "kind": "smart-inbox-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "NotificationMailFilterRecord(policies:splits:overrides:smartInboxEnabled:): the notification extension's record from the splits, each account's policy with the categories that leave Important and the senders pinned in or out of it (sets sorted); a split this build can't read is absent (P5-T2a, record-unreadable-split-absent, written by hand). Captured from Swift; since P5-T2a the core's (NotificationFilterRecord): read by Services/PlainpostGo/core/policy/triage (NotificationRecord) and, through the C archive, Tests/PlainpostCoreBridgeTests/CoreSmartInboxRulesVectorTests.swift.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "record-defaults",
+      "doc": "The default splits claim every category they hold; no pins.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "finance",
+              "newsletter",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-no-splits",
+      "doc": "No splits: nothing is claimed.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-smart-inbox-off",
+      "doc": "Without Smart Inbox there's no Important tab: nothing claimed, nothing pinned, the policy kept.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "anna@example.test",
+            "target": "important",
+            "updatedAt": "2026-11-01T09:00:00Z"
+          }
+        ],
+        "smartInboxEnabled": false
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-also-show-in-important",
+      "doc": "A category split also shown in Important claims nothing, and its categories stay decided.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "news-too",
+            "title": "News too",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1.5,
+            "alsoShowInImportant": true
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "finance",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-first-category-split-decides",
+      "doc": "Overlapping category splits: the first in order decides each category.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "all-mail",
+            "title": "All-Mail",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter",
+                "personal"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "news",
+            "title": "News",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": true
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "personal"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-label-split-stops-claiming",
+      "doc": "A label split may take any category after it, so nothing after it is claimed: only the Notifications bundle before it is.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "label.trips",
+            "title": "Trips",
+            "source": {
+              "kind": "label",
+              "labelID": "trips"
+            },
+            "position": 1.5,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "notification",
+              "security",
+              "system"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-label-split-first",
+      "doc": "A label split first: no category is claimed.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "label.trips",
+            "title": "Label.Trips",
+            "source": {
+              "kind": "label",
+              "labelID": "trips"
+            },
+            "position": 0,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-filter-split-stops-claiming",
+      "doc": "A filter split stops claiming too: Notifications and Newsletters before it are claimed, Updates after it isn't.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "work-budget",
+            "title": "Work budget",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "domain",
+                  "value": "work.test"
+                },
+                {
+                  "field": "subjectContains",
+                  "value": "budget"
+                }
+              ]
+            },
+            "position": 2.5,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "newsletter",
+              "notification",
+              "security",
+              "system"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-equal-positions-by-id",
+      "doc": "Equal positions order by id, as the plan does.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "zeta",
+            "title": "Zeta",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "alpha",
+            "title": "Alpha",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": true
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-pins",
+      "doc": "Pins to Important, to a split Important also shows, to a split it doesn't, and to a removed split.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "news-too",
+            "title": "News too",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1.5,
+            "alsoShowInImportant": true
+          }
+        ],
+        "overrides": [
+          {
+            "address": "boss@work.test",
+            "target": "important",
+            "updatedAt": "2026-11-01T09:00:00Z"
+          },
+          {
+            "address": "digest@news.test",
+            "target": "news-too",
+            "updatedAt": "2026-11-02T09:00:00Z"
+          },
+          {
+            "address": "shop@store.test",
+            "target": "updates",
+            "updatedAt": "2026-11-03T09:00:00Z"
+          },
+          {
+            "address": "gone@old.test",
+            "target": "removed",
+            "updatedAt": "2026-11-03T09:00:00Z"
+          }
+        ],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "finance",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [
+              "shop@store.test"
+            ],
+            "pinnedImportant": [
+              "boss@work.test",
+              "digest@news.test"
+            ],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-pin-canonical",
+      "doc": "Pinned senders are canonical: the address inside a display name, lowercased, and a Gmail address without its dots and +tag.",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "Anna <A.Nna+Lists@Googlemail.com>",
+            "target": "important",
+            "updatedAt": "2026-11-01T09:00:00Z"
+          },
+          {
+            "address": "Shop <Orders@Store.TEST>",
+            "target": "newsletters",
+            "updatedAt": "2026-11-02T09:00:00Z"
+          }
+        ],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "finance",
+              "newsletter",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [
+              "orders@store.test"
+            ],
+            "pinnedImportant": [
+              "anna@gmail.com"
+            ],
+            "policy": "important"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-policies",
+      "doc": "Each account keeps its own policy under its canonical address; the splits and pins are shared.",
+      "input": {
+        "policies": [
+          {
+            "address": "Me <Me@Example.test>",
+            "policy": "important"
+          },
+          {
+            "address": "j.doe+x@gmail.com",
+            "policy": "all"
+          },
+          {
+            "address": "quiet@example.test",
+            "policy": "none"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "boss@work.test",
+            "target": "important",
+            "updatedAt": "2026-11-01T09:00:00Z"
+          }
+        ],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "jdoe@gmail.com": {
+            "claimingCategories": [
+              "finance",
+              "newsletter",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [
+              "boss@work.test"
+            ],
+            "policy": "all"
+          },
+          "me@example.test": {
+            "claimingCategories": [
+              "finance",
+              "newsletter",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [
+              "boss@work.test"
+            ],
+            "policy": "important"
+          },
+          "quiet@example.test": {
+            "claimingCategories": [
+              "finance",
+              "newsletter",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [
+              "boss@work.test"
+            ],
+            "policy": "none"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-policy-same-canonical-address",
+      "doc": "Two rows for one canonical address: the later one wins.",
+      "input": {
+        "policies": [
+          {
+            "address": "jdoe@gmail.com",
+            "policy": "none"
+          },
+          {
+            "address": "J.Doe@gmail.com",
+            "policy": "all"
+          }
+        ],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "jdoe@gmail.com": {
+            "claimingCategories": [
+              "finance",
+              "newsletter",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [],
+            "policy": "all"
+          }
+        }
+      }
+    },
+    {
+      "id": "record-no-accounts",
+      "doc": "No accounts: an empty record.",
+      "input": {
+        "policies": [],
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {}
+      }
+    },
+    {
+      "id": "record-unreadable-split-absent",
+      "doc": "A split this build can't read (here one naming an unknown category) is absent: it claims nothing, doesn't stop the category splits after it, and a pin to it is no pin (P5-T2a).",
+      "input": {
+        "policies": [
+          {
+            "address": "me@example.test",
+            "policy": "important"
+          }
+        ],
+        "splits": [
+          {
+            "id": "shipping",
+            "title": "Shipping",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "personal",
+                "shipment"
+              ]
+            },
+            "position": 0,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "shop@example.test",
+            "target": "shipping",
+            "updatedAt": "2026-11-02T09:00:00Z"
+          },
+          {
+            "address": "anna@example.test",
+            "target": "important",
+            "updatedAt": "2026-11-01T09:00:00Z"
+          }
+        ],
+        "smartInboxEnabled": true
+      },
+      "expect": {
+        "accounts": {
+          "me@example.test": {
+            "claimingCategories": [
+              "finance",
+              "newsletter",
+              "notification",
+              "receipt",
+              "security",
+              "social",
+              "support",
+              "system",
+              "travel",
+              "unknown"
+            ],
+            "pinnedElsewhere": [],
+            "pinnedImportant": [
+              "anna@example.test"
+            ],
+            "policy": "important"
+          }
+        }
+      }
+    }
+  ]
+}

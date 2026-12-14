@@ -1,5 +1,6 @@
 import XCTest
 import Darwin
+import PlainpostCoreTestSupport
 import PlainpostTestSupport
 @testable import PlainpostCore
 
@@ -15,6 +16,26 @@ final class CLISurfaceTests: XCTestCase {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
         XCTAssertFalse(source.contains("PLAINPOST_AGENT_USE_AI_"))
+        // The environment's agent permissions are gone (agent-actions slice 7): an MCP client's changes are the
+        // grant's the person approves in Plainpost, never a switch in the process's environment.
+        XCTAssertFalse(source.contains("PLAINPOST_AGENT_"))
+    }
+
+    /// The CLI has no fixture store (P5-cli): its read commands read the installed store through the core, its
+    /// drafts, send requests and batches are the service's (`PlainpostCLIRoutingTests` pins the routes).
+    func testCLISourcesHaveNoFixtureStore() throws {
+        let repositoryRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let directory = repositoryRoot.appendingPathComponent("Sources/PlainpostCLI")
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertFalse(files.isEmpty)
+        for file in files {
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for fixture in ["InMemoryMailStore", "seededForStage0", "fixtureStore", "PlainpostCLISeed", "drf_reply_1",
+                            "SmartInboxBatchService("] {
+                XCTAssertFalse(source.contains(fixture), "\(file.lastPathComponent): \(fixture)")
+            }
+        }
     }
 
     func testPlainpostCLISurfaceDoesNotExposeUnsafeSendCommands() {
@@ -87,28 +108,51 @@ final class CLISurfaceTests: XCTestCase {
         }
     }
 
-    func testAccountListReturnsJSONWithoutSecrets() throws {
-        let output = try PlainpostCLIProcess.run(["account", "list", "--json"])
+    /// The executable reads an installed store (a fixture account's, its core file beside it) through a reader
+    /// core of its own (`CLIReaderCore`, the hook `plainpost` installs).
+    func testReadCommandsReadTheInstalledStoreThroughTheExecutablesReaderCore() throws {
+        let world = try CLIReadFixtureWorld()
+        defer { world.close() }
+        let database = ["--db-path", world.databaseURL.path, "--json"]
 
-        XCTAssertTrue(output.contains(#""ok":true"#))
-        XCTAssertTrue(output.contains(#""email":"me@example.com""#))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
+        let accounts = try PlainpostCLIProcess.run(["account", "list"] + database)
+        XCTAssertTrue(accounts.contains(#""ok":true"#), accounts)
+        XCTAssertTrue(accounts.contains(#""id":"\#(CLIReadFixtureWorld.accountID.rawValue)""#), accounts)
+        XCTAssertFalse(accounts.contains("me@example.com"), "no fixture account")
+        XCTAssertFalse(accounts.localizedCaseInsensitiveContains("secret"))
+        XCTAssertFalse(accounts.localizedCaseInsensitiveContains("password"))
+
+        let mailboxes = try PlainpostCLIProcess.run(["mailbox", "list"] + database)
+        XCTAssertTrue(mailboxes.contains(#""path":"INBOX""#), mailboxes)
+
+        let read = try PlainpostCLIProcess.run(
+            ["mail", "read", CLIReadFixtureWorld.firstMessageID.rawValue, "--include", "body"] + database
+        )
+        XCTAssertTrue(read.contains(#""body":"\#(CLIReadFixtureWorld.body)""#), read)
+
+        let thread = try PlainpostCLIProcess.run(["mail", "thread", world.threadID.rawValue] + database)
+        XCTAssertTrue(thread.contains(CLIReadFixtureWorld.replyMessageID.rawValue), thread)
+
+        let smartInbox = try PlainpostCLIProcess.run(["smart-inbox", "show", "--category", "personal"] + database)
+        XCTAssertTrue(smartInbox.contains(#""category":"personal""#), smartInbox)
+        XCTAssertTrue(smartInbox.contains(#""subject":"\#(CLIReadFixtureWorld.subject)""#), smartInbox)
+
+        let labels = try PlainpostCLIProcess.run(["label", "list"] + database)
+        XCTAssertTrue(labels.contains(#""title":"Travel""#), labels)
     }
 
-    func testMailboxListReturnsSeededInboxJSON() throws {
-        let output = try PlainpostCLIProcess.run(["mailbox", "list", "--json"])
-
-        XCTAssertTrue(output.contains(#""ok":true"#))
-        XCTAssertTrue(output.contains(#""path":"INBOX""#))
-    }
-
-    func testMailReadAndThreadReturnJSON() throws {
-        let read = try PlainpostCLIProcess.run(["mail", "read", "msg_alice_1", "--include", "body", "--json"])
-        XCTAssertTrue(read.contains(#""body":"Can you meet next Tuesday?""#))
-
-        let thread = try PlainpostCLIProcess.run(["mail", "thread", "thr_alice_1", "--json"])
-        XCTAssertTrue(thread.contains(#""participants":["alice@example.com","me@example.com"]"#))
+    /// Without an installed store the executable's reads refuse and create nothing.
+    func testReadCommandsRefuseWithoutAnInstalledStore() throws {
+        let support = SQLiteTestFiles.directory("cli-no-store")
+        defer { try? FileManager.default.removeItem(at: support) }
+        for command in [["account", "list"], ["mailbox", "list"], ["mail", "read", "m"], ["mail", "thread", "t"],
+                        ["smart-inbox", "show"], ["label", "list"]] {
+            let output = try PlainpostCLIProcess.run(
+                command + ["--json"], environment: ["PLAINPOST_APPLICATION_SUPPORT_DIR": support.path]
+            )
+            XCTAssertTrue(output.contains(#""code":"MAIL_UNAVAILABLE""#), "\(command): \(output)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: support.path), [])
     }
 
     func testMailSearchHelpDocumentsEveryRegisteredField() throws {
@@ -166,6 +210,8 @@ final class CLISurfaceTests: XCTestCase {
             environment: [
                 "PLAINPOST_APPLICATION_SUPPORT_DIR": applicationSupport.path,
                 "PLAINPOST_SERVICE_EXECUTABLE": "/missing/PlainpostService",
+                // A test store: its core file beside it, which the CLI's own reader core searches (P5-S2b).
+                "PLAINPOST_TEST_CORE_STORES": "1",
             ]
         )
 
@@ -175,10 +221,39 @@ final class CLISurfaceTests: XCTestCase {
         XCTAssertFalse(output.contains("SERVICE_UNAVAILABLE"), output)
     }
 
+    /// Search runs in the core (P5-S2b): a database with no core file beside it (no service ever made one) has no
+    /// mail to search, and the CLI says search is unavailable rather than answering from the app DB.
+    func testMailSearchWithoutACoreFileIsUnavailable() throws {
+        let applicationSupport = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: applicationSupport) }
+        let output = try PlainpostCLIProcess.run(
+            ["mail", "search", "alice", "--json"],
+            environment: [
+                "PLAINPOST_APPLICATION_SUPPORT_DIR": applicationSupport.path,
+                "PLAINPOST_SERVICE_EXECUTABLE": "/missing/PlainpostService",
+                "PLAINPOST_TEST_CORE_STORES": "0",
+            ]
+        )
+
+        XCTAssertTrue(output.contains(#""code":"SEARCH_UNAVAILABLE""#), output)
+        XCTAssertFalse(output.contains("SERVICE_UNAVAILABLE"), output)
+    }
+
     func testMailSearchAcceptsLeadingMinusQuerySyntax() throws {
+        // Without its own data directory the CLI searches, and migrates, the person's real
+        // database, competing for its write lock with a running service.
+        let applicationSupport = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: applicationSupport) }
         let output = try PlainpostCLIProcess.run(
             ["mail", "search", "-from:alice", "--json"],
-            environment: ["PLAINPOST_SERVICE_EXECUTABLE": "/missing/PlainpostService"]
+            environment: [
+                "PLAINPOST_APPLICATION_SUPPORT_DIR": applicationSupport.path,
+                "PLAINPOST_SERVICE_EXECUTABLE": "/missing/PlainpostService",
+                // A test store: its core file beside it, which the CLI's own reader core searches (P5-S2b).
+                "PLAINPOST_TEST_CORE_STORES": "1",
+            ]
         )
 
         XCTAssertTrue(output.contains(#""ok":true"#), output)
@@ -201,68 +276,61 @@ final class CLISurfaceTests: XCTestCase {
         }
     }
 
-    func testMailReadBodyHonorsRestrictedAgentPermission() throws {
-        let output = try PlainpostCLIProcess.run(
-            ["mail", "read", "msg_alice_1", "--include", "body", "--json"],
+    /// The person at the terminal reads a body and its attachments' list; the former `PLAINPOST_AGENT_*` switches in
+    /// the environment change nothing (agent-actions slice 7).
+    func testMailReadIgnoresTheRetiredAgentEnvironmentSwitches() throws {
+        let world = try CLIReadFixtureWorld()
+        defer { world.close() }
+        let body = try PlainpostCLIProcess.run(
+            ["mail", "read", CLIReadFixtureWorld.firstMessageID.rawValue, "--include", "body", "--db-path", world.databaseURL.path, "--json"],
             environment: ["PLAINPOST_AGENT_READ_BODY": "false"]
         )
+        XCTAssertTrue(body.contains(#""ok":true"#), body)
+        XCTAssertTrue(body.contains(CLIReadFixtureWorld.body), body)
 
-        XCTAssertTrue(output.contains(#""ok":false"#))
-        XCTAssertTrue(output.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to read message bodies."))
-        XCTAssertFalse(output.contains("Can you meet next Tuesday?"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
-    }
-
-    func testMailReadAttachmentsHonorsRestrictedAgentPermission() throws {
-        let output = try PlainpostCLIProcess.run(
-            ["mail", "read", "msg_alice_1", "--include", "attachments", "--json"],
+        let attachments = try PlainpostCLIProcess.run(
+            ["mail", "read", CLIReadFixtureWorld.firstMessageID.rawValue, "--include", "attachments", "--db-path", world.databaseURL.path, "--json"],
             environment: ["PLAINPOST_AGENT_READ_ATTACHMENTS": "false"]
         )
-
-        XCTAssertTrue(output.contains(#""ok":false"#))
-        XCTAssertTrue(output.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to read attachments."))
-        XCTAssertFalse(output.contains(#""attachments""#))
-        XCTAssertFalse(output.contains("Can you meet next Tuesday?"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
+        XCTAssertTrue(attachments.contains(#""ok":true"#), attachments)
+        XCTAssertTrue(attachments.contains(#""attachments""#), attachments)
+        XCTAssertFalse(attachments.localizedCaseInsensitiveContains("password"))
     }
 
-    func testSmartInboxAndDraftCommandsReturnJSON() throws {
-        let smartInbox = try PlainpostCLIProcess.run(["smart-inbox", "show", "--category", "personal", "--json"])
-        XCTAssertTrue(smartInbox.contains(#""category":"personal""#))
-        XCTAssertTrue(smartInbox.contains(#""subject":"Availability""#))
-
+    /// The executable's own composition: no fixture store behind a batch or a draft. A batch without an account
+    /// and a draft without Plainpost Service fail, reporting nothing done.
+    func testBatchAndDraftNeverSucceedWithoutTheService() throws {
         let batch = try PlainpostCLIProcess.run([
             "smart-inbox", "batch",
             "newsletters",
             "--action", "archive-read",
             "--json"
         ])
-        XCTAssertTrue(batch.contains(#""ok":true"#))
-        XCTAssertTrue(batch.contains(#""category":"newsletter""#))
-        XCTAssertTrue(batch.contains(#""action":"archive_read""#))
-        XCTAssertTrue(batch.contains(#""affected_count":1"#))
-        XCTAssertTrue(batch.contains(#""message_ids":["msg_newsletter_1"]"#))
-        XCTAssertTrue(batch.contains(#""mailbox":"Archive""#))
-        XCTAssertFalse(batch.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(batch.localizedCaseInsensitiveContains("secret"))
+        XCTAssertTrue(batch.contains(#""ok":false"#), batch)
+        XCTAssertTrue(batch.contains(#""code":"VALIDATION_FAILED""#), batch)
+        XCTAssertTrue(batch.contains("pass --account ACCOUNT_ID. Nothing was changed."), batch)
+        XCTAssertFalse(batch.contains(#""affected_count""#))
+        XCTAssertFalse(batch.contains("msg_newsletter_1"))
 
+        let data = try TemporaryDataDirectory()
+        defer { data.remove() }
         let bodyFile = try TemporaryBodyFile.write("Following up from the CLI.")
         let draft = try PlainpostCLIProcess.run([
             "draft", "create",
+            "--account", "acc_personal",
             "--to", "alice@example.com",
             "--subject", "CLI Follow up",
             "--body-file", bodyFile.path,
             "--json"
-        ])
-        XCTAssertTrue(draft.contains(#""ok":true"#))
-        XCTAssertTrue(draft.contains(#""draft_id":"drf_cli_1""#))
+        ], environment: data.environment)
+        XCTAssertTrue(draft.contains(#""ok":false"#), draft)
+        XCTAssertTrue(draft.contains(#""code":"SERVICE_UNAVAILABLE""#), draft)
+        XCTAssertTrue(draft.contains("Plainpost Service isn't reachable, so nothing was changed."), draft)
+        XCTAssertFalse(draft.contains(#""draft_id""#))
+        XCTAssertFalse(data.hasDatabase)
     }
 
-    func testSmartInboxBatchValidatesInputsAndHonorsMarkSeenPermission() throws {
+    func testSmartInboxBatchValidatesInputs() throws {
         let unsupportedAction = try PlainpostCLIProcess.run([
             "smart-inbox", "batch",
             "newsletters",
@@ -282,126 +350,44 @@ final class CLISurfaceTests: XCTestCase {
         XCTAssertTrue(unsupportedCategory.contains(#""ok":false"#))
         XCTAssertTrue(unsupportedCategory.contains(#""code":"VALIDATION_FAILED""#))
         XCTAssertTrue(unsupportedCategory.contains("Unsupported Smart Inbox category."))
-
-        let restricted = try PlainpostCLIProcess.run(
-            [
-                "smart-inbox", "batch",
-                "newsletters",
-                "--action", "archive-read",
-                "--json"
-            ],
-            environment: ["PLAINPOST_AGENT_MARK_SEEN": "false"]
-        )
-        XCTAssertTrue(restricted.contains(#""ok":false"#))
-        XCTAssertTrue(restricted.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertTrue(restricted.contains("Actor is not allowed to change seen state."))
-        XCTAssertFalse(restricted.contains(#""affected_count":1"#))
-        XCTAssertFalse(restricted.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(restricted.localizedCaseInsensitiveContains("secret"))
     }
 
-    func testDraftCreateHonorsRestrictedAgentPermission() throws {
-        let bodyFile = try TemporaryBodyFile.write("Restricted agents cannot create this.")
-        let output = try PlainpostCLIProcess.run(
-            [
-                "draft", "create",
-                "--to", "alice@example.com",
-                "--subject", "Restricted draft",
-                "--body-file", bodyFile.path,
-                "--json"
-            ],
-            environment: ["PLAINPOST_AGENT_CREATE_DRAFTS": "false"]
-        )
-
-        XCTAssertTrue(output.contains(#""ok":false"#))
-        XCTAssertTrue(output.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to create drafts."))
-        XCTAssertFalse(output.contains(#""draft_id":"drf_cli_1""#))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
-    }
-
-    func testSendRequestHonorsRestrictedAgentPermission() throws {
-        let output = try PlainpostCLIProcess.run(
-            [
-                "send", "request",
-                "--draft", "drf_reply_1",
-                "--agent", "codex",
-                "--reason", "User asked me to reply",
-                "--json"
-            ],
-            environment: ["PLAINPOST_AGENT_REQUEST_SEND": "false"]
-        )
-
-        XCTAssertTrue(output.contains(#""ok":false"#))
-        XCTAssertTrue(output.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertTrue(output.contains("Actor is not allowed to request sends."))
-        XCTAssertFalse(output.contains(#""request_id":"srq_drf_reply_1""#))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(output.localizedCaseInsensitiveContains("secret"))
-    }
-
-    func testDraftUpdateAndDeleteCommandsReturnJSONWithoutSending() throws {
+    /// Once the fixture said these succeeded and saved nothing; without the service they now fail.
+    func testDraftUpdateAndDeleteFailWithoutTheServiceAndReportNothingSaved() throws {
+        let data = try TemporaryDataDirectory()
+        defer { data.remove() }
         let update = try PlainpostCLIProcess.run([
             "draft", "update",
             "drf_reply_1",
             "--subject", "Updated availability",
             "--body", "Updated local body.",
             "--json"
-        ])
-        XCTAssertTrue(update.contains(#""draft_id":"drf_reply_1""#))
-        XCTAssertTrue(update.contains(#""subject":"Updated availability""#))
-        XCTAssertTrue(update.contains(#""sent":false"#))
+        ], environment: data.environment)
+        XCTAssertTrue(update.contains(#""ok":false"#), update)
+        XCTAssertTrue(update.contains(#""code":"SERVICE_UNAVAILABLE""#), update)
+        XCTAssertFalse(update.contains(#""subject":"Updated availability""#))
 
-        let delete = try PlainpostCLIProcess.run(["draft", "delete", "drf_reply_1", "--json"])
-        XCTAssertTrue(delete.contains(#""draft_id":"drf_reply_1""#))
-        XCTAssertTrue(delete.contains(#""status":"deleted""#))
+        let delete = try PlainpostCLIProcess.run(["draft", "delete", "drf_reply_1", "--json"], environment: data.environment)
+        XCTAssertTrue(delete.contains(#""ok":false"#), delete)
+        XCTAssertTrue(delete.contains(#""code":"SERVICE_UNAVAILABLE""#), delete)
+        XCTAssertFalse(delete.contains(#""status":"deleted""#))
+        XCTAssertFalse(data.hasDatabase)
         XCTAssertFalse(update.localizedCaseInsensitiveContains("password"))
         XCTAssertFalse(delete.localizedCaseInsensitiveContains("secret"))
     }
 
-    func testLabelAndRecategorizeCommandsReturnJSONWithoutSecrets() throws {
-        let add = try PlainpostCLIProcess.run(["label", "add", "msg_alice_1", "Needs Reply", "--json"])
-        XCTAssertTrue(add.contains(#""message_id":"msg_alice_1""#))
-        XCTAssertTrue(add.contains(#""labels":["Needs Reply"]"#))
-
-        let remove = try PlainpostCLIProcess.run(["label", "remove", "msg_alice_1", "Needs Reply", "--json"])
-        XCTAssertTrue(remove.contains(#""message_id":"msg_alice_1""#))
-        XCTAssertTrue(remove.contains(#""labels":[]"#))
+    func testLabelAndRecategorizeNeverReportSuccessForTheInMemoryStore() throws {
+        // Labels go to the service (none runs here); categories are unsupported. Neither may say ok.
+        let add = try PlainpostCLIProcess.run(["label", "add", "msg_alice_1", "label-1", "--json"])
+        XCTAssertTrue(add.contains(#""ok":false"#))
+        XCTAssertFalse(add.contains(#""labels":"#))
 
         let recategorize = try PlainpostCLIProcess.run([
-            "smart-inbox", "recategorize",
-            "msg_alice_1",
-            "--category", "support",
-            "--json"
+            "smart-inbox", "recategorize", "msg_alice_1", "--category", "support", "--json"
         ])
-        XCTAssertTrue(recategorize.contains(#""message_id":"msg_alice_1""#))
-        XCTAssertTrue(recategorize.contains(#""category":"support""#))
-        XCTAssertFalse(add.localizedCaseInsensitiveContains("secret"))
-        XCTAssertFalse(recategorize.localizedCaseInsensitiveContains("password"))
-    }
-
-    func testLocalMessageMutationCommandsHonorRestrictedAgentPermissions() throws {
-        let label = try PlainpostCLIProcess.run(
-            ["label", "add", "msg_alice_1", "Needs Reply", "--json"],
-            environment: ["PLAINPOST_AGENT_ADD_LABELS": "false"]
-        )
-        let recategorize = try PlainpostCLIProcess.run(
-            ["smart-inbox", "recategorize", "msg_alice_1", "--category", "support", "--json"],
-            environment: ["PLAINPOST_AGENT_RECATEGORIZE": "false"]
-        )
-        XCTAssertTrue(label.contains(#""ok":false"#))
-        XCTAssertTrue(label.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertTrue(label.contains("Actor is not allowed to modify labels."))
-        XCTAssertFalse(label.contains(#""labels":["Needs Reply"]"#))
-
         XCTAssertTrue(recategorize.contains(#""ok":false"#))
-        XCTAssertTrue(recategorize.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertTrue(recategorize.contains("Actor is not allowed to recategorize messages."))
+        XCTAssertTrue(recategorize.contains(#""code":"UNSUPPORTED""#))
         XCTAssertFalse(recategorize.contains(#""category":"support""#))
-
-        XCTAssertFalse(label.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(recategorize.localizedCaseInsensitiveContains("secret"))
     }
 
     func testFormerAICommandsUseUnsupportedCommandBehavior() throws {
@@ -434,7 +420,8 @@ final class CLISurfaceTests: XCTestCase {
         XCTAssertTrue(output.contains(#""ok":true"#))
         XCTAssertTrue(output.contains(#""name":"email.search""#))
         XCTAssertFalse(output.contains("email.ai."))
-        XCTAssertTrue(output.contains(#""name":"email.smart_inbox_batch""#))
+        XCTAssertTrue(output.contains(#""name":"mail.archive""#))
+        XCTAssertFalse(output.contains(#""name":"email.smart_inbox_batch""#))
         XCTAssertTrue(output.contains(#""name":"email.request_send""#))
         XCTAssertTrue(output.contains(#""annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":true}"#))
         XCTAssertTrue(output.contains("This tool never sends email directly"))
@@ -494,144 +481,94 @@ final class CLISurfaceTests: XCTestCase {
         XCTAssertFalse(source.contains("standardInput ="))
     }
 
-    func testSendRequestStatusAndCancelReturnJSONWithoutDirectSend() throws {
+    /// The fixture once answered pending and cancelled for `srq_drf_reply_1` and persisted nothing. Without Plainpost
+    /// Service every send-request command fails; direct send stays forbidden.
+    func testSendRequestStatusAndCancelFailWithoutTheServiceAndNeverSend() throws {
+        let data = try TemporaryDataDirectory()
+        defer { data.remove() }
         let request = try PlainpostCLIProcess.run([
             "send", "request",
             "--draft", "drf_reply_1",
             "--agent", "codex",
             "--reason", "User asked me to reply",
             "--json"
-        ])
-        XCTAssertTrue(request.contains(#""request_id":"srq_drf_reply_1""#))
-        XCTAssertFalse(request.contains("sent"))
-
-        let status = try PlainpostCLIProcess.run(["send", "status", "srq_drf_reply_1", "--json"])
-        XCTAssertTrue(status.contains(#""status":"pending""#))
-
-        let cancel = try PlainpostCLIProcess.run(["send", "cancel", "srq_drf_reply_1", "--json"])
-        XCTAssertTrue(cancel.contains(#""status":"cancelled""#))
-
-        let missingStatus = try PlainpostCLIProcess.run(["send", "status", "srq_missing", "--json"])
-        XCTAssertTrue(missingStatus.contains(#""ok":false"#))
-        XCTAssertTrue(missingStatus.contains(#""code":"MESSAGE_NOT_FOUND""#))
-        XCTAssertTrue(missingStatus.contains("Send request not found."))
-
-        let missingCancel = try PlainpostCLIProcess.run(["send", "cancel", "srq_missing", "--json"])
-        XCTAssertTrue(missingCancel.contains(#""ok":false"#))
-        XCTAssertTrue(missingCancel.contains(#""code":"MESSAGE_NOT_FOUND""#))
-        XCTAssertTrue(missingCancel.contains("Send request not found."))
+        ], environment: data.environment)
+        let status = try PlainpostCLIProcess.run(["send", "status", "srq_drf_reply_1", "--json"], environment: data.environment)
+        let cancel = try PlainpostCLIProcess.run(["send", "cancel", "srq_drf_reply_1", "--json"], environment: data.environment)
+        for output in [request, status, cancel] {
+            XCTAssertTrue(output.contains(#""ok":false"#), output)
+            XCTAssertTrue(output.contains(#""code":"SERVICE_UNAVAILABLE""#), output)
+            XCTAssertTrue(output.contains("Plainpost Service isn't reachable"), output)
+            XCTAssertFalse(output.contains(#""request_id""#), output)
+            XCTAssertFalse(output.contains(#""status":"pending""#), output)
+            XCTAssertFalse(output.contains(#""status":"cancelled""#), output)
+        }
+        XCTAssertTrue(request.contains("so nothing was changed"))
+        XCTAssertTrue(cancel.contains("so nothing was changed"))
+        XCTAssertFalse(data.hasDatabase)
 
         let forbidden = try PlainpostCLIProcess.run(["send", "now", "--json"])
         XCTAssertTrue(forbidden.contains(#""ok":false"#))
         XCTAssertTrue(forbidden.contains(#""code":"PERMISSION_DENIED""#))
-        XCTAssertFalse(missingStatus.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(missingCancel.localizedCaseInsensitiveContains("secret"))
+        XCTAssertFalse(request.localizedCaseInsensitiveContains("password"))
+        XCTAssertFalse(cancel.localizedCaseInsensitiveContains("secret"))
     }
 
-    func testSendRequestStatusAndCancelPersistAcrossCLIInvocationsWithSQLite() throws {
-        let dbURL = TemporarySQLiteFile.url()
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+    /// `--db-path` and `PLAINPOST_DATA_DIR` name the store the service writes; one Plainpost Service doesn't write
+    /// (here a fresh path) is refused, and the CLI makes no database of its own there.
+    func testADatabaseThePlainpostServiceDoesNotWriteIsRefusedNotWritten() throws {
+        let data = try TemporaryDataDirectory()
+        defer { data.remove() }
         let bodyFile = try TemporaryBodyFile.write("Durable send queue body.")
+        let dbURL = data.directory.appendingPathComponent("explicit.sqlite")
 
-        let draft = try PlainpostCLIProcess.run([
-            "draft", "create",
-            "--to", "alice@example.com",
-            "--subject", "Durable CLI Follow up",
-            "--body-file", bodyFile.path,
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(draft.contains(#""ok":true"#))
-        XCTAssertTrue(draft.contains(#""draft_id":"drf_cli_1""#))
+        for environment in [[:], data.environment] {
+            let extra = environment.isEmpty ? ["--db-path", dbURL.path] : []
+            let draft = try PlainpostCLIProcess.run([
+                "draft", "create",
+                "--account", "acc_personal",
+                "--to", "alice@example.com",
+                "--subject", "Durable CLI Follow up",
+                "--body-file", bodyFile.path,
+                "--json"
+            ] + extra, environment: environment)
+            XCTAssertTrue(draft.contains(#""code":"SERVICE_UNAVAILABLE""#), draft)
 
-        let request = try PlainpostCLIProcess.run([
-            "send", "request",
-            "--draft", "drf_cli_1",
-            "--agent", "codex",
-            "--reason", "Persist this send request",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(request.contains(#""request_id":"srq_drf_cli_1""#))
-        XCTAssertTrue(request.contains(#""status":"pending""#))
-        XCTAssertFalse(request.contains("sent"))
+            let request = try PlainpostCLIProcess.run([
+                "send", "request",
+                "--account", "acc_personal",
+                "--to", "alice@example.com",
+                "--subject", "Durable",
+                "--body-file", bodyFile.path,
+                "--agent", "codex",
+                "--json"
+            ] + extra, environment: environment)
+            XCTAssertTrue(request.contains(#""code":"SERVICE_UNAVAILABLE""#), request)
+            XCTAssertFalse(request.contains(#""status":"pending""#))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dbURL.path))
+        XCTAssertFalse(data.hasDatabase)
+    }
+}
 
-        let status = try PlainpostCLIProcess.run([
-            "send", "status",
-            "srq_drf_cli_1",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(status.contains(#""status":"pending""#))
+/// A data directory of the test's own, so the CLI never looks at the person's installed Plainpost store.
+private struct TemporaryDataDirectory {
+    let directory: URL
 
-        let cancel = try PlainpostCLIProcess.run([
-            "send", "cancel",
-            "srq_drf_cli_1",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(cancel.contains(#""status":"cancelled""#))
-
-        let cancelledStatus = try PlainpostCLIProcess.run([
-            "send", "status",
-            "srq_drf_cli_1",
-            "--db-path", dbURL.path,
-            "--json"
-        ])
-        XCTAssertTrue(cancelledStatus.contains(#""status":"cancelled""#))
-        XCTAssertFalse(cancelledStatus.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(cancelledStatus.localizedCaseInsensitiveContains("secret"))
+    init() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("plainpost-cli-data-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    func testSendQueueUsesDefaultDataDirectoryAcrossCLIInvocations() throws {
-        let dataDir = TemporarySQLiteFile.directory()
-        defer { try? FileManager.default.removeItem(at: dataDir) }
-        let bodyFile = try TemporaryBodyFile.write("Default data directory body.")
-        let environment = ["PLAINPOST_DATA_DIR": dataDir.path]
+    var environment: [String: String] { ["PLAINPOST_DATA_DIR": directory.path] }
 
-        let draft = try PlainpostCLIProcess.run([
-            "draft", "create",
-            "--to", "alice@example.com",
-            "--subject", "Default Store CLI Follow up",
-            "--body-file", bodyFile.path,
-            "--json"
-        ], environment: environment)
-        XCTAssertTrue(draft.contains(#""ok":true"#))
-        XCTAssertTrue(draft.contains(#""draft_id":"drf_cli_1""#))
+    var hasDatabase: Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent("Plainpost.sqlite").path)
+    }
 
-        let request = try PlainpostCLIProcess.run([
-            "send", "request",
-            "--draft", "drf_cli_1",
-            "--agent", "codex",
-            "--reason", "Use configured default data directory",
-            "--json"
-        ], environment: environment)
-        XCTAssertTrue(request.contains(#""request_id":"srq_drf_cli_1""#))
-        XCTAssertTrue(request.contains(#""status":"pending""#))
-
-        let status = try PlainpostCLIProcess.run([
-            "send", "status",
-            "srq_drf_cli_1",
-            "--json"
-        ], environment: environment)
-        XCTAssertTrue(status.contains(#""status":"pending""#))
-
-        let cancel = try PlainpostCLIProcess.run([
-            "send", "cancel",
-            "srq_drf_cli_1",
-            "--json"
-        ], environment: environment)
-        XCTAssertTrue(cancel.contains(#""status":"cancelled""#))
-
-        let cancelledStatus = try PlainpostCLIProcess.run([
-            "send", "status",
-            "srq_drf_cli_1",
-            "--json"
-        ], environment: environment)
-        XCTAssertTrue(cancelledStatus.contains(#""status":"cancelled""#))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: dataDir.appendingPathComponent("Plainpost.sqlite").path))
-        XCTAssertFalse(cancelledStatus.localizedCaseInsensitiveContains("password"))
-        XCTAssertFalse(cancelledStatus.localizedCaseInsensitiveContains("secret"))
+    func remove() {
+        try? FileManager.default.removeItem(at: directory)
     }
 }
 
@@ -641,18 +578,6 @@ private enum TemporaryBodyFile {
             .appendingPathComponent("plainpost-cli-body-\(UUID().uuidString).txt")
         try body.write(to: url, atomically: true, encoding: .utf8)
         return url
-    }
-}
-
-private enum TemporarySQLiteFile {
-    static func url() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-\(UUID().uuidString).sqlite")
-    }
-
-    static func directory() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cli-data-\(UUID().uuidString)", isDirectory: true)
     }
 }
 
@@ -746,25 +671,18 @@ private enum PlainpostProcessWaiter {
     }
 
     static func waitForExit(_ process: Process, timeout: TimeInterval) throws {
-        let exited = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
-            process.waitUntilExit()
-            exited.signal()
-        }
-
-        guard exited.wait(timeout: .now() + timeout) == .success else {
-            let pid = process.processIdentifier
-            process.terminate()
-
-            if exited.wait(timeout: .now() + 1) == .timedOut {
-                if process.isRunning, Darwin.kill(pid, SIGKILL) != 0, errno != ESRCH {
-                    throw TimeoutError.failedToKill(pid)
-                }
-                guard exited.wait(timeout: .now() + 1) == .success else {
-                    throw TimeoutError.failedToReap(pid)
-                }
+        // Polls instead of `waitUntilExit()`, which runs a run loop that can stop returning (issue #115).
+        guard !process.exited(within: timeout) else { return }
+        let pid = process.processIdentifier
+        process.terminate()
+        if !process.exited(within: 1) {
+            if process.isRunning, Darwin.kill(pid, SIGKILL) != 0, errno != ESRCH {
+                throw TimeoutError.failedToKill(pid)
             }
-            throw TimeoutError.timedOut(pid)
+            guard process.exited(within: 1) else {
+                throw TimeoutError.failedToReap(pid)
+            }
         }
+        throw TimeoutError.timedOut(pid)
     }
 }

@@ -5,50 +5,29 @@ enum PlainpostRootWorkspacePresentation: Equatable, Sendable {
     case sidebarContentAndDetail
 
     static func resolve(for kind: PlainpostWorkAreaKind) -> Self {
-        (kind == .mailbox || kind == .calendar) ? .sidebarAndWorkspace : .sidebarContentAndDetail
+        switch kind {
+        case .mailbox, .calendar:
+            .sidebarAndWorkspace
+        case .scheduledMail, .approvalQueue:
+            // In the mail shell's work area on the Mac, as the mail list is.
+            #if os(macOS)
+            .sidebarAndWorkspace
+            #else
+            .sidebarContentAndDetail
+            #endif
+        default:
+            .sidebarContentAndDetail
+        }
     }
 }
 
+/// A mail list's identity for scroll and selection memory: its destination.
 enum MailboxListContext: Hashable, Sendable {
-    case mailbox(destination: PlainpostDestination, mode: InboxDisplayMode)
-    case smartInboxOverview
-    case smartInboxBundle(SmartInboxDisplayBundle)
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        switch (lhs, rhs) {
-        case let (.mailbox(lhsDestination, lhsMode), .mailbox(rhsDestination, rhsMode)):
-            lhsDestination.rawValue == rhsDestination.rawValue
-                && lhsMode.rawValue == rhsMode.rawValue
-        case (.smartInboxOverview, .smartInboxOverview):
-            true
-        case let (.smartInboxBundle(lhsBundle), .smartInboxBundle(rhsBundle)):
-            lhsBundle.rawValue == rhsBundle.rawValue
-        default:
-            false
-        }
-    }
-
-    func hash(into hasher: inout Hasher) {
-        switch self {
-        case let .mailbox(destination, mode):
-            hasher.combine(0)
-            hasher.combine(destination.rawValue)
-            hasher.combine(mode.rawValue)
-        case .smartInboxOverview:
-            hasher.combine(1)
-        case let .smartInboxBundle(bundle):
-            hasher.combine(2)
-            hasher.combine(bundle.rawValue)
-        }
-    }
+    case mailbox(destination: PlainpostDestination)
 }
 
 enum MailboxScrollSectionID: Hashable, Sendable {
     case mailbox
-    case unreadCard(String)
-    case smartInboxToday
-    case smartInboxHistorical(SmartInboxHistoricalSectionID)
-    case smartInboxBundle(SmartInboxDisplayBundle)
 }
 
 struct MailboxScrollItem: Equatable, Hashable, Sendable {
@@ -121,7 +100,6 @@ enum MailboxWorkspaceRoute: Equatable, Sendable {
 
 struct MailboxNavigationIntent: Equatable, Sendable {
     let destination: PlainpostDestination
-    let mode: InboxDisplayMode
     let route: MailboxWorkspaceRoute
     let selectedMessageID: String?
     let revision: UInt64
@@ -139,24 +117,6 @@ struct MailboxOptimisticNavigationTransition: Equatable, Sendable {
 
 @MainActor
 enum MailboxNavigationBoundarySetter {
-    static func setDisplayMode(
-        from currentMode: String,
-        to newMode: String,
-        runtime: MailboxScrollRuntime,
-        selectedMessageID: String?,
-        capture: (MailboxScrollLocation) -> Void,
-        assign: (String) -> Void
-    ) {
-        setValue(
-            from: currentMode,
-            to: newMode,
-            runtime: runtime,
-            selectedMessageID: selectedMessageID,
-            capture: capture,
-            assign: assign
-        )
-    }
-
     static func setDestination(
         from currentDestination: PlainpostDestination,
         to newDestination: PlainpostDestination,
@@ -173,29 +133,6 @@ enum MailboxNavigationBoundarySetter {
             capture: capture,
             assign: assign
         )
-    }
-
-    static func setDestinationAndDisplayMode(
-        from currentDestination: PlainpostDestination,
-        currentDisplayMode: String,
-        to newDestination: PlainpostDestination,
-        displayMode newDisplayMode: String,
-        runtime: MailboxScrollRuntime,
-        selectedMessageID: String?,
-        capture: (MailboxScrollLocation) -> Void,
-        assign: (PlainpostDestination, String) -> Void
-    ) {
-        guard currentDestination != newDestination
-                || currentDisplayMode != newDisplayMode
-        else {
-            return
-        }
-        captureLocation(
-            runtime: runtime,
-            selectedMessageID: selectedMessageID,
-            capture: capture
-        )
-        assign(newDestination, newDisplayMode)
     }
 
     private static func setValue<Value: Equatable>(
@@ -233,17 +170,10 @@ struct MailboxWorkspaceNavigationState: Equatable, Sendable {
     private(set) var route: MailboxWorkspaceRoute
     private var locations: [MailboxListContext: MailboxScrollLocation] = [:]
     private var pendingRestorations: [MailboxListContext: MailboxScrollRestoration] = [:]
-    private var displayModesByDestination: [String: String] = [:]
     private var contextsNeedingRestoration: Set<MailboxListContext> = []
 
     init(initialContext: MailboxListContext) {
         route = .list(initialContext)
-        switch initialContext {
-        case let .mailbox(destination, mode):
-            remember(mode, for: destination)
-        case .smartInboxOverview, .smartInboxBundle:
-            remember(.focusedList, for: .smartInbox)
-        }
     }
 
     func location(for context: MailboxListContext) -> MailboxScrollLocation {
@@ -252,22 +182,6 @@ struct MailboxWorkspaceNavigationState: Equatable, Sendable {
 
     mutating func save(_ location: MailboxScrollLocation, for context: MailboxListContext) {
         locations[context] = location
-    }
-
-    mutating func remember(
-        _ mode: InboxDisplayMode,
-        for destination: PlainpostDestination
-    ) {
-        displayModesByDestination[destination.rawValue] = mode.rawValue
-    }
-
-    func rememberedMode(
-        for destination: PlainpostDestination,
-        fallback: InboxDisplayMode
-    ) -> InboxDisplayMode {
-        displayModesByDestination[destination.rawValue]
-            .flatMap(InboxDisplayMode.init(rawValue:))
-            ?? fallback
     }
 
     mutating func showList(_ context: MailboxListContext) {
@@ -335,15 +249,10 @@ struct MailboxWorkspaceNavigationState: Equatable, Sendable {
         route = .reader(messageID: messageID, returnContext: context)
     }
 
-    func calendarReturnContext(destination: PlainpostDestination, mode: InboxDisplayMode) -> MailboxListContext? {
+    func calendarReturnContext(destination: PlainpostDestination) -> MailboxListContext? {
         let context: MailboxListContext
         switch route { case .list(let value), .reader(_, let value): context = value }
-        switch context {
-        case .mailbox(let storedDestination, let storedMode):
-            return storedDestination == destination && storedMode == mode ? context : nil
-        case .smartInboxOverview, .smartInboxBundle:
-            return destination == .smartInbox && mode == .focusedList ? context : nil
-        }
+        return context == .mailbox(destination: destination) ? context : nil
     }
 
     /// Leaving for Calendar retains the reader and its list/scroll context.

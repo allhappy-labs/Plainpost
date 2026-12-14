@@ -1,5 +1,6 @@
 import XCTest
 @testable import PlainpostUI
+import PlainpostMailClassifier
 
 final class OptimisticMailboxProjectionTests: XCTestCase {
     func testProjectionPreservesAggregateUnreadCountsForAPartialPage() {
@@ -23,7 +24,6 @@ final class OptimisticMailboxProjectionTests: XCTestCase {
         )
 
         XCTAssertEqual(projected.sidebarItems.first { $0.title == "Smart Inbox" }?.badge, 289)
-        XCTAssertEqual(projected.sidebarItems.first { $0.title == "Personal" }?.badge, 289)
     }
 
     func testRemovalOverlayHidesOnlyThePendingConversationAndRebuildsDerivedLists() {
@@ -37,7 +37,6 @@ final class OptimisticMailboxProjectionTests: XCTestCase {
 
         XCTAssertEqual(projected.classicRows.map(\.id), ["msg_2"])
         XCTAssertEqual(projected.sidebarItems.first { $0.title == "Smart Inbox" }?.badge, 0)
-        XCTAssertFalse(projected.smartCards.flatMap(\.messages).contains { $0.id == "msg_1" })
     }
 
     func testReadOverlayUpdatesRowActionsAndUnreadBadgesWithoutRemovingTheRow() {
@@ -73,7 +72,7 @@ final class OptimisticMailboxProjectionTests: XCTestCase {
         let empty = inbox(rows: [])
         let base = InboxViewModel(
             chrome: empty.chrome, sidebarItems: empty.sidebarItems,
-            smartCards: [], classicRows: [], sentRows: [readRow(id: "sent-one")],
+            classicRows: [], sentRows: [readRow(id: "sent-one")],
             selectedThread: empty.selectedThread, aiIndexStatus: empty.aiIndexStatus,
             hasMoreSentRows: true
         )
@@ -95,7 +94,6 @@ final class OptimisticMailboxProjectionTests: XCTestCase {
                 unreadCounts: SidebarUnreadCounts(rows: sidebarRows ?? rows),
                 pendingApprovalCount: 0
             ),
-            smartCards: SmartInboxCardModel.cards(from: rows),
             classicRows: rows,
             selectedThread: base.selectedThread,
             aiIndexStatus: base.aiIndexStatus

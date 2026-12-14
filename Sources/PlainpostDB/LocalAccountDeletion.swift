@@ -3,7 +3,12 @@ import Foundation
 import GRDB
 import PlainpostCore
 import PlainpostOperations
+import PlainpostProtocolTypes
 
+/// The app DB's part of deleting an account (core-account-registry design §2.5, CR-10): what the account owns here
+/// (jobs, schedules, artifacts and audit entries by their ownership descriptors) and the Smart Inbox fix-ups of work
+/// other accounts share (a rule run's are the core's `PurgeAccountMail`, #82). The core's `DeleteAccount` does the rest. An explicit deletion plans before the
+/// core's part; `AccountJanitor` plans for an account the registry already dropped, which finds only the app DB's rows.
 enum LocalAccountDeletion {
     enum ParentDisposition: Equatable, Sendable {
         case retain
@@ -15,7 +20,6 @@ enum LocalAccountDeletion {
         let directDeletion: DirectDeletion
         let messageSurgeries: [MessageSurgery]
         let smartInboxSurgeries: [SmartInboxSurgery]
-        let ruleRunSurgeries: [RuleRunSurgery]
     }
 
     struct DirectDeletion: Equatable, Sendable {
@@ -123,48 +127,60 @@ enum LocalAccountDeletion {
         let ownershipKind: String
     }
 
-    struct RuleRunSurgery: Equatable, Sendable {
-        let runID: String
-        let parentDisposition: ParentDisposition
-        let targetItemOrdinals: [Int]
-        let retainedItemOrdinals: [Int]
-        let itemFingerprint: String
-        let totalItems: Int
-        let enqueuedItems: Int
+    /// Where a table's ownership descriptors are checked: the core's from `AccountDeletionFacts.descriptorIssues`
+    /// (never over the attach: a fact the core didn't send is an error), the app DB's here, in the plan's
+    /// transaction.
+    enum DescriptorCheck: Equatable, Sendable {
+        case core
+        case appDatabase
     }
 
-    private struct RuleRunItemFingerprintEntry: Codable {
-        let ordinal: Int
-        let messageID: String
-        let accountID: String
-        let actionsJSON: String
-        let jobIDsJSON: String
-        let state: String
-        let errorMessage: String?
-        let ownerAccountID: String?
-        let ownershipKind: String
+    /// The tables whose rows carry an ownership descriptor, in the order deletion checks them. The core's three
+    /// are drafts, send requests and rule run items.
+    static let ownershipDescriptorTables: [(table: String, check: DescriptorCheck)] = [
+        ("drafts", .core), ("send_requests", .core), ("durable_jobs", .appDatabase), ("operation_schedules", .appDatabase),
+        ("durable_operation_artifacts", .appDatabase), ("smart_inbox_work_items", .appDatabase),
+        ("mail_rule_run_items", .core), ("audit_entries", .appDatabase),
+    ]
+
+    /// A core table's descriptor issue, which the core's facts must carry.
+    static func coreDescriptorIssue(
+        _ table: String, in issues: [String: CoreAPIV1.DescriptorIssue]
+    ) throws -> CoreAPIV1.DescriptorIssue {
+        guard let issue = issues[table] else {
+            throw PlainpostError.validationFailed(
+                "Account deletion couldn't check ownership in \(table): the mail store didn't report it."
+            )
+        }
+        return issue
     }
 
+    /// The app DB's part of deleting `accountID`, read in `database`'s transaction. The caller checked the account
+    /// is live where that matters (the core's registry, CR-10): the plan itself reads no account table.
     static func makePlan(
         accountID: AccountID,
-        requiresLiveAccount: Bool,
         database: Database
     ) throws -> Plan {
-        let accountExists = try Bool.fetchOne(
-            database,
-            sql: "SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?)",
-            arguments: [accountID.rawValue]
-        ) == true
-        guard !requiresLiveAccount || accountExists else {
-            throw PlainpostError.notFound("Account not found.")
-        }
+        // What the plan reads of the core, in one read (`AccountDeletionFacts`, P5-r4); the app DB's rows are read
+        // here, in `database`'s transaction.
+        let facts = try SQLiteMailStore.coreReads(attachedTo: database).accountDeletionFacts(accountID: accountID.rawValue)
+        let coreIssues = Dictionary(facts.descriptorIssues.map { ($0.table, $0) }, uniquingKeysWith: { first, _ in first })
 
-        let descriptorTables = [
-            "drafts", "send_requests", "durable_jobs", "operation_schedules",
-            "durable_operation_artifacts", "smart_inbox_work_items",
-            "mail_rule_run_items", "audit_entries",
-        ]
-        for table in descriptorTables {
+        for (table, check) in ownershipDescriptorTables {
+            if check == .core {
+                let issue = try coreDescriptorIssue(table, in: coreIssues)
+                if issue.ambiguous {
+                    throw PlainpostError.validationFailed(
+                        "Account deletion is blocked by ambiguous local ownership in \(table)."
+                    )
+                }
+                if issue.invalid {
+                    throw PlainpostError.validationFailed(
+                        "Account deletion is blocked by an invalid ownership descriptor in \(table)."
+                    )
+                }
+                continue
+            }
             if try Bool.fetchOne(
                 database,
                 sql: "SELECT EXISTS(SELECT 1 FROM \(table) WHERE ownership_kind = 'ambiguous')"
@@ -193,34 +209,19 @@ enum LocalAccountDeletion {
             }
         }
 
-        let mailboxIDs = try String.fetchAll(
-            database,
-            sql: "SELECT id FROM mailboxes WHERE account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        )
-        let threadIDs = try String.fetchAll(
-            database,
-            sql: "SELECT id FROM threads WHERE account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        )
-        let draftIDs = try ownedDraftIDs(accountID: accountID, database: database)
+        let mailboxIDs = facts.mailboxIDs
+        let threadIDs = facts.threadIDs
+        let draftIDs = try ownedDraftIDs(accountID: accountID, rows: facts.drafts)
         let sendRequestIDs = try ownedSendRequestIDs(
-            accountID: accountID,
             draftIDs: Set(draftIDs),
-            database: database
+            rows: facts.sendRequests
         )
         let jobIDs = try ownedJobIDs(accountID: accountID, database: database)
         let scheduleIDs = try ownedScheduleIDs(accountID: accountID, database: database)
-        let ruleIDs = try String.fetchAll(
-            database,
-            sql: "SELECT id FROM mail_rules WHERE scope_account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        )
-        let labelIDs = try String.fetchAll(
-            database,
-            sql: "SELECT id FROM mail_labels WHERE scope_account_id = ? ORDER BY id",
-            arguments: [accountID.rawValue]
-        )
+        // The account's rules are the core's (P6-u3): its `PurgeAccountMail` deletes them.
+        let ruleIDs = try SQLiteMailStore.coreRuleScopes(attachedTo: database)
+            .filter { $0.value == accountID.rawValue }.keys.sorted()
+        let labelIDs = facts.labelIDs
         let artifactIDs = try ownedIDs(
             table: "durable_operation_artifacts",
             accountID: accountID,
@@ -231,73 +232,36 @@ enum LocalAccountDeletion {
             accountID: accountID,
             database: database
         )
-        if try Bool.fetchOne(
-            database,
-            sql: """
-                SELECT EXISTS(
-                    SELECT 1 FROM mailbox_messages memberships
-                    LEFT JOIN messages ON messages.id = memberships.message_id
-                    WHERE memberships.account_id = ? AND messages.id IS NULL
-                )
-                """,
-            arguments: [accountID.rawValue]
-        ) == true {
+        if facts.orphanMembership {
             throw PlainpostError.validationFailed(
                 "A target mailbox membership references a missing canonical message."
             )
         }
-        let candidateRows = try Row.fetchAll(
-            database,
-            sql: """
-                SELECT DISTINCT messages.id, messages.account_id, messages.thread_id,
-                    messages.mailbox_path
-                FROM messages
-                WHERE messages.account_id = ?
-                   OR messages.thread_id IN (
-                       SELECT id FROM threads WHERE account_id = ?
-                   )
-                   OR EXISTS (
-                       SELECT 1 FROM mailbox_messages memberships
-                       WHERE memberships.message_id = messages.id
-                         AND memberships.account_id = ?
-                   )
-                ORDER BY messages.id
-                """,
-            arguments: [accountID.rawValue, accountID.rawValue, accountID.rawValue]
+        let retainedMailboxes = Dictionary(
+            facts.retainedMailboxes.map { ($0.accountID, $0.mailboxes) }, uniquingKeysWith: { first, _ in first }
         )
         let targetThreadIDs = Set(threadIDs)
-        let messageSurgeries = try candidateRows.map { row -> MessageSurgery in
-            let messageID: String = row["id"]
-            let canonicalAccountID: String? = row["account_id"]
-            let threadID: String? = row["thread_id"]
-            let currentCanonicalMailboxPath: String = row["mailbox_path"]
-            let memberships = try Row.fetchAll(
-                database,
-                sql: """
-                    SELECT account_id, mailbox_path, uid_validity, uid
-                    FROM mailbox_messages
-                    WHERE message_id = ?
-                    ORDER BY account_id, mailbox_path COLLATE BINARY, uid_validity, uid
-                    """,
-                arguments: [messageID]
-            )
+        let messageSurgeries = try facts.messages.map { message -> MessageSurgery in
+            let messageID = message.id
+            let canonicalAccountID = message.accountID
+            let threadID = message.threadID
+            let currentCanonicalMailboxPath = message.mailboxPath
+            let memberships = message.memberships
             let targetMemberships = memberships.compactMap { membership -> MailboxMembership? in
-                let owner: String = membership["account_id"]
-                guard owner == accountID.rawValue else { return nil }
+                guard membership.accountID == accountID.rawValue else { return nil }
                 return MailboxMembership(
-                    mailboxPath: membership["mailbox_path"],
-                    uidValidity: membership["uid_validity"],
-                    uid: membership["uid"]
+                    mailboxPath: membership.mailboxPath,
+                    uidValidity: membership.uidValidity,
+                    uid: membership.uid
                 )
             }
             let retainedMemberships = memberships.compactMap { membership -> RetainedMailboxMembership? in
-                let owner: String = membership["account_id"]
-                guard owner != accountID.rawValue else { return nil }
+                guard membership.accountID != accountID.rawValue else { return nil }
                 return RetainedMailboxMembership(
-                    accountID: AccountID(owner),
-                    mailboxPath: membership["mailbox_path"],
-                    uidValidity: membership["uid_validity"],
-                    uid: membership["uid"]
+                    accountID: AccountID(membership.accountID),
+                    mailboxPath: membership.mailboxPath,
+                    uidValidity: membership.uidValidity,
+                    uid: membership.uid
                 )
             }
             let retainedOwners = Set(retainedMemberships.map(\.accountID.rawValue))
@@ -315,9 +279,9 @@ enum LocalAccountDeletion {
                     canonicalMailboxPath: retainedMembership.mailboxPath,
                     detachFromThreadID: try retainedThreadDetachment(
                         threadID: threadID,
+                        threadOwner: message.threadAccountID,
                         retainedAccountID: retainedAccountID,
-                        targetThreadIDs: targetThreadIDs,
-                        database: database
+                        targetThreadIDs: targetThreadIDs
                     )
                 )
             } else if canonicalAccountID != accountID.rawValue,
@@ -327,14 +291,13 @@ enum LocalAccountDeletion {
                     accountID: AccountID(canonicalAccountID),
                     canonicalMailboxPath: try retainedCanonicalMailboxPath(
                         preferredPath: currentCanonicalMailboxPath,
-                        accountID: canonicalAccountID,
-                        database: database
+                        mailboxes: retainedMailboxes[canonicalAccountID] ?? []
                     ),
                     detachFromThreadID: try retainedThreadDetachment(
                         threadID: threadID,
+                        threadOwner: message.threadAccountID,
                         retainedAccountID: canonicalAccountID,
-                        targetThreadIDs: targetThreadIDs,
-                        database: database
+                        targetThreadIDs: targetThreadIDs
                     )
                 )
             } else {
@@ -378,11 +341,6 @@ enum LocalAccountDeletion {
             clearedArtifactReferences: clearedArtifactReferences,
             database: database
         )
-        let ruleRunSurgeries = try makeRuleRunSurgeries(
-            accountID: accountID,
-            deletedJobIDs: plannedDeletedJobIDs,
-            database: database
-        )
         return Plan(
             accountID: accountID,
             directDeletion: DirectDeletion(
@@ -398,24 +356,20 @@ enum LocalAccountDeletion {
                 auditEntryIDs: auditEntryIDs
             ),
             messageSurgeries: messageSurgeries,
-            smartInboxSurgeries: smartInboxSurgeries,
-            ruleRunSurgeries: ruleRunSurgeries
+            smartInboxSurgeries: smartInboxSurgeries
         )
     }
 
+    /// `threadOwner` is the account of the thread's row (the core's), nil when there is none.
     private static func retainedThreadDetachment(
         threadID: String?,
+        threadOwner: String?,
         retainedAccountID: String,
-        targetThreadIDs: Set<String>,
-        database: Database
+        targetThreadIDs: Set<String>
     ) throws -> String? {
         guard let threadID else { return nil }
         if targetThreadIDs.contains(threadID) { return threadID }
-        guard let threadOwner = try String.fetchOne(
-            database,
-            sql: "SELECT account_id FROM threads WHERE id = ?",
-            arguments: [threadID]
-        ) else {
+        guard let threadOwner else {
             throw PlainpostError.validationFailed(
                 "A retained canonical message references a missing thread."
             )
@@ -428,22 +382,14 @@ enum LocalAccountDeletion {
         return nil
     }
 
+    /// The retained account's folder for a kept message: its current one when the account has it (compared
+    /// bytewise), else the first by path bytewise, then id (`mailboxes` is in that order).
     private static func retainedCanonicalMailboxPath(
         preferredPath: String,
-        accountID: String,
-        database: Database
+        mailboxes: [CoreAPIV1.MailboxPathRow]
     ) throws -> String {
-        guard let mailboxPath = try String.fetchOne(
-            database,
-            sql: """
-                SELECT path FROM mailboxes
-                WHERE account_id = ?
-                ORDER BY CASE WHEN path = ? COLLATE BINARY THEN 0 ELSE 1 END,
-                    path COLLATE BINARY, id
-                LIMIT 1
-                """,
-            arguments: [accountID, preferredPath]
-        ) else {
+        guard let mailboxPath = (mailboxes.first { Array($0.path.utf8) == Array(preferredPath.utf8) } ?? mailboxes.first)?.path
+        else {
             throw PlainpostError.validationFailed(
                 "A retained canonical message has no valid retained mailbox."
             )
@@ -451,6 +397,7 @@ enum LocalAccountDeletion {
         return mailboxPath
     }
 
+    #if DEBUG
     static func executeMessageSurgery(
         plan: Plan,
         database: Database
@@ -462,6 +409,7 @@ enum LocalAccountDeletion {
         )
         try applyMessageSurgery(plan: plan, database: database)
     }
+    #endif
 
     static func executeSmartInboxSurgery(
         plan: Plan,
@@ -475,18 +423,7 @@ enum LocalAccountDeletion {
         try applySmartInboxSurgery(plan: plan, database: database)
     }
 
-    static func executeRuleRunSurgery(
-        plan: Plan,
-        database: Database
-    ) throws {
-        try validatePlan(
-            plan,
-            mismatchMessage: "Account deletion plan no longer matches persisted rule-run ownership.",
-            database: database
-        )
-        try applyRuleRunSurgery(plan: plan, database: database)
-    }
-
+    #if DEBUG
     static func executePlannedSurgeries(
         plan: Plan,
         database: Database
@@ -496,9 +433,44 @@ enum LocalAccountDeletion {
             mismatchMessage: "Account deletion plan no longer matches persisted deletion state.",
             database: database
         )
-        try applyMessageSurgery(plan: plan, database: database)
+        try purgeRuleRunItems(accountID: plan.accountID, database: database) {
+            try applyMessageSurgery(plan: plan, database: database)
+            try applySmartInboxSurgery(plan: plan, database: database)
+        }
+    }
+    #endif
+
+    /// Account deletion's Swift part once the core purged the moved tables (`PurgeAccountMail`,
+    /// P4-f1b): `plan` was made before the purge, so only its Swift-owned parts are revalidated.
+    /// The rows that keyed on a removed message or draft go (the cascades v109 dropped), a kept
+    /// message loses its Auto Drafts, and the Smart Inbox parents are fixed as planned.
+    static func executeSwiftOwnedSurgeries(
+        plan: Plan,
+        purge: CoreAccountMailPurge,
+        database: Database
+    ) throws {
+        let current = try makePlan(accountID: plan.accountID, database: database)
+        let swiftOwned = { (p: Plan) in
+            [p.directDeletion.jobIDs, p.directDeletion.scheduleIDs, p.directDeletion.ruleIDs,
+             p.directDeletion.artifactIDs, p.directDeletion.auditEntryIDs]
+        }
+        guard swiftOwned(current) == swiftOwned(plan), current.smartInboxSurgeries == plan.smartInboxSurgeries else {
+            throw PlainpostError.validationFailed("Account deletion plan no longer matches persisted deletion state.")
+        }
+        let removed = purge.removedMessageIDs.map(\.rawValue)
+        for table in SQLiteMailStore.messageKeyedSwiftTables + ["mail_embedding_chunks"] where try database.tableExists(table) {
+            for id in removed {
+                try database.execute(sql: "DELETE FROM \(table) WHERE message_id = ?", arguments: [id])
+            }
+        }
+        // Written for the deleted account, in its voice and from its conversation.
+        for id in purge.preservedMessageIDs {
+            try database.execute(sql: "DELETE FROM auto_drafts WHERE message_id = ?", arguments: [id.rawValue])
+        }
+        for id in purge.draftIDs {
+            try database.execute(sql: "DELETE FROM durable_job_produced_drafts WHERE draft_id = ?", arguments: [id.rawValue])
+        }
         try applySmartInboxSurgery(plan: plan, database: database)
-        try applyRuleRunSurgery(plan: plan, database: database)
     }
 
     private static func validatePlan(
@@ -508,7 +480,6 @@ enum LocalAccountDeletion {
     ) throws {
         let current = try makePlan(
             accountID: plan.accountID,
-            requiresLiveAccount: false,
             database: database
         )
         guard current == plan else {
@@ -516,6 +487,7 @@ enum LocalAccountDeletion {
         }
     }
 
+    #if DEBUG
     private static func applyMessageSurgery(
         plan: Plan,
         database: Database
@@ -576,6 +548,8 @@ enum LocalAccountDeletion {
                         surgery.messageID,
                     ]
                 )
+                // Written for the deleted account, in its voice and from its conversation.
+                try database.execute(sql: "DELETE FROM auto_drafts WHERE message_id = ?", arguments: [surgery.messageID])
                 try refreshSearchProjection(
                     messageID: surgery.messageID,
                     mailboxPath: canonicalMailboxPath,
@@ -597,6 +571,7 @@ enum LocalAccountDeletion {
             )
         }
     }
+    #endif
 
     private static func applySmartInboxSurgery(
         plan: Plan,
@@ -660,39 +635,41 @@ enum LocalAccountDeletion {
         }
     }
 
-    private static func applyRuleRunSurgery(
-        plan: Plan,
-        database: Database
+    #if DEBUG
+    /// A seeding store's stand-in for `PurgeAccountMail`'s rule-run part (#82): the account's items go, and each run
+    /// they were in (read before `surgeries` remove the messages, whose items cascade with them) keeps the rest in its
+    /// counts, or goes with its held Node request when none is left.
+    private static func purgeRuleRunItems(
+        accountID: AccountID, database: Database, around surgeries: () throws -> Void
     ) throws {
-        for surgery in plan.ruleRunSurgeries {
-            for ordinal in surgery.targetItemOrdinals {
+        let runIDs = try String.fetchAll(
+            database, sql: "SELECT DISTINCT run_id FROM mail_rule_run_items WHERE owner_account_id = ? ORDER BY run_id",
+            arguments: [accountID.rawValue]
+        )
+        try surgeries()
+        try database.execute(sql: "DELETE FROM mail_rule_run_items WHERE owner_account_id = ?", arguments: [accountID.rawValue])
+        guard try database.tableExists("core_mail_rule_runs", in: "core") else { return }
+        for runID in runIDs {
+            let left = try Row.fetchOne(database, sql: """
+                SELECT count(*) AS total, count(*) FILTER (WHERE state IN ('enqueued', 'completed')) AS enqueued
+                FROM mail_rule_run_items WHERE run_id = ?
+                """, arguments: [runID])
+            let total: Int = left?["total"] ?? 0
+            if total > 0 {
                 try database.execute(
-                    sql: """
-                        DELETE FROM mail_rule_run_items
-                        WHERE run_id = ? AND ordinal = ? AND owner_account_id = ?
-                        """,
-                    arguments: [surgery.runID, ordinal, plan.accountID.rawValue]
+                    sql: "UPDATE core.core_mail_rule_runs SET total_items = ?, enqueued_items = MIN(enqueued_items, ?) WHERE id = ?",
+                    arguments: [total, left?["enqueued"] ?? 0, runID]
                 )
-            }
-
-            switch surgery.parentDisposition {
-            case .retain:
+            } else {
+                try database.execute(sql: "DELETE FROM core.core_mail_rule_runs WHERE id = ?", arguments: [runID])
                 try database.execute(
-                    sql: """
-                        UPDATE mail_rule_runs
-                        SET total_items = ?, enqueued_items = ?
-                        WHERE id = ?
-                        """,
-                    arguments: [surgery.totalItems, surgery.enqueuedItems, surgery.runID]
-                )
-            case .delete:
-                try database.execute(
-                    sql: "DELETE FROM mail_rule_runs WHERE id = ?",
-                    arguments: [surgery.runID]
+                    sql: "DELETE FROM core.core_user_record_outbox WHERE kind = ? AND record_id = ?",
+                    arguments: [MailRuleApplyRecordV1.kind, runID]
                 )
             }
         }
     }
+    #endif
 
     private static func applyResultArtifactDisposition(
         _ disposition: SmartInboxSurgery.ResultArtifactDisposition,
@@ -762,6 +739,8 @@ enum LocalAccountDeletion {
         }
     }
 
+    #if DEBUG
+    /// The DEBUG Swift deletion's search cleanup (production deletion is the core's).
     private static func removeSearchProjection(
         messageID: String,
         database: Database
@@ -823,6 +802,7 @@ enum LocalAccountDeletion {
             )
         }
     }
+    #endif
 
     private static func ownedIDs(
         table: String,
@@ -866,21 +846,11 @@ enum LocalAccountDeletion {
 
     private static func ownedDraftIDs(
         accountID: AccountID,
-        database: Database
+        rows: [CoreAPIV1.DraftRow]
     ) throws -> [String] {
-        try Row.fetchAll(
-            database,
-            sql: """
-                SELECT id, payload_json FROM drafts
-                WHERE ownership_kind = 'account' AND owner_account_id = ?
-                ORDER BY id
-                """,
-            arguments: [accountID.rawValue]
-        ).map { row in
-            let id: String = row["id"]
-            let payload: String = row["payload_json"]
+        try rows.map { row in
             do {
-                guard try JSONDecoder().decode(Draft.self, from: Data(payload.utf8)).accountID == accountID else {
+                guard try JSONDecoder().decode(Draft.self, from: Data(row.payloadJSON.utf8)).accountID == accountID else {
                     throw PlainpostError.validationFailed("A draft owner does not match its payload.")
                 }
             } catch let error as PlainpostError {
@@ -888,28 +858,17 @@ enum LocalAccountDeletion {
             } catch {
                 throw PlainpostError.validationFailed("An account-owned draft could not be decoded.")
             }
-            return id
+            return row.id
         }
     }
 
     private static func ownedSendRequestIDs(
-        accountID: AccountID,
         draftIDs: Set<String>,
-        database: Database
+        rows: [CoreAPIV1.DraftRow]
     ) throws -> [String] {
-        try Row.fetchAll(
-            database,
-            sql: """
-                SELECT id, payload_json FROM send_requests
-                WHERE ownership_kind = 'account' AND owner_account_id = ?
-                ORDER BY id
-                """,
-            arguments: [accountID.rawValue]
-        ).map { row in
-            let id: String = row["id"]
-            let payload: String = row["payload_json"]
+        try rows.map { row in
             do {
-                let request = try JSONDecoder().decode(SendRequest.self, from: Data(payload.utf8))
+                let request = try JSONDecoder().decode(SendRequest.self, from: Data(row.payloadJSON.utf8))
                 guard draftIDs.contains(request.draftID.rawValue) else {
                     throw PlainpostError.validationFailed(
                         "An account-owned send request references a differently owned draft."
@@ -922,7 +881,7 @@ enum LocalAccountDeletion {
                     "An account-owned send request could not be decoded."
                 )
             }
-            return id
+            return row.id
         }
     }
 
@@ -943,24 +902,18 @@ enum LocalAccountDeletion {
             let kindRaw: String = row["kind"]
             let payload: String = row["payload_json"]
             guard let kind = PlainpostOperationKind(rawValue: kindRaw) else {
+                throw PlainpostError.validationFailed("An account-owned schedule has an unknown kind.")
+            }
+            guard kind == .aiOperation else {
                 throw PlainpostError.validationFailed(
-                    "An account-owned schedule has an unknown kind."
+                    "An account-owned schedule has an unsupported ownership kind."
                 )
             }
             do {
-                switch kind {
-                case .inboxSync, .historicalSync:
-                    guard try JSONDecoder().decode(
-                        PlainpostInboxSyncInput.self,
-                        from: Data(payload.utf8)
-                    ).accountID == accountID else {
-                        throw PlainpostError.validationFailed(
-                            "A schedule owner does not match its payload."
-                        )
-                    }
-                default:
+                let input = try JSONDecoder().decode(PlainpostAIOperationInput.self, from: Data(payload.utf8))
+                guard input.smartInboxRunRequest.scope == .account(accountID) || input.accountID == accountID else {
                     throw PlainpostError.validationFailed(
-                        "An account-owned schedule has an unsupported ownership kind."
+                        "A schedule owner does not match its payload."
                     )
                 }
             } catch let error as PlainpostError {
@@ -1332,150 +1285,4 @@ enum LocalAccountDeletion {
         )
     }
 
-    private static func makeRuleRunSurgeries(
-        accountID: AccountID,
-        deletedJobIDs: Set<String>,
-        database: Database
-    ) throws -> [RuleRunSurgery] {
-        let runIDs = try String.fetchAll(
-            database,
-            sql: """
-                SELECT DISTINCT run_id FROM mail_rule_run_items
-                WHERE owner_account_id = ?
-                ORDER BY run_id
-                """,
-            arguments: [accountID.rawValue]
-        )
-        return try runIDs.compactMap { runID in
-            guard let run = try Row.fetchOne(
-                database,
-                sql: """
-                    SELECT rules.scope_account_id
-                    FROM mail_rule_runs runs
-                    JOIN mail_rules rules ON rules.id = runs.rule_id
-                    WHERE runs.id = ?
-                    """,
-                arguments: [runID]
-            ) else {
-                throw PlainpostError.validationFailed(
-                    "A mail rule run item references a missing rule run."
-                )
-            }
-            let scopeAccountID: String? = run["scope_account_id"]
-            let items = try Row.fetchAll(
-                database,
-                sql: """
-                    SELECT ordinal, message_id, account_id, actions_json, job_ids_json,
-                           state, error_message, owner_account_id, ownership_kind
-                    FROM mail_rule_run_items
-                    WHERE run_id = ?
-                    ORDER BY ordinal
-                    """,
-                arguments: [runID]
-            )
-            let itemFingerprint = try ruleRunItemFingerprint(items)
-            let target = items.filter { ($0["owner_account_id"] as String?) == accountID.rawValue }
-            let retained = items.filter { ($0["owner_account_id"] as String?) != accountID.rawValue }
-            if scopeAccountID == accountID.rawValue {
-                guard retained.isEmpty else {
-                    throw PlainpostError.validationFailed(
-                        "An account-scoped mail rule run contains retained items."
-                    )
-                }
-                return RuleRunSurgery(
-                    runID: runID,
-                    parentDisposition: .delete,
-                    targetItemOrdinals: target.map { $0["ordinal"] },
-                    retainedItemOrdinals: [],
-                    itemFingerprint: itemFingerprint,
-                    totalItems: 0,
-                    enqueuedItems: 0
-                )
-            }
-            guard scopeAccountID == nil else {
-                throw PlainpostError.validationFailed(
-                    "A mail rule run item conflicts with its scoped rule."
-                )
-            }
-            guard !retained.isEmpty else {
-                return RuleRunSurgery(
-                    runID: runID,
-                    parentDisposition: .delete,
-                    targetItemOrdinals: target.map { $0["ordinal"] },
-                    retainedItemOrdinals: [],
-                    itemFingerprint: itemFingerprint,
-                    totalItems: 0,
-                    enqueuedItems: 0
-                )
-            }
-            for item in retained {
-                let jobsJSON: String = item["job_ids_json"]
-                let referencedJobs: [String]
-                do {
-                    referencedJobs = try JSONDecoder().decode(
-                        [String].self,
-                        from: Data(jobsJSON.utf8)
-                    )
-                } catch {
-                    throw PlainpostError.validationFailed(
-                        "A retained mail rule run item has malformed job references."
-                    )
-                }
-                guard deletedJobIDs.isDisjoint(with: referencedJobs) else {
-                    throw PlainpostError.validationFailed(
-                        "A retained mail rule run item references a job planned for deletion."
-                    )
-                }
-                if !referencedJobs.isEmpty {
-                    let encodedReferences = String(
-                        decoding: try JSONEncoder().encode(referencedJobs),
-                        as: UTF8.self
-                    )
-                    let found = try Int.fetchOne(
-                        database,
-                        sql: "SELECT COUNT(*) FROM durable_jobs WHERE id IN (SELECT value FROM json_each(?))",
-                        arguments: [encodedReferences]
-                    ) ?? 0
-                    guard found == Set(referencedJobs).count else {
-                        throw PlainpostError.validationFailed(
-                            "A retained mail rule run item references a missing job."
-                        )
-                    }
-                }
-            }
-            return RuleRunSurgery(
-                runID: runID,
-                parentDisposition: .retain,
-                targetItemOrdinals: target.map { $0["ordinal"] },
-                retainedItemOrdinals: retained.map { $0["ordinal"] },
-                itemFingerprint: itemFingerprint,
-                totalItems: retained.count,
-                enqueuedItems: retained.filter {
-                    let state: String = $0["state"]
-                    return state == "queued" || state == "enqueued" || state == "completed"
-                }.count
-            )
-        }
-    }
-
-    private static func ruleRunItemFingerprint(_ rows: [Row]) throws -> String {
-        let entries = rows.map { row in
-            RuleRunItemFingerprintEntry(
-                ordinal: row["ordinal"],
-                messageID: row["message_id"],
-                accountID: row["account_id"],
-                actionsJSON: row["actions_json"],
-                jobIDsJSON: row["job_ids_json"],
-                state: row["state"],
-                errorMessage: row["error_message"],
-                ownerAccountID: row["owner_account_id"],
-                ownershipKind: row["ownership_kind"]
-            )
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        return SHA256.hash(data: try encoder.encode(entries))
-            .map { String(format: "%02x", $0) }
-            .joined()
-    }
 }

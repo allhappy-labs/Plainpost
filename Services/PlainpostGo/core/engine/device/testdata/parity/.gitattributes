@@ -1,0 +1,2 @@
+# The corpus is byte-exact RFC 5322 with CRLF line endings (and one ISO-8859-1 body); never normalise it.
+*.eml -text

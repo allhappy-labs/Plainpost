@@ -1,0 +1,338 @@
+{
+  "kind": "unread-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Which message rows count toward a folder's unread number, an Inbox's unread conversations and the push badge (Spec E, E2; the scroll-past-window design, decisions 5 and 6). The Node's SQL (Services/PlainpostGo/internal/node/postgres/unread_counts.go) is the reference: the badge pushes show is its inbox rows' conversations, summed. Readers: Go Services/PlainpostGo/core/policy/unread/unread_test.go (TestVectorUnreadCounts, the pure unread.Counts) and Services/PlainpostGo/internal/node/postgres/unread_counts_vector_live_test.go (TestVectorLiveUnreadCounts, the SQL over the same rows in a real database); Swift Tests/PlainpostDBTests/UnreadVectorTests.swift (FolderUnread.countsTowardUnread and the store's folderUnreadCounts SQL, with each Node state as the device mirrors it, and the store's Inbox conversation count with each conversation as the device's thread). Every folder in a case is listed in expect; a reader that lists no row for a folder without memberships reads it as 0.",
+  "source": "go",
+  "cases": [
+    {
+      "id": "unseen-inbox-message-counts",
+      "doc": "An unseen message in the inbox counts in the inbox and the badge",
+      "input": { "folders": [{ "path": "INBOX", "role": "inbox" }], "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false }] },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "seen-message-does-not-count",
+      "doc": "A seen message counts nowhere",
+      "input": { "folders": [{ "path": "INBOX", "role": "inbox" }], "messages": [{ "id": "m1", "in": ["INBOX"], "seen": true }] },
+      "expect": { "unread": { "INBOX": 0 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "deleted-flag-does-not-count",
+      "doc": "An unseen message with the IMAP Deleted flag counts nowhere",
+      "input": { "folders": [{ "path": "INBOX", "role": "inbox" }], "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false, "deleted": true }] },
+      "expect": { "unread": { "INBOX": 0 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "starred-unseen-message-counts",
+      "doc": "Starring changes nothing: a starred unseen message counts",
+      "input": { "folders": [{ "path": "INBOX", "role": "inbox" }], "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false, "flagged": true }] },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "confirmed-removal-does-not-count",
+      "doc": "A message whose removal the provider confirmed counts nowhere, though the provider still lists it",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false, "removal": "confirmed" }, { "id": "m2", "in": ["INBOX"], "seen": false }]
+      },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "requested-removal-still-counts",
+      "doc": "A removal the provider hasn't confirmed yet changes nothing: the message still counts",
+      "input": { "folders": [{ "path": "INBOX", "role": "inbox" }], "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false, "removal": "requested" }] },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "listed-twice-counts-once",
+      "doc": "A provider that lists one message twice in a mailbox counts it once",
+      "input": { "folders": [{ "path": "INBOX", "role": "inbox" }], "messages": [{ "id": "m1", "in": ["INBOX", "INBOX"], "seen": false }] },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "message-in-two-folders-counts-in-each",
+      "doc": "The same unseen message filed in a folder too counts in each folder, and once in the badge",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Receipts", "role": "none" }],
+        "messages": [{ "id": "m1", "in": ["INBOX", "Receipts"], "seen": false }]
+      },
+      "expect": { "unread": { "INBOX": 1, "Receipts": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "pending-bulk-move-leaves-every-count",
+      "doc": "A message a bulk mail job is still about to move leaves every folder's count: the device already hides it",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Receipts", "role": "none" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX", "Receipts"], "seen": false, "moves": [{ "source": "bulk_mail", "state": "pending" }] },
+          { "id": "m2", "in": ["INBOX"], "seen": false }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 1, "Receipts": 0 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "running-bulk-move-leaves-the-count",
+      "doc": "A bulk mail move that is running leaves the count too",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false, "moves": [{ "source": "bulk_mail", "state": "running" }] }]
+      },
+      "expect": { "unread": { "INBOX": 0 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "finished-bulk-move-counts-again",
+      "doc": "A bulk mail move that finished or failed changes nothing: where the message is still listed, it counts",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false, "moves": [{ "source": "bulk_mail", "state": "done" }] },
+          { "id": "m2", "in": ["INBOX"], "seen": false, "moves": [{ "source": "bulk_mail", "state": "failed" }] }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 2 }, "conversations": { "INBOX": 2 }, "badge": 2 }
+    },
+    {
+      "id": "bulk-move-still-under-way-after-a-retry",
+      "doc": "One finished and one pending bulk mail move: the pending one keeps the message out",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false, "moves": [{ "source": "bulk_mail", "state": "failed" }, { "source": "bulk_mail", "state": "pending" }] }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 0 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "queued-rule-move-still-counts",
+      "doc": "A rule's queued move (a block, or a thread mute's Skip Inbox) changes nothing until the provider moves the mail: it still counts in the inbox",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false, "moves": [{ "source": "rules", "state": "pending" }] },
+          { "id": "m2", "in": ["INBOX"], "seen": false, "moves": [{ "source": "rules", "state": "running" }] }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 2 }, "conversations": { "INBOX": 2 }, "badge": 2 }
+    },
+    {
+      "id": "queued-snooze-move-still-counts",
+      "doc": "A snooze's queued move changes nothing until the provider moves the mail",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false, "moves": [{ "source": "snooze", "state": "pending" }] }]
+      },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "snoozed-mail-counts-in-snoozed-not-the-badge",
+      "doc": "Snoozed mail sits in the Snoozed folder: it counts there, not in the inbox or the badge",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Snoozed", "role": "snoozed" }],
+        "messages": [{ "id": "m1", "in": ["Snoozed"], "seen": false }, { "id": "m2", "in": ["INBOX"], "seen": false }]
+      },
+      "expect": { "unread": { "INBOX": 1, "Snoozed": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "trash-and-junk-count-in-their-folders-not-the-badge",
+      "doc": "Unseen mail in Trash or Junk counts in that folder and never in the badge",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Trash", "role": "trash" }, { "path": "Junk", "role": "junk" }],
+        "messages": [
+          { "id": "m1", "in": ["Trash"], "seen": false },
+          { "id": "m2", "in": ["Junk"], "seen": false },
+          { "id": "m3", "in": ["Junk"], "seen": false },
+          { "id": "m4", "in": ["INBOX"], "seen": true }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 0, "Trash": 1, "Junk": 2 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "badge-is-the-inbox-sum-only",
+      "doc": "Archive, All Mail, Sent and Drafts count in their own folders; the badge is the inbox's count alone",
+      "input": {
+        "folders": [
+          { "path": "INBOX", "role": "inbox" },
+          { "path": "Archive", "role": "archive" },
+          { "path": "[Gmail]/All Mail", "role": "all" },
+          { "path": "Sent", "role": "sent" },
+          { "path": "Drafts", "role": "drafts" }
+        ],
+        "messages": [
+          { "id": "m1", "in": ["INBOX", "[Gmail]/All Mail"], "seen": false },
+          { "id": "m2", "in": ["INBOX", "[Gmail]/All Mail"], "seen": false },
+          { "id": "m3", "in": ["Archive", "[Gmail]/All Mail"], "seen": false },
+          { "id": "m4", "in": ["Sent"], "seen": false },
+          { "id": "m5", "in": ["Drafts"], "seen": false }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 2, "Archive": 1, "[Gmail]/All Mail": 3, "Sent": 1, "Drafts": 1 }, "conversations": { "INBOX": 2 }, "badge": 2 }
+    },
+    {
+      "id": "folder-of-read-mail-lists-zero",
+      "doc": "A folder that holds only read mail is listed with 0",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Read", "role": "none" }],
+        "messages": [{ "id": "m1", "in": ["Read"], "seen": true }, { "id": "m2", "in": ["INBOX"], "seen": false }]
+      },
+      "expect": { "unread": { "INBOX": 1, "Read": 0 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "empty-folder-lists-zero",
+      "doc": "A folder without any mail is listed with 0",
+      "input": { "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Empty", "role": "none" }], "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false }] },
+      "expect": { "unread": { "INBOX": 1, "Empty": 0 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "retired-epoch-lists-nothing",
+      "doc": "A retired mailbox epoch (a UIDVALIDITY change) lists no count, whatever it held",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Old", "role": "none", "active": false }],
+        "messages": [{ "id": "m1", "in": ["Old"], "seen": false }, { "id": "m2", "in": ["INBOX"], "seen": false }]
+      },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "every-state-in-one-inbox",
+      "doc": "One inbox with each state: only the unseen, undeleted, unremoved message without a bulk move under way counts",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "counts", "in": ["INBOX"], "seen": false, "flagged": true, "removal": "none", "moves": [{ "source": "rules", "state": "done" }] },
+          { "id": "seen", "in": ["INBOX"], "seen": true },
+          { "id": "deleted", "in": ["INBOX"], "seen": false, "deleted": true },
+          { "id": "removed", "in": ["INBOX"], "seen": false, "removal": "confirmed" },
+          { "id": "bulk", "in": ["INBOX"], "seen": false, "moves": [{ "source": "bulk_mail", "state": "running" }] },
+          { "id": "also-counts", "in": ["INBOX", "INBOX"], "seen": false, "removal": "requested" }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 2 }, "conversations": { "INBOX": 2 }, "badge": 2 }
+    },
+    {
+      "id": "uidvalidity-reset-retires-the-old-epoch",
+      "doc": "A UIDVALIDITY change opens the mailbox's next epoch and retires the old one: only the new epoch's memberships count, though the old ones aren't purged yet",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox", "epoch": 1, "active": false }, { "path": "INBOX", "role": "inbox", "epoch": 2 }],
+        "messages": [
+          { "id": "m1", "in": [{ "path": "INBOX", "epoch": 1 }], "seen": false },
+          { "id": "m2", "in": [{ "path": "INBOX", "epoch": 2 }], "seen": false },
+          { "id": "m3", "in": [{ "path": "INBOX", "epoch": 2 }], "seen": true }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "uidvalidity-reset-relisted-message-counts-once",
+      "doc": "A message listed in the old epoch and again in the new one counts once, from the new epoch",
+      "input": {
+        "folders": [{ "path": "Work", "role": "none", "epoch": 3, "active": false }, { "path": "Work", "role": "none", "epoch": 4 }],
+        "messages": [{ "id": "m1", "in": [{ "path": "Work", "epoch": 3 }, { "path": "Work", "epoch": 4 }], "seen": false }]
+      },
+      "expect": { "unread": { "Work": 1 }, "conversations": {}, "badge": 0 }
+    },
+    {
+      "id": "uidvalidity-reset-before-the-new-epoch-lists-anything",
+      "doc": "Right after a UIDVALIDITY change the new epoch is listed with 0: the old epoch's unseen mail no longer counts",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox", "epoch": 1, "active": false }, { "path": "INBOX", "role": "inbox", "epoch": 2 }],
+        "messages": [{ "id": "m1", "in": [{ "path": "INBOX", "epoch": 1 }], "seen": false }]
+      },
+      "expect": { "unread": { "INBOX": 0 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "folder-names-are-case-sensitive",
+      "doc": "IMAP mailbox names are case-sensitive except INBOX (RFC 3501 section 5.1): Work and WORK are two folders with their own counts",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Work", "role": "none" }, { "path": "WORK", "role": "none" }],
+        "messages": [
+          { "id": "m1", "in": ["Work"], "seen": false },
+          { "id": "m2", "in": ["WORK"], "seen": false },
+          { "id": "m3", "in": ["WORK"], "seen": false }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 0, "Work": 1, "WORK": 2 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "inbox-in-any-case-is-the-inbox",
+      "doc": "INBOX is case-insensitive (RFC 3501 section 5.1): inbox and Inbox are the INBOX, one folder and one badge count",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false },
+          { "id": "m2", "in": ["inbox"], "seen": false },
+          { "id": "m3", "in": ["Inbox"], "seen": false },
+          { "id": "m4", "in": ["inbox", "INBOX"], "seen": false }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 4 }, "conversations": { "INBOX": 4 }, "badge": 4 }
+    },
+    {
+      "id": "inbox-keeps-the-server-spelling",
+      "doc": "A server that lists its inbox as Inbox: the Node keeps that spelling, and mail filed under INBOX counts there",
+      "input": {
+        "folders": [{ "path": "Inbox", "role": "inbox" }, { "path": "Inbox/Sub", "role": "none" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false },
+          { "id": "m2", "in": ["Inbox/Sub"], "seen": false }
+        ]
+      },
+      "expect": { "unread": { "Inbox": 1, "Inbox/Sub": 1 }, "conversations": { "Inbox": 1 }, "badge": 1 }
+    },
+    {
+      "id": "inbox-counts-unread-conversations",
+      "doc": "Unread messages that share a conversation count once in the Inbox's conversations and the badge; a read message of the conversation changes nothing",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false, "conversation": "c1" },
+          { "id": "m2", "in": ["INBOX"], "seen": false, "conversation": "c1" },
+          { "id": "m3", "in": ["INBOX"], "seen": true, "conversation": "c1" },
+          { "id": "m4", "in": ["INBOX"], "seen": false, "conversation": "c2" },
+          { "id": "m5", "in": ["INBOX"], "seen": true, "conversation": "c3" }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 3 }, "conversations": { "INBOX": 2 }, "badge": 2 }
+    },
+    {
+      "id": "message-without-a-conversation-counts-alone",
+      "doc": "A message without a conversation key is a conversation of its own",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false },
+          { "id": "m2", "in": ["INBOX"], "seen": false },
+          { "id": "m3", "in": ["INBOX"], "seen": false, "conversation": "c1" },
+          { "id": "m4", "in": ["INBOX"], "seen": false, "conversation": "c1" }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 4 }, "conversations": { "INBOX": 3 }, "badge": 3 }
+    },
+    {
+      "id": "conversation-counts-only-its-inbox-messages",
+      "doc": "An unread message of the conversation filed elsewhere doesn't make it count in the Inbox; other folders count messages",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Archive", "role": "archive" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": true, "conversation": "c1" },
+          { "id": "m2", "in": ["Archive"], "seen": false, "conversation": "c1" },
+          { "id": "m3", "in": ["Archive"], "seen": false, "conversation": "c1" },
+          { "id": "m4", "in": ["INBOX", "Archive"], "seen": false, "conversation": "c2" }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 1, "Archive": 3 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "excluded-messages-leave-their-conversation",
+      "doc": "A conversation whose unread messages are all deleted, removed or under a bulk move counts nowhere",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false, "deleted": true, "conversation": "c1" },
+          { "id": "m2", "in": ["INBOX"], "seen": false, "removal": "confirmed", "conversation": "c1" },
+          { "id": "m3", "in": ["INBOX"], "seen": false, "moves": [{ "source": "bulk_mail", "state": "running" }], "conversation": "c1" },
+          { "id": "m4", "in": ["INBOX"], "seen": false, "conversation": "c2" }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    }
+  ]
+}

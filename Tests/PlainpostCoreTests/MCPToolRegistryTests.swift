@@ -1,3 +1,5 @@
+import PlainpostProtocolTypes
+import PlainpostTestSupport
 import XCTest
 @testable import PlainpostCore
 
@@ -8,9 +10,8 @@ final class MCPToolRegistryTests: XCTestCase {
         XCTAssertTrue(toolNames.contains("email.search"))
         XCTAssertTrue(toolNames.contains("email.read"))
         XCTAssertFalse(toolNames.contains { $0.hasPrefix("email.ai.") })
-        XCTAssertTrue(toolNames.contains("email.archive"))
-        XCTAssertTrue(toolNames.contains("email.delete"))
-        XCTAssertTrue(toolNames.contains("email.smart_inbox_batch"))
+        XCTAssertTrue(toolNames.contains("mail.archive"))
+        XCTAssertTrue(toolNames.contains("mail.trash"))
         XCTAssertTrue(toolNames.contains("email.create_draft"))
         XCTAssertTrue(toolNames.contains("email.sync_draft"))
         XCTAssertTrue(toolNames.contains("email.request_send"))
@@ -35,6 +36,64 @@ final class MCPToolRegistryTests: XCTestCase {
                 "\(tool.name) must expose an object schema"
             )
         }
+    }
+
+    /// The mail-changing tools are the action contract's (agent-actions slice 7): one per catalogue entry the core
+    /// executes that changes messages, named by its contract ID, with no typed `email.*` twin left.
+    func testTheMailChangeToolsAreTheCataloguesActions() {
+        let expected = MailActionsV1.catalog
+            .filter { $0.effect == .core && $0.capability != .read && $0.targets.kind == .messages }
+            .map(\.id)
+        XCTAssertEqual(MCPToolRegistry.actionTools().map(\.name), expected)
+        XCTAssertEqual(MCPToolRegistry.actionToolNames, Set(expected))
+        XCTAssertTrue(expected.allSatisfy { MCPActionToolWords.of($0) != nil }, "every action the core executes has MCP words")
+        let names = Set(MCPToolRegistry.default.tools.map(\.name))
+        XCTAssertTrue(names.isSuperset(of: expected))
+        for retired in ["email.archive", "email.delete", "email.mark_seen", "email.add_label", "email.remove_label", "email.smart_inbox_batch", "mail.erase"] {
+            XCTAssertFalse(names.contains(retired), retired)
+        }
+    }
+
+    /// Each action tool's schema is the action's (`Protocol/mail-actions-v1/mail-actions.schema.json`): the same
+    /// members, the same required ones, the same bounds, and no `permanent` (agents never erase, issue #19).
+    func testEachActionToolsSchemaIsTheActionsSchema() throws {
+        let url = ProtocolVectors.protocolDirectory.appendingPathComponent("mail-actions-v1/mail-actions.schema.json")
+        let schema = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let defs = try XCTUnwrap(schema["$defs"] as? [String: Any])
+        func resolved(_ property: [String: Any]) throws -> [String: Any] {
+            guard let ref = property["$ref"] as? String else { return property }
+            return try XCTUnwrap(defs[String(ref.dropFirst("#/$defs/".count))] as? [String: Any], ref)
+        }
+        for tool in MCPToolRegistry.actionTools() {
+            let def = try XCTUnwrap(defs.values.compactMap { $0 as? [String: Any] }.first {
+                (($0["x-plainpost-action"] as? [String: Any]) != nil) && (($0["properties"] as? [String: Any])?["kind"] as? [String: Any])?["const"] as? String == tool.name
+            }, tool.name)
+            let properties = try XCTUnwrap(def["properties"] as? [String: Any]).filter { $0.key != "kind" }
+            let ours = try XCTUnwrap(tool.inputSchema.objectValue)
+            let ourProperties = try XCTUnwrap(ours["properties"]?.objectValue)
+            XCTAssertEqual(Set(ourProperties.keys), Set(properties.keys), tool.name)
+            XCTAssertEqual(ours["required"], .array(((def["required"] as? [String]) ?? []).filter { $0 != "kind" }.map(MCPJSONValue.string)), tool.name)
+            XCTAssertEqual(ours["additionalProperties"], .boolean(false), tool.name)
+            for (name, value) in properties {
+                let theirs = try resolved(try XCTUnwrap(value as? [String: Any]))
+                let mine = try XCTUnwrap(ourProperties[name]?.objectValue, name)
+                for bound in ["type", "minItems", "maxItems", "uniqueItems", "minLength", "maxLength"] where theirs[bound] != nil {
+                    XCTAssertEqual(mine[bound]?.jsonObject as? NSObject, theirs[bound] as? NSObject, "\(tool.name).\(name).\(bound)")
+                }
+                if let items = theirs["items"] as? [String: Any] {
+                    let theirItems = try resolved(items)
+                    let myItems = try XCTUnwrap(mine["items"]?.objectValue)
+                    for bound in ["type", "minLength", "maxLength"] where theirItems[bound] != nil {
+                        XCTAssertEqual(myItems[bound]?.jsonObject as? NSObject, theirItems[bound] as? NSObject, "\(tool.name).\(name).items.\(bound)")
+                    }
+                }
+            }
+            XCTAssertNil(ourProperties["permanent"])
+            XCTAssertFalse(tool.annotations.readOnlyHint, tool.name)
+            XCTAssertFalse(tool.annotations.destructiveHint, "\(tool.name): a change is undone in Plainpost, never an erase")
+        }
+        let trash = try XCTUnwrap(MCPToolRegistry.actionTools().first { $0.name == "mail.trash" })
+        XCTAssertTrue(trash.description.contains("never erases"))
     }
 
     func testEmailSearchSchemaIsBoundedAndAgentGuidanceIsComplete() throws {
@@ -64,7 +123,7 @@ final class MCPToolRegistryTests: XCTestCase {
                 .array([.string("mailbox_ids")]),
             ]
         )
-        XCTAssertEqual(query["maxLength"], .integer(MailSearchQueryParser.maximumQueryCharacters))
+        XCTAssertEqual(query["maxLength"], .integer(MailSearchQueryBounds.maximumQueryCharacters))
         XCTAssertNil(query["pattern"])
         XCTAssertEqual(
             alternatives[0].objectValue?["properties"]?.objectValue?["query"]?.objectValue?["pattern"],
@@ -121,6 +180,7 @@ final class MCPToolRegistryTests: XCTestCase {
         for name in [
             "email.list_accounts",
             "email.list_mailboxes",
+            "email.list_labels",
             "email.search",
             "email.read",
             "email.read_thread",
@@ -141,14 +201,9 @@ final class MCPToolRegistryTests: XCTestCase {
         )
 
         XCTAssertEqual(destructiveTools, [
-            "email.archive",
             "email.cancel_send_request",
-            "email.delete",
             "email.delete_draft",
-            "email.mark_seen",
             "email.recategorize",
-            "email.remove_label",
-            "email.smart_inbox_batch",
             "email.update_draft"
         ])
     }

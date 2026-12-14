@@ -1,0 +1,151 @@
+{
+  "kind": "scheduled-mail-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A bulk_mail job's decisions on the Node, as pure deciders (core/policy/schedule/bulk.go): a run's step from its moves' states, the step after queueing, and each move's destination. Go only: Services/PlainpostGo/core/policy/schedule/bulk_vector_test.go. The app only reads the job's state (payload-v1.json pins its payload).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "run-first-queues",
+      "doc": "No move queued yet: the first run selects the messages and queues a move each.",
+      "input": {
+        "decision": "run",
+        "moveStates": []
+      },
+      "expect": {
+        "step": "queue"
+      }
+    },
+    {
+      "id": "run-some-pending-waits",
+      "doc": "A move not yet run: wait a tick, spending no attempt.",
+      "input": {
+        "decision": "run",
+        "moveStates": [
+          "done",
+          "pending"
+        ]
+      },
+      "expect": {
+        "step": "wait"
+      }
+    },
+    {
+      "id": "run-some-running-waits",
+      "doc": "A move running: wait.",
+      "input": {
+        "decision": "run",
+        "moveStates": [
+          "running",
+          "done"
+        ]
+      },
+      "expect": {
+        "step": "wait"
+      }
+    },
+    {
+      "id": "run-failed-and-running-waits",
+      "doc": "Every move must end before the job does, failures included.",
+      "input": {
+        "decision": "run",
+        "moveStates": [
+          "failed",
+          "running"
+        ]
+      },
+      "expect": {
+        "step": "wait"
+      }
+    },
+    {
+      "id": "run-all-done",
+      "doc": "Every move landed: sync and finish done.",
+      "input": {
+        "decision": "run",
+        "moveStates": [
+          "done",
+          "done",
+          "done"
+        ]
+      },
+      "expect": {
+        "step": "done"
+      }
+    },
+    {
+      "id": "run-some-failed",
+      "doc": "Every move ended and one failed: sync and fail (\"Some mail couldn't be moved.\").",
+      "input": {
+        "decision": "run",
+        "moveStates": [
+          "done",
+          "failed"
+        ]
+      },
+      "expect": {
+        "step": "failed"
+      }
+    },
+    {
+      "id": "after-queue-nothing-selected",
+      "doc": "A selection that came up empty finishes at once.",
+      "input": {
+        "decision": "after-queue",
+        "queued": 0
+      },
+      "expect": {
+        "step": "done"
+      }
+    },
+    {
+      "id": "after-queue-moves-queued",
+      "doc": "Queued moves are waited for.",
+      "input": {
+        "decision": "after-queue",
+        "queued": 3
+      },
+      "expect": {
+        "step": "wait"
+      }
+    },
+    {
+      "id": "destination-archive",
+      "doc": "Done moves to the Archive role.",
+      "input": {
+        "decision": "destination",
+        "action": "archive",
+        "destinationPath": ""
+      },
+      "expect": {
+        "role": "archive",
+        "path": ""
+      }
+    },
+    {
+      "id": "destination-delete",
+      "doc": "Trash moves to the Trash role.",
+      "input": {
+        "decision": "destination",
+        "action": "delete",
+        "destinationPath": ""
+      },
+      "expect": {
+        "role": "trash",
+        "path": ""
+      }
+    },
+    {
+      "id": "destination-move",
+      "doc": "A move goes to the payload's path.",
+      "input": {
+        "decision": "destination",
+        "action": "move",
+        "destinationPath": "Junk"
+      },
+      "expect": {
+        "role": "",
+        "path": "Junk"
+      }
+    }
+  ]
+}

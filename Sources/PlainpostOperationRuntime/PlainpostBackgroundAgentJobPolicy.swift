@@ -5,16 +5,7 @@ public enum PlainpostBackgroundAgentJobPolicy {
     /// Low Power Mode paused the job; the app lifts it when Low Power Mode ends.
     public static let lowPowerPauseReason = "low-power"
 
-    public static let allowedKinds: Set<PlainpostOperationKind> = [
-        .inboxSync,
-        .historicalSync,
-        .approvedDelivery,
-        .denySend,
-        .aiOperation,
-        .searchRebuild,
-        .mailboxFlag,
-        .mailboxArchive,
-    ]
+    public static let allowedKinds: Set<PlainpostOperationKind> = Set(PlainpostOperationKind.allCases)
 
     public static func hasPendingWork(_ jobs: [PlainpostDurableJob]) -> Bool {
         jobs.contains { job in

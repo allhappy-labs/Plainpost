@@ -9,7 +9,59 @@ public protocol MailboxRepository {
 }
 
 public protocol MessageRepository {
+    /// Every message with its body. A store that reads through the core reads it in pages, but it is still the whole
+    /// mailbox in memory: a caller that walks the mailbox pages it (`forEachWholeMessagePage`), and one that needs only
+    /// the headers reads `messagesWithoutBodies`.
     var messages: [MessageSummary] { get }
+    /// `messages` without their bodies (each body empty, so it reads as the preview, and no HTML), for a caller that
+    /// reads only a count, an id or the headers: a store that reads through the core doesn't ship every body.
+    var messagesWithoutBodies: [MessageSummary] { get }
+    /// The whole messages (bodies included, deleted ones too) among `ids`, in any order; an id the store doesn't hold
+    /// is left out.
+    func wholeMessages(ids: [MessageID]) throws -> [MessageSummary]
+}
+
+/// How many whole messages a page holds (`forEachWholeMessagePage`): small enough that a page of large bodies stays
+/// far under the core's reply bound (core-api-v1 reply_too_large), and its memory with it.
+public enum MessagePaging {
+    public static let pageSize = 200
+}
+
+public extension MessageRepository {
+    var messagesWithoutBodies: [MessageSummary] { messages }
+
+    func wholeMessages(ids: [MessageID]) throws -> [MessageSummary] {
+        let wanted = Set(ids)
+        return messages.filter { wanted.contains($0.id) }
+    }
+
+    /// `headers` (rows read without bodies, `messagesWithoutBodies` or a filter of it) read whole, `pageSize` at a time,
+    /// each page handed to `body` in `headers`' order: the walk never holds more than a page of bodies, and no read
+    /// needs a reply the size of the mailbox. A header whose message is gone by its page is skipped.
+    func forEachWholeMessagePage(
+        of headers: [MessageSummary], pageSize: Int = MessagePaging.pageSize,
+        _ body: ([MessageSummary]) async throws -> Void
+    ) async throws {
+        for start in stride(from: 0, to: headers.count, by: max(1, pageSize)) {
+            try await body(try wholeMessagePage(headers[start ..< min(start + max(1, pageSize), headers.count)]))
+        }
+    }
+
+    /// `forEachWholeMessagePage` for a synchronous walk.
+    func forEachWholeMessagePageSync(
+        of headers: [MessageSummary], pageSize: Int = MessagePaging.pageSize,
+        _ body: ([MessageSummary]) throws -> Void
+    ) throws {
+        for start in stride(from: 0, to: headers.count, by: max(1, pageSize)) {
+            try body(try wholeMessagePage(headers[start ..< min(start + max(1, pageSize), headers.count)]))
+        }
+    }
+
+    /// One page of `headers` read whole, in `headers`' order.
+    func wholeMessagePage(_ headers: ArraySlice<MessageSummary>) throws -> [MessageSummary] {
+        let byID = Dictionary(try wholeMessages(ids: headers.map(\.id)).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return headers.compactMap { byID[$0.id] }
+    }
 }
 
 public protocol MailboxMembershipRepository {
@@ -164,8 +216,12 @@ public extension MailTranslationCacheRepository {
     }
 }
 
-public protocol LocalAIStore: AnyObject, AccountRepository, MailTranslationCacheRepository {
-    var messages: [MessageSummary] { get }
+public protocol LocalAIStore: AnyObject, AccountRepository, MailboxRepository, MessageRepository, MailTranslationCacheRepository {
+    /// Whether the message stays out of prompts: every copy of it is in Trash or Spam.
+    func isExcludedFromPrompts(_ id: MessageID) -> Bool
+    /// One message by ID. `messages` reads the whole mailbox, so a lookup of one message
+    /// asks for it by ID rather than scanning `messages`.
+    func message(id: MessageID) -> MessageSummary?
     var threads: [MailThread] { get }
     func draft(id: DraftID) throws -> Draft
     func createDraft(_ draft: Draft, actor: Actor) throws -> Draft
@@ -174,6 +230,16 @@ public protocol LocalAIStore: AnyObject, AccountRepository, MailTranslationCache
 }
 
 public extension LocalAIStore {
+    func isExcludedFromPrompts(_ id: MessageID) -> Bool { false }
+
+    func message(id: MessageID) -> MessageSummary? { (try? wholeMessages(ids: [id]))?.first }
+
+    /// The whole messages whose headers `isIncluded` picks (it sees no body), by `messagesWithoutBodies`' order:
+    /// a lookup of a message or a conversation that never reads every body.
+    func wholeMessages(where isIncluded: (MessageSummary) -> Bool) throws -> [MessageSummary] {
+        try wholeMessagePage(messagesWithoutBodies.filter(isIncluded)[...])
+    }
+
     func createAIDraft(_ draft: Draft, actor: Actor, expectedDirectSourceGeneration _: Int64) throws -> Draft {
         throw PlainpostError.permissionDenied("This store cannot fence an AI draft against a Direct source change.")
     }

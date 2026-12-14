@@ -8,63 +8,68 @@ final class MailboxControllerTests: XCTestCase {
     private func makeController() -> MailboxController {
         MailboxController(
             destination: .smartInbox,
-            mode: InboxDisplayMode.focusedList.rawValue,
             selectedMessageID: nil,
-            navigation: MailboxWorkspaceNavigationState(initialContext: .smartInboxOverview)
+            navigation: MailboxWorkspaceNavigationState(initialContext: .mailbox(destination: .smartInbox))
         )
     }
 
     func testCurrentAllInboxesMessageOpenNormalizesRetainedSmartContextsWhileDisabled() {
         let controller = makeController()
         controller.applySmartInboxEnabled(false)
-        for context: MailboxListContext in [.smartInboxOverview, .smartInboxBundle(.newsletters), .mailbox(destination: .smartInbox, mode: .simpleList)] {
+        for context: MailboxListContext in [.mailbox(destination: .smartInbox)] {
             controller.openMessage("m1", from: context)
-            let mode: InboxDisplayMode
-            if case let .mailbox(_, contextMode) = context { mode = contextMode }
-            else { mode = .focusedList }
             XCTAssertEqual(controller.selectedDestination, .allInboxes)
             XCTAssertEqual(controller.mailboxNavigation.route,
-                .reader(messageID: "m1", returnContext: .mailbox(destination: .allInboxes, mode: mode)))
+                .reader(messageID: "m1", returnContext: .mailbox(destination: .allInboxes)))
             controller.returnToList()
             XCTAssertEqual(controller.mailboxNavigation.route,
-                .list(.mailbox(destination: .allInboxes, mode: mode)))
+                .list(.mailbox(destination: .allInboxes)))
         }
         controller.openMessage("m2", destination: .drafts,
-            from: .mailbox(destination: .drafts, mode: .simpleList))
+            from: .mailbox(destination: .drafts))
         XCTAssertEqual(controller.selectedDestination, .drafts)
         XCTAssertEqual(controller.mailboxNavigation.route,
-            .reader(messageID: "m2", returnContext: .mailbox(destination: .drafts, mode: .simpleList)))
+            .reader(messageID: "m2", returnContext: .mailbox(destination: .drafts)))
     }
 
     func testOpenAndReturnWalkTheRoute() {
         let controller = makeController()
         var routes: [MailboxWorkspaceRoute] = []
         controller.onRouteChange = { routes.append($0) }
-        controller.openMessage("m1", from: .smartInboxOverview)
+        controller.openMessage("m1", from: .mailbox(destination: .smartInbox))
         XCTAssertEqual(controller.selectedMessageID, "m1")
-        XCTAssertEqual(controller.mailboxNavigation.route, .reader(messageID: "m1", returnContext: .smartInboxOverview))
+        XCTAssertEqual(controller.mailboxNavigation.route, .reader(messageID: "m1", returnContext: .mailbox(destination: .smartInbox)))
         controller.returnToList()
-        XCTAssertEqual(controller.mailboxNavigation.route, .list(.smartInboxOverview))
+        XCTAssertEqual(controller.mailboxNavigation.route, .list(.mailbox(destination: .smartInbox)))
         XCTAssertEqual(routes.count, 2)
     }
 
     func testOpenMessageBumpsNavigationRevision() {
         let controller = makeController()
         let before = controller.navigationRevision
-        controller.openMessage("m1", from: .smartInboxOverview)
+        controller.openMessage("m1", from: .mailbox(destination: .smartInbox))
         XCTAssertGreaterThan(controller.navigationRevision, before)
     }
 
-    func testSetDestinationChangesDestinationAndMode() {
+    func testSetDestinationChangesDestination() {
         let controller = makeController()
-        controller.setDestination(.drafts, displayMode: InboxDisplayMode.simpleList.rawValue)
+        controller.setDestination(.drafts)
         XCTAssertEqual(controller.selectedDestination, .drafts)
-        XCTAssertEqual(controller.selectedInboxMode, InboxDisplayMode.simpleList.rawValue)
+    }
+
+    /// The split tab narrows the Inbox where it is read; the list only applies Unread Only.
+    func testVisibleRowsNoLongerFilterByCategory() {
+        let controller = makeController()
+        let rows = [row("r", category: .receipt), row("p"), row("n", unread: false, category: .newsletter)]
+        controller.selectedSplitID = InboxSplitID("newsletters")
+        XCTAssertEqual(controller.visibleRows(rows).map(\.id), ["r", "p", "n"])
+        controller.setUnreadOnly(true)
+        XCTAssertEqual(controller.visibleRows(rows).map(\.id), ["r", "p"], "the unread filter still works")
     }
 
     func testAdjacentMessageFollowsListOrder() {
         let controller = makeController()
-        controller.openMessage("b", from: .smartInboxOverview)
+        controller.openMessage("b", from: .mailbox(destination: .smartInbox))
         XCTAssertEqual(controller.adjacentMessageID(.next, in: ["a", "b", "c"]), "c")
         XCTAssertEqual(controller.adjacentMessageID(.previous, in: ["a", "b", "c"]), "a")
         XCTAssertNil(controller.adjacentMessageID(.next, in: ["a", "b"]))
@@ -85,59 +90,41 @@ final class MailboxControllerTests: XCTestCase {
         )
     }
 
-    func testUnreadFilterKeepsAMessageOpenedWhileFiltering() {
+    func testUnreadFilterKeepsAMessageOpenedWhileFilteringUntilBack() {
         let controller = makeController()
         controller.setUnreadOnly(true)
-        XCTAssertEqual(controller.visibleRows([row("a"), row("b", unread: false)]).map(\.id), ["a"])
+        XCTAssertEqual(controller.visibleRows([row("a"), row("b"), row("c", unread: false)]).map(\.id), ["a", "b"])
 
-        controller.openMessage("a", from: .smartInboxOverview)
-        let afterOpen = [row("a", unread: false), row("b", unread: false)]
-        XCTAssertEqual(controller.visibleRows(afterOpen).map(\.id), ["a"], "the opened row stays until you leave")
+        controller.openMessage("a", from: .mailbox(destination: .smartInbox))
+        controller.openMessage("b", from: .mailbox(destination: .smartInbox))
+        let afterOpen = [row("a", unread: false), row("b", unread: false), row("c", unread: false)]
+        XCTAssertEqual(controller.visibleRows(afterOpen).map(\.id), ["a", "b"], "read rows stay while the reader steps")
 
-        controller.setUnreadOnly(false)
-        controller.setUnreadOnly(true)
-        XCTAssertEqual(controller.visibleRows(afterOpen).map(\.id), [])
+        controller.returnToList()
+        XCTAssertEqual(controller.visibleRows(afterOpen).map(\.id), [], "Back shows only unread mail")
     }
 
-    func testCategoryChipFiltersByDisplayBundle() {
+    func testResetFiltersClearsUnreadAndKeptRows() {
         let controller = makeController()
-        let rows = [row("r", category: .receipt), row("p"), row("f", category: .finance),
-                    row("i", category: .invitation), row("ir", category: .invitationResponse)]
-        controller.selectedCategory = .updates
-        XCTAssertEqual(controller.visibleRows(rows).map(\.id), ["r", "f"])
-        controller.selectedCategory = .invitations
-        XCTAssertEqual(controller.visibleRows(rows).map(\.id), ["i", "ir"], "responses sit with invitations")
-    }
-
-    func testResetFiltersClearsChipUnreadAndKeptRows() {
-        let controller = makeController()
-        controller.selectedCategory = .people
         controller.setUnreadOnly(true)
-        controller.openMessage("a", from: .smartInboxOverview)
+        controller.openMessage("a", from: .mailbox(destination: .smartInbox))
         XCTAssertEqual(controller.keptUnreadIDs, ["a"], "opening it while Unread Only is on keeps it listed")
         controller.resetFilters()
-        XCTAssertNil(controller.selectedCategory)
         XCTAssertFalse(controller.unreadOnly)
         XCTAssertTrue(controller.keptUnreadIDs.isEmpty)
     }
 
     func testReturningFromSearchWithoutAHitKeepsTheListAndItsFilters() {
         let controller = makeController()
-        controller.selectedCategory = .updates
+        controller.selectedSplitID = InboxSplitID("updates")
         controller.setUnreadOnly(true)
-        // A display mode that differs from the one `returnFromSearch` would force (focusedList)
-        // if it ran, so a guard that stopped guarding would show up as a changed mode, not just
-        // as a same-destination no-op that happens to look identical either way.
-        controller.setDisplayMode(InboxDisplayMode.simpleList.rawValue)
         let route = controller.mailboxNavigation.route
         let revision = controller.navigationRevision
 
         controller.returnFromSearch(to: .smartInbox)
 
         XCTAssertEqual(controller.selectedDestination, .smartInbox)
-        XCTAssertEqual(controller.selectedInboxMode, InboxDisplayMode.simpleList.rawValue,
-                       "a destination that never moved keeps its own display mode, not the one a hit would force")
-        XCTAssertEqual(controller.selectedCategory, .updates)
+        XCTAssertEqual(controller.selectedSplitID, InboxSplitID("updates"))
         XCTAssertTrue(controller.unreadOnly)
         XCTAssertEqual(controller.mailboxNavigation.route, route)
         XCTAssertEqual(controller.navigationRevision, revision)
@@ -145,35 +132,34 @@ final class MailboxControllerTests: XCTestCase {
 
     func testReturningFromSearchAfterAHitRepointsTheListAndKeepsItsFilters() {
         let controller = makeController()
-        controller.selectedCategory = .people
+        controller.selectedSplitID = InboxSplitID("updates")
         controller.setUnreadOnly(true)
         // Opening a search hit moves the shared destination to All Inboxes.
-        controller.setDestination(.allInboxes, displayMode: InboxDisplayMode.focusedList.rawValue)
+        controller.setDestination(.allInboxes)
         controller.openMessage("hit", destination: .allInboxes, from: controller.currentListContext())
         controller.returnToList()
 
         controller.returnFromSearch(to: .smartInbox)
 
         XCTAssertEqual(controller.selectedDestination, .smartInbox)
-        XCTAssertEqual(controller.selectedInboxMode, InboxDisplayMode.focusedList.rawValue)
         XCTAssertEqual(controller.mailboxNavigation.route, .list(controller.currentListContext()))
-        XCTAssertEqual(controller.selectedCategory, .people, "Search must not clear the chip")
+        XCTAssertEqual(controller.selectedSplitID, InboxSplitID("updates"), "Search must not clear the split tab")
         XCTAssertTrue(controller.unreadOnly, "Search must not clear Unread Only")
     }
 
     /// Smart Inbox → open m1 → Back → All Inboxes → Smart Inbox, as the iPhone shell drives it.
     private func detourAfterOpeningM1(_ controller: MailboxController) {
-        controller.enterMailbox(.smartInbox, unreadOnly: false)
+        controller.enterMailbox(.smartInbox)
         controller.openMessage("m1", destination: .smartInbox, from: controller.currentListContext())
         controller.returnToList()
-        controller.enterMailbox(.allInboxes, unreadOnly: false)
-        controller.enterMailbox(.smartInbox, unreadOnly: false)
+        controller.enterMailbox(.allInboxes)
+        controller.enterMailbox(.smartInbox)
     }
 
     func testIPhoneListDoesNotRestoreALeftConversationsSelection() {
         let controller = makeController()
         controller.restoresListSelection = false
-        controller.enterMailbox(.smartInbox, unreadOnly: false)
+        controller.enterMailbox(.smartInbox)
         controller.openMessage("m1", destination: .smartInbox, from: controller.currentListContext())
 
         controller.returnToList()
@@ -181,20 +167,20 @@ final class MailboxControllerTests: XCTestCase {
 
         controller.openMessage("m1", destination: .smartInbox, from: controller.currentListContext())
         controller.returnToList()
-        controller.enterMailbox(.allInboxes, unreadOnly: false)
-        controller.enterMailbox(.smartInbox, unreadOnly: false)
+        controller.enterMailbox(.allInboxes)
+        controller.enterMailbox(.smartInbox)
         XCTAssertNil(controller.selectedMessageID, "re-entering the mailbox must not restore m1")
-        XCTAssertEqual(controller.mailboxNavigation.route, .list(.smartInboxOverview))
+        XCTAssertEqual(controller.mailboxNavigation.route, .list(.mailbox(destination: .smartInbox)))
     }
 
     func testIPhoneReturnFromSearchDoesNotRestoreASelection() {
         let controller = makeController()
         controller.restoresListSelection = false
-        controller.enterMailbox(.smartInbox, unreadOnly: false)
+        controller.enterMailbox(.smartInbox)
         controller.openMessage("m1", destination: .smartInbox, from: controller.currentListContext())
         controller.returnToList()
         // A search hit moves the shared destination and opens its message.
-        controller.setDestination(.allInboxes, displayMode: InboxDisplayMode.focusedList.rawValue)
+        controller.setDestination(.allInboxes)
         controller.openMessage("hit", destination: .allInboxes, from: controller.currentListContext())
         controller.returnToList()
 
@@ -228,11 +214,6 @@ final class MailboxControllerTests: XCTestCase {
         XCTAssertEqual(opened, ["m1"], "only the explicit open marks read; the detour sends no setRead")
     }
 
-    func testChipsListInvitationsOnlyWhenPresent() {
-        XCTAssertEqual(SmartInboxDisplayBundle.chips(for: [row("p")]), [.people, .notifications, .updates, .newsletters])
-        XCTAssertEqual(SmartInboxDisplayBundle.chips(for: [row("i", category: .invitationResponse)]).last, .invitations)
-    }
-
     // MARK: - Account folders
 
     private let work = MailFolderRef(accountID: AccountID("work"), path: "INBOX", name: "Inbox", role: .inbox)
@@ -256,6 +237,22 @@ final class MailboxControllerTests: XCTestCase {
         XCTAssertNil(controller.selectedFolder, "All Inboxes returns to the combined view")
     }
 
+    func testOpeningStarredShowsAllInboxesNarrowedToIt() {
+        let controller = makeController()
+        controller.openFolder(work)
+        controller.openStarred()
+        XCTAssertTrue(controller.showsStarred)
+        XCTAssertNil(controller.selectedFolder, "Starred replaces the folder")
+        XCTAssertEqual(controller.selectedDestination, .allInboxes)
+        controller.reconcileFolder(withAccounts: [AccountID("home")])
+        XCTAssertTrue(controller.showsStarred, "Starred spans every account, so no account leaving closes it")
+        controller.setDestination(.sent)
+        XCTAssertFalse(controller.showsStarred)
+        controller.openStarred()
+        controller.openFolder(work)
+        XCTAssertFalse(controller.showsStarred, "a folder replaces Starred")
+    }
+
     func testChoosingAnotherFolderReplacesIt() {
         let controller = makeController()
         controller.openFolder(work)
@@ -274,23 +271,25 @@ final class MailboxControllerTests: XCTestCase {
         XCTAssertEqual(controller.selectedFolder, work, "a present account keeps its folder")
     }
 
+    #if os(macOS)
     func testAnyOtherDestinationClearsTheFolderEvenWhenSetDirectly() {
         let controller = makeController()
         controller.openFolder(work)
         controller.selectedDestination = .calendar
         XCTAssertNil(controller.selectedFolder)
     }
+    #endif
 
     /// A message opened from search, a notification or Ask Mail isn't from the folder list:
     /// the folder closes so the list and reader agree. A row opened in the folder keeps it.
     func testOpeningAMessageFromElsewhereLeavesTheFolder() {
         let controller = makeController()
         controller.openFolder(work)
-        controller.openMessage("m1", destination: .allInboxes, from: .mailbox(destination: .allInboxes, mode: .focusedList))
+        controller.openMessage("m1", destination: .allInboxes, from: .mailbox(destination: .allInboxes))
         XCTAssertNil(controller.selectedFolder)
         controller.openFolder(work)
         controller.openMessage(
-            "m2", destination: .allInboxes, from: .mailbox(destination: .allInboxes, mode: .focusedList),
+            "m2", destination: .allInboxes, from: .mailbox(destination: .allInboxes),
             keepingFolder: true
         )
         XCTAssertEqual(controller.selectedFolder, work)
@@ -308,4 +307,147 @@ final class MailboxControllerTests: XCTestCase {
         controller.reconcileFolder(withDirectory: [])
         XCTAssertEqual(controller.selectedFolder, self.work, "an unloaded directory says nothing")
     }
+
+    /// The Mac drawer lists one account's folders under its scope, so a single account keeps them.
+    func testTheMacDrawerKeepsASingleAccountsFolder() {
+        let controller = makeController()
+        controller.openFolder(work)
+        let work = Account(id: AccountID("work"), displayName: "Work", email: EmailAddress("work@example.com"),
+                           imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+        let directory = MailboxDirectoryModel.sections(accounts: [work], mailboxes: [], unreadCounts: [:])
+        controller.reconcileFolder(withDirectory: directory, listsSingleAccount: true)
+        XCTAssertEqual(controller.selectedFolder, self.work)
+        controller.reconcileFolder(withDirectory: MailboxDirectoryModel.sections(
+            accounts: [Account(id: AccountID("home"), displayName: "Home", email: EmailAddress("home@example.com"),
+                               imapHost: "imap.example.com", smtpHost: "smtp.example.com")],
+            mailboxes: [], unreadCounts: [:]
+        ), listsSingleAccount: true)
+        XCTAssertNil(controller.selectedFolder, "the account left")
+    }
+
+    /// One account's Starred closes when its account leaves; every account's stays.
+    func testAnAccountsStarredClosesWhenItsAccountLeaves() {
+        let controller = makeController()
+        controller.openStarred(accountID: AccountID("work"))
+        XCTAssertTrue(controller.showsStarred)
+        XCTAssertEqual(controller.selectedRowsSource, .starred(AccountID("work")))
+        controller.reconcileFolder(withAccounts: [AccountID("work"), AccountID("home")])
+        XCTAssertTrue(controller.showsStarred)
+        controller.reconcileFolder(withAccounts: [AccountID("home")])
+        XCTAssertFalse(controller.showsStarred)
+        XCTAssertEqual(controller.selectedDestination, .allInboxes)
+    }
+
+    /// Done opens as All Inboxes narrowed to Done; one account's closes when its account
+    /// leaves, and any other destination closes it.
+    func testDoneOpensAsARowsSource() {
+        let controller = makeController()
+        controller.openDone(accountID: AccountID("work"))
+        XCTAssertTrue(controller.showsDone)
+        XCTAssertFalse(controller.showsStarred)
+        XCTAssertNil(controller.selectedFolder)
+        XCTAssertEqual(controller.selectedDestination, .allInboxes)
+        XCTAssertEqual(controller.selectedRowsSource, .done(AccountID("work")))
+        controller.reconcileFolder(withAccounts: [AccountID("home")])
+        XCTAssertFalse(controller.showsDone, "the account left")
+        controller.openDone()
+        controller.reconcileFolder(withAccounts: [AccountID("home")])
+        XCTAssertEqual(controller.selectedRowsSource, .done(nil), "every account's Done stays")
+        controller.selectedDestination = .sent
+        XCTAssertFalse(controller.showsDone)
+    }
+
+    #if os(macOS)
+    /// Coming back from Calendar to a thread puts back the folder or account Starred the list was
+    /// narrowed to, without leaving the thread.
+    func testRestoringARowsSourceKeepsTheRoute() {
+        let controller = makeController()
+        controller.selectedDestination = .calendar
+        let route = controller.mailboxNavigation.route
+        controller.restoreRowsSource(.folder(work))
+        XCTAssertEqual(controller.selectedDestination, .allInboxes)
+        XCTAssertEqual(controller.selectedFolder, work)
+        XCTAssertEqual(controller.mailboxNavigation.route, route)
+        controller.restoreRowsSource(.starred(AccountID("work")))
+        XCTAssertEqual(controller.selectedRowsSource, .starred(AccountID("work")))
+    }
+    #endif
+
+    // MARK: List focus
+
+    private func listController(focus: String? = nil) -> MailboxController {
+        MailboxController(
+            destination: .allInboxes, selectedMessageID: focus,
+            navigation: MailboxWorkspaceNavigationState(initialContext: .mailbox(destination: .allInboxes))
+        )
+    }
+
+    /// The list focuses its first row when nothing (or a row no longer listed) is focused;
+    /// a listed focus stays, and the reader is never opened.
+    func testEnsureListFocusFocusesTheFirstRowOnlyWhenNeeded() {
+        let mailbox = listController()
+        mailbox.ensureListFocus(orderedIDs: [])
+        XCTAssertNil(mailbox.selectedMessageID, "no rows, no focus")
+        mailbox.ensureListFocus(orderedIDs: ["a", "b"])
+        XCTAssertEqual(mailbox.selectedMessageID, "a")
+        if case .list = mailbox.mailboxNavigation.route {} else { XCTFail("stays on the list") }
+        mailbox.selectedMessageID = "b"
+        mailbox.ensureListFocus(orderedIDs: ["a", "b"])
+        XCTAssertEqual(mailbox.selectedMessageID, "b", "a listed focus stays")
+        mailbox.ensureListFocus(orderedIDs: ["c", "d"])
+        XCTAssertEqual(mailbox.selectedMessageID, "c", "an unlisted focus moves to the first row")
+
+        let context = MailboxListContext.mailbox(destination: .allInboxes)
+        mailbox.openMessage("x", from: context)
+        mailbox.ensureListFocus(orderedIDs: ["c", "d"])
+        XCTAssertEqual(mailbox.selectedMessageID, "x", "not while the reader is open")
+        XCTAssertEqual(mailbox.mailboxNavigation.route, .reader(messageID: "x", returnContext: context))
+    }
+
+    #if os(macOS)
+    /// A settled list report focuses the first row, so E with nothing focused acts on it.
+    func testEWithNothingFocusedActsOnTheFirstRowAfterAReport() {
+        let mailbox = listController()
+        let rows = MailboxScrollItemFactory.flat(messageIDs: ["a", "b"])
+        mailbox.reportListRows(rows, isLoading: true)
+        XCTAssertNil(mailbox.selectedMessageID, "not while loading")
+        mailbox.reportListRows(rows, isLoading: false)
+        XCTAssertEqual(mailbox.selectedMessageID, "a")
+        XCTAssertEqual(
+            MailKeyDispatch.keyMessageID(
+                focus: .list, route: mailbox.mailboxNavigation.route, selectedMessageID: mailbox.selectedMessageID,
+                orderedIDs: ["a", "b"]),
+            "a", "E acts on the first row")
+    }
+    #endif
+
+    /// The first row focused on its own isn't a move by the user: an Undo still puts the
+    /// focus (and the reader) back where the action left from.
+    func testAnAutomaticFocusDoesNotBlockUndosRestore() {
+        let mailbox = listController(focus: "b")
+        let before = mailbox.currentNavigationIntent()
+        mailbox.selectedMessageID = nil
+        let optimistic = mailbox.currentNavigationIntent()
+        mailbox.ensureListFocus(orderedIDs: ["a", "c"])
+        XCTAssertEqual(mailbox.selectedMessageID, "a")
+        XCTAssertEqual(mailbox.currentNavigationIntent(), optimistic)
+        mailbox.selectedMessageID = "c"
+        XCTAssertNotEqual(mailbox.currentNavigationIntent(), optimistic, "a move by the user counts")
+        XCTAssertNotEqual(before, optimistic)
+    }
+
+    #if os(macOS)
+    /// The list's key target is its focused row only while that row is listed.
+    func testTheListKeyTargetMustBeListed() {
+        let list = MailboxWorkspaceRoute.list(.mailbox(destination: .allInboxes))
+        XCTAssertNil(MailKeyDispatch.keyMessageID(focus: .list, route: list, selectedMessageID: "x", orderedIDs: ["a"]))
+        XCTAssertEqual(MailKeyDispatch.keyMessageID(focus: .list, route: list, selectedMessageID: "a", orderedIDs: ["a"]), "a")
+        let reader = MailboxWorkspaceRoute.reader(
+            messageID: "x", returnContext: .mailbox(destination: .allInboxes))
+        XCTAssertEqual(
+            MailKeyDispatch.keyMessageID(focus: .reader, route: reader, selectedMessageID: nil, orderedIDs: []), "x",
+            "the open conversation, listed or not")
+        XCTAssertNil(MailKeyDispatch.keyMessageID(focus: .none, route: list, selectedMessageID: "a", orderedIDs: ["a"]))
+    }
+    #endif
 }

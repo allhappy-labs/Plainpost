@@ -1,0 +1,2417 @@
+{
+  "kind": "node-client-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Mail intents -> the signed mutation operation, captured from Swift's NodeMailMutationEncoder (P6-v1). Kind encode {call: operation|sendOperation|saveOperation, intent, logicalMailbox, idempotencyKey, expectedRevision?, includesMarkdown?, draftID? (sendOperation), node {legacy (no /v1/mail/accounts: 404, the assignments read model instead), accounts [{logicalMailbox, roles, authorityEpoch}], drafts [{draftID, state, revision}]}, ledger [{draftID, logicalMailbox, revision}] (draft revisions this encoder already holds)} -> {requests, operation, canonicalBase64} or {requests, refused {error: validationFailed|notFound|draftRefusal|…, message}}. intent: setRead {messageIDs, read}, archive|delete {messageIDs}, setLabels {messageIDs, add, remove}, setFlagged {messageIDs, flagged}, move {messageIDs, path}, saveDraft|send {draft {id, from?, to, cc, bcc, subject, bodyPlain, bodyMarkdown?, inReplyTo?, references?, attachments? [{id, filename, mimeType, data (base64), repeat? (the decoded bytes that many times)}], recipientNames? {address: name}}}, deleteDraft {draftID}. operation is the canonical operation JSON without its signature, issuedAt replaced by <issued-at> (README); canonicalBase64 is the exact canonical bytes of the unsigned operation (NodeSyncCodec.canonicalUnsignedOperation, the bytes custody signs) with issuedAt 2027-01-15T08:00:00Z, standard padded base64: the core hands custody these bytes, so they must match byte for byte; the signer uses the account and client IDs of the README and the session's Node. Drafts render through draft-render-v1's renderer with the stable save Date header. A save over the inline cap uploads its bytes first (the Node's draft-upload routes: read, then 512 KiB pieces, answered with the contiguous received prefix) and signs save_draft_reference; the upload protocol itself is node-sync-v1's platform fixtures. Readers: NodeClientVectorCaptureTests (Swift, macOS), core/nodeclient/wire TestVectorEncoder (Go, P6-r1). No case is pending.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "set-read",
+      "doc": "setRead sorts its message IDs (NodeMailMutationEncoder.variant :274).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setRead",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ],
+          "read": true
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsia2luZCI6InNldF9yZWFkIiwibWVzc2FnZUlEcyI6WyJtc2dfYSIsIm1zZ19iIiwibXNnX2MiXSwicmVhZCI6dHJ1ZX0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "kind": "set_read",
+            "messageIDs": [
+              "msg_a",
+              "msg_b",
+              "msg_c"
+            ],
+            "read": true
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "set-unread",
+      "doc": "setRead false.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setRead",
+          "messageIDs": [
+            "msg_a"
+          ],
+          "read": false
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsia2luZCI6InNldF9yZWFkIiwibWVzc2FnZUlEcyI6WyJtc2dfYSJdLCJyZWFkIjpmYWxzZX0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "kind": "set_read",
+            "messageIDs": [
+              "msg_a"
+            ],
+            "read": false
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "archive",
+      "doc": "archive sorts its message IDs.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ]
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsia2luZCI6ImFyY2hpdmUiLCJtZXNzYWdlSURzIjpbIm1zZ19hIiwibXNnX2IiLCJtc2dfYyJdfSwidHJ1c3RFcG9jaCI6IjEifQ==",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "kind": "archive",
+            "messageIDs": [
+              "msg_a",
+              "msg_b",
+              "msg_c"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "delete",
+      "doc": "delete.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "delete",
+          "messageIDs": [
+            "msg_b",
+            "msg_a"
+          ]
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsia2luZCI6ImRlbGV0ZSIsIm1lc3NhZ2VJRHMiOlsibXNnX2EiLCJtc2dfYiJdfSwidHJ1c3RFcG9jaCI6IjEifQ==",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "kind": "delete",
+            "messageIDs": [
+              "msg_a",
+              "msg_b"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "set-labels",
+      "doc": "setLabels sorts IDs and both label lists.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setLabels",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ],
+          "add": [
+            "z",
+            "a"
+          ],
+          "remove": [
+            "y",
+            "b"
+          ]
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiYWRkTGFiZWxJRHMiOlsiYSIsInoiXSwia2luZCI6InNldF9sYWJlbHMiLCJtZXNzYWdlSURzIjpbIm1zZ19hIiwibXNnX2IiLCJtc2dfYyJdLCJyZW1vdmVMYWJlbElEcyI6WyJiIiwieSJdfSwidHJ1c3RFcG9jaCI6IjEifQ==",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "addLabelIDs": [
+              "a",
+              "z"
+            ],
+            "kind": "set_labels",
+            "messageIDs": [
+              "msg_a",
+              "msg_b",
+              "msg_c"
+            ],
+            "removeLabelIDs": [
+              "b",
+              "y"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "set-labels-empty-remove",
+      "doc": "setLabels with nothing to remove.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setLabels",
+          "messageIDs": [
+            "msg_a"
+          ],
+          "add": [
+            "Label_1"
+          ],
+          "remove": []
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiYWRkTGFiZWxJRHMiOlsiTGFiZWxfMSJdLCJraW5kIjoic2V0X2xhYmVscyIsIm1lc3NhZ2VJRHMiOlsibXNnX2EiXSwicmVtb3ZlTGFiZWxJRHMiOltdfSwidHJ1c3RFcG9jaCI6IjEifQ==",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "addLabelIDs": [
+              "Label_1"
+            ],
+            "kind": "set_labels",
+            "messageIDs": [
+              "msg_a"
+            ],
+            "removeLabelIDs": []
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "set-flagged",
+      "doc": "setFlagged true.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setFlagged",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ],
+          "flagged": true
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZmxhZ2dlZCI6dHJ1ZSwia2luZCI6InNldF9mbGFnZ2VkIiwibWVzc2FnZUlEcyI6WyJtc2dfYSIsIm1zZ19iIiwibXNnX2MiXX0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "flagged": true,
+            "kind": "set_flagged",
+            "messageIDs": [
+              "msg_a",
+              "msg_b",
+              "msg_c"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "set-unflagged",
+      "doc": "setFlagged false.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setFlagged",
+          "messageIDs": [
+            "msg_a"
+          ],
+          "flagged": false
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZmxhZ2dlZCI6ZmFsc2UsImtpbmQiOiJzZXRfZmxhZ2dlZCIsIm1lc3NhZ2VJRHMiOlsibXNnX2EiXX0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "flagged": false,
+            "kind": "set_flagged",
+            "messageIDs": [
+              "msg_a"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "move",
+      "doc": "move carries the provider path (MailIntentRouterTests.testAMoveJournalsItsFolderAndReachesTheNodeAsAMove).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "move",
+          "messageIDs": [
+            "msg_b",
+            "msg_a"
+          ],
+          "path": "Projects/2026"
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZGVzdGluYXRpb25NYWlsYm94UGF0aCI6IlByb2plY3RzLzIwMjYiLCJraW5kIjoibW92ZSIsIm1lc3NhZ2VJRHMiOlsibXNnX2EiLCJtc2dfYiJdfSwidHJ1c3RFcG9jaCI6IjEifQ==",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "destinationMailboxPath": "Projects/2026",
+            "kind": "move",
+            "messageIDs": [
+              "msg_a",
+              "msg_b"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "epoch-from-the-catalog",
+      "doc": "The signed operation carries the authority epoch the catalog read installed for that mailbox.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "B",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            },
+            {
+              "logicalMailbox": "B",
+              "roles": [
+                "inbox"
+              ],
+              "authorityEpoch": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjIiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsia2luZCI6ImFyY2hpdmUiLCJtZXNzYWdlSURzIjpbIm1zZ19hIl19LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "2",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "kind": "archive",
+            "messageIDs": [
+              "msg_a"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "legacy-assignments",
+      "doc": "A Node without /v1/mail/accounts (404) is read through the legacy assignments.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "legacy": true,
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsia2luZCI6ImFyY2hpdmUiLCJtZXNzYWdlSURzIjpbIm1zZ19hIl19LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "kind": "archive",
+            "messageIDs": [
+              "msg_a"
+            ]
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/mailboxes/assignments"
+        ]
+      }
+    },
+    {
+      "id": "mailbox-not-listed",
+      "doc": "A logical mailbox the catalog doesn't list is refused before signing.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "foreign",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            },
+            {
+              "logicalMailbox": "B",
+              "roles": [
+                "inbox"
+              ],
+              "authorityEpoch": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "error": "notFound",
+          "message": "Your server no longer lists this mail account."
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "legacy-mailbox-not-assigned",
+      "doc": "The legacy read refuses an unassigned mailbox too.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "foreign",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "legacy": true,
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "error": "notFound",
+          "message": "Node mailbox assignment was unavailable."
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/mailboxes/assignments"
+        ]
+      }
+    },
+    {
+      "id": "draft-needs-a-drafts-mailbox",
+      "doc": "A draft intent needs the account's drafts role.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "B",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            },
+            {
+              "logicalMailbox": "B",
+              "roles": [
+                "inbox"
+              ],
+              "authorityEpoch": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Hi",
+            "bodyPlain": "Hello"
+          }
+        }
+      },
+      "expect": {
+        "refused": {
+          "error": "notFound",
+          "message": "The mail account has no Plainpost Sync drafts mailbox."
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-new",
+      "doc": "A save of a draft the Node doesn't know (404) expects revision 0.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjAiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJSFJsZUhRdmNHeGhhVzQ3SUdOb1lYSnpaWFE5ZFhSbUxUZ05Da052Ym5SbGJuUXRWSEpoYm5ObVpYSXRSVzVqYjJScGJtYzZJRGRpYVhRTkNnMEtVMmhoYkd3Z2QyVWdiV1ZsZENCaGRDQnViMjl1UHciLCJyZmM1MzIyQnl0ZXMiOjI1Nn0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "0",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KU2hhbGwgd2UgbWVldCBhdCBub29uPw",
+            "rfc5322Bytes": 256
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-known-revision",
+      "doc": "A save of a draft the Node holds expects its current revision.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjYiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJSFJsZUhRdmNHeGhhVzQ3SUdOb1lYSnpaWFE5ZFhSbUxUZ05Da052Ym5SbGJuUXRWSEpoYm5ObVpYSXRSVzVqYjJScGJtYzZJRGRpYVhRTkNnMEtVMmhoYkd3Z2QyVWdiV1ZsZENCaGRDQnViMjl1UHciLCJyZmM1MzIyQnl0ZXMiOjI1Nn0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "6",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KU2hhbGwgd2UgbWVldCBhdCBub29uPw",
+            "rfc5322Bytes": 256
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-cached-revision",
+      "doc": "A revision this encoder holds wins over a read: no draft read.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "8"
+          }
+        ]
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjgiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJSFJsZUhRdmNHeGhhVzQ3SUdOb1lYSnpaWFE5ZFhSbUxUZ05Da052Ym5SbGJuUXRWSEpoYm5ObVpYSXRSVzVqYjJScGJtYzZJRGRpYVhRTkNnMEtVMmhoYkd3Z2QyVWdiV1ZsZENCaGRDQnViMjl1UHciLCJyZmM1MzIyQnl0ZXMiOjI1Nn0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "8",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KU2hhbGwgd2UgbWVldCBhdCBub29uPw",
+            "rfc5322Bytes": 256
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-with-bcc-and-cc",
+      "doc": "Bcc travels beside the RFC 5322 bytes, never in them.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [
+              "cc@example.test"
+            ],
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiYmNjIjpbImhpZGRlbkBleGFtcGxlLnRlc3QiXSwiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjAiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRFl6b2dZMk5BWlhoaGJYQnNaUzUwWlhOMERRcERiMjUwWlc1MExWUjVjR1U2SUhSbGVIUXZjR3hoYVc0N0lHTm9ZWEp6WlhROWRYUm1MVGdOQ2tOdmJuUmxiblF0VkhKaGJuTm1aWEl0Ulc1amIyUnBibWM2SURkaWFYUU5DZzBLVTJoaGJHd2dkMlVnYldWbGRDQmhkQ0J1YjI5dVB3IiwicmZjNTMyMkJ5dGVzIjoyNzd9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "draftID": "drf_1",
+            "expectedRevision": "0",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDYzogY2NAZXhhbXBsZS50ZXN0DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KU2hhbGwgd2UgbWVldCBhdCBub29uPw",
+            "rfc5322Bytes": 277
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-reply",
+      "doc": "A reply's In-Reply-To and References are rendered.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Re: Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "inReplyTo": "<a@example.test>",
+            "references": [
+              "<root@example.test>",
+              "<a@example.test>"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjAiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJTWlRvZ1RIVnVZMmdOQ2tSaGRHVTZJRlJvZFN3Z01EZ2dTblZzSURJd01qWWdNakE2TURBNk1EQWdLekF3TURBTkNrMWxjM05oWjJVdFNVUTZJRHhrY21aZk1VQndiR0ZwYm5CdmMzUXViRzlqWVd3LURRcE5TVTFGTFZabGNuTnBiMjQ2SURFdU1BMEtTVzR0VW1Wd2JIa3RWRzg2SUR4aFFHVjRZVzF3YkdVdWRHVnpkRDROQ2xKbFptVnlaVzVqWlhNNklEeHliMjkwUUdWNFlXMXdiR1V1ZEdWemRENGdQR0ZBWlhoaGJYQnNaUzUwWlhOMFBnMEtRMjl1ZEdWdWRDMVVlWEJsT2lCMFpYaDBMM0JzWVdsdU95QmphR0Z5YzJWMFBYVjBaaTA0RFFwRGIyNTBaVzUwTFZSeVlXNXpabVZ5TFVWdVkyOWthVzVuT2lBM1ltbDBEUW9OQ2xOb1lXeHNJSGRsSUcxbFpYUWdZWFFnYm05dmJqOCIsInJmYzUzMjJCeXRlcyI6MzQxfSwidHJ1c3RFcG9jaCI6IjEifQ==",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "0",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBSZTogTHVuY2gNCkRhdGU6IFRodSwgMDggSnVsIDIwMjYgMjA6MDA6MDAgKzAwMDANCk1lc3NhZ2UtSUQ6IDxkcmZfMUBwbGFpbnBvc3QubG9jYWw-DQpNSU1FLVZlcnNpb246IDEuMA0KSW4tUmVwbHktVG86IDxhQGV4YW1wbGUudGVzdD4NClJlZmVyZW5jZXM6IDxyb290QGV4YW1wbGUudGVzdD4gPGFAZXhhbXBsZS50ZXN0Pg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiA3Yml0DQoNClNoYWxsIHdlIG1lZXQgYXQgbm9vbj8",
+            "rfc5322Bytes": 341
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-unicode-subject",
+      "doc": "A non-ASCII subject is RFC 2047 encoded by the renderer.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Café ☕ at noon",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjAiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUE5UDFWVVJpMDRQMElfVVRKR2JYYzJhMmMwY0dsV1NVZEdNRWxITlhaaU1qUTlQejBOQ2tSaGRHVTZJRlJvZFN3Z01EZ2dTblZzSURJd01qWWdNakE2TURBNk1EQWdLekF3TURBTkNrMWxjM05oWjJVdFNVUTZJRHhrY21aZk1VQndiR0ZwYm5CdmMzUXViRzlqWVd3LURRcE5TVTFGTFZabGNuTnBiMjQ2SURFdU1BMEtRMjl1ZEdWdWRDMVVlWEJsT2lCMFpYaDBMM0JzWVdsdU95QmphR0Z5YzJWMFBYVjBaaTA0RFFwRGIyNTBaVzUwTFZSeVlXNXpabVZ5TFVWdVkyOWthVzVuT2lBM1ltbDBEUW9OQ2xOb1lXeHNJSGRsSUcxbFpYUWdZWFFnYm05dmJqOCIsInJmYzUzMjJCeXRlcyI6Mjg3fSwidHJ1c3RFcG9jaCI6IjEifQ==",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "0",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiA9P1VURi04P0I_UTJGbXc2a2c0cGlWSUdGMElHNXZiMjQ9Pz0NCkRhdGU6IFRodSwgMDggSnVsIDIwMjYgMjA6MDA6MDAgKzAwMDANCk1lc3NhZ2UtSUQ6IDxkcmZfMUBwbGFpbnBvc3QubG9jYWw-DQpNSU1FLVZlcnNpb246IDEuMA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiA3Yml0DQoNClNoYWxsIHdlIG1lZXQgYXQgbm9vbj8",
+            "rfc5322Bytes": 287
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-markdown-not-carried",
+      "doc": "An ordinary save never carries the Markdown source.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "bodyMarkdown": "**Noon**"
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjAiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJRzExYkhScGNHRnlkQzloYkhSbGNtNWhkR2wyWlRzZ1ltOTFibVJoY25rOUluQnNZV2x1Y0c5emRDMWhiSFJsY201aGRHbDJaUzFrY21aZk1TSU5DZzBLTFMxd2JHRnBibkJ2YzNRdFlXeDBaWEp1WVhScGRtVXRaSEptWHpFTkNrTnZiblJsYm5RdFZIbHdaVG9nZEdWNGRDOXdiR0ZwYmpzZ1kyaGhjbk5sZEQxMWRHWXRPQTBLUTI5dWRHVnVkQzFVY21GdWMyWmxjaTFGYm1OdlpHbHVaem9nTjJKcGRBMEtEUXBUYUdGc2JDQjNaU0J0WldWMElHRjBJRzV2YjI0X0RRb3RMWEJzWVdsdWNHOXpkQzFoYkhSbGNtNWhkR2wyWlMxa2NtWmZNUTBLUTI5dWRHVnVkQzFVZVhCbE9pQjBaWGgwTDJoMGJXdzdJR05vWVhKelpYUTlkWFJtTFRnTkNrTnZiblJsYm5RdFZISmhibk5tWlhJdFJXNWpiMlJwYm1jNklEZGlhWFFOQ2cwS1BIQS1QSE4wY205dVp6NU9iMjl1UEM5emRISnZibWMtUEM5d1BnMEtMUzF3YkdGcGJuQnZjM1F0WVd4MFpYSnVZWFJwZG1VdFpISm1YekV0TFEiLCJyZmM1MzIyQnl0ZXMiOjUzNX0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "0",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9hbHRlcm5hdGl2ZTsgYm91bmRhcnk9InBsYWlucG9zdC1hbHRlcm5hdGl2ZS1kcmZfMSINCg0KLS1wbGFpbnBvc3QtYWx0ZXJuYXRpdmUtZHJmXzENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogN2JpdA0KDQpTaGFsbCB3ZSBtZWV0IGF0IG5vb24_DQotLXBsYWlucG9zdC1hbHRlcm5hdGl2ZS1kcmZfMQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KPHA-PHN0cm9uZz5Ob29uPC9zdHJvbmc-PC9wPg0KLS1wbGFpbnBvc3QtYWx0ZXJuYXRpdmUtZHJmXzEtLQ",
+            "rfc5322Bytes": 535
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "send-later-save-carries-markdown",
+      "doc": "A Send Later save carries the Markdown source (saveOperation includesMarkdown).",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "bodyMarkdown": "**Noon**"
+          }
+        },
+        "includesMarkdown": true
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiYm9keU1hcmtkb3duIjoiS2lwT2IyOXVLaW8iLCJib2R5TWFya2Rvd25CeXRlcyI6OCwiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjIiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJRzExYkhScGNHRnlkQzloYkhSbGNtNWhkR2wyWlRzZ1ltOTFibVJoY25rOUluQnNZV2x1Y0c5emRDMWhiSFJsY201aGRHbDJaUzFrY21aZk1TSU5DZzBLTFMxd2JHRnBibkJ2YzNRdFlXeDBaWEp1WVhScGRtVXRaSEptWHpFTkNrTnZiblJsYm5RdFZIbHdaVG9nZEdWNGRDOXdiR0ZwYmpzZ1kyaGhjbk5sZEQxMWRHWXRPQTBLUTI5dWRHVnVkQzFVY21GdWMyWmxjaTFGYm1OdlpHbHVaem9nTjJKcGRBMEtEUXBUYUdGc2JDQjNaU0J0WldWMElHRjBJRzV2YjI0X0RRb3RMWEJzWVdsdWNHOXpkQzFoYkhSbGNtNWhkR2wyWlMxa2NtWmZNUTBLUTI5dWRHVnVkQzFVZVhCbE9pQjBaWGgwTDJoMGJXdzdJR05vWVhKelpYUTlkWFJtTFRnTkNrTnZiblJsYm5RdFZISmhibk5tWlhJdFJXNWpiMlJwYm1jNklEZGlhWFFOQ2cwS1BIQS1QSE4wY205dVp6NU9iMjl1UEM5emRISnZibWMtUEM5d1BnMEtMUzF3YkdGcGJuQnZjM1F0WVd4MFpYSnVZWFJwZG1VdFpISm1YekV0TFEiLCJyZmM1MzIyQnl0ZXMiOjUzNX0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "bodyMarkdown": "KipOb29uKio",
+            "bodyMarkdownBytes": 8,
+            "draftID": "drf_1",
+            "expectedRevision": "2",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9hbHRlcm5hdGl2ZTsgYm91bmRhcnk9InBsYWlucG9zdC1hbHRlcm5hdGl2ZS1kcmZfMSINCg0KLS1wbGFpbnBvc3QtYWx0ZXJuYXRpdmUtZHJmXzENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogN2JpdA0KDQpTaGFsbCB3ZSBtZWV0IGF0IG5vb24_DQotLXBsYWlucG9zdC1hbHRlcm5hdGl2ZS1kcmZfMQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KPHA-PHN0cm9uZz5Ob29uPC9zdHJvbmc-PC9wPg0KLS1wbGFpbnBvc3QtYWx0ZXJuYXRpdmUtZHJmXzEtLQ",
+            "rfc5322Bytes": 535
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "send-later-save-expects-its-base-revision",
+      "doc": "A Send Later save expects exactly its base revision, whatever the encoder holds.",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "8"
+          }
+        ],
+        "expectedRevision": "4"
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjQiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJSFJsZUhRdmNHeGhhVzQ3SUdOb1lYSnpaWFE5ZFhSbUxUZ05Da052Ym5SbGJuUXRWSEpoYm5ObVpYSXRSVzVqYjJScGJtYzZJRGRpYVhRTkNnMEtVMmhoYkd3Z2QyVWdiV1ZsZENCaGRDQnViMjl1UHciLCJyZmM1MzIyQnl0ZXMiOjI1Nn0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "4",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KU2hhbGwgd2UgbWVldCBhdCBub29uPw",
+            "rfc5322Bytes": 256
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "send-later-save-invalid-revision",
+      "doc": "A base revision that isn't a number is refused.",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "expectedRevision": "four"
+      },
+      "expect": {
+        "refused": {
+          "error": "validationFailed",
+          "message": "Invalid draft revision."
+        },
+        "requests": []
+      }
+    },
+    {
+      "id": "send-later-save-empty-markdown",
+      "doc": "An empty Markdown source isn't carried.",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "bodyMarkdown": ""
+          }
+        },
+        "includesMarkdown": true
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjAiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJRzExYkhScGNHRnlkQzloYkhSbGNtNWhkR2wyWlRzZ1ltOTFibVJoY25rOUluQnNZV2x1Y0c5emRDMWhiSFJsY201aGRHbDJaUzFrY21aZk1TSU5DZzBLTFMxd2JHRnBibkJ2YzNRdFlXeDBaWEp1WVhScGRtVXRaSEptWHpFTkNrTnZiblJsYm5RdFZIbHdaVG9nZEdWNGRDOXdiR0ZwYmpzZ1kyaGhjbk5sZEQxMWRHWXRPQTBLUTI5dWRHVnVkQzFVY21GdWMyWmxjaTFGYm1OdlpHbHVaem9nTjJKcGRBMEtEUXBUYUdGc2JDQjNaU0J0WldWMElHRjBJRzV2YjI0X0RRb3RMWEJzWVdsdWNHOXpkQzFoYkhSbGNtNWhkR2wyWlMxa2NtWmZNUTBLUTI5dWRHVnVkQzFVZVhCbE9pQjBaWGgwTDJoMGJXdzdJR05vWVhKelpYUTlkWFJtTFRnTkNrTnZiblJsYm5RdFZISmhibk5tWlhJdFJXNWpiMlJwYm1jNklEZGlhWFFOQ2cwS0RRb3RMWEJzWVdsdWNHOXpkQzFoYkhSbGNtNWhkR2wyWlMxa2NtWmZNUzB0IiwicmZjNTMyMkJ5dGVzIjo1MDd9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "0",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9hbHRlcm5hdGl2ZTsgYm91bmRhcnk9InBsYWlucG9zdC1hbHRlcm5hdGl2ZS1kcmZfMSINCg0KLS1wbGFpbnBvc3QtYWx0ZXJuYXRpdmUtZHJmXzENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogN2JpdA0KDQpTaGFsbCB3ZSBtZWV0IGF0IG5vb24_DQotLXBsYWlucG9zdC1hbHRlcm5hdGl2ZS1kcmZfMQ0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KDQotLXBsYWlucG9zdC1hbHRlcm5hdGl2ZS1kcmZfMS0t",
+            "rfc5322Bytes": 507
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-without-recipients",
+      "doc": "A draft the renderer refuses is refused before signing.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "refused": {
+          "error": "validationFailed",
+          "message": "Draft must have between 1 and 256 recipients."
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-over-inline-cap-referenced",
+      "doc": "A save whose bytes pass the inline cap (184,320) goes up as a draft upload first (one read, one 512 KiB piece) and the save names it: save_draft_reference with the bytes' SHA-256 and length (NodeMailMutationEncoder.variant: over the inline cap).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "3"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "subject": "Scans",
+            "bodyPlain": "The scans are attached.",
+            "attachments": [
+              {
+                "id": "a1",
+                "filename": "scan.bin",
+                "mimeType": "application/octet-stream",
+                "data": "AAECAwQFBgcICQoLDA0ODw==",
+                "repeat": 9000
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiYmNjIjpbImhpZGRlbkBleGFtcGxlLnRlc3QiXSwiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjMiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjJCeXRlcyI6MTk3NjAzLCJyZmM1MzIyRGlnZXN0IjoiMTlLNDNnSDJxYmVCUFJoWUttZnlaZHVfZjBXU0RKcnZ6TVhhY3hMN080SSJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "draftID": "drf_1",
+            "expectedRevision": "3",
+            "kind": "save_draft",
+            "rfc5322Bytes": 197603,
+            "rfc5322Digest": "19K43gH2qbeBPRhYKmfyZdu_f0WSDJrvzMXacxL7O4I"
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1",
+          "POST /v1/draft-uploads/read",
+          "POST /v1/draft-uploads/chunk"
+        ]
+      }
+    },
+    {
+      "id": "send-later-save-markdown-tips-over-inline-cap",
+      "doc": "The inline cap counts the Markdown a Send Later save carries: bytes under 184,320 on their own, over it with the Markdown, go up and the save names them, still carrying the Markdown (save_draft_reference bodyMarkdown).",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "3"
+            }
+          ]
+        },
+        "includesMarkdown": true,
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Scans",
+            "bodyPlain": "The scans are attached.",
+            "bodyMarkdown": "The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. ",
+            "attachments": [
+              {
+                "id": "a1",
+                "filename": "scan.bin",
+                "mimeType": "application/octet-stream",
+                "data": "AAECAwQFBgcICQoLDA0ODw==",
+                "repeat": 8188
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiYm9keU1hcmtkb3duIjoiVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUJVYUdVZ0tpcHpZMkZ1Y3lvcUlHRnlaU0JoZEhSaFkyaGxaQzRnVkdobElDb3FjMk5oYm5NcUtpQmhjbVVnWVhSMFlXTm9aV1F1SUZSb1pTQXFLbk5qWVc1ektpb2dZWEpsSUdGMGRHRmphR1ZrTGlCVWFHVWdLaXB6WTJGdWN5b3FJR0Z5WlNCaGRIUmhZMmhsWkM0Z1ZHaGxJQ29xYzJOaGJuTXFLaUJoY21VZ1lYUjBZV05vWldRdUlGUm9aU0FxS25OallXNXpLaW9nWVhKbElHRjBkR0ZqYUdWa0xpQlVhR1VnS2lwelkyRnVjeW9xSUdGeVpTQmhkSFJoWTJobFpDNGdWR2hsSUNvcWMyTmhibk1xS2lCaGNtVWdZWFIwWVdOb1pXUXVJRlJvWlNBcUtuTmpZVzV6S2lvZ1lYSmxJR0YwZEdGamFHVmtMaUEiLCJib2R5TWFya2Rvd25CeXRlcyI6MjI0MCwiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjMiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjJCeXRlcyI6MTgzNTA1LCJyZmM1MzIyRGlnZXN0IjoibzhucU5fbUNlOExZVDZ1MkRhYXdVVGlWLVFtcjFfUFVMSDZzbXdpdVJOYyJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "bodyMarkdown": "VGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiBUaGUgKipzY2FucyoqIGFyZSBhdHRhY2hlZC4gVGhlICoqc2NhbnMqKiBhcmUgYXR0YWNoZWQuIFRoZSAqKnNjYW5zKiogYXJlIGF0dGFjaGVkLiA",
+            "bodyMarkdownBytes": 2240,
+            "draftID": "drf_1",
+            "expectedRevision": "3",
+            "kind": "save_draft",
+            "rfc5322Bytes": 183505,
+            "rfc5322Digest": "o8nqN_mCe8LYT6u2DaawUTiV-Qmr1_PULH6smwiuRNc"
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1",
+          "POST /v1/draft-uploads/read",
+          "POST /v1/draft-uploads/chunk"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-attachment-and-named-recipients",
+      "doc": "A save renders the whole draft inline: its attachment (multipart/mixed, base64) and the To and Cc display names (\"Berg, Anna\" quoted, a Unicode name RFC 2047-encoded); Bcc stays out of the bytes and in bcc.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "3"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "anna@example.test",
+              "ben@example.test"
+            ],
+            "cc": [
+              "juergen@example.test"
+            ],
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "subject": "Plan",
+            "bodyPlain": "The plan is attached.",
+            "recipientNames": {
+              "anna@example.test": "Berg, Anna",
+              "ben@example.test": "Ben Carter",
+              "juergen@example.test": "Jürgen Müller",
+              "hidden@example.test": "Hidden"
+            },
+            "attachments": [
+              {
+                "id": "a1",
+                "filename": "Plan.pdf",
+                "mimeType": "application/pdf",
+                "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiYmNjIjpbImhpZGRlbkBleGFtcGxlLnRlc3QiXSwiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjMiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nSWtKbGNtY3NJRUZ1Ym1FaUlEeGhibTVoUUdWNFlXMXdiR1V1ZEdWemRENHNJRUpsYmlCRFlYSjBaWElnUEdKbGJrQmxlR0Z0Y0d4bExuUmxjM1EtRFFwVGRXSnFaV04wT2lCUWJHRnVEUXBFWVhSbE9pQlVhSFVzSURBNElFcDFiQ0F5TURJMklESXdPakF3T2pBd0lDc3dNREF3RFFwTlpYTnpZV2RsTFVsRU9pQThaSEptWHpGQWNHeGhhVzV3YjNOMExteHZZMkZzUGcwS1RVbE5SUzFXWlhKemFXOXVPaUF4TGpBTkNrTmpPaUE5UDFWVVJpMDRQMElfVTNOUE9HTnRaR3hpYVVKT2R6ZDRjMkpIVm5rX1BTQThhblZsY21kbGJrQmxlR0Z0Y0d4bExuUmxjM1EtRFFwRGIyNTBaVzUwTFZSNWNHVTZJRzExYkhScGNHRnlkQzl0YVhobFpEc2dZbTkxYm1SaGNuazlJbkJzWVdsdWNHOXpkQzF0YVhobFpDMWtjbVpmTVNJTkNnMEtMUzF3YkdGcGJuQnZjM1F0YldsNFpXUXRaSEptWHpFTkNrTnZiblJsYm5RdFZIbHdaVG9nZEdWNGRDOXdiR0ZwYmpzZ1kyaGhjbk5sZEQxMWRHWXRPQTBLUTI5dWRHVnVkQzFVY21GdWMyWmxjaTFGYm1OdlpHbHVaem9nTjJKcGRBMEtEUXBVYUdVZ2NHeGhiaUJwY3lCaGRIUmhZMmhsWkM0TkNpMHRjR3hoYVc1d2IzTjBMVzFwZUdWa0xXUnlabDh4RFFwRGIyNTBaVzUwTFZSNWNHVTZJR0Z3Y0d4cFkyRjBhVzl1TDNCa1pqc2dibUZ0WlQwaVVHeGhiaTV3WkdZaURRcERiMjUwWlc1MExWUnlZVzV6Wm1WeUxVVnVZMjlrYVc1bk9pQmlZWE5sTmpRTkNrTnZiblJsYm5RdFJHbHpjRzl6YVhScGIyNDZJR0YwZEdGamFHMWxiblE3SUdacGJHVnVZVzFsUFNKUWJHRnVMbkJrWmlJTkNnMEtTbFpDUlZKcE1IaE1hbEZMVFZOQmQwbEhPV2xoYVVFNFVFTkJkbFpJYkhkYVUwRjJVVEpHTUZsWGVIWmFlVUVyVUdsQ2JHSnRVblpaYlc5TFpFaEthR0ZYZUd4amFVRTRVRU5CZGcwS1ZXMDVkbVJEUVhoSlJFRm5WV2xCSzFCbmIyeEtWVlpRVW1kdlBRMEtMUzF3YkdGcGJuQnZjM1F0YldsNFpXUXRaSEptWHpFdExRIiwicmZjNTMyMkJ5dGVzIjo3NTR9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "draftID": "drf_1",
+            "expectedRevision": "3",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogIkJlcmcsIEFubmEiIDxhbm5hQGV4YW1wbGUudGVzdD4sIEJlbiBDYXJ0ZXIgPGJlbkBleGFtcGxlLnRlc3Q-DQpTdWJqZWN0OiBQbGFuDQpEYXRlOiBUaHUsIDA4IEp1bCAyMDI2IDIwOjAwOjAwICswMDAwDQpNZXNzYWdlLUlEOiA8ZHJmXzFAcGxhaW5wb3N0LmxvY2FsPg0KTUlNRS1WZXJzaW9uOiAxLjANCkNjOiA9P1VURi04P0I_U3NPOGNtZGxiaUJOdzd4c2JHVnk_PSA8anVlcmdlbkBleGFtcGxlLnRlc3Q-DQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9taXhlZDsgYm91bmRhcnk9InBsYWlucG9zdC1taXhlZC1kcmZfMSINCg0KLS1wbGFpbnBvc3QtbWl4ZWQtZHJmXzENCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogN2JpdA0KDQpUaGUgcGxhbiBpcyBhdHRhY2hlZC4NCi0tcGxhaW5wb3N0LW1peGVkLWRyZl8xDQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL3BkZjsgbmFtZT0iUGxhbi5wZGYiDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCkNvbnRlbnQtRGlzcG9zaXRpb246IGF0dGFjaG1lbnQ7IGZpbGVuYW1lPSJQbGFuLnBkZiINCg0KSlZCRVJpMHhMalFLTVNBd0lHOWlhaUE4UENBdlZIbHdaU0F2UTJGMFlXeHZaeUErUGlCbGJtUnZZbW9LZEhKaGFXeGxjaUE4UENBdg0KVW05dmRDQXhJREFnVWlBK1Bnb2xKVVZQUmdvPQ0KLS1wbGFpbnBvc3QtbWl4ZWQtZHJmXzEtLQ",
+            "rfc5322Bytes": 754
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "send-at-the-node-revision",
+      "doc": "send reads the draft and signs at its revision.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "send",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjYiLCJraW5kIjoic2VuZCJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "6",
+            "kind": "send"
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "send-of-a-scheduled-draft",
+      "doc": "A draft held for Send Later is refused (Send Now goes through its job).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "send_scheduled",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "send",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "refused": {
+          "error": "validationFailed",
+          "message": "This message is scheduled. Use Send Now in Scheduled."
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "send-of-an-unknown-draft",
+      "doc": "send of a draft the Node doesn't know.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "send",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      },
+      "expect": {
+        "refused": {
+          "error": "notFound"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "send-operation-at-the-approved-revision",
+      "doc": "sendOperation signs at the approved save's revision, not the Node's (testASendIsBoundToTheApprovedSaveRevision).",
+      "input": {
+        "kind": "encode",
+        "call": "sendOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "10"
+            }
+          ]
+        },
+        "draftID": "drf_1",
+        "expectedRevision": "8"
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjgiLCJraW5kIjoic2VuZCJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "8",
+            "kind": "send"
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "send-operation-invalid-revision",
+      "doc": "sendOperation refuses a revision that isn't a number.",
+      "input": {
+        "kind": "encode",
+        "call": "sendOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "draftID": "drf_1",
+        "expectedRevision": "x"
+      },
+      "expect": {
+        "refused": {
+          "error": "validationFailed",
+          "message": "Invalid draft revision."
+        },
+        "requests": []
+      }
+    },
+    {
+      "id": "send-operation-legacy",
+      "doc": "sendOperation over the legacy assignments.",
+      "input": {
+        "kind": "encode",
+        "call": "sendOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "legacy": true,
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "draftID": "drf_1",
+        "expectedRevision": "8"
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjgiLCJraW5kIjoic2VuZCJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "8",
+            "kind": "send"
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/mailboxes/assignments"
+        ]
+      }
+    },
+    {
+      "id": "delete-draft-at-the-saved-revision",
+      "doc": "deleteDraft signs at the revision this composer saved, when the Node holds it appended.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "6"
+          }
+        ]
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjYiLCJraW5kIjoiZGVsZXRlX2RyYWZ0In0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "6",
+            "kind": "delete_draft"
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "delete-draft-never-saved",
+      "doc": "deleteDraft of a draft this encoder never saved is refused.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        }
+      },
+      "expect": {
+        "refused": {
+          "error": "validationFailed",
+          "message": "Save this draft before deleting it from your server."
+        },
+        "requests": [
+          "GET /v1/mail/accounts"
+        ]
+      }
+    },
+    {
+      "id": "delete-draft-changed-elsewhere",
+      "doc": "deleteDraft refuses a draft another device changed.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "8"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "6"
+          }
+        ]
+      },
+      "expect": {
+        "refused": {
+          "error": "validationFailed",
+          "message": "This draft changed on another device. Reopen it before deleting."
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "delete-draft-not-ready",
+      "doc": "deleteDraft refuses a draft that isn't appended yet.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "append_pending",
+              "revision": "1"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "1"
+          }
+        ]
+      },
+      "expect": {
+        "refused": {
+          "error": "validationFailed",
+          "message": "The Plainpost Sync draft is not ready to delete."
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    },
+    {
+      "id": "ledger-is-per-mailbox",
+      "doc": "A revision held for another mailbox doesn't count: the draft is read.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "B",
+            "revision": "8"
+          }
+        ]
+      },
+      "expect": {
+        "canonicalBase64": "eyJhY2NvdW50SUQiOiIwMDExMjIzMy00NDU1LTY2NzctODg5OS1hYWJiY2NkZGVlZmYiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjQiLCJjbGllbnRJRCI6IjExMTExMTExLTIyMjItMzMzMy04NDQ0LTU1NTU1NTU1NTU1NSIsImlkZW1wb3RlbmN5S2V5IjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGUxIiwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDA4OjAwOjAwWiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJub2RlSUQiOiI0MDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDA5MTciLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyZl8xIiwiZXhwZWN0ZWRSZXZpc2lvbiI6IjYiLCJraW5kIjoic2F2ZV9kcmFmdCIsInJmYzUzMjIiOiJSbkp2YlRvZ2RYTmxjakJBWlhoaGJYQnNaUzUwWlhOMERRcFViem9nZEc5QVpYaGhiWEJzWlM1MFpYTjBEUXBUZFdKcVpXTjBPaUJNZFc1amFBMEtSR0YwWlRvZ1ZHaDFMQ0F3T0NCS2RXd2dNakF5TmlBeU1Eb3dNRG93TUNBck1EQXdNQTBLVFdWemMyRm5aUzFKUkRvZ1BHUnlabDh4UUhCc1lXbHVjRzl6ZEM1c2IyTmhiRDROQ2sxSlRVVXRWbVZ5YzJsdmJqb2dNUzR3RFFwRGIyNTBaVzUwTFZSNWNHVTZJSFJsZUhRdmNHeGhhVzQ3SUdOb1lYSnpaWFE5ZFhSbUxUZ05Da052Ym5SbGJuUXRWSEpoYm5ObVpYSXRSVzVqYjJScGJtYzZJRGRpYVhRTkNnMEtVMmhoYkd3Z2QyVWdiV1ZsZENCaGRDQnViMjl1UHciLCJyZmM1MzIyQnl0ZXMiOjI1Nn0sInRydXN0RXBvY2giOiIxIn0=",
+        "operation": {
+          "accountID": "00112233-4455-6677-8899-aabbccddeeff",
+          "actor": {
+            "origin": "human"
+          },
+          "authorityEpoch": "4",
+          "clientID": "11111111-2222-3333-8444-555555555555",
+          "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+          "issuedAt": "<issued-at>",
+          "kind": "node-sync.operation.v2",
+          "logicalMailboxID": "ERERERERERERERERERERERERERERERERERERERERERE",
+          "nodeID": "40000000-0000-4000-8000-000000000917",
+          "operation": {
+            "draftID": "drf_1",
+            "expectedRevision": "6",
+            "kind": "save_draft",
+            "rfc5322": "RnJvbTogdXNlcjBAZXhhbXBsZS50ZXN0DQpUbzogdG9AZXhhbXBsZS50ZXN0DQpTdWJqZWN0OiBMdW5jaA0KRGF0ZTogVGh1LCAwOCBKdWwgMjAyNiAyMDowMDowMCArMDAwMA0KTWVzc2FnZS1JRDogPGRyZl8xQHBsYWlucG9zdC5sb2NhbD4NCk1JTUUtVmVyc2lvbjogMS4wDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IDdiaXQNCg0KU2hhbGwgd2UgbWVldCBhdCBub29uPw",
+            "rfc5322Bytes": 256
+          },
+          "trustEpoch": "1"
+        },
+        "requests": [
+          "GET /v1/mail/accounts",
+          "GET /v1/drafts/drf_1"
+        ]
+      }
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import Foundation
 import PlainpostAccountProtocol
 import PlainpostCore
+import PlainpostNotificationAvatar
 
 #if canImport(UserNotifications)
 @preconcurrency import UserNotifications
@@ -13,6 +14,11 @@ public struct PlainpostNotification: Equatable, Sendable {
     public let categoryIdentifier: String
     public let userInfo: [String: String]
     public let playsSound: Bool
+    /// New mail's sender, with the photo the system shows in place of the app icon (a
+    /// communication notification). Nil when the alert names no sender.
+    public let sender: NotificationSender?
+    /// Groups the sender's alerts for the system: opaque, never a mail ID.
+    public let conversationIdentifier: String?
 
     public init(
         id: String,
@@ -20,7 +26,9 @@ public struct PlainpostNotification: Equatable, Sendable {
         body: String,
         categoryIdentifier: String,
         userInfo: [String: String],
-        playsSound: Bool = true
+        playsSound: Bool = true,
+        sender: NotificationSender? = nil,
+        conversationIdentifier: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,6 +36,8 @@ public struct PlainpostNotification: Equatable, Sendable {
         self.categoryIdentifier = categoryIdentifier
         self.userInfo = userInfo
         self.playsSound = playsSound
+        self.sender = sender
+        self.conversationIdentifier = conversationIdentifier
     }
 
     public static func pendingSendApproval(request: SendRequest, input: ComposerDraftInput) -> PlainpostNotification {
@@ -130,11 +140,29 @@ public struct PlainpostNotification: Equatable, Sendable {
         PlainpostNotification(
             id: "sync-failed-\(account.id.rawValue)-\(UUID().uuidString)",
             title: "Mail sync failed",
-            body: "Plainpost could not update \(account.email.rawValue). Check Diagnostics for details.",
-            categoryIdentifier: "sync_failed",
+            body: "Plainpost couldn’t update \(account.email.rawValue). Open it to see what’s wrong.",
+            categoryIdentifier: PlainpostSyncFailureTap.categoryIdentifier,
             userInfo: ["account_id": account.id.rawValue],
             playsSound: PlainpostNotificationPreference.notificationSoundsEnabled
         )
+    }
+
+    /// The one alert of an account's sync failure (`SyncFailureAlerts`): what's wrong and what
+    /// to do, under one identifier per account, so a later one replaces it and recovery
+    /// withdraws it.
+    public static func syncFailed(accountID: AccountID, message: String) -> PlainpostNotification {
+        PlainpostNotification(
+            id: syncFailedID(accountID),
+            title: "Mail sync failed",
+            body: message,
+            categoryIdentifier: PlainpostSyncFailureTap.categoryIdentifier,
+            userInfo: ["account_id": accountID.rawValue],
+            playsSound: PlainpostNotificationPreference.notificationSoundsEnabled
+        )
+    }
+
+    public static func syncFailedID(_ accountID: AccountID) -> String {
+        "sync-failed-\(accountID.rawValue)"
     }
 }
 
@@ -142,8 +170,44 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
+/// A tap on "Mail sync failed" opens that account's Settings page, where its banner says what's
+/// wrong and offers the fix (Sign in again, Enter Password). The tap that launches the app waits
+/// here until a mail window can open Settings (`MailSession.openSettingsDestination`).
+@MainActor
+public enum PlainpostSyncFailureTap {
+    public nonisolated static let categoryIdentifier = "sync_failed"
+    static let notification = Notification.Name("PlainpostSyncFailureTapped")
+    private(set) static var pending: AccountID?
+
+    /// Called with a tapped notification; true when it was a sync failure, which has no message to open.
+    @discardableResult
+    public static func handle(categoryIdentifier: String, userInfo: [AnyHashable: Any]) -> Bool {
+        guard categoryIdentifier == Self.categoryIdentifier else { return false }
+        guard let raw = userInfo["account_id"] as? String, !raw.isEmpty else { return true }
+        pending = AccountID(rawValue: raw)
+        NotificationCenter.default.post(name: notification, object: nil)
+        return true
+    }
+
+    static func consume() -> AccountID? {
+        defer { pending = nil }
+        return pending
+    }
+
+    /// The page a tap opens: the account's own page while it is on this device, else Accounts.
+    static func destination(for accountID: AccountID, accounts: [AccountID]) -> PlainpostSettingsDestination {
+        accounts.contains(accountID) ? .account(accountID) : .section(.accounts)
+    }
+}
+
 public protocol LocalNotificationScheduling: Sendable {
     func schedule(_ notification: PlainpostNotification) async throws
+    /// Removes the notifications with these identifiers, delivered or pending.
+    func withdraw(ids: [String]) async
+}
+
+public extension LocalNotificationScheduling {
+    func withdraw(ids: [String]) async {}
 }
 
 public struct NoopLocalNotificationScheduler: LocalNotificationScheduling {
@@ -174,20 +238,21 @@ protocol SystemNotificationCenterAdapting: Sendable {
     /// The message tokens of the notifications still in Notification Center: a push names
     /// `plainpost.deepLinkToken`, a local alert `plainpost.openToken`.
     func deliveredMessageTokens() async -> Set<String>
+    /// Removes delivered and pending notifications by identifier.
+    func remove(identifiers: [String]) async
 }
 
 extension SystemNotificationCenterAdapting {
     func deliveredMessageTokens() async -> Set<String> { [] }
+    func remove(identifiers: [String]) async {}
 }
 
 public enum PlainpostNotificationPreference {
-    public static let newMailKey = "Plainpost.notifications.newMail"
-    public static let newMailPreviewKey = "Plainpost.notifications.newMailPreview"
-    public static let notificationSoundsKey = "Plainpost.notifications.sounds"
+    public static let newMailPreviewKey = PlainpostNotificationPreferenceKeys.newMailPreview
+    public static let notificationSoundsKey = PlainpostNotificationPreferenceKeys.sounds
     public static let pendingSendApprovalsKey = "Plainpost.notifications.pendingSendApprovals"
     public static let syncFailuresKey = "Plainpost.notifications.syncFailures"
 
-    public static var newMailEnabled: Bool { value(forKey: newMailKey, default: true) }
     public static var newMailPreviewEnabled: Bool { value(forKey: newMailPreviewKey, default: true) }
     public static var notificationSoundsEnabled: Bool { value(forKey: notificationSoundsKey, default: true) }
     public static var syncFailuresEnabled: Bool { value(forKey: syncFailuresKey, default: true) }
@@ -198,10 +263,9 @@ public enum PlainpostNotificationPreference {
 
     public static func isEnabled(categoryIdentifier: String) -> Bool {
         switch categoryIdentifier {
-        case "new_mail": newMailEnabled
         case "send_approval": pendingSendApprovalsEnabled
         case "sync_completed": false
-        case "sync_failed": syncFailuresEnabled
+        case PlainpostSyncFailureTap.categoryIdentifier: syncFailuresEnabled
         default: true
         }
     }
@@ -276,6 +340,12 @@ final class SystemUserNotificationCenterAdapter: SystemNotificationCenterAdaptin
         })
     }
 
+    func remove(identifiers: [String]) async {
+        guard let center, !identifiers.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+    }
+
     func add(_ notification: PlainpostNotification) async throws {
         guard let center else { throw SystemNotificationCenterFailure.permanent }
         let content = UNMutableNotificationContent()
@@ -286,9 +356,17 @@ final class SystemUserNotificationCenterAdapter: SystemNotificationCenterAdaptin
         if let resourceName = PlainpostNotificationSound.resolveResourceName(for: notification) {
             content.sound = UNNotificationSound(named: UNNotificationSoundName(resourceName))
         }
+        // New mail from a named sender shows the sender's photo (both apps).
+        let presented: UNNotificationContent
+        if let sender = notification.sender {
+            presented = await CommunicationNotification.updating(
+                content, sender: sender, conversationIdentifier: notification.conversationIdentifier)
+        } else {
+            presented = content
+        }
         let request = UNNotificationRequest(
             identifier: notification.id,
-            content: content,
+            content: presented,
             trigger: nil
         )
         do {
@@ -335,6 +413,10 @@ public final class UserNotificationsLocalScheduler: LocalNotificationScheduling,
             throw LocalNotificationError.authorizationDenied
         }
         try await adapter.add(notification)
+    }
+
+    public func withdraw(ids: [String]) async {
+        await adapter.remove(identifiers: ids)
     }
 }
 #endif

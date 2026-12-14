@@ -403,7 +403,7 @@ final class LocalMailTranslationServiceTests: XCTestCase {
 
     func testTranslationBatchesReserveHalfTheContextForPromptAndResponse() async throws {
         let paragraphs = (0..<6).map { index in
-            "<p>\(String(repeating: String(index), count: 1_000))</p>"
+            "<p>\(String(repeating: String(UnicodeScalar(UInt8(97 + index))), count: 1_000))</p>"
         }.joined()
         let message = Self.message(body: "Large email", bodyHTML: paragraphs)
         let store = InMemoryMailStore(messages: [message])

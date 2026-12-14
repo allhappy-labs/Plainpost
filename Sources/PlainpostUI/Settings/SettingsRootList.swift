@@ -2,6 +2,7 @@ import PlainpostAccountRuntime
 import PlainpostAccounts
 import PlainpostCore
 import PlainpostDB
+import PlainpostNodeTransport
 import SwiftUI
 
 /// One mail account in the settings root: a direct account, or a Node account when a Sync Node
@@ -33,7 +34,7 @@ struct SettingsAccountRow: Identifiable, Equatable {
         if !nodeAccounts.isEmpty {
             return nodeAccounts.map {
                 SettingsAccountRow(destination: .nodeAccount($0.logicalMailboxID), title: $0.providerIdentity,
-                                   subtitle: "Via Sync Node", needsAttention: $0.state != .ready)
+                                   subtitle: "Via \(NodeWording.current.productName)", needsAttention: $0.state != .ready)
             }
         }
         return directAccounts.map { account in
@@ -41,7 +42,7 @@ struct SettingsAccountRow: Identifiable, Equatable {
                 destination: .account(account.id),
                 title: account.email.rawValue,
                 subtitle: viaSyncNode(account.id)
-                    ? "Via Sync Node" : providerName(account, method: authenticationMethod(account.id)),
+                    ? "Via \(NodeWording.current.productName)" : providerName(account, method: authenticationMethod(account.id)),
                 needsAttention: needsReauthorization(account.id)
             )
         }
@@ -85,7 +86,25 @@ struct SettingsAccountRow: Identifiable, Equatable {
         if method == .microsoftOAuth || MailProviderProfile.microsoft.matches(account) { return "Microsoft" }
         if MailProviderProfile.gmail.matches(account) { return "Gmail" }
         if MailProviderProfile.icloud.matches(account) { return "iCloud" }
-        return "IMAP"
+        // A password account: its provider's name, or else its address's domain. Never "IMAP".
+        return MailProviderCatalog.name(forHost: account.imapHost) ?? domain(of: account)
+    }
+
+    /// A Node account's provider. The app knows no host for it, so the address's domain stands
+    /// in for one: a known provider's name, or else the domain. Never "IMAP".
+    static func providerName(nodeAccount account: NodeMailAccount) -> String {
+        if account.providerKind == "gmail" { return "Gmail" }
+        let domain = domain(ofAddress: account.providerIdentity)
+        return MailProviderCatalog.name(forHost: domain) ?? domain
+    }
+
+    private static func domain(of account: Account) -> String {
+        domain(ofAddress: account.email.rawValue)
+    }
+
+    private static func domain(ofAddress address: String) -> String {
+        guard let at = address.lastIndex(of: "@") else { return address }
+        return address[address.index(after: at)...].lowercased()
     }
 }
 
@@ -98,7 +117,7 @@ enum SettingsRootListNavigation: Equatable {
     case push
 }
 
-/// The settings root. Accounts come first, then the Mail, Plainpost and Troubleshooting groups.
+/// The settings root. Accounts come first, then the Mail, Plainpost and Advanced groups.
 struct SettingsRootList: View {
     @Environment(\.plainpostSettingsHost) private var settingsHost
     @Binding var selection: PlainpostSettingsDestination?
@@ -118,9 +137,7 @@ struct SettingsRootList: View {
     var body: some View {
         switch navigation {
         case .selection:
-            List(selection: $selection) { groups }
-                .listStyle(.sidebar)
-                .scrollContentBackground(.hidden)
+            selectionList
         case .push:
             List { groups }
                 #if os(iOS)
@@ -129,28 +146,57 @@ struct SettingsRootList: View {
         }
     }
 
-    @ViewBuilder private var groups: some View {
-        ForEach(PlainpostSettingsGroup.allCases) { group in
+    @ViewBuilder var groups: some View {
+        ForEach(shownGroups) { group in
             Section {
                 if group == .accounts {
                     ForEach(accountRows) { row in
                         link(row.destination, id: row.accessibilityIdentifier) {
-                            SettingsAccountRowLabel(row: row)
+                            SettingsAccountRowLabel(
+                                row: row, isSelected: isSelected(row.destination), isSidebar: navigation == .selection)
                         }
                     }
                     link(.section(.accounts), id: Self.identifier(.accounts)) {
-                        Label(PlainpostSettingsSection.accounts.title, systemImage: PlainpostSettingsSection.accounts.systemImage)
+                        Label { Text(PlainpostSettingsSection.accounts.title) } icon: {
+                            IconTile(
+                                symbol: PlainpostSettingsSection.accounts.systemImage, size: .small,
+                                style: .glyph(isSelected: isSelected(.section(.accounts)))
+                            )
+                        }
                     }
                 }
-                ForEach(group.sections) { section in
+                ForEach(sections(in: group)) { section in
                     link(.section(section), id: Self.identifier(section)) {
-                        Label(section.title, systemImage: section.systemImage)
+                        Label { Text(section.title) } icon: {
+                            IconTile(symbol: section.systemImage, size: .small, style: .glyph(isSelected: isSelected(.section(section))))
+                        }
                     }
                 }
             } header: {
                 if let title = group.title { Text(title) }
             }
         }
+    }
+
+    /// The groups as sections. The sidebar (`.selection`) has no untitled group: one draws a
+    /// header-sized gap with no header (r6, two reviewers), so its rows (Advanced) end the group
+    /// before it. Pushed lists keep it as its own inset group.
+    var shownGroups: [PlainpostSettingsGroup] {
+        guard navigation == .selection else { return PlainpostSettingsGroup.allCases }
+        return PlainpostSettingsGroup.allCases.filter { $0.title != nil }
+    }
+
+    func sections(in group: PlainpostSettingsGroup) -> [PlainpostSettingsSection] {
+        guard navigation == .selection else { return group.sections }
+        let all = PlainpostSettingsGroup.allCases
+        guard let index = all.firstIndex(of: group) else { return group.sections }
+        let following = all[all.index(after: index)...].prefix { $0.title == nil }
+        return group.sections + following.flatMap(\.sections)
+    }
+
+    /// Only the Mac sidebar marks its chosen row's glyph; pushed rows have no selection.
+    private func isSelected(_ destination: PlainpostSettingsDestination) -> Bool {
+        navigation == .selection && selection == destination
     }
 
     @ViewBuilder
@@ -177,22 +223,30 @@ struct SettingsRootList: View {
 
 private struct SettingsAccountRowLabel: View {
     let row: SettingsAccountRow
+    var isSelected = false
+    /// A sidebar column (the Mac, the iPad) keeps the address to one line; the iPhone's pushed
+    /// list has the width for a second.
+    var isSidebar = true
 
     var body: some View {
         HStack {
             Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).lineLimit(1)
-                    Text(row.subtitle).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xxs) {
+                    if isSidebar {
+                        // The middle goes first, so the domain stays readable in a narrow sidebar.
+                        Text(row.title).lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Text(identifier: row.title).identifierWrapping()
+                    }
+                    SettingsAccountSubtitle(text: row.subtitle)
                 }
             } icon: {
-                Image(systemName: "envelope")
+                IconTile(symbol: SettingsSymbols.account, size: .small, style: .glyph(isSelected: isSelected))
             }
+            .help(row.title)
             Spacer(minLength: 0)
             if row.needsAttention {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel("Needs attention")
+                SettingsAttentionMark()
             }
         }
     }
@@ -209,6 +263,30 @@ public extension PlainpostSettingsDestination {
             accountSetup.accounts.first { $0.id == id }?.email.rawValue ?? PlainpostSettingsSection.accounts.title
         case .nodeAccount(let id):
             nodeAccounts.first { $0.logicalMailboxID == id }?.providerIdentity ?? PlainpostSettingsSection.accounts.title
+        }
+    }
+}
+
+/// An account page's heading: the account's name as the title and its address beside the
+/// provider under it, so the title doesn't repeat the sidebar's address (r10). An account with
+/// no name of its own (or its address as its name) is titled by its address.
+struct SettingsAccountHeading: Equatable {
+    let title: String
+    let subtitle: String
+
+    init(title: String, subtitle: String) {
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    init(name: String?, email: String, provider: String) {
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if name.isEmpty || name.caseInsensitiveCompare(email) == .orderedSame {
+            title = email
+            subtitle = provider
+        } else {
+            title = name
+            subtitle = provider.isEmpty ? email : "\(email) · \(provider)"
         }
     }
 }

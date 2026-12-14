@@ -1,8 +1,26 @@
-# Plainpost Node Backup Container v1
+# Plainpost Node Backup Container v2
 
 This document defines the one-account, one-node encrypted backup container.
-The backup key is an externally mounted, exactly 32-byte AES-256 key. The
-format does not derive or persist that key.
+The backup key is an externally mounted, exactly 32-byte root key, which the
+format never persists.
+
+- **v2** (the only version read or written): the container's AES-256-GCM key is
+  `HKDF-SHA256(ikm = root, salt = none, info = "Plainpost.SyncNode.KeyPurpose.v1" || 0x00 || "backup-container" || 0x00 || u8(1))`,
+  the purpose key of `internal/node/keyderivation` (`DerivePurposeKey(root, "backup-container")`),
+  so the root is only ever an HKDF input, as for every other durable consumer.
+- **v1** (removed): the root itself was the AES-256-GCM key. Reading v1 was
+  removed with SEC-6's root-key cleanup (#11), after the owner cutover erased
+  and re-set-up the self-hosted Node, so no v1 backup was left to restore. A
+  reader refuses a v1 header with `ErrLegacyContainer` ("backup container v1 is
+  no longer supported"), before any key is used; a restore of it fails at
+  `reader-open` with the same reason.
+
+Apart from the key, the version byte in the header and the AAD label below,
+v1 was identical to v2. Fixtures: `fixtures/backup-v2.json` (written byte for
+byte, and read) and `fixtures/backup-v1.json` (refused), both under the test
+root key `0102…20`; `backup-v2.json` also records the derived
+`containerKeyHex`. Reader: `TestVectorBackupContainer` in
+`Services/PlainpostGo/internal/node/backup`.
 
 ## Security properties
 
@@ -11,7 +29,7 @@ format does not derive or persist that key.
   metadata is the fixed format header and random nonce namespace.
 - Each writer samples one random 8-byte nonce namespace. GCM nonces are the
   namespace followed by a big-endian 32-bit counter. Counter zero is unused
-  and reserved in v1; chunk counters begin at one, the manifest consumes the
+  and reserved; chunk counters begin at one, the manifest consumes the
   next counter, and the final record consumes the one after that. A writer
   fails before it could reuse a counter.
 - Plaintext payload records are at most 4,194,304 bytes.
@@ -22,7 +40,7 @@ All integer fields are unsigned big-endian unless stated otherwise. A `LP(x)`
 field is `u32(len(x)) || x`.
 
 ```
-header := "PLAINPOST-NODE-BACKUP" || u8(1) || nonceNamespace[8]
+header := "PLAINPOST-NODE-BACKUP" || u8(version) || nonceNamespace[8]   ; version 2 (1 is refused)
 record := u8(type) || u32(counter) || u32(ciphertextLength) || ciphertext
 container := header || chunkRecord* || manifestRecord || finalRecord
 ```
@@ -46,7 +64,10 @@ accountUUID[16] || nodeUUID[16] || trustEpoch u64 || trustCommitDigest[32]
 Entries are non-empty UTF-8 names with no NUL, at most 1,024 bytes, sort
 strictly by name, and have no duplicates. Entry mode is exactly regular-file
 permission mode `0600` (no file-type, group/other, or execute bits). Each
-entry SHA-256 digest is non-zero. A manifest has at most 4,096 entries.
+entry SHA-256 digest is non-zero. A manifest has at most 131,072 entries and
+its encoded form at most 33,554,432 bytes (32 MiB); a writer refuses a larger
+one, since no reader opens it. Binaries before 2026-11 refused more than 4,096
+entries or 8 MiB.
 `createdAt` is UTC at whole-second precision. Account and node identities are
 non-zero canonical UUID values; the trust epoch, schema version, and PostgreSQL
 major version are non-zero.
@@ -56,7 +77,7 @@ major version are non-zero.
 Let:
 
 ```
-baseAAD := LP("Plainpost.NodeBackup.AAD.v1") || LP(header)
+baseAAD := LP("Plainpost.NodeBackup.AAD.v2") || LP(header)
 manifestDigest := SHA-256(canonicalManifestPlaintext)
 prefixDigest := SHA-256(header || chunkRecord* || manifestRecord)
 ```

@@ -15,6 +15,12 @@ public struct PlainpostNodeMailModeStatus: Equatable, Sendable, Codable, CustomS
         case updateRequired = "update_required"
         /// The Node answered `unauthorized`; the app shows "Reconnect Sync Node".
         case reconnectRequired = "reconnect_required"
+        /// The Node refuses this device's signed requests because the device clock is more than 4 minutes off its
+        /// own (the core's `clockWrong`, ENG-4): reconnecting can't help, correcting the date and time does.
+        case clockWrong = "clock_wrong"
+        /// The Node serves no client at this app's protocol level (the core's `appUpdateRequired`, the version
+        /// handshake): the person has to update Plainpost. Mail stays on the Node meanwhile.
+        case appUpdateRequired = "app_update_required"
     }
 
     /// Upper bound for either count on the wire.
@@ -37,26 +43,4 @@ public struct PlainpostNodeMailModeStatus: Equatable, Sendable, Codable, CustomS
     public var description: String {
         "PlainpostNodeMailModeStatus(state: \(state.rawValue), nodeBackedAccountCount: \(nodeBackedAccountCount), waitingIntentCount: \(waitingIntentCount))"
     }
-
-    public func dto() throws -> PlainpostNodeMailModeStatusDTO {
-        guard let dto = PlainpostNodeMailModeStatusDTO(
-            schemaVersion: 1,
-            state: state.rawValue,
-            nodeBackedAccountCount: nodeBackedAccountCount,
-            waitingIntentCount: waitingIntentCount
-        ) else { throw PlainpostServiceClientError.operationFailed }
-        return dto
-    }
-
-    /// Decodes the XPC reply; an unknown state is a service failure.
-    public init(dto: PlainpostNodeMailModeStatusDTO) throws {
-        guard dto.schemaVersion == 1,
-              let state = State(rawValue: dto.state),
-              (0...Self.maximumCount).contains(dto.nodeBackedAccountCount),
-              (0...Self.maximumCount).contains(dto.waitingIntentCount)
-        else { throw PlainpostServiceClientError.operationFailed }
-        self.init(state: state, nodeBackedAccountCount: dto.nodeBackedAccountCount, waitingIntentCount: dto.waitingIntentCount)
-    }
 }
-
-extension PlainpostNodeMailModeStatusDTO: @retroactive @unchecked Sendable {}

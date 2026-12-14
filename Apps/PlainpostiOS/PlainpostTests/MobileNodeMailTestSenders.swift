@@ -205,9 +205,9 @@ struct MobileNodeMailTestBackend: Sendable {
             _ = try NodeSyncCodec.decodeSnapshotRequest(body)
             return response(200, try NodeSyncCodec.encodeSnapshotPage(try NodeSyncSnapshotPage(messages: [], nextCursor: "", revision: "1")))
         case "/v1/search":
-            let request = try NodeSyncCodec.decodeSearchRequest(body)
+            let request = try NodeSyncCodec.decodeSearchRequestV2(body)
             guard request.logicalMailboxIDs.allSatisfy({ account($0) != nil }) else { return try problem(403, .unauthorized) }
-            return response(200, try NodeSyncCodec.encodeSearchPage(try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "1")))
+            return response(200, try NodeSyncCodec.encodeSearchPageV2(try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "1", bodySearched: true, owners: [])))
         case "/v1/status":
             let primary = accounts.first(where: \.primary)
             let status = try NodeSyncStatusResult(
@@ -225,7 +225,7 @@ struct MobileNodeMailTestBackend: Sendable {
             guard let owner = account(operation.unsigned.logicalMailboxID),
                   owner.authorityEpoch == operation.unsigned.authorityEpoch else { return try problem(403, .unauthorized) }
             mutationLogicalMailboxIDs.append(operation.unsigned.logicalMailboxID)
-            if case let .saveDraft(draftID, expectedRevision, _, _) = operation.unsigned.operation, let expected = UInt64(expectedRevision) {
+            if case let .saveDraft(draftID, expectedRevision, _, _, _) = operation.unsigned.operation, let expected = UInt64(expectedRevision) {
                 draftRevisions[draftID] = expected + 2
             }
             let result = try NodeSyncMutationResult(idempotencyKey: operation.unsigned.idempotencyKey, state: "applied")

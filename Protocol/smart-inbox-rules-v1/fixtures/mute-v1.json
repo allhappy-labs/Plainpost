@@ -1,0 +1,1856 @@
+{
+  "kind": "smart-inbox-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Mute: MuteRuleFactory's rules, which rules are mutes (MailRule.muteTarget), conversation roots, and MuteRuleIndex lookups. Captured from Swift; read by Tests/PlainpostCoreTests/SmartInboxRulesVectorTests.swift, and by Services/PlainpostGo/core/policy/triage (MakeMuteRule, MuteTargetOf, MuteRootMessageID, MuteIndex).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "mute-thread-rule",
+      "doc": "Muting a thread: its root in its account, Skip Inbox and Suppress Notification.",
+      "input": {
+        "op": "rule",
+        "target": {
+          "kind": "thread",
+          "rootMessageID": " <Root@X.com> ",
+          "subject": "  Plans ",
+          "accountID": "acc-work"
+        }
+      },
+      "expect": {
+        "rule": {
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "conditions": [
+            {
+              "field": "thread",
+              "operator": "threadIs",
+              "value": "root@x.com"
+            }
+          ],
+          "isEnabled": true,
+          "labelIDs": [],
+          "name": "Muted: Plans",
+          "scope": {
+            "accountID": "acc-work",
+            "kind": "account"
+          }
+        }
+      }
+    },
+    {
+      "id": "mute-thread-rule-no-subject",
+      "doc": "A thread without a subject is named (No subject).",
+      "input": {
+        "op": "rule",
+        "target": {
+          "kind": "thread",
+          "rootMessageID": "root@x.com",
+          "subject": " ",
+          "accountID": "acc-work"
+        }
+      },
+      "expect": {
+        "rule": {
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "conditions": [
+            {
+              "field": "thread",
+              "operator": "threadIs",
+              "value": "root@x.com"
+            }
+          ],
+          "isEnabled": true,
+          "labelIDs": [],
+          "name": "Muted: (No subject)",
+          "scope": {
+            "accountID": "acc-work",
+            "kind": "account"
+          }
+        }
+      }
+    },
+    {
+      "id": "mute-sender-rule",
+      "doc": "Muting a sender: its address in every account.",
+      "input": {
+        "op": "rule",
+        "target": {
+          "kind": "sender",
+          "address": " Anna <Anna@X.com> "
+        }
+      },
+      "expect": {
+        "rule": {
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "anna@x.com"
+            }
+          ],
+          "isEnabled": true,
+          "labelIDs": [],
+          "name": "Muted: anna@x.com",
+          "scope": {
+            "kind": "allAccounts"
+          }
+        }
+      }
+    },
+    {
+      "id": "mute-target-thread",
+      "doc": "A thread mute reads its subject back from the name.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r1",
+          "name": "Muted: Plans",
+          "isEnabled": true,
+          "scope": {
+            "kind": "account",
+            "accountID": "acc-work"
+          },
+          "conditions": [
+            {
+              "field": "thread",
+              "operator": "threadIs",
+              "value": "root@x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": {
+          "accountID": "acc-work",
+          "kind": "thread",
+          "rootMessageID": "root@x.com",
+          "subject": "Plans"
+        }
+      }
+    },
+    {
+      "id": "mute-target-thread-unprefixed-name",
+      "doc": "A renamed thread mute's subject is its whole name.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r1",
+          "name": "Quiet please",
+          "isEnabled": true,
+          "scope": {
+            "kind": "account",
+            "accountID": "acc-work"
+          },
+          "conditions": [
+            {
+              "field": "thread",
+              "operator": "threadIs",
+              "value": "<Root@X.com>"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": {
+          "accountID": "acc-work",
+          "kind": "thread",
+          "rootMessageID": "root@x.com",
+          "subject": "Quiet please"
+        }
+      }
+    },
+    {
+      "id": "mute-target-sender",
+      "doc": "A sender mute's address is normalised.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted: x",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "Anna@X.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": {
+          "address": "anna@x.com",
+          "kind": "sender"
+        }
+      }
+    },
+    {
+      "id": "mute-target-disabled",
+      "doc": "A disabled rule isn't a mute.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted: anna@x.com",
+          "isEnabled": false,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "anna@x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-extra-action",
+      "doc": "Mark as Read makes it the user's own rule.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted: anna@x.com",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "anna@x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification",
+            "markAsRead"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-missing-action",
+      "doc": "Skip Inbox alone isn't a mute.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted: anna@x.com",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "anna@x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-label",
+      "doc": "A rule that adds a label isn't a mute.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted: anna@x.com",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "anna@x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": [
+            "l"
+          ]
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-two-conditions",
+      "doc": "Two conditions aren't a mute.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "anna@x.com"
+            },
+            {
+              "field": "subject",
+              "operator": "contains",
+              "value": "x"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-thread-all-accounts",
+      "doc": "A thread mute is scoped to one account.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r1",
+          "name": "Muted: Plans",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "thread",
+              "operator": "threadIs",
+              "value": "root@x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-sender-one-account",
+      "doc": "A sender mute covers every account.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted: anna@x.com",
+          "isEnabled": true,
+          "scope": {
+            "kind": "account",
+            "accountID": "acc-work"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "anna@x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-domain",
+      "doc": "A domain rule isn't a mute.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted: x.com",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "domainIs",
+              "value": "x.com"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-target-blank-value",
+      "doc": "A blank condition value isn't a mute.",
+      "input": {
+        "op": "target",
+        "rule": {
+          "id": "r2",
+          "name": "Muted:",
+          "isEnabled": true,
+          "scope": {
+            "kind": "allAccounts"
+          },
+          "conditions": [
+            {
+              "field": "from",
+              "operator": "emailIs",
+              "value": "  "
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "suppressNotification"
+          ],
+          "labelIDs": []
+        }
+      },
+      "expect": {
+        "target": null
+      }
+    },
+    {
+      "id": "mute-root-first-message",
+      "doc": "The root is the first message's Message-ID, normalised.",
+      "input": {
+        "op": "root",
+        "messages": [
+          {
+            "rfcMessageID": "<Root@X.com>",
+            "inReplyTo": null,
+            "references": []
+          },
+          {
+            "rfcMessageID": "<r2@x.com>",
+            "inReplyTo": null,
+            "references": [
+              "<other@x.com>"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "rootMessageID": "root@x.com"
+      }
+    },
+    {
+      "id": "mute-root-from-references",
+      "doc": "Without one, the newest message's first reference.",
+      "input": {
+        "op": "root",
+        "messages": [
+          {
+            "rfcMessageID": null,
+            "inReplyTo": null,
+            "references": []
+          },
+          {
+            "rfcMessageID": "<r2@x.com>",
+            "inReplyTo": null,
+            "references": [
+              "<Root@X.com>",
+              "<r1@x.com>"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "rootMessageID": "root@x.com"
+      }
+    },
+    {
+      "id": "mute-root-empty-id-skipped",
+      "doc": "An id that normalises to nothing is skipped.",
+      "input": {
+        "op": "root",
+        "messages": [
+          {
+            "rfcMessageID": "<>",
+            "inReplyTo": null,
+            "references": []
+          },
+          {
+            "rfcMessageID": "<r2@x.com>",
+            "inReplyTo": null,
+            "references": [
+              "<root@x.com>"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "rootMessageID": "root@x.com"
+      }
+    },
+    {
+      "id": "mute-root-none",
+      "doc": "Neither: the conversation can't be muted.",
+      "input": {
+        "op": "root",
+        "messages": [
+          {
+            "rfcMessageID": null,
+            "inReplyTo": null,
+            "references": []
+          },
+          {
+            "rfcMessageID": "<r2@x.com>",
+            "inReplyTo": null,
+            "references": []
+          }
+        ]
+      },
+      "expect": {
+        "rootMessageID": null
+      }
+    },
+    {
+      "id": "mute-root-no-messages",
+      "doc": "No messages: no root.",
+      "input": {
+        "op": "root",
+        "messages": []
+      },
+      "expect": {
+        "rootMessageID": null
+      }
+    },
+    {
+      "id": "mute-index-rules",
+      "doc": "The index keeps the lowest rule id per account and root and per sender: threads, then senders.",
+      "input": {
+        "op": "index",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ]
+      },
+      "expect": {
+        "ruleIDs": [
+          "r0",
+          "r1",
+          "r2"
+        ]
+      }
+    },
+    {
+      "id": "mute-thread-by-message-id",
+      "doc": "A message whose own Message-ID is the muted root.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<root@x.com>",
+            "inReplyTo": null,
+            "references": []
+          }
+        ],
+        "accountID": "acc-work"
+      },
+      "expect": {
+        "ruleID": "r1"
+      }
+    },
+    {
+      "id": "mute-thread-by-in-reply-to",
+      "doc": "A reply naming the root in In-Reply-To.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<r2@x.com>",
+            "inReplyTo": "<Root@X.com>",
+            "references": []
+          }
+        ],
+        "accountID": "acc-work"
+      },
+      "expect": {
+        "ruleID": "r1"
+      }
+    },
+    {
+      "id": "mute-thread-by-references",
+      "doc": "A reply naming the root in References.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<r3@x.com>",
+            "inReplyTo": null,
+            "references": [
+              "<a@x.com>",
+              "<root@x.com>"
+            ]
+          }
+        ],
+        "accountID": "acc-work"
+      },
+      "expect": {
+        "ruleID": "r1"
+      }
+    },
+    {
+      "id": "mute-thread-other-account",
+      "doc": "A thread mute in another account doesn't apply.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<root@x.com>",
+            "inReplyTo": null,
+            "references": []
+          }
+        ],
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "mute-thread-any-account",
+      "doc": "Without an account, any account's thread mute applies.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<root@x.com>",
+            "inReplyTo": null,
+            "references": []
+          }
+        ]
+      },
+      "expect": {
+        "ruleID": "r1"
+      }
+    },
+    {
+      "id": "mute-thread-same-root-two-accounts",
+      "doc": "One conversation muted in two accounts: each account finds its own mute.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<root@x.com>",
+            "inReplyTo": null,
+            "references": []
+          }
+        ],
+        "accountID": "acc-work"
+      },
+      "expect": {
+        "ruleID": "r1"
+      }
+    },
+    {
+      "id": "mute-thread-same-root-other-account",
+      "doc": "The other account finds the other mute.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<root@x.com>",
+            "inReplyTo": null,
+            "references": []
+          }
+        ],
+        "accountID": "acc-home"
+      },
+      "expect": {
+        "ruleID": "r0"
+      }
+    },
+    {
+      "id": "mute-root-rule-in-account",
+      "doc": "A root's mute in one account.",
+      "input": {
+        "op": "rootRule",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "rootMessageID": " <Root@X.com> ",
+        "accountID": "acc-work"
+      },
+      "expect": {
+        "ruleID": "r1"
+      }
+    },
+    {
+      "id": "mute-root-rule-any-account",
+      "doc": "Without an account, the lowest-id mute of the root in any account.",
+      "input": {
+        "op": "rootRule",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "rootMessageID": "root@x.com"
+      },
+      "expect": {
+        "ruleID": "r0"
+      }
+    },
+    {
+      "id": "mute-root-rule-unmuted-account",
+      "doc": "A root muted elsewhere isn't muted in a third account.",
+      "input": {
+        "op": "rootRule",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "rootMessageID": "root@x.com",
+        "accountID": "acc-other"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "mute-thread-none",
+      "doc": "A conversation that names no muted root.",
+      "input": {
+        "op": "threadRule",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "messages": [
+          {
+            "rfcMessageID": "<new@x.com>",
+            "inReplyTo": null,
+            "references": [
+              "<older@x.com>"
+            ]
+          }
+        ],
+        "accountID": "acc-work"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    },
+    {
+      "id": "mute-sender-match",
+      "doc": "A sender mute matches in any case.",
+      "input": {
+        "op": "senderRule",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "address": " ANNA@X.COM "
+      },
+      "expect": {
+        "ruleID": "r2"
+      }
+    },
+    {
+      "id": "mute-sender-display-name",
+      "doc": "The address inside a display name matches.",
+      "input": {
+        "op": "senderRule",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "address": "Anna <anna@x.com>"
+      },
+      "expect": {
+        "ruleID": "r2"
+      }
+    },
+    {
+      "id": "mute-sender-none",
+      "doc": "A sender no mute names.",
+      "input": {
+        "op": "senderRule",
+        "rules": [
+          {
+            "id": "r2",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "anna@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r3",
+            "name": "Archive news",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "news@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r1",
+            "name": "Muted: Plans",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-work"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "root@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r9",
+            "name": "Muted: anna@x.com",
+            "isEnabled": true,
+            "scope": {
+              "kind": "allAccounts"
+            },
+            "conditions": [
+              {
+                "field": "from",
+                "operator": "emailIs",
+                "value": "ANNA@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          },
+          {
+            "id": "r0",
+            "name": "Muted: Plans again",
+            "isEnabled": true,
+            "scope": {
+              "kind": "account",
+              "accountID": "acc-home"
+            },
+            "conditions": [
+              {
+                "field": "thread",
+                "operator": "threadIs",
+                "value": "<ROOT@x.com>"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": []
+          }
+        ],
+        "address": "news@x.com"
+      },
+      "expect": {
+        "ruleID": null
+      }
+    }
+  ]
+}

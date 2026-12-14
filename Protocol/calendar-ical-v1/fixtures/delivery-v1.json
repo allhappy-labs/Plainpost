@@ -1,0 +1,2169 @@
+{
+  "kind": "calendar-ical-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Calendar mail (P7-v2): core/calendar/delivery's PrepareInvite, PrepareReply, PrepareUpdate and InspectResponse, and the RFC 6047 entity calendarMIME freezes (header lines with the Date replaced, the transfer encoding, base64 line widths and the decoded body's lines). expect is {from, to, mime} (with data or dataJSON, the prepared provider write, for a reply), {ok} or {error}. Captured from Go with PLAINPOST_VECTOR_CAPTURE=1 (TestCaptureCalendarICalDelivery, core/calendar/delivery/vector_ical_test.go); reader TestVectorCalendarICalDelivery. Go only: Swift writes no calendar mail. Calendars are content lines joined with CRLF; a wall-clock DTSTAMP is written DTSTAMP:(now).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "invite-request",
+      "doc": "A new event's REQUEST goes from its organizer to its guests in order (the organizer left out); the subject names the title and the start; the stored object carries METHOD:REQUEST only in the mail.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: Invitation: Planning @ Mon, 14 Sep 2026 07:00 UTC",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-zoned-subject",
+      "doc": "A zoned start is named in its own zone.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART;TZID=Europe/Berlin:20260914T090000",
+            "DTEND;TZID=Europe/Berlin:20260914T100000",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: Invitation: Planning @ Mon, 14 Sep 2026 09:00 (Europe/Berlin)",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND;TZID=Europe/Berlin:20260914T100000",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART;TZID=Europe/Berlin:20260914T090000",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-all-day-subject",
+      "doc": "An all-day start is named by its date.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART;VALUE=DATE:20260914",
+            "DTEND;VALUE=DATE:20260915",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: Invitation: Planning @ Mon, 14 Sep 2026",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND;VALUE=DATE:20260915",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART;VALUE=DATE:20260914",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-non-ascii",
+      "doc": "A non-ASCII title gives an RFC 2047 subject and a base64 body of 76-character lines.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Réunion d'équipe — été 2026",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: =?utf-8?b?SW52aXRhdGlvbjogUsOpdW5pb24gZCfDqXF1aXBlIOKAlCDDqXTDqSAy?=",
+            " =?utf-8?b?MDI2IEAgTW9uLCAxNCBTZXAgMjAyNiAwNzowMCBVVEM=?=",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: base64"
+          ],
+          "encoding": "base64",
+          "base64Widths": [
+            76,
+            76,
+            76,
+            76,
+            76,
+            76,
+            76,
+            76,
+            76,
+            76,
+            28
+          ],
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Réunion d'équipe — été 2026",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-long-subject-folded",
+      "doc": "A long ASCII subject is written as RFC 2047 words, one per line.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Quarterly planning review with the whole product and engineering organisation",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: =?utf-8?b?SW52aXRhdGlvbjogUXVhcnRlcmx5IHBsYW5uaW5nIHJldmlldyB3aXRo?=",
+            " =?utf-8?b?IHRoZSB3aG9sZSBwcm9kdWN0IGFuZCBlbmdpbmVlcmluZyBvcmdhbmlz?=",
+            " =?utf-8?b?YXRpb24gQCBNb24sIDE0IFNlcCAyMDI2IDA3OjAwIFVUQw==?=",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Quarterly planning review with the whole product and engineering or",
+            " ganisation",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-subject-whitespace",
+      "doc": "Runs of whitespace (escaped newlines, tabs) in the title collapse to one space in the subject.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Plan\\n\\n  review\tnow",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: Invitation: Plan review now @ Mon, 14 Sep 2026 07:00 UTC",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Plan\\n\\n  review\tnow",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-to-folded",
+      "doc": "A long To: list is folded within 78 octets per line.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alice.longname@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob.longername@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:carol.evenlongername@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:dave@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:erin.the.fifth.guest@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:frank@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "alice.longname@example.test",
+          "bob.longername@example.test",
+          "carol.evenlongername@example.test",
+          "dave@example.test",
+          "erin.the.fifth.guest@example.test",
+          "frank@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <alice.longname@example.test>, <bob.longername@example.test>,",
+            " <carol.evenlongername@example.test>, <dave@example.test>,",
+            " <erin.the.fifth.guest@example.test>, <frank@example.test>",
+            "Subject: Invitation: Planning @ Mon, 14 Sep 2026 07:00 UTC",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:alice.longname@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:bob.longername@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:carol.evenlongername@exampl",
+            " e.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:dave@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:erin.the.fifth.guest@exampl",
+            " e.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:frank@example.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-no-guests",
+      "doc": "An event without guests sends no invitation.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "invite-organizer-only",
+      "doc": "An organizer who is the only attendee sends no invitation.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE:mailto:me@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "invite-no-organizer",
+      "doc": "An event without an organizer sends no invitation.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "invite-two-events",
+      "doc": "A new event is one component.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "RECURRENCE-ID:20260915T070000Z",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "invite-vendor-component",
+      "doc": "A vendor component in the event goes into the invitation unchanged.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "BEGIN:X-VENDOR-DATA",
+            "X-KEY:value",
+            "END:X-VENDOR-DATA",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: Invitation: Planning @ Mon, 14 Sep 2026 07:00 UTC",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "BEGIN:X-VENDOR-DATA",
+            "X-KEY:value",
+            "END:X-VENDOR-DATA",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-parameter-escapes",
+      "doc": "Parameter values with a quote or a newline (RFC 6868 ^' and ^n) are re-encoded in the invitation.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER;CN=Jo^'s^nTeam:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: Invitation: Planning @ Mon, 14 Sep 2026 07:00 UTC",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER;CN=Jo^'s^nTeam:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "invite-long-line-folded",
+      "doc": "A content line over 75 octets is folded in the invitation body.",
+      "input": {
+        "op": "invite",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@example.test",
+            "DESCRIPTION:Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, ",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "b@example.test",
+          "a@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <b@example.test>, <a@example.test>",
+            "Subject: Invitation: Planning @ Mon, 14 Sep 2026 07:00 UTC",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED;ROLE=REQ-PARTICIPANT:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:b@exam",
+            " ple.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:a@exam",
+            " ple.test",
+            "DESCRIPTION:Agenda item, Agenda item, Agenda item, Agenda item, Agenda item",
+            " , Agenda item, Agenda item, Agenda item, Agenda item, Agenda item, Agenda ",
+            " item, Agenda item, ",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER:mailto:me@example.test",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Planning",
+            "UID:0f1e2d3c4b5a4968@plainpost",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "reply-caldav-accepted",
+      "doc": "A CalDAV response writes the attendee copy (PARTSTAT set, RSVP removed, other attendees kept) and mails the REPLY to the organizer.",
+      "input": {
+        "op": "reply",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        },
+        "participation": "accepted"
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "host@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <host@example.test>",
+            "Subject: Invitation reply: accepted",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REPLY",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REPLY",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:(now)",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "SEQUENCE:4",
+            "SUMMARY:Planning",
+            "UID:meeting-1@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "data": [
+          "BEGIN:VCALENDAR",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "VERSION:2.0",
+          "BEGIN:VEVENT",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "DTEND:20260914T080000Z",
+          "DTSTAMP:20260910T080000Z",
+          "DTSTART:20260914T070000Z",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "SEQUENCE:4",
+          "SUMMARY:Planning",
+          "UID:meeting-1@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      }
+    },
+    {
+      "id": "reply-caldav-occurrence",
+      "doc": "A response to one occurrence materializes it in the copy and replies for it alone, with a base64 body for a non-ASCII title.",
+      "input": {
+        "op": "reply",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Réunion",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "series-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "20260916T070000Z",
+          "sequence": 4
+        },
+        "participation": "declined"
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "host@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <host@example.test>",
+            "Subject: Invitation reply: declined",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REPLY",
+            "Content-Transfer-Encoding: base64"
+          ],
+          "encoding": "base64",
+          "base64Widths": [
+            76,
+            76,
+            76,
+            76,
+            76,
+            76,
+            56
+          ],
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REPLY",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=DECLINED:mailto:me@example.test",
+            "DTEND:20260916T080000Z",
+            "DTSTAMP:(now)",
+            "DTSTART:20260916T070000Z",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "RECURRENCE-ID:20260916T070000Z",
+            "SEQUENCE:4",
+            "SUMMARY:Réunion",
+            "UID:series-1@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "data": [
+          "BEGIN:VCALENDAR",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "VERSION:2.0",
+          "BEGIN:VEVENT",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "DTEND:20260914T080000Z",
+          "DTSTAMP:20260910T080000Z",
+          "DTSTART:20260914T070000Z",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "RRULE:FREQ=DAILY;COUNT=5",
+          "SEQUENCE:4",
+          "SUMMARY:Réunion",
+          "UID:series-1@example.test",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=DECLINED:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "DTEND:20260916T080000Z",
+          "DTSTAMP:20260910T080000Z",
+          "DTSTART:20260916T070000Z",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "RECURRENCE-ID:20260916T070000Z",
+          "SEQUENCE:4",
+          "SUMMARY:Réunion",
+          "UID:series-1@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      }
+    },
+    {
+      "id": "reply-caldav-newer-invitation",
+      "doc": "A response to a newer invitation replies with the invitation's SEQUENCE; the copy keeps its own.",
+      "input": {
+        "op": "reply",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 6,
+          "payload": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "METHOD:REQUEST",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260912T080000Z",
+            "SEQUENCE:6",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "participation": "tentative"
+      },
+      "expect": {
+        "from": "me@example.test",
+        "to": [
+          "host@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <me@example.test>",
+            "To: <host@example.test>",
+            "Subject: Invitation reply: tentative",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REPLY",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REPLY",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;PARTSTAT=TENTATIVE:mailto:me@example.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:(now)",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "SEQUENCE:6",
+            "SUMMARY:Planning",
+            "UID:meeting-1@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "data": [
+          "BEGIN:VCALENDAR",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "VERSION:2.0",
+          "BEGIN:VEVENT",
+          "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+          "ATTENDEE;PARTSTAT=TENTATIVE:mailto:me@example.test",
+          "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+          "DTEND:20260914T080000Z",
+          "DTSTAMP:20260910T080000Z",
+          "DTSTART:20260914T070000Z",
+          "ORGANIZER;CN=Host:mailto:host@example.test",
+          "SEQUENCE:4",
+          "SUMMARY:Planning",
+          "UID:meeting-1@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      }
+    },
+    {
+      "id": "reply-caldav-missing-attendee",
+      "doc": "A response for an address the copy doesn't list is refused.",
+      "input": {
+        "op": "reply",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "nobody@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        },
+        "participation": "accepted"
+      },
+      "expect": {
+        "error": "missing_attendee"
+      }
+    },
+    {
+      "id": "reply-google",
+      "doc": "A Google response is a patch of this attendee's responseStatus with attendeesOmitted; no mail.",
+      "input": {
+        "op": "reply",
+        "resource": {
+          "kind": "google",
+          "json": "{\"iCalUID\":\"meeting-1@example.test\",\"status\":\"confirmed\"}"
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        },
+        "participation": "declined"
+      },
+      "expect": {
+        "dataJSON": "{\"attendees\":[{\"email\":\"me@example.test\",\"responseStatus\":\"declined\"}],\"attendeesOmitted\":true}"
+      }
+    },
+    {
+      "id": "update-request",
+      "doc": "A significant update with a higher SEQUENCE mails a REQUEST to the verified guests in their stored order.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260911T080000Z",
+            "SEQUENCE:5",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning (moved)",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "host@example.test",
+        "to": [
+          "me@example.test",
+          "guest@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <host@example.test>",
+            "To: <me@example.test>, <guest@example.test>",
+            "Subject: Updated invitation",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260911T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "SEQUENCE:5",
+            "SUMMARY:Planning (moved)",
+            "UID:meeting-1@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "update-same-sequence",
+      "doc": "An update without a SEQUENCE increment sends nothing.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "update-guest-added",
+      "doc": "An update that changes the guest list isn't an ordinary update.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260911T080000Z",
+            "SEQUENCE:5",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning (moved)",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "ATTENDEE:mailto:new@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "update-organizer-changed",
+      "doc": "An update that replaces the organizer is refused.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260911T080000Z",
+            "SEQUENCE:5",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning (moved)",
+            "ORGANIZER:mailto:intruder@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "update-component-removed",
+      "doc": "An update that loses a stored component is refused.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260911T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260916T090000Z",
+            "DTEND:20260916T100000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RECURRENCE-ID:20260916T070000Z",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:5",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "update-first-override",
+      "doc": "An occurrence edit adding a first override, with the master's guests and a higher SEQUENCE, mails a REQUEST.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260911T080000Z",
+            "SEQUENCE:5",
+            "DTSTART:20260916T090000Z",
+            "DTEND:20260916T100000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RECURRENCE-ID:20260916T070000Z",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "host@example.test",
+        "to": [
+          "me@example.test",
+          "guest@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <host@example.test>",
+            "To: <me@example.test>, <guest@example.test>",
+            "Subject: Updated invitation",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "SEQUENCE:4",
+            "SUMMARY:Planning",
+            "UID:series-1@example.test",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "DTEND:20260916T100000Z",
+            "DTSTAMP:20260911T080000Z",
+            "DTSTART:20260916T090000Z",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "RECURRENCE-ID:20260916T070000Z",
+            "SEQUENCE:5",
+            "SUMMARY:Planning",
+            "UID:series-1@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "update-first-override-same-sequence",
+      "doc": "A first override must bump its master's SEQUENCE.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260911T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260916T090000Z",
+            "DTEND:20260916T100000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RECURRENCE-ID:20260916T070000Z",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "update-quoted-common-name",
+      "doc": "An update whose guest's common name holds a quote (^') or a newline (^n) still mails a valid REQUEST.",
+      "input": {
+        "op": "update",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Jo^'s^nTeam;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "next": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260911T080000Z",
+            "SEQUENCE:5",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning (moved)",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Jo^'s^nTeam;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      },
+      "expect": {
+        "from": "host@example.test",
+        "to": [
+          "me@example.test",
+          "guest@example.test"
+        ],
+        "mime": {
+          "headers": [
+            "Date: (now)",
+            "From: <host@example.test>",
+            "To: <me@example.test>, <guest@example.test>",
+            "Subject: Updated invitation",
+            "MIME-Version: 1.0",
+            "Content-Type: text/calendar; charset=utf-8; method=REQUEST",
+            "Content-Transfer-Encoding: 7bit"
+          ],
+          "encoding": "7bit",
+          "body": [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;CN=Jo^'s^nTeam;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260911T080000Z",
+            "DTSTART:20260914T070000Z",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "SEQUENCE:5",
+            "SUMMARY:Planning (moved)",
+            "UID:meeting-1@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "inspect-answers",
+      "doc": "The copy lists the attendee with the invitation's SEQUENCE.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "id": "inspect-newer-invitation",
+      "doc": "A newer invitation than the copy may still answer.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 6
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "id": "inspect-newer-copy",
+      "doc": "A copy with a newer SEQUENCE supersedes the invitation.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 3
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "inspect-occurrence-on-master",
+      "doc": "An occurrence without its own component is answered by the series master.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:series-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "RRULE:FREQ=DAILY;COUNT=5",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "series-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "20260916T070000Z",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "id": "inspect-attendee-missing",
+      "doc": "A copy that no longer lists the attendee doesn't answer.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "nobody@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "inspect-organizer-differs",
+      "doc": "Another organizer's event doesn't answer.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "other@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "inspect-deleted",
+      "doc": "A deleted copy doesn't answer.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "caldav",
+          "calendar": [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "BEGIN:VEVENT",
+            "UID:meeting-1@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "SEQUENCE:4",
+            "DTSTART:20260914T070000Z",
+            "DTEND:20260914T080000Z",
+            "SUMMARY:Planning",
+            "ORGANIZER;CN=Host:mailto:host@example.test",
+            "ATTENDEE;CN=Host;PARTSTAT=ACCEPTED:mailto:host@example.test",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@example.test",
+            "ATTENDEE;PARTSTAT=ACCEPTED:mailto:guest@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ],
+          "deleted": true
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "inspect-google-self",
+      "doc": "A Google event answers when its self attendee is the invitation's attendee.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "google",
+          "json": "{\"iCalUID\":\"meeting-1@example.test\",\"status\":\"confirmed\",\"organizer\":{\"email\":\"Host@Example.Test\"},\"attendees\":[{\"email\":\"me@example.test\",\"self\":true}]}"
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "ok": true
+      }
+    },
+    {
+      "id": "inspect-google-cancelled",
+      "doc": "A cancelled Google event doesn't answer.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "google",
+          "json": "{\"iCalUID\":\"meeting-1@example.test\",\"status\":\"cancelled\",\"organizer\":{\"email\":\"host@example.test\"},\"attendees\":[{\"email\":\"me@example.test\",\"self\":true}]}"
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    },
+    {
+      "id": "inspect-google-not-self",
+      "doc": "A Google event whose matching attendee isn't self doesn't answer.",
+      "input": {
+        "op": "inspectResponse",
+        "resource": {
+          "kind": "google",
+          "json": "{\"iCalUID\":\"meeting-1@example.test\",\"status\":\"confirmed\",\"organizer\":{\"email\":\"host@example.test\"},\"attendees\":[{\"email\":\"me@example.test\"}]}"
+        },
+        "invitation": {
+          "uid": "meeting-1@example.test",
+          "organizer": "host@example.test",
+          "attendee": "me@example.test",
+          "recurrenceID": "",
+          "sequence": 4
+        }
+      },
+      "expect": {
+        "error": "conflict"
+      }
+    }
+  ]
+}

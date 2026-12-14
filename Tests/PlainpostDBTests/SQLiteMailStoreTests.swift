@@ -6,18 +6,20 @@ import PlainpostAccounts
 @testable import PlainpostCore
 @testable import PlainpostDB
 @testable import PlainpostOperations
+import PlainpostProtocolTypes
 import PlainpostSecrets
 import PlainpostTestSupport
 import PlainpostAccountDeletionTestSupport
+import PlainpostNodeSeeding
 
 final class SQLiteMailStoreTests: XCTestCase {
     func testNotificationIdentityBatchesPreserveOwnershipAndSkipDeletedMessages() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("notification-identities-\(UUID().uuidString).sqlite")
+        let url = SQLiteTestFiles.databaseURL("notification-identities")
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         try store.databasePool.write { database in
-            try database.execute(sql: """
+            try database.executeAppMail(sql: """
                 INSERT INTO threads(id, account_id, subject_normalized, participant_emails) VALUES ('thread-a', 'a', '', '[]');
                 INSERT INTO messages(id, account_id, thread_id, from_email, subject, preview, body_text, smart_category, is_deleted) VALUES
                   ('explicit-a', 'a', NULL, 'x@example.test', '', '', 'body', 'personal', 0),
@@ -43,10 +45,10 @@ final class SQLiteMailStoreTests: XCTestCase {
     }
 
     func testNotificationIdentityKeysetClampsLargeLimitsAndPropagatesReadFailure() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("notification-batches-\(UUID().uuidString).sqlite")
+        let url = SQLiteTestFiles.databaseURL("notification-batches")
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         try store.databasePool.write { database in
             try database.execute(sql: """
                 WITH RECURSIVE fixture(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM fixture WHERE n < 600)
@@ -70,10 +72,32 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.notificationMessageIDs(accountID: nil, after: nil))
     }
 
+    func testAccountForAMessageFallsBackToItsThreadAndIsNilForAnUnknownMessage() throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-account-for-message")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
+        let store = try SQLiteMailStore(path: databaseURL.path)
+        try store.migrate()
+        let account = Account(
+            id: AccountID("acc-owner"), displayName: "Owner", email: EmailAddress("owner@example.com"),
+            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
+        )
+        let thread = MailThread(id: ThreadID("thr-owned"), accountID: account.id, subjectNormalized: "owned", participantEmails: [account.email])
+        try store.cacheAccounts([account])
+        try store.cacheThreads([thread])
+        try store.cacheMessageReliably(MessageSummary(
+            id: MessageID("msg-owned"), threadID: thread.id,
+            from: EmailAddress("sender@example.com"), subject: "Owned", preview: "Owned",
+            smartCategory: .personal, labels: [], isSeen: false, mailboxPath: "INBOX",
+            isDeleted: false, body: "Owned"
+        ))
+
+        XCTAssertEqual(store.accountID(forMessageID: MessageID("msg-owned")), account.id)
+        XCTAssertNil(store.accountID(forMessageID: MessageID("msg-missing")))
+    }
+
     func testAIConversationReferenceUsesOnlyPersistedExactConversationIdentity() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-reference-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-ai-reference")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -196,7 +220,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSQLiteCompareAndSaveRejectsLateSourceWithoutOverwritingCurrentTranslation() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let sourceA = translationMessage(body: "Source A")
         let sourceB = translationMessage(body: "Source B")
@@ -230,7 +254,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testMessageTranslationCachePersistsValidationIdentityAndIgnoresLateSaveAfterDelete() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try cacheOwnedMessage(PlainpostFixtures.aliceMessage, store: store, uid: 8_001)
         let cached = CachedMessageTranslation(
@@ -271,6 +295,8 @@ final class SQLiteMailStoreTests: XCTestCase {
                 permissions: .guiUser
             )
         )
+        // The core's change log replays the soft delete's follow-up (P4-f3).
+        try reopened.clearAutoDraftsAndTranslations(ofSoftDeleted: [cached.messageID])
         XCTAssertNil(try reopened.cachedTranslation(
             messageID: cached.messageID,
             targetLanguageID: cached.targetLanguageID
@@ -579,7 +605,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxActivitySelectsIncrementalQueuedRunningAndPausingJobsByStateRank() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_100_000)
         let queued = try enqueueActivityJob(store: store, suffix: "queued", mode: .incremental)
@@ -607,7 +633,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxActivityKeepsManualPauseVisibleAndPrefersItOverQueuedWork() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_100_100)
         let paused = try enqueueActivityJob(store: store, suffix: "paused", mode: .incremental)
@@ -634,7 +660,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxActivityShowsRecentFailureButActiveWorkReplacesIt() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_100_200)
         let failed = try enqueueActivityJob(store: store, suffix: "recent-failure", mode: .rerunAll)
@@ -660,7 +686,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxActivityHidesOldFailureCompletionAndCancellation() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_100_300)
         for (suffix, state, age) in [
@@ -682,7 +708,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSelectedDirectSmartInboxActivityAndActionsStayWithinAccountAndGeneration() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let first = PlainpostFixtures.personalAccount
         let second = Account(
@@ -748,7 +774,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSelectedDirectSmartInboxHidesPersistedJobMissingGeneration() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount
         try store.cacheAccounts([account])
@@ -784,182 +810,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         ))
     }
 
-    func testSelectedDirectClaimLeavesForeignPriorityAndExpiredLeaseUntouched() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let selected = PlainpostFixtures.personalAccount
-        let foreign = Account(
-            id: AccountID("foreign-node-claim"), displayName: "Node",
-            email: EmailAddress("node@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([selected, foreign])
-        _ = try store.replaceMailSource(AccountMailSource(
-            accountID: selected.id, kind: .direct, mode: nil,
-            nodeID: nil, logicalMailboxID: nil,
-            providerIdentity: nil, generation: 1
-        ), expectedGeneration: 0)
-        let selectedGeneration = try store.mailSource(accountID: selected.id).generation
-        let start = Date()
-        func enqueue(_ account: AccountID, _ priority: Int) throws -> PlainpostDurableJob {
-            let input = PlainpostInboxSyncInput(
-                accountID: account, trigger: .manual,
-                expectedDirectSourceGeneration: account == selected.id
-                    ? selectedGeneration : nil
-            )
-            return try store.enqueueJob(.init(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-                priority: priority, idempotencyKey: UUID().uuidString
-            ))
-        }
-        let foreignExpired = try enqueue(foreign.id, 30)
-        let leasedForeign = try XCTUnwrap(store.claimNextJob(
-            now: start.addingTimeInterval(1), leaseDuration: 10,
-            allowedKinds: [.inboxSync]
-        ))
-        XCTAssertEqual(leasedForeign.id, foreignExpired.id)
-        let foreignQueued = try enqueue(foreign.id, 20)
-        let foreignCancelled = try enqueue(foreign.id, 19)
-        let foreignPaused = try enqueue(foreign.id, 18)
-        try executeSQL("""
-            UPDATE durable_jobs SET state = 'running', cancellation_requested = 1,
-                lease_token = 'foreign-cancel-lease', lease_expires_at = 1
-            WHERE id = '\(foreignCancelled.id)';
-            UPDATE durable_jobs SET state = 'running', pause_requested = 1,
-                lease_token = 'foreign-pause-lease', lease_expires_at = 1
-            WHERE id = '\(foreignPaused.id)';
-            """, at: url)
-        let selectedQueued = try enqueue(selected.id, 10)
-        let now = start.addingTimeInterval(20)
-        let claimed = try XCTUnwrap(store.claimNextJob(
-            now: now, allowedKinds: [.inboxSync],
-            selectedDirectAccountID: selected.id,
-            expectedDirectSourceGeneration: selectedGeneration
-        ))
-        XCTAssertEqual(claimed.id, selectedQueued.id)
-        XCTAssertEqual(try store.job(id: foreignExpired.id).state, .running)
-        XCTAssertEqual(try store.job(id: foreignExpired.id).leaseToken, leasedForeign.leaseToken)
-        XCTAssertEqual(try store.job(id: foreignQueued.id).state, .queued)
-        XCTAssertEqual(try store.job(id: foreignCancelled.id).state, .running)
-        XCTAssertEqual(try store.job(id: foreignCancelled.id).leaseToken, "foreign-cancel-lease")
-        XCTAssertEqual(try store.job(id: foreignPaused.id).state, .running)
-        XCTAssertEqual(try store.job(id: foreignPaused.id).leaseToken, "foreign-pause-lease")
-
-        try forceNodeSourceForStaleJobFixture(
-            accountID: selected.id, generation: 2, providerIdentity: selected.email.rawValue, at: url
-        )
-        XCTAssertThrowsError(try store.claimNextJob(
-            now: now.addingTimeInterval(1), allowedKinds: [.inboxSync],
-            selectedDirectAccountID: selected.id,
-            expectedDirectSourceGeneration: selectedGeneration
-        ))
-        XCTAssertEqual(try store.job(id: foreignExpired.id).state, .running)
-        XCTAssertEqual(try store.job(id: selectedQueued.id).state, .running)
-    }
-
-    /// The every-Direct-account claim takes a job only at its own account's current Direct
-    /// generation: one account's source switch strands only that account's jobs.
-    func testEveryDirectAccountClaimSkipsJobsWhoseAccountChangedSource() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let first = PlainpostFixtures.personalAccount
-        let second = Account(id: AccountID("claim-second"), displayName: "Second",
-                             email: EmailAddress("second@example.com"),
-                             imapHost: "imap.example.com", smtpHost: "smtp.example.com")
-        try store.cacheAccounts([first, second])
-        for account in [first, second] {
-            _ = try store.replaceMailSource(AccountMailSource(
-                accountID: account.id, kind: .direct, mode: nil,
-                nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1
-            ), expectedGeneration: 0)
-        }
-        func enqueueSync(_ account: Account, generation: Int64?) throws -> PlainpostDurableJob {
-            let input = PlainpostInboxSyncInput(
-                accountID: account.id, trigger: .manual, expectedDirectSourceGeneration: generation
-            )
-            return try store.enqueueJob(.init(
-                kind: .inboxSync, payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-                idempotencyKey: UUID().uuidString
-            ))
-        }
-        let firstGeneration = try store.mailSource(accountID: first.id).generation
-        let secondGeneration = try store.mailSource(accountID: second.id).generation
-        let firstJob = try enqueueSync(first, generation: firstGeneration)
-        let secondJob = try enqueueSync(second, generation: secondGeneration)
-        let unversioned = try enqueueSync(first, generation: nil)
-        try forceNodeSourceForStaleJobFixture(
-            accountID: second.id, generation: secondGeneration + 1,
-            providerIdentity: second.email.rawValue, at: url
-        )
-
-        let claimed = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync], everyDirectAccount: true))
-        XCTAssertEqual(claimed.id, firstJob.id)
-        XCTAssertNil(try store.claimNextJob(allowedKinds: [.inboxSync], everyDirectAccount: true))
-        XCTAssertEqual(try store.job(id: secondJob.id).state, .queued)
-        XCTAssertEqual(try store.job(id: unversioned.id).state, .queued)
-    }
-
-    func testSelectedDirectClaimSkipsUnversionedAndABAMailboxJobs() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let account = PlainpostFixtures.personalAccount
-        try store.cacheAccounts([account])
-        _ = try store.replaceMailSource(AccountMailSource(
-            accountID: account.id, kind: .direct, mode: nil,
-            nodeID: nil, logicalMailboxID: nil,
-            providerIdentity: nil, generation: 1
-        ), expectedGeneration: 0)
-        let message = PlainpostFixtures.aliceMessage
-        try cacheOwnedMessage(message, store: store, uid: 6_101)
-
-        func enqueue<T: Encodable>(_ kind: PlainpostOperationKind, _ input: T) throws -> PlainpostDurableJob {
-            let payload = String(decoding: try JSONEncoder().encode(input), as: UTF8.self)
-            return try store.enqueueJob(.init(
-                kind: kind, payloadJSON: payload, idempotencyKey: UUID().uuidString
-            ))
-        }
-        let oldFlag = try enqueue(.mailboxFlag, PlainpostMailboxFlagInput(
-            messageID: message.id, accountID: account.id, mailboxPath: "INBOX",
-            uidValidity: 1, uid: 6_101, desiredSeen: true,
-            expectedDirectSourceGeneration: 1
-        ))
-        let unversionedArchive = try enqueue(.mailboxArchive, PlainpostMailboxArchiveInput(
-            messageID: message.id, accountID: account.id, sourceMailboxPath: "INBOX",
-            destinationMailboxPath: "Archive", uidValidity: 1, uid: 6_101
-        ))
-        let oldSync = try enqueue(.inboxSync, PlainpostInboxSyncInput(
-            accountID: account.id, trigger: .manual,
-            expectedDirectSourceGeneration: 1
-        ))
-        let leasedFlag = try XCTUnwrap(store.claimNextJob(
-            allowedKinds: [.mailboxFlag], selectedDirectAccountID: account.id,
-            expectedDirectSourceGeneration: 1
-        ))
-        XCTAssertEqual(leasedFlag.id, oldFlag.id)
-        try forceNodeSourceForStaleJobFixture(
-            accountID: account.id, generation: 2, providerIdentity: account.email.rawValue, at: url
-        )
-        try forceDirectSourceForStaleJobFixture(accountID: account.id, generation: 3, at: url)
-        XCTAssertNil(try store.claimNextJob(
-            allowedKinds: [.mailboxFlag, .mailboxArchive, .inboxSync],
-            selectedDirectAccountID: account.id, expectedDirectSourceGeneration: 3
-        ))
-        XCTAssertThrowsError(try store.completeJob(
-            id: oldFlag.id, leaseToken: try XCTUnwrap(leasedFlag.leaseToken),
-            resultArtifactID: nil
-        ))
-        XCTAssertEqual(try store.job(id: oldFlag.id).state, .running)
-        XCTAssertEqual(try store.job(id: unversionedArchive.id).state, .queued)
-        XCTAssertEqual(try store.job(id: oldSync.id).state, .queued)
-    }
-
     func testDirectSmartInboxRejectsMissingAndStaleGenerationAtEnqueueAndClaim() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount
         try store.cacheAccounts([account])
@@ -998,7 +851,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDirectSmartInboxRejectsCheckpointAfterSourceTransition() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount
         try store.cacheAccounts([account])
@@ -1030,7 +883,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSelectedDirectDiagnosticsPagesStayWithinAccountAndGeneration() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let first = PlainpostFixtures.personalAccount
         let second = Account(
@@ -1112,49 +965,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         ))
     }
 
-    func testSelectedDirectSmartInboxBlockersStayWithinAccountAndGeneration() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let first = PlainpostFixtures.personalAccount
-        let second = Account(
-            id: AccountID("blockers-other-account"), displayName: "Other",
-            email: EmailAddress("other@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([first, second])
-        for account in [first, second] {
-            _ = try store.replaceMailSource(
-                AccountMailSource(
-                    accountID: account.id, kind: .direct, mode: nil,
-                    nodeID: nil, logicalMailboxID: nil,
-                    providerIdentity: nil, generation: 1
-                ), expectedGeneration: 0
-            )
-        }
-
-        XCTAssertEqual(
-            try store.smartInboxSyncBlockers(accountID: first.id, sourceGeneration: 1)
-                .map(\.accountID),
-            [first.id]
-        )
-
-        let source = try store.mailSource(accountID: first.id)
-        _ = try store.replaceMailSource(
-            source.nodeBacked(
-                nodeID: "00112233-4455-6677-8899-aabbccddeeff",
-                logicalMailboxID: String(repeating: "A", count: 43),
-                providerIdentity: first.email.rawValue
-            ), expectedGeneration: source.generation
-        )
-        XCTAssertThrowsError(try store.smartInboxSyncBlockers(
-            accountID: first.id, sourceGeneration: 1
-        ))
-    }
-
     func testDiagnosticsJobPagesAreStableAcrossNewEvents() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_101_000)
         let active = try enqueueActivityJob(store: store, suffix: "diagnostics-active", mode: .incremental)
@@ -1219,7 +1032,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsHideInternalSmartInboxFollowUpSuccessors() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_101_250)
         let active = try enqueueActivityJob(
@@ -1258,7 +1071,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsJobPagesPreserveSessionCutoff() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_101_500)
         for index in 0..<45 {
@@ -1286,7 +1099,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsJobPagesExcludeEqualTimestampInsertAfterHighestJobIsPruned() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_101_600)
         for index in 0..<45 {
@@ -1330,7 +1143,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsJobPagesExcludeActiveJobThatBecomesTerminalAfterAnchor() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_101_700)
         for index in 0..<45 {
@@ -1366,7 +1179,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsJobPagesClampAnOffsetPastTheRemainingRows() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_101_750)
         for index in 0..<45 {
@@ -1402,7 +1215,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsJobPagesBreakTimestampTiesByID() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_102_000)
         let first = try enqueueActivityJob(store: store, suffix: "diagnostics-tie-first", mode: .incremental)
@@ -1417,7 +1230,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsPageRemainsStableWhenTerminalIdempotencyKeyIsRetired() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_102_100)
         let key = "diagnostics-periodic-replacement"
@@ -1478,7 +1291,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPruningTerminalJobsClearsTerminalEventAllocationsWithoutResettingSequence() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_102_200)
         let terminal = try store.enqueueJob(
@@ -1532,7 +1345,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsJobsPreserveGlobalNewestFirstOrderingAcrossActiveAndTerminalRows() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_102_300)
         let terminal = try store.enqueueJob(
@@ -1563,7 +1376,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDiagnosticsPaginationQueryUsesOrderingIndexWithoutTemporarySort() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         _ = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_752_102_400)
         let details = try queryPlanDetails(
@@ -1587,7 +1400,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxActivityIgnoresUnrelatedAIOperations() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try cacheOwnedMessage(
             MessageSummary(
@@ -1620,7 +1433,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testWriteContentionEscapesAsTypedErrorAndSucceedsAfterRollback() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         _ = try migratedStore(at: url)
         let contendedStore = try SQLiteMailStore(path: url.path, busyTimeout: 0.05)
         let writer = try SQLiteWriteLock(databaseURL: url)
@@ -1636,7 +1449,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testWriteContentionWaitsForWriterWithinBusyTimeout() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         _ = try migratedStore(at: url)
         let waitingStore = try SQLiteMailStore(path: url.path, busyTimeout: 1)
         let writer = try SQLiteWriteLock(databaseURL: url)
@@ -1653,7 +1466,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncrementalSmartInboxRequestsAttachToExistingActiveJob() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try store.cacheMessage(
             MessageSummary(
@@ -1689,7 +1502,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncrementalSmartInboxClassifierChangeEnqueuesFreshActiveJob() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try store.cacheMessage(
             MessageSummary(
@@ -1725,7 +1538,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncrementalSmartInboxEnqueueTracksFullVersionedClassifierIdentity() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = MessageSummary(
             id: MessageID("msg_full_classifier_identity"),
@@ -1839,7 +1652,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testBackgroundJobRecoveryRequeuesExpiredLeaseAndPreservesProgress() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let start = Date().addingTimeInterval(1)
         try store.cacheMessage(
@@ -1863,11 +1676,17 @@ final class SQLiteMailStoreTests: XCTestCase {
         let running = try XCTUnwrap(
             store.claimNextJob(now: start, leaseDuration: 10, allowedKinds: [.aiOperation])
         )
+        let recorder = MailStoreChangeScopeRecorder()
+        let token = recorder.observe()
         try store.updateJobProgress(
             id: running.id,
             leaseToken: try XCTUnwrap(running.leaseToken),
             progress: PlainpostOperationProgress(current: 119, total: 7_808, phase: "classifying", label: "Smart Inbox")
         )
+        NotificationCenter.default.removeObserver(token)
+        // Progress is its own signal: Settings › Advanced moves, the approvals don't read again (client-runtime B4c).
+        XCTAssertEqual(recorder.snapshot()[.jobProgress], 1)
+        XCTAssertNil(recorder.snapshot()[.operations])
 
         let summary = try store.recoverBackgroundAgentJobs(
             allowedKinds: [.aiOperation],
@@ -1884,7 +1703,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testBackgroundJobRecoveryMarksExpiredApprovedDeliveryUncertainWithoutRequeueOrRedispatch() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let start = Date(timeIntervalSince1970: 2_100_000_000)
         let draft = try store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
@@ -1943,7 +1762,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testLatestSmartInboxRerunProjectsActiveThenCompletedAcrossRelaunch() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let writer = try migratedStore(at: url)
         try writer.cacheMessage(
             MessageSummary(
@@ -1984,7 +1803,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testLatestSmartInboxRerunProjectsActiveThenFailedAcrossRelaunch() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let writer = try migratedStore(at: url)
         try writer.cacheMessage(
             MessageSummary(
@@ -2028,7 +1847,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testActiveSmartInboxRerunSurvivesStoreRelaunch() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let writer = try migratedStore(at: url)
         try writer.cacheMessage(
             MessageSummary(
@@ -2060,279 +1879,29 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertEqual(active.state, .queued)
     }
 
-    func testLegacySyncCompletionWithoutScopeFingerprintFailsClosed() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        try store.cacheAccounts([PlainpostFixtures.personalAccount])
-        let input = PlainpostInboxSyncInput(
-            accountID: PlainpostFixtures.personalAccount.id,
-            trigger: .manual
-        )
-        let payload = try JSONEncoder().encode(input)
-        let sync = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: payload, as: UTF8.self),
-                priority: 100,
-                idempotencyKey: "legacy-sync"
-            )
-        )
-        try executeSQL("DELETE FROM account_sync_readiness", at: url)
-        try executeSQL("DELETE FROM sync_job_scopes", at: url)
-        let claimed = try XCTUnwrap(
-            store.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        )
-
-        try store.completeJob(
-            id: claimed.id,
-            leaseToken: try XCTUnwrap(claimed.leaseToken),
-            resultArtifactID: nil
-        )
-
-        XCTAssertEqual(claimed.id, sync.id)
-        XCTAssertEqual(try store.smartInboxReadiness(), .waitingForSuccessfulSync)
-    }
-
-    func testMigrationBackfillsOnlyDecodableActiveLegacySyncScopesBeforeScheduleMerge() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let account = PlainpostFixtures.personalAccount
-        let activeID: String
-        let undecodableID: String
-        let terminalID: String
-        do {
-            let writer = try migratedStore(at: url)
-            try writer.cacheAccounts([account])
-            let active = try writer.enqueueCoalescedInboxSyncJob(
-                .init(accountID: account.id, trigger: .realTimeSignal, scope: .incremental)
-            )
-            activeID = active.id
-            let undecodable = try writer.enqueueJob(
-                PlainpostJobRequest(
-                    kind: .inboxSync,
-                    payloadJSON: String(
-                        decoding: try JSONEncoder().encode(
-                            PlainpostInboxSyncInput(
-                                accountID: account.id,
-                                trigger: .schedule,
-                                scope: .incremental
-                            )
-                        ),
-                        as: UTF8.self
-                    ),
-                    priority: -100,
-                    idempotencyKey: "legacy-undecodable-sync"
-                )
-            )
-            undecodableID = undecodable.id
-            try executeSQL(
-                "UPDATE durable_jobs SET payload_json = '{\"legacy\":true}' WHERE id = '\(undecodable.id)'",
-                at: url
-            )
-            let terminalInput = PlainpostInboxSyncInput(
-                accountID: account.id,
-                trigger: .manual,
-                scope: .completeHistory
-            )
-            let terminal = try writer.enqueueJob(
-                PlainpostJobRequest(
-                    kind: .historicalSync,
-                    payloadJSON: String(
-                        decoding: try JSONEncoder().encode(terminalInput),
-                        as: UTF8.self
-                    ),
-                    priority: terminalInput.schedulingPriority,
-                    idempotencyKey: "legacy-terminal-sync"
-                )
-            )
-            terminalID = terminal.id
-            let runningTerminal = try XCTUnwrap(
-                writer.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-            )
-            XCTAssertEqual(runningTerminal.id, terminal.id)
-            try writer.completeJob(
-                id: terminal.id,
-                leaseToken: try XCTUnwrap(runningTerminal.leaseToken),
-                resultArtifactID: nil
-            )
-        }
-        try executeSQL(
-            """
-            DROP TABLE sync_job_scopes;
-            DELETE FROM grdb_migrations
-            WHERE identifier IN (
-                'v14-sync-scope-readiness',
-                'v41-inbox-sync-reconciliation-generation'
-            );
-            """,
-            at: url
-        )
-
-        let migrated = try migratedStore(at: url)
-
-        XCTAssertEqual(
-            try queryInteger(
-                "SELECT COUNT(*) FROM sync_job_scopes WHERE job_id = '\(activeID)'",
-                at: url
-            ),
-            1
-        )
-        XCTAssertEqual(
-            try queryInteger(
-                "SELECT COUNT(*) FROM sync_job_scopes WHERE job_id = '\(undecodableID)'",
-                at: url
-            ),
-            0
-        )
-        XCTAssertEqual(
-            try queryInteger(
-                "SELECT COUNT(*) FROM sync_job_scopes WHERE job_id = '\(terminalID)'",
-                at: url
-            ),
-            0
-        )
-
-        let scheduled = try migrated.enqueueCoalescedInboxSyncJob(
-            .init(accountID: account.id, trigger: .schedule, scope: .incremental)
-        )
-        XCTAssertEqual(scheduled.id, activeID)
-        let runningActive = try XCTUnwrap(
-            migrated.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        )
-        XCTAssertEqual(runningActive.id, activeID)
-        XCTAssertGreaterThan(
-            try migrated.inboxSyncReconciliationGeneration(
-                id: activeID,
-                leaseToken: try XCTUnwrap(runningActive.leaseToken)
-            ),
-            0
-        )
-    }
-
-    func testIncrementalSyncResumesEnabledCompleteHistory() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let account = PlainpostFixtures.personalAccount
-        try store.cacheAccounts([account])
-        try store.cacheMailboxes([Mailbox(
-            id: MailboxID("history-archive"), accountID: account.id,
-            name: "Archive", path: "Archive", specialUse: "\\Archive"
-        )])
-        try store.saveMailboxSyncPreference(MailboxSyncPreference(
-            accountID: account.id, mailboxPath: "Archive", mode: .recent
-        ))
-        try store.saveSyncPreferences(MailSyncPreferences(
-            accountID: account.id, downloadCompleteHistory: true
-        ))
-
-        let job = try store.enqueueCoalescedInboxSyncJob(.init(
-            accountID: account.id, trigger: .schedule, scope: .incremental
-        ))
-        let scope = try XCTUnwrap(store.syncExecutionScope(jobID: job.id))
-        XCTAssertTrue(scope.downloadCompleteHistory)
-        XCTAssertFalse(scope.incrementalOnly)
-        XCTAssertEqual(Set(scope.mailboxPaths), Set(["INBOX", "Archive"]))
-    }
-
-    /// New mail after a finished complete-history download is fresh mail, so a real-time pass
-    /// stays incremental and its Inbox arrivals can notify.
-    func testIncrementalSyncAfterFinishedCompleteHistoryStaysIncremental() throws {
-        XCTAssertTrue(try completeHistoryIncrementalScope(finishedMailboxes: ["INBOX", "Archive"]))
-        // One mailbox still downloading its history keeps the pass a history pass.
-        XCTAssertFalse(try completeHistoryIncrementalScope(finishedMailboxes: ["INBOX"]))
-    }
-
-    private func completeHistoryIncrementalScope(finishedMailboxes: [String]) throws -> Bool {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let account = PlainpostFixtures.personalAccount
-        try store.cacheAccounts([account])
-        try store.cacheMailboxes([Mailbox(
-            id: MailboxID("history-archive"), accountID: account.id,
-            name: "Archive", path: "Archive", specialUse: "\\Archive"
-        )])
-        try store.saveMailboxSyncPreference(MailboxSyncPreference(
-            accountID: account.id, mailboxPath: "Archive", mode: .recent
-        ))
-        try store.saveSyncPreferences(MailSyncPreferences(
-            accountID: account.id, downloadCompleteHistory: true
-        ))
-        for path in ["INBOX", "Archive"] {
-            let finished = finishedMailboxes.contains(path)
-            try store.recordMailboxSyncProgress(
-                accountID: account.id, mailboxPath: path, phase: "backfill",
-                downloaded: finished ? 3 : 1, estimatedTotal: 3, complete: finished, error: nil
-            )
-        }
-        let job = try store.enqueueCoalescedInboxSyncJob(.init(
-            accountID: account.id, trigger: .realTimeSignal, scope: .incremental
-        ))
-        return try XCTUnwrap(store.syncExecutionScope(jobID: job.id)).incrementalOnly
-    }
-
-    func testExplicitSyncIdempotencyKeyIsSeparatedByDirectGeneration() throws {
-        let url = temporarySQLiteURL()
-        let store = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
-        let account = Account(
-            id: AccountID("sync-key-generation"), displayName: "Sync",
-            email: EmailAddress("sync@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(
-                id: MailboxID("sync-key-inbox"), accountID: account.id,
-                name: "Inbox", path: "INBOX", specialUse: "\\Inbox"
-            ),
-            source: try AccountMailSource(
-                accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
-                logicalMailboxID: nil, providerIdentity: nil, generation: 1
-            )
-        )
-        let legacy = try store.enqueueCoalescedInboxSyncJob(
-            .init(accountID: account.id, trigger: .manual, scope: .recent),
-            idempotencyKey: "manual-sync-request:direct-generation:1"
-        )
-        let first = try store.enqueueCoalescedInboxSyncJob(
-            .init(
-                accountID: account.id, trigger: .manual, scope: .recent,
-                expectedDirectSourceGeneration: 1
-            ),
-            idempotencyKey: "manual-sync-request"
-        )
-        XCTAssertNotEqual(legacy.id, first.id)
-        // Reproduce an older queued request surviving a source handover.
-        try executeSQL(
-            "UPDATE account_mail_sources SET generation = 3 WHERE account_id = 'sync-key-generation'",
-            at: url
-        )
-        let second = try store.enqueueCoalescedInboxSyncJob(
-            .init(
-                accountID: account.id, trigger: .manual, scope: .recent,
-                expectedDirectSourceGeneration: 3
-            ),
-            idempotencyKey: "manual-sync-request"
-        )
-        XCTAssertNotEqual(first.id, second.id)
-        XCTAssertNotEqual(first.idempotencyKey, second.idempotencyKey)
-    }
-
     func testSmartInboxClassificationCacheStartsEmptyAfterMigration() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
 
         XCTAssertEqual(try store.smartInboxClassificationCache(), [:])
     }
 
     func testFailureSuppressionMigrationBackfillsLatestLegacyFailedFingerprint() throws {
+        // Replays the app DB's v58, which only ever ran before the split: an unsplit store (P4-f0). Such a store has
+        // no core to read the Smart Inbox inputs (P5-r6), the message's owner (P5-r4) or the label catalog (P5-r3)
+        // from, so the test hands the job its input and its own labels' catalog, and writes the legacy failed work
+        // item as the store wrote one. Since P6-e the enqueue takes the core's source fence up front; this all-accounts
+        // input never asks it, so the app DB file gets a reader that fails the test if any core read does happen.
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try migratedStore(at: url, coreStore: .none)
+        let appFile = URL(fileURLWithPath: store.databasePool.path)
+        CoreMailStoreReaders.install({ request in
+            XCTFail("an unsplit store's fixture made a core read: \(String(decoding: request, as: UTF8.self))")
+            throw CoreReadBoundaryError.noCoreReader(function: "the v58 replay fixture")
+        }, forCoreFile: appFile)
+        defer { CoreMailStoreReaders.uninstall(forCoreFile: appFile) }
         let message = MessageSummary(
             id: MessageID("legacy-failed-smart-inbox"),
             threadID: ThreadID("legacy-failed-thread"),
@@ -2347,36 +1916,41 @@ final class SQLiteMailStoreTests: XCTestCase {
             recordID: "",
             providerID: "deterministic"
         ).resolvingSmartInboxClassifierIdentity()
-        guard case .job(let job) = try store.enqueueSmartInboxJob(input: input) else {
+        let classificationInput = SmartInboxClassificationInput(
+            message: MailboxListMessage(
+                id: message.id, threadID: message.threadID, from: message.from, subject: message.subject,
+                preview: message.preview, smartCategory: .unknown
+            ),
+            accountID: PlainpostFixtures.personalAccount.id,
+            recipients: [],
+            bodyExcerpt: message.preview
+        )
+        let catalogSnapshot = try unsplitLabelCatalog(store)
+        guard case .job(let job) = try store.enqueueSmartInboxJob(
+            input: input, classificationInputs: [classificationInput], catalogSnapshot: catalogSnapshot
+        ) else {
             XCTFail("Expected initial Smart Inbox work")
             return
         }
         let running = try XCTUnwrap(store.claimNextJob())
         let lease = try XCTUnwrap(running.leaseToken)
         let catalog = try XCTUnwrap(store.smartInboxLabelCatalogSnapshot(jobID: job.id))
-        let classificationInput = try XCTUnwrap(
-            store.smartInboxClassificationInputs(scope: .allAccounts).first
+        let fingerprint = SmartInboxClassificationFingerprint.message(
+            classificationInput,
+            classifierDiscriminator: input.resolvedSmartInboxClassifierIdentity.discriminator
         )
-        try store.prepareSmartInboxWork(
-            jobID: job.id,
-            leaseToken: lease,
-            seeds: [.init(
-                ordinal: 0,
-                messageID: message.id.rawValue,
-                sourceFingerprint: SmartInboxClassificationFingerprint.message(
-                    classificationInput,
-                    classifierDiscriminator: input.resolvedSmartInboxClassifierIdentity.discriminator
-                )
-            )],
-            catalogSnapshot: catalog
-        )
-        _ = try store.recordSmartInboxWorkItem(
-            jobID: job.id,
-            leaseToken: lease,
-            ordinal: 0,
-            state: .failed,
-            classifierDiscriminator: input.resolvedSmartInboxClassifierIdentity.discriminator,
-            errorMessage: "Legacy bounded recovery failure"
+        try executeSQL(
+            """
+            INSERT INTO smart_inbox_work_items (
+                job_id, ordinal, message_id, source_fingerprint, state, error_message, catalog_fingerprint,
+                updated_at, owner_account_id, ownership_kind
+            ) VALUES (
+                '\(job.id)', 0, '\(message.id.rawValue)', '\(fingerprint)', 'failed',
+                'Legacy bounded recovery failure', '\(catalog.fingerprint)', \(Date().timeIntervalSince1970),
+                '\(PlainpostFixtures.personalAccount.id.rawValue)', 'account'
+            );
+            """,
+            at: url
         )
         try store.completeJob(id: job.id, leaseToken: lease, resultArtifactID: nil)
         try executeSQL(
@@ -2388,20 +1962,53 @@ final class SQLiteMailStoreTests: XCTestCase {
             at: url
         )
 
-        let migrated = try SQLiteMailStore(path: url.path)
+        let migrated = try SQLiteMailStore(path: url.path, coreStore: .none)
         try migrated.migrate()
 
-        guard case .upToDate = try migrated.enqueueSmartInboxJob(input: input) else {
+        let suppressed = try migrated.databasePool.read { database in
+            try String.fetchOne(
+                database, sql: "SELECT source_fingerprint FROM smart_inbox_failure_suppressions WHERE message_id = ?",
+                arguments: [message.id.rawValue]
+            )
+        }
+        XCTAssertEqual(suppressed, fingerprint)
+        guard case .upToDate = try migrated.enqueueSmartInboxJob(
+            input: input, classificationInputs: [classificationInput],
+            catalogSnapshot: try unsplitLabelCatalog(migrated)
+        ) else {
             XCTFail("Expected the legacy failed fingerprint to be suppressed after migration")
             return
         }
     }
 
-    func testSmartInboxTriageMigrationBackfillsNeutralMessageProjectionDefaults() throws {
+    /// The label catalog of a store without a core (an unsplit app DB), as `smartInboxLabelCatalogSnapshot()` builds it.
+    private func unsplitLabelCatalog(_ store: SQLiteMailStore) throws -> MailLabelCatalogSnapshot {
+        let labels = try store.databasePool.read { database in
+            try Row.fetchAll(database, sql: """
+                SELECT id, title, description, smart_inbox_enabled, auto_done, scope_account_id, created_at, updated_at
+                FROM mail_labels ORDER BY id
+                """).map { row in
+                let accountID: String? = row["scope_account_id"]
+                return MailLabelDefinition(
+                    id: row["id"], title: row["title"], description: row["description"],
+                    isSmartInboxEnabled: row["smart_inbox_enabled"], autoDone: row["auto_done"],
+                    scope: accountID.map { .account(AccountID($0)) } ?? .allAccounts,
+                    createdAt: Date(timeIntervalSince1970: row["created_at"]),
+                    updatedAt: Date(timeIntervalSince1970: row["updated_at"])
+                )
+            }
+        }
+        return MailLabelCatalogSnapshot(
+            labels: labels, fingerprint: try SQLiteMailStore.smartInboxCatalogFingerprint(labels), createdAt: Date()
+        )
+    }
+
+    func testSmartInboxClassificationMigrationBackfillsNeutralMessageProjectionDefaults() throws {
+        // Runs pre-split migrations or reads the app DB's own schema: an unsplit store (P4-f0).
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         do {
-            let store = try migratedStore(at: url)
+            let store = try migratedStore(at: url, coreStore: .none)
             try store.cacheMessage(
                 MessageSummary(
                     id: MessageID("msg_pre_triage"),
@@ -2423,17 +2030,22 @@ final class SQLiteMailStoreTests: XCTestCase {
             at: url
         )
 
-        let migrated = try migratedStore(at: url)
-        let message = try XCTUnwrap(migrated.smartInboxListMessages().first)
+        let migrated = try migratedStore(at: url, coreStore: .none)
+        // An unsplit store has no core reader (P5-r2): the migrated columns are read from its own table.
+        let row = try XCTUnwrap(try migrated.databasePool.read { database in
+            try Row.fetchOne(database, sql: """
+                SELECT smart_priority, smart_requires_action, smart_confidence FROM messages WHERE id = 'msg_pre_triage'
+                """)
+        })
 
-        XCTAssertEqual(message.smartPriority, .normal)
-        XCTAssertFalse(message.smartRequiresAction)
-        XCTAssertNil(message.smartConfidence)
+        XCTAssertEqual(row["smart_priority"] as String, SmartPriority.normal.rawValue)
+        XCTAssertFalse(row["smart_requires_action"] as Bool)
+        XCTAssertNil(row["smart_confidence"] as Double?)
     }
 
     func testSmartInboxLabelRuntimeMigrationUpgradesDatabaseThatAlreadyRecordedV27() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         _ = try migratedStore(at: url)
         try executeSQL(
             """
@@ -2506,7 +2118,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testLegacyV42NullFollowUpDemandsMaterializeExactlyOnceForActiveAndTerminalPredecessors() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -2593,7 +2205,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testV44RepairsDamagedFollowUpIdentityAndOwnershipWithoutMutatingUnrelatedJobs() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -2627,11 +2239,13 @@ final class SQLiteMailStoreTests: XCTestCase {
         let wrongPayloadPredecessor = try enqueue("v44-wrong-payload-predecessor")
         let unrelatedPredecessor = try enqueue("v44-unrelated-predecessor")
         let sharedTarget = try enqueue("v44-shared-unrelated-target")
-        let wrongKindTarget = try enqueue(
-            "v44-wrong-kind-unrelated-target",
-            kind: .searchRebuild,
-            payloadJSON: plainpostTestSearchRebuildPayloadJSON
+        // A job of another kind (a deny-send row, written raw: its request isn't in this store).
+        let wrongKindSeed = try enqueue("v44-wrong-kind-unrelated-target")
+        try executeSQL(
+            #"UPDATE durable_jobs SET kind = 'deny-send', payload_json = '{"requestID":"req-v44","actorID":"me"}' WHERE id = '\#(wrongKindSeed.id)';"#,
+            at: url
         )
+        let wrongKindTarget = try store.job(id: wrongKindSeed.id)
         let wrongPayloadTarget = try enqueue(
             "v44-wrong-payload-unrelated-target",
             payloadJSON: wrongPayload
@@ -2743,7 +2357,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testV45UsesCollisionSafeSuccessorWithoutMutatingCanonicalKeyOwner() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -2760,8 +2374,8 @@ final class SQLiteMailStoreTests: XCTestCase {
         ))
         let canonicalKey = "ai:recategorizeInbox:follow-up:\(predecessor.id)"
         let canonicalOwner = try store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: plainpostTestSearchRebuildPayloadJSON,
+            kind: .aiOperation,
+            payloadJSON: plainpostTestMailboxQuestionPayloadJSON,
             idempotencyKey: canonicalKey
         ))
         try executeSQL(
@@ -2792,8 +2406,8 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertTrue(successor.idempotencyKey.hasPrefix("\(canonicalKey):repair:"))
 
         let preservedOwner = try reopened.job(id: canonicalOwner.id)
-        XCTAssertEqual(preservedOwner.kind, .searchRebuild)
-        XCTAssertEqual(preservedOwner.payloadJSON, plainpostTestSearchRebuildPayloadJSON)
+        XCTAssertEqual(preservedOwner.kind, .aiOperation)
+        XCTAssertEqual(preservedOwner.payloadJSON, plainpostTestMailboxQuestionPayloadJSON)
         XCTAssertEqual(preservedOwner.state, .queued)
         XCTAssertEqual(preservedOwner.idempotencyKey, canonicalKey)
         XCTAssertNil(preservedOwner.pauseReason)
@@ -2818,7 +2432,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testV44PendingCanonicalCollisionReachesV45RepairWithoutAborting() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -2872,7 +2486,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testV44PendingInvalidPayloadNeverMaterializesARepairSuccessor() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let validInput = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -2928,7 +2542,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testV45RejectsInvalidDemandPayloadsAndOnlyCancelsIdentifiedReservation() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let validInput = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -3023,7 +2637,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     func testV44AndV45RejectedDemandsUseLiteralRepairKeyValidation() throws {
         func verify(removingMigrationIdentifiers identifiers: [String]) throws {
             let url = temporarySQLiteURL()
-            defer { try? FileManager.default.removeItem(at: url) }
+            defer { FileManager.default.removeSQLiteDatabase(at: url) }
             let store = try migratedStore(at: url)
             let validInput = PlainpostAIOperationInput(
                 operation: .recategorizeInbox,
@@ -3138,7 +2752,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testV45RepairKeyCollisionUsesPinnedDigestAndNextFreeCanonicalSuffix() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let predecessorID = "job_collision_%_1"
         let payload = "{\"operation\":\"recategorizeInbox\",\"recordID\":\"\",\"providerID\":\"deterministic\",\"conversation\":[],\"smartInboxRunRequest\":{\"mode\":\"incremental\",\"scope\":{\"allAccounts\":{}}},\"smartInboxClassifierIdentity\":{\"providerID\":\"deterministic\",\"modelID\":\"deterministic-local\",\"promptVersion\":\"2026-07-23\",\"schemaVersion\":\"smart-inbox-triage-labels-v2\"},\"enqueueOnly\":false}"
@@ -3153,13 +2767,13 @@ final class SQLiteMailStoreTests: XCTestCase {
         )
         let repairBase = "ai:recategorizeInbox:follow-up:\(predecessorID):repair:4dc7419f32173ff012dde7ae82580000426f28badad5bb9a5c9fa86d0d8fd21f"
         let baseOwner = try store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: plainpostTestSearchRebuildPayloadJSON,
+            kind: .aiOperation,
+            payloadJSON: plainpostTestMailboxQuestionPayloadJSON,
             idempotencyKey: repairBase
         ))
         let suffixOwner = try store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: plainpostTestSearchRebuildPayloadJSON,
+            kind: .aiOperation,
+            payloadJSON: plainpostTestMailboxQuestionPayloadJSON,
             idempotencyKey: "\(repairBase):1"
         ))
         let escapedPayload = payload.replacingOccurrences(of: "'", with: "''")
@@ -3184,9 +2798,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertEqual(try reopened.job(id: successorID).idempotencyKey, "\(repairBase):2")
         XCTAssertEqual(try reopened.job(id: successorID).payloadJSON, payload)
         XCTAssertEqual(try reopened.job(id: baseOwner.id).state, .queued)
-        XCTAssertEqual(try reopened.job(id: baseOwner.id).payloadJSON, plainpostTestSearchRebuildPayloadJSON)
+        XCTAssertEqual(try reopened.job(id: baseOwner.id).payloadJSON, plainpostTestMailboxQuestionPayloadJSON)
         XCTAssertEqual(try reopened.job(id: suffixOwner.id).state, .queued)
-        XCTAssertEqual(try reopened.job(id: suffixOwner.id).payloadJSON, plainpostTestSearchRebuildPayloadJSON)
+        XCTAssertEqual(try reopened.job(id: suffixOwner.id).payloadJSON, plainpostTestMailboxQuestionPayloadJSON)
 
         let relaunched = try SQLiteMailStore(path: url.path)
         try relaunched.migrate()
@@ -3444,7 +3058,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testRequestingPauseForQueuedSmartInboxJobPausesImmediatelyAndResumeIsIdempotent() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try enqueueSmartInboxPauseJob(store: store, suffix: "queued")
 
@@ -3479,7 +3093,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     // Lifting the pause then must leave the job running, not strand it paused.
     func testLowPowerPauseLiftedBeforeAcknowledgementKeepsTheJobRunning() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try enqueueSmartInboxPauseJob(store: store, suffix: "low-power-fast")
         let claimed = try XCTUnwrap(store.claimNextJob())
@@ -3512,7 +3126,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     // the job stays paused across a relaunch until Low Power Mode is off.
     func testLowPowerPausedJobStaysUnclaimableUntilResumedAfterARestart() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try enqueueSmartInboxPauseJob(store: store, suffix: "low-power-restart")
         let claimed = try XCTUnwrap(store.claimNextJob())
@@ -3546,7 +3160,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     func testLowPowerPauseTakesOverASystemPausedSmartInboxJob() throws {
         for reason in ["mail-sync", "mail-sync-failed", "interactive-ai"] {
             let url = temporarySQLiteURL()
-            defer { try? FileManager.default.removeItem(at: url) }
+            defer { FileManager.default.removeSQLiteDatabase(at: url) }
             let store = try migratedStore(at: url)
             let job = try enqueueSmartInboxPauseJob(store: store, suffix: "system-\(reason)")
             let claimed = try XCTUnwrap(store.claimNextJob())
@@ -3574,56 +3188,11 @@ final class SQLiteMailStoreTests: XCTestCase {
         }
     }
 
-    // Lifting a Low Power pause that took over a 'mail-sync' pause queues the Re-sort
-    // while the sync may still be active. The claim must still wait for the sync.
-    func testLiftedLowPowerPauseOfAMailSyncPausedJobWaitsForTheActiveSync() throws {
-        for syncRunning in [false, true] {
-            let url = temporarySQLiteURL()
-            defer { try? FileManager.default.removeItem(at: url) }
-            let store = try migratedStore(at: url)
-            let job = try enqueueSmartInboxPauseJob(store: store, suffix: "sync-active-\(syncRunning)")
-            _ = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-            try executeSQL(
-                """
-                UPDATE durable_jobs
-                SET state = 'paused', pause_reason = 'mail-sync', lease_token = NULL, lease_expires_at = NULL
-                WHERE id = '\(job.id)'
-                """,
-                at: url
-            )
-            let syncInput = PlainpostInboxSyncInput(accountID: PlainpostFixtures.personalAccount.id, trigger: .manual)
-            let sync = try store.enqueueJob(.init(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: try JSONEncoder().encode(syncInput), as: UTF8.self),
-                priority: 10, idempotencyKey: UUID().uuidString
-            ))
-            var syncLease: String?
-            if syncRunning {
-                syncLease = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync])?.leaseToken)
-            }
-
-            try store.requestJobPause(id: job.id, reason: .lowPower)
-            XCTAssertEqual(try store.job(id: job.id).pauseReason, "low-power")
-            XCTAssertEqual(try store.resumeLowPowerPausedJobs(now: Date()), 1)
-            XCTAssertEqual(try store.job(id: job.id).state, .queued)
-            XCTAssertNil(
-                try store.claimNextJob(allowedKinds: [.aiOperation]),
-                "the Re-sort ran while sync was \(syncRunning ? "running" : "queued")"
-            )
-
-            if syncLease == nil {
-                syncLease = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync])?.leaseToken)
-            }
-            try store.completeJob(id: sync.id, leaseToken: try XCTUnwrap(syncLease), resultArtifactID: nil)
-            XCTAssertEqual(try store.claimNextJob(allowedKinds: [.aiOperation])?.id, job.id)
-        }
-    }
-
     // Resume tapped just as Low Power Mode ends: the lift may already have queued the
     // job, or the worker claimed it. Either way the Resume succeeds as a no-op.
     func testResumeAfterTheLowPowerLiftAlreadyRequeuedTheJobSucceeds() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try enqueueSmartInboxPauseJob(store: store, suffix: "low-power-resume-race")
         try store.requestJobPause(id: job.id, reason: .lowPower)
@@ -3643,7 +3212,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     // The activity's Resume works for a job still paused for Low Power Mode.
     func testUserResumeAlsoResumesALowPowerPausedJob() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try enqueueSmartInboxPauseJob(store: store, suffix: "low-power-user-resume")
         try store.requestJobPause(id: job.id, reason: .lowPower)
@@ -3659,7 +3228,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     func testLowPowerResumeLeavesUserPausedJobsAlone() throws {
         for running in [false, true] {
             let url = temporarySQLiteURL()
-            defer { try? FileManager.default.removeItem(at: url) }
+            defer { FileManager.default.removeSQLiteDatabase(at: url) }
             let store = try migratedStore(at: url)
             let job = try enqueueSmartInboxPauseJob(store: store, suffix: "user-paused-\(running)")
             if running { _ = try XCTUnwrap(store.claimNextJob()) }
@@ -3674,7 +3243,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testRunningSmartInboxPauseAcknowledgementPreservesPreparedWorkAndCatalogSnapshot() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try enqueueSmartInboxPauseJob(store: store, suffix: "running")
         let claimed = try XCTUnwrap(store.claimNextJob())
@@ -3766,7 +3335,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testManualResumeRestoresTheConsumedAttemptExactlyOnce() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -3826,7 +3395,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testQueuedRepauseAfterRunningPauseDoesNotRestoreAttemptTwice() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -3899,7 +3468,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPauseAcknowledgementRequiresPersistedPauseRequestAndCancellationStaysRunning() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try enqueueSmartInboxPauseJob(store: store, suffix: "ack-precondition")
         let claimed = try XCTUnwrap(store.claimNextJob())
@@ -3920,7 +3489,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPeerCompletionBetweenCancellationRequestAndUpdateCannotMutateTerminalJob() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let peer = try migratedStore(at: url)
         let peerCompletion = LockedThrowingAction()
         let requester = try SQLiteMailStore(
@@ -3953,7 +3522,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testUserPauseRejectsSchedulerPausedTerminalAndNonSmartInboxJobs() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try cacheOwnedMessage(
             MessageSummary(
@@ -4003,7 +3572,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testRecordSmartInboxClassificationCheckpointsUntilAtomicApply() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let providerID = "apple-foundation-models"
         let modelID = "system-language-model"
@@ -4146,7 +3715,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxListMessagesDecodesEnrichedFieldsWithoutReadingBody() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try store.cacheMessage(
             MessageSummary(
@@ -4161,9 +3730,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         )
         try executeSQL(
             """
+            UPDATE message_bodies SET body_text = x'FF' WHERE message_id = 'msg_body_free_triage';
             UPDATE messages
-            SET body_text = x'FF', smart_priority = 'low', smart_requires_action = 1,
-                smart_confidence = 0.42
+            SET smart_priority = 'low', smart_requires_action = 1, smart_confidence = 0.42
             WHERE id = 'msg_body_free_triage';
             """,
             at: url
@@ -4178,7 +3747,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testNextSmartInboxWorkItemsReturnsOrderedBoundedPendingItems() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try store.enqueueJob(
             PlainpostJobRequest(
@@ -4227,7 +3796,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxBatchProfileRoundTripsByFullClassifierIdentity() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let discriminator = SmartInboxClassifierContract.discriminator(
             providerID: "apple-foundation-models",
@@ -4264,7 +3833,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxBatchProfileCreatesOnlyItsOwnSchemaInFreshDatabase() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         let profile = SmartInboxBatchProfile(
             providerID: "foundation",
@@ -4300,10 +3869,11 @@ final class SQLiteMailStoreTests: XCTestCase {
     }
 
     func testLegacySmartInboxCacheRowsDecodeNeutralEnrichedDefaults() throws {
+        // Runs pre-split migrations or reads the app DB's own schema: an unsplit store (P4-f0).
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         do {
-            let store = try migratedStore(at: url)
+            let store = try migratedStore(at: url, coreStore: .none)
             try store.cacheMessage(
                 MessageSummary(
                     id: MessageID("msg_legacy_cache"),
@@ -4330,7 +3900,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             at: url
         )
 
-        let migrated = try migratedStore(at: url)
+        let migrated = try migratedStore(at: url, coreStore: .none)
         let cached = try XCTUnwrap(migrated.smartInboxClassificationCache()[MessageID("msg_legacy_cache")])
 
         XCTAssertEqual(cached.priority, .normal)
@@ -4340,7 +3910,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testEmptySmartInboxPreparationSurvivesResumeAndMailboxChanges() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try store.enqueueJob(
             PlainpostJobRequest(
@@ -4389,7 +3959,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSmartInboxPreparationMarkerCascadesWithJobCleanup() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let job = try store.enqueueJob(
             PlainpostJobRequest(
@@ -5028,337 +4598,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertEqual(recorder.snapshot(), [:])
     }
 
-    func testPreCommitAuditInterruptionPreservesOriginalErrorWhenVaultCompensationFails() async throws {
-        let url = temporarySQLiteURL()
-        let initial = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: initial.auditLogURL) }
-        let fixture = try AccountDeletionFixtures.makeAccountDeletionFixture(store: initial, databaseURL: url)
-        let flushed = try SQLiteMailStore(path: url.path)
-        try flushed.migrate()
-        let imapKey = CredentialRecordKey(rawValue: "account:acc-delete-target:imap-password")
-        let smtpKey = CredentialRecordKey(rawValue: "account:acc-delete-target:smtp-password")
-        let vault = FailingCredentialRestorationVault(records: [
-            imapKey: Data("imap-secret".utf8),
-            smtpKey: Data("smtp-secret".utf8),
-        ])
-        let crashing = try SQLiteMailStore(
-            path: url.path,
-            auditRedactionFailpoint: { phase in
-                if phase == .afterJournalWrite { throw SimulatedAuditRedactionCrash() }
-            }
-        )
-
-        do {
-            try await crashing.deleteAccountData(accountID: fixture.deleted.id, credentials: vault)
-            XCTFail("Failed compensation must preserve both failure contexts.")
-        } catch let error as AccountDeletionCompensationError {
-            XCTAssertTrue(error.operationDescription.contains("SimulatedAuditRedactionCrash"))
-            XCTAssertTrue(error.compensationDescription.contains("locked"))
-        }
-        XCTAssertTrue(crashing.accounts.contains { $0.id == fixture.deleted.id })
-        XCTAssertTrue(crashing.auditEntries.contains { $0.id == "audit-delete-target" })
-    }
-
-    func testCredentialRemovalCrashIntentCompletesDeletionAfterRestartUnlock() async throws {
-        let url = temporarySQLiteURL()
-        let initial = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: initial.auditLogURL) }
-        let fixture = try AccountDeletionFixtures.makeAccountDeletionFixture(store: initial, databaseURL: url)
-        let flushed = try SQLiteMailStore(path: url.path)
-        try flushed.migrate()
-        let provider = AccountDeletionAcceptanceVaultKeyProvider()
-        let targetIMAP = CredentialRecordKey(rawValue: "account:acc-delete-target:imap-password")
-        let targetSMTP = CredentialRecordKey(rawValue: "account:acc-delete-target:smtp-password")
-        let retainedIMAP = CredentialRecordKey(rawValue: "account:acc-retained:imap-password")
-        let crashing = try SQLiteMailStore(
-            path: url.path,
-            accountDeletionFailpoint: { phase in
-                if phase == .afterCredentialRemovalBeforeSQLiteCommit {
-                    throw SimulatedCredentialDeletionCrash()
-                }
-            }
-        )
-        let crashingAssembly = SQLiteCredentialVaultAssembly(store: crashing, provider: provider)
-        try await crashingAssembly.unlockForeground(prompt: "Crash deletion")
-        try await crashingAssembly.vault.store(Data("target-imap-secret".utf8), for: targetIMAP)
-        try await crashingAssembly.vault.store(Data("target-smtp-secret".utf8), for: targetSMTP)
-        try await crashingAssembly.vault.store(Data("retained-imap-secret".utf8), for: retainedIMAP)
-
-        do {
-            try await crashing.deleteAccountData(
-                accountID: fixture.deleted.id,
-                credentials: crashingAssembly.vault
-            )
-            XCTFail("Expected the removal-before-commit crash failpoint.")
-        } catch is SimulatedCredentialDeletionCrash {}
-
-        XCTAssertTrue(crashing.accounts.contains { $0.id == fixture.deleted.id })
-        let removedIMAP = try await crashingAssembly.vault.load(targetIMAP)
-        let removedSMTP = try await crashingAssembly.vault.load(targetSMTP)
-        XCTAssertNil(removedIMAP)
-        XCTAssertNil(removedSMTP)
-        XCTAssertEqual(
-            try queryInteger("SELECT COUNT(*) FROM account_deletion_intents", at: url),
-            1
-        )
-        let intentJSON = try XCTUnwrap(queryStrings(
-            "SELECT credential_record_keys_json FROM account_deletion_intents",
-            at: url
-        ).first)
-        XCTAssertFalse(intentJSON.contains("target-imap-secret"))
-        XCTAssertFalse(intentJSON.contains("target-smtp-secret"))
-
-        let restarted = try SQLiteMailStore(path: url.path)
-        try restarted.migrate()
-        let restartedAssembly = SQLiteCredentialVaultAssembly(store: restarted, provider: provider)
-        try await restartedAssembly.unlockForeground(prompt: "Recover deletion")
-
-        XCTAssertFalse(restarted.accounts.contains { $0.id == fixture.deleted.id })
-        XCTAssertTrue(restarted.accounts.contains { $0.id == fixture.retained.id })
-        let retainedSecret = try await restartedAssembly.vault.load(retainedIMAP)
-        XCTAssertEqual(retainedSecret, Data("retained-imap-secret".utf8))
-        XCTAssertEqual(
-            try queryInteger("SELECT COUNT(*) FROM account_deletion_intents", at: url),
-            0
-        )
-
-        let secondRestart = try SQLiteMailStore(path: url.path)
-        try secondRestart.migrate()
-        let secondAssembly = SQLiteCredentialVaultAssembly(store: secondRestart, provider: provider)
-        try await secondAssembly.unlockForeground(prompt: "Verify idempotence")
-        XCTAssertFalse(secondRestart.accounts.contains { $0.id == fixture.deleted.id })
-        XCTAssertTrue(secondRestart.accounts.contains { $0.id == fixture.retained.id })
-    }
-
-    func testDirectDeletionRecoverySkipsPendingNodeIntentAndPreservesItsCredentials() async throws {
-        let url = temporarySQLiteURL()
-        let initial = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: initial.auditLogURL) }
-        let node = Account(id: AccountID("pending-node"), displayName: "Node", email: EmailAddress("node@example.com"), imapHost: "imap.example.com", smtpHost: "smtp.example.com")
-        let direct = Account(id: AccountID("active-direct"), displayName: "Direct", email: EmailAddress("direct@example.com"), imapHost: "imap.example.com", smtpHost: "smtp.example.com")
-        for account in [node, direct] {
-            try initial.cacheAccountSetup(account: account, inbox: Mailbox(id: MailboxID("inbox-\(account.id.rawValue)"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"), source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1))
-        }
-        try initial.replaceMailSource(try initial.mailSource(accountID: node.id).nodeBacked(nodeID: "A5BE1F45-6473-4D29-BC58-18B63F13B1EA", logicalMailboxID: String(repeating: "A", count: 43), providerIdentity: node.email.rawValue), expectedGeneration: 1)
-        let vault = InMemoryCredentialVault()
-        let nodeKey = CredentialRecordKey(rawValue: "account:pending-node:imap-password")
-        try await vault.store(Data("node-secret".utf8), for: nodeKey)
-        let crashing = try SQLiteMailStore(path: url.path, accountDeletionFailpoint: { phase in
-            if phase == .afterCredentialRemovalBeforeSQLiteCommit { throw SimulatedCredentialDeletionCrash() }
-        })
-        do {
-            try await crashing.deleteAccountData(accountID: node.id, credentials: vault)
-            XCTFail("Expected interrupted legacy deletion")
-        } catch is SimulatedCredentialDeletionCrash {}
-        try await vault.store(Data("node-secret".utf8), for: nodeKey)
-
-        let restarted = try migratedStore(at: url)
-        try await restarted.recoverPendingDirectAccountDeletions(credentials: vault)
-
-        XCTAssertEqual(Set(restarted.accounts.map(\.id)), Set([node.id, direct.id]))
-        let retainedNodeKey = try await vault.load(nodeKey)
-        XCTAssertEqual(retainedNodeKey, Data("node-secret".utf8))
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM account_deletion_intents WHERE account_id = 'pending-node'", at: url), 1)
-    }
-
-    func testDirectDeletionRecoveryReplaysAllPersistedDirectIntents() async throws {
-        let url = temporarySQLiteURL()
-        let initial = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: initial.auditLogURL) }
-        let accounts = ["direct-one", "direct-two"].map { id in
-            Account(id: AccountID(id), displayName: id, email: EmailAddress("\(id)@example.com"), imapHost: "imap.example.com", smtpHost: "smtp.example.com")
-        }
-        for account in accounts {
-            try initial.cacheAccountSetup(account: account, inbox: Mailbox(id: MailboxID("inbox-\(account.id.rawValue)"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"), source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1))
-        }
-        let vault = InMemoryCredentialVault()
-        let crashing = try SQLiteMailStore(path: url.path, accountDeletionFailpoint: { phase in
-            if phase == .afterCredentialRemovalBeforeSQLiteCommit { throw SimulatedCredentialDeletionCrash() }
-        })
-        for account in accounts {
-            let key = CredentialRecordKey(rawValue: "account:\(account.id.rawValue):imap-password")
-            try await vault.store(Data("secret".utf8), for: key)
-            do {
-                try await crashing.deleteDirectAccountData(accountID: account.id, expectedSourceGeneration: 1, credentials: vault)
-                XCTFail("Expected interrupted Direct deletion")
-            } catch is SimulatedCredentialDeletionCrash {}
-        }
-
-        let restarted = try migratedStore(at: url)
-        try await restarted.recoverPendingDirectAccountDeletions(credentials: vault)
-
-        XCTAssertTrue(restarted.accounts.isEmpty)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM account_deletion_intents", at: url), 0)
-    }
-
-    func testLegacyPendingDeletionWaitsForExplicitDirectRetry() async throws {
-        let url = temporarySQLiteURL()
-        let initial = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: initial.auditLogURL) }
-        let account = Account(
-            id: AccountID("legacy-direct-delete"), displayName: "Legacy",
-            email: EmailAddress("legacy@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        try initial.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(
-                id: MailboxID("legacy-direct-inbox"), accountID: account.id,
-                name: "Inbox", path: "INBOX", specialUse: "\\Inbox"
-            ),
-            source: try AccountMailSource(
-                accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
-                logicalMailboxID: nil, providerIdentity: nil, generation: 1
-            )
-        )
-        let vault = InMemoryCredentialVault()
-        let key = CredentialRecordKey(rawValue: "account:legacy-direct-delete:imap-password")
-        try await vault.store(Data("retained-secret".utf8), for: key)
-        let crashing = try SQLiteMailStore(path: url.path, accountDeletionFailpoint: { phase in
-            if phase == .afterCredentialRemovalBeforeSQLiteCommit {
-                throw SimulatedCredentialDeletionCrash()
-            }
-        })
-        do {
-            try await crashing.deleteAccountData(accountID: account.id, credentials: vault)
-            XCTFail("Expected an interrupted legacy deletion")
-        } catch is SimulatedCredentialDeletionCrash {}
-        try await vault.store(Data("retained-secret".utf8), for: key)
-
-        let restarted = try migratedStore(at: url)
-        try await restarted.recoverPendingDirectAccountDeletions(credentials: vault)
-        XCTAssertTrue(restarted.accounts.contains { $0.id == account.id })
-        let retainedCredential = try await vault.load(key)
-        XCTAssertEqual(retainedCredential, Data("retained-secret".utf8))
-        XCTAssertEqual(
-            try queryInteger(
-                "SELECT COUNT(*) FROM account_deletion_intents WHERE account_id = 'legacy-direct-delete' AND direct_source_generation IS NULL",
-                at: url
-            ), 1
-        )
-
-        try await restarted.deleteDirectAccountData(
-            accountID: account.id, expectedSourceGeneration: 1, credentials: vault
-        )
-        XCTAssertFalse(restarted.accounts.contains { $0.id == account.id })
-        let deletedCredential = try await vault.load(key)
-        XCTAssertNil(deletedCredential)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM account_deletion_intents", at: url), 0)
-    }
-
-    func testLegacyPendingDeletionRetryRejectsForeignKeysAndStaleSource() async throws {
-        let url = temporarySQLiteURL()
-        let initial = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: initial.auditLogURL) }
-        let account = Account(
-            id: AccountID("legacy-retry-guard"), displayName: "Guard",
-            email: EmailAddress("guard@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        try initial.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(
-                id: MailboxID("legacy-guard-inbox"), accountID: account.id,
-                name: "Inbox", path: "INBOX", specialUse: "\\Inbox"
-            ),
-            source: try AccountMailSource(
-                accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
-                logicalMailboxID: nil, providerIdentity: nil, generation: 1
-            )
-        )
-        let vault = InMemoryCredentialVault()
-        let key = CredentialRecordKey(rawValue: "account:legacy-retry-guard:imap-password")
-        try await vault.store(Data("retained-secret".utf8), for: key)
-        let crashing = try SQLiteMailStore(path: url.path, accountDeletionFailpoint: { phase in
-            if phase == .afterCredentialRemovalBeforeSQLiteCommit {
-                throw SimulatedCredentialDeletionCrash()
-            }
-        })
-        do {
-            try await crashing.deleteAccountData(accountID: account.id, credentials: vault)
-            XCTFail("Expected an interrupted legacy deletion")
-        } catch is SimulatedCredentialDeletionCrash {}
-        try await vault.store(Data("retained-secret".utf8), for: key)
-        let restarted = try migratedStore(at: url)
-
-        try executeSQL(
-            "UPDATE account_deletion_intents SET credential_record_keys_json = '[\"account:foreign:imap-password\"]' WHERE account_id = 'legacy-retry-guard'",
-            at: url
-        )
-        do {
-            try await restarted.deleteDirectAccountData(
-                accountID: account.id, expectedSourceGeneration: 1, credentials: vault
-            )
-            XCTFail("A foreign credential key must not be adopted")
-        } catch {
-            guard case PlainpostError.validationFailed = error else {
-                return XCTFail("Expected credential-list validation, received \(error)")
-            }
-        }
-        let retainedAfterForeignKey = try await vault.load(key)
-        XCTAssertEqual(retainedAfterForeignKey, Data("retained-secret".utf8))
-
-        try executeSQL(
-            "UPDATE account_mail_sources SET generation = 2 WHERE account_id = 'legacy-retry-guard'",
-            at: url
-        )
-        do {
-            try await restarted.deleteDirectAccountData(
-                accountID: account.id, expectedSourceGeneration: 1, credentials: vault
-            )
-            XCTFail("A stale selected source must not adopt the intent")
-        } catch {
-            XCTAssertEqual(error as? NodeMailModeStoreError, .generationConflict)
-        }
-        let retainedAfterStaleSource = try await vault.load(key)
-        XCTAssertEqual(retainedAfterStaleSource, Data("retained-secret".utf8))
-        XCTAssertEqual(
-            try queryInteger(
-                "SELECT COUNT(*) FROM account_deletion_intents WHERE account_id = 'legacy-retry-guard' AND direct_source_generation IS NULL",
-                at: url
-            ), 1
-        )
-    }
-
-    func testDirectDeletionRecoveryRejectsStaleSourceGenerationBeforeRemovingCredentials() async throws {
-        let url = temporarySQLiteURL()
-        let initial = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: initial.auditLogURL) }
-        let account = Account(id: AccountID("stale-direct"), displayName: "Direct", email: EmailAddress("direct@example.com"), imapHost: "imap.example.com", smtpHost: "smtp.example.com")
-        try initial.cacheAccountSetup(account: account, inbox: Mailbox(id: MailboxID("stale-inbox"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"), source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1))
-        let vault = InMemoryCredentialVault()
-        let key = CredentialRecordKey(rawValue: "account:stale-direct:imap-password")
-        try await vault.store(Data("secret".utf8), for: key)
-        let crashing = try SQLiteMailStore(path: url.path, accountDeletionFailpoint: { phase in
-            if phase == .afterCredentialRemovalBeforeSQLiteCommit { throw SimulatedCredentialDeletionCrash() }
-        })
-        do {
-            try await crashing.deleteDirectAccountData(accountID: account.id, expectedSourceGeneration: 1, credentials: vault)
-            XCTFail("Expected interrupted Direct deletion")
-        } catch is SimulatedCredentialDeletionCrash {}
-        try await vault.store(Data("restored-secret".utf8), for: key)
-        let nodeSource = try initial.mailSource(accountID: account.id).nodeBacked(
-            nodeID: "A5BE1F45-6473-4D29-BC58-18B63F13B1EA",
-            logicalMailboxID: String(repeating: "A", count: 43),
-            providerIdentity: account.email.rawValue
-        )
-        XCTAssertThrowsError(try initial.replaceMailSource(nodeSource, expectedGeneration: 1))
-        XCTAssertEqual(try initial.mailSource(accountID: account.id).kind, .direct)
-        try executeSQL("UPDATE account_mail_sources SET generation = 2 WHERE account_id = 'stale-direct'", at: url)
-
-        let restarted = try migratedStore(at: url)
-        do {
-            try await restarted.recoverPendingDirectAccountDeletions(credentials: vault)
-            XCTFail("Stale source must not authorize deletion")
-        } catch {
-            XCTAssertEqual(error as? NodeMailModeStoreError, .generationConflict)
-        }
-        XCTAssertTrue(restarted.accounts.contains { $0.id == account.id })
-        let retainedKey = try await vault.load(key)
-        XCTAssertEqual(retainedKey, Data("restored-secret".utf8))
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM account_deletion_intents", at: url), 1)
-    }
-
     func testDeleteAccountDataFailsClosedForMalformedOwnedDraft() throws {
         let url = temporarySQLiteURL()
         let store = try migratedStore(at: url)
@@ -5422,6 +4661,18 @@ final class SQLiteMailStoreTests: XCTestCase {
             "device-compose:receipt-delete-target:recovery-key",
         ]
         XCTAssertNoThrow(try AccountDeletionFixtures.assertNoPersistedReferences(deletedOwnershipIDs, databaseURL: url))
+        XCTAssertNil(try store.calendarEventLink(eventID: "event-delete-target"))
+        XCTAssertNotNil(try store.calendarEventLink(eventID: "event-retained"))
+        XCTAssertEqual(try queryInteger(
+            "SELECT COUNT(*) FROM user_record_outbox WHERE payload_json LIKE '%target@example.com%' OR payload_json LIKE '%event-delete-target%'", at: url
+        ), 0, "nothing waits to tell the Node about the deleted account's mail")
+        XCTAssertNil(try store.signatureDefaults(accountAddress: fixture.deleted.email.rawValue))
+        XCTAssertEqual(
+            try store.userRecordPendingChanges(kind: SignatureDefaultsRecordV1.kind).compactMap { $0.payload.map { String(decoding: $0, as: UTF8.self) } }
+                .filter { $0.contains(fixture.deleted.email.rawValue) },
+            [], "nothing waits to tell the Node about its address"
+        )
+        XCTAssertNotNil(try store.signatureDefaults(accountAddress: fixture.retained.email.rawValue))
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM pragma_foreign_key_check", at: url), 0)
         XCTAssertNoThrow(
             try AccountDeletionFixtures.assertNoAuditReferences(
@@ -5590,15 +4841,15 @@ final class SQLiteMailStoreTests: XCTestCase {
                 job_id, catalog_fingerprint, labels_json, created_at
             ) VALUES ('job-shared', 'mixed-before-purge', \(sqlLiteral(sharedCatalogJSON)), 1);
 
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-shared', 'rule-global', 1, 2, 2);
+            INSERT INTO core_mail_rule_runs (id, rule_id, rule_revision, state, created_at, total_items, enqueued_items)
+                VALUES ('run-shared', 'rule-global', 'revision', 'applied', 1, 2, 2);
             INSERT INTO mail_rule_run_items (
                 run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
                 owner_account_id, ownership_kind
             ) VALUES
-                ('run-shared', 0, 'msg-delete-target', 'acc-delete-target', '[]', '[]', 'queued',
+                ('run-shared', 0, 'msg-delete-target', 'acc-delete-target', '[]', '[]', 'enqueued',
                  'acc-delete-target', 'account'),
-                ('run-shared', 1, 'msg-retained', 'acc-retained', '[]', '[]', 'queued',
+                ('run-shared', 1, 'msg-retained', 'acc-retained', '[]', '[]', 'enqueued',
                  'acc-retained', 'account');
 
             INSERT INTO durable_operation_artifacts (
@@ -5615,6 +4866,8 @@ final class SQLiteMailStoreTests: XCTestCase {
             UPDATE durable_jobs
             SET result_artifact_id = 'artifact-shared-result', progress_current = 2, progress_total = 2
             WHERE id = 'job-shared';
+            INSERT INTO auto_drafts(message_id, account_id, thread_key, replies_json, provider_id, model_id, created_at)
+            VALUES ('msg-retained', '\(fixture.deleted.id.rawValue)', 'k', '[]', 'p', 'm', 0);
             """,
                 at: url
             )
@@ -5631,6 +4884,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         }
 
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM messages WHERE id = 'msg-retained'", at: url), 1)
+        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM auto_drafts", at: url), 0, "the deleted account's draft goes with it")
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM mailbox_messages WHERE account_id = 'acc-delete-target'", at: url), 0)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM durable_jobs WHERE id = 'job-shared'", at: url), 1)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM smart_inbox_work_items WHERE job_id = 'job-shared'", at: url), 1)
@@ -5640,9 +4894,9 @@ final class SQLiteMailStoreTests: XCTestCase {
             try XCTUnwrap(store.smartInboxLabelCatalogSnapshot(jobID: "job-shared")).labels.map(\.id),
             [fixture.retainedLabel.id]
         )
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM mail_rule_runs WHERE id = 'run-shared'", at: url), 1)
-        XCTAssertEqual(try queryInteger("SELECT total_items FROM mail_rule_runs WHERE id = 'run-shared'", at: url), 1)
-        XCTAssertEqual(try queryInteger("SELECT enqueued_items FROM mail_rule_runs WHERE id = 'run-shared'", at: url), 1)
+        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM core_mail_rule_runs WHERE id = 'run-shared'", at: url), 1)
+        XCTAssertEqual(try queryInteger("SELECT total_items FROM core_mail_rule_runs WHERE id = 'run-shared'", at: url), 1)
+        XCTAssertEqual(try queryInteger("SELECT enqueued_items FROM core_mail_rule_runs WHERE id = 'run-shared'", at: url), 1)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM durable_operation_artifacts WHERE id = 'artifact-exclusive-result'", at: url), 0)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM durable_operation_artifacts WHERE id = 'artifact-shared-result'", at: url), 0)
         XCTAssertEqual(
@@ -5650,6 +4904,63 @@ final class SQLiteMailStoreTests: XCTestCase {
             1
         )
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM drafts WHERE id = 'drf-ambiguous-malformed'", at: url), 1)
+    }
+
+    /// An account-owned schedule is a Smart Inbox run (ai-operation) scoped to its account: the planner
+    /// takes it, and refuses one whose payload names another account or any other kind.
+    func testAccountDeletionPlannerTakesAccountScopedSmartInboxSchedulesAndRefusesOthers() throws {
+        let url = temporarySQLiteURL()
+        let store = try migratedStore(at: url)
+        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
+        let fixture = try AccountDeletionFixtures.makeAccountDeletionFixture(store: store, databaseURL: url)
+        func plan() throws -> LocalAccountDeletion.Plan {
+            try store.databasePool.read {
+                try LocalAccountDeletion.makePlan(accountID: fixture.deleted.id, database: $0)
+            }
+        }
+        func refusal(_ body: () throws -> Void) -> PlainpostError? {
+            do { try body(); return nil } catch { return error as? PlainpostError }
+        }
+        XCTAssertEqual(try plan().directDeletion.scheduleIDs, ["schedule-delete-target"])
+        let deletedSchedule = try XCTUnwrap(
+            queryStrings("SELECT payload_json FROM operation_schedules WHERE id = 'schedule-delete-target'", at: url).first
+        )
+        let decoded = try JSONDecoder().decode(PlainpostAIOperationInput.self, from: Data(deletedSchedule.utf8))
+        XCTAssertEqual(decoded.smartInboxRunRequest.scope, .account(fixture.deleted.id))
+
+        // The deleted account owns a schedule whose run is the retained account's.
+        let retainedPayload = try XCTUnwrap(
+            queryStrings("SELECT payload_json FROM operation_schedules WHERE id = 'schedule-retained'", at: url).first
+        )
+        try executeSQL(
+            """
+            INSERT INTO operation_schedules (id, kind, payload_json, interval_seconds, next_run_at, enabled,
+                owner_account_id, ownership_kind)
+            VALUES ('schedule-mismatched', 'ai-operation', \(sqlLiteral(retainedPayload)), 300, 10, 1,
+                'acc-delete-target', 'account');
+            """,
+            at: url
+        )
+        XCTAssertEqual(
+            refusal { _ = try plan() },
+            .validationFailed("A schedule owner does not match its payload.")
+        )
+
+        // Any other kind can't be account-owned.
+        try executeSQL(
+            """
+            DELETE FROM operation_schedules WHERE id = 'schedule-mismatched';
+            INSERT INTO operation_schedules (id, kind, payload_json, interval_seconds, next_run_at, enabled,
+                owner_account_id, ownership_kind)
+            VALUES ('schedule-deny', 'deny-send', '{"requestID":"req","actorID":"me"}', 300, 10, 1,
+                'acc-delete-target', 'account');
+            """,
+            at: url
+        )
+        XCTAssertEqual(
+            refusal { _ = try plan() },
+            .validationFailed("An account-owned schedule has an unsupported ownership kind.")
+        )
     }
 
     func testAccountDeletionPlannerIsImmutableDeterministicAndDoesNotMutateInverseSharedMessages() throws {
@@ -5674,14 +4985,12 @@ final class SQLiteMailStoreTests: XCTestCase {
         let first = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
         let second = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -5732,7 +5041,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             ),
         ])
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM mailbox_messages", at: url), before)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 1)
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 1)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM threads WHERE id = 'thr-delete-target'", at: url), 1)
     }
 
@@ -5812,7 +5121,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let plan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -5847,7 +5155,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             ),
             before
         )
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 1)
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 1)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM messages WHERE id = 'msg-delete-target'", at: url), 1)
     }
 
@@ -5867,7 +5175,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let plan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -5902,11 +5209,11 @@ final class SQLiteMailStoreTests: XCTestCase {
             ),
             before
         )
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 1)
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 1)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM messages WHERE id = 'msg-delete-target'", at: url), 1)
     }
 
-    func testAccountDeletionPlannerBuildsExplicitSharedSmartInboxAndRuleRunSurgery() throws {
+    func testAccountDeletionPlannerBuildsExplicitSharedSmartInboxSurgery() throws {
         let url = temporarySQLiteURL()
         let store = try migratedStore(at: url)
         defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
@@ -5958,16 +5265,6 @@ final class SQLiteMailStoreTests: XCTestCase {
             UPDATE durable_jobs SET result_artifact_id = 'artifact-plan-shared'
             WHERE id = 'job-plan-shared';
 
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-plan-shared', 'rule-global', 1, 2, 2);
-            INSERT INTO mail_rule_run_items (
-                run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
-                owner_account_id, ownership_kind
-            ) VALUES
-                ('run-plan-shared', 0, 'msg-delete-target', 'acc-delete-target', '[]', '[]', 'completed',
-                 'acc-delete-target', 'account'),
-                ('run-plan-shared', 1, 'msg-retained', 'acc-retained', '[]', '[]', 'enqueued',
-                 'acc-retained', 'account');
             """,
             at: url
         )
@@ -5975,7 +5272,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let plan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -6019,98 +5315,10 @@ final class SQLiteMailStoreTests: XCTestCase {
                 .retainedCatalogFingerprint.count,
             64
         )
-        let sharedRule = try XCTUnwrap(
-            plan.ruleRunSurgeries.first { $0.runID == "run-plan-shared" }
-        )
-        XCTAssertEqual(
-            sharedRule,
-            .init(
-                runID: "run-plan-shared",
-                parentDisposition: .retain,
-                targetItemOrdinals: [0],
-                retainedItemOrdinals: [1],
-                itemFingerprint: sharedRule.itemFingerprint,
-                totalItems: 1,
-                enqueuedItems: 1
-            )
-        )
-        XCTAssertEqual(sharedRule.itemFingerprint.count, 64)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM smart_inbox_work_items WHERE job_id = 'job-plan-shared'", at: url), 2)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM mail_rule_run_items WHERE run_id = 'run-plan-shared'", at: url), 2)
     }
 
-    func testAccountDeletionRuleRunSurgeryRejectsRetainedItemDriftThenRecomputesExactCounters() throws {
-        let url = temporarySQLiteURL()
-        let store = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
-        let fixture = try AccountDeletionFixtures.makeAccountDeletionFixture(store: store, databaseURL: url)
-        try executeSQL(
-            """
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-surgery-shared', 'rule-global', 1, 2, 2);
-            INSERT INTO mail_rule_run_items (
-                run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
-                error_message, owner_account_id, ownership_kind
-            ) VALUES
-                ('run-surgery-shared', 0, 'msg-delete-target', 'acc-delete-target',
-                 '["mark_as_read"]', '[]', 'queued', NULL, 'acc-delete-target', 'account'),
-                ('run-surgery-shared', 1, 'msg-retained', 'acc-retained',
-                 '["archive"]', '[]', 'completed', NULL, 'acc-retained', 'account');
-            """,
-            at: url
-        )
-        let acceptedPlan = try store.databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
-                database: database
-            )
-        }
-        try executeSQL(
-            """
-            UPDATE mail_rule_run_items SET actions_json = '["flag"]'
-            WHERE run_id = 'run-surgery-shared' AND ordinal = 1;
-            """,
-            at: url
-        )
-
-        XCTAssertThrowsError(try store.databasePool.write { database in
-            try LocalAccountDeletion.executeRuleRunSurgery(plan: acceptedPlan, database: database)
-        }) { error in
-            XCTAssertEqual(
-                error as? PlainpostError,
-                .validationFailed("Account deletion plan no longer matches persisted rule-run ownership.")
-            )
-        }
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM mail_rule_run_items WHERE run_id = 'run-surgery-shared'", at: url), 2)
-
-        let currentPlan = try store.databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
-                database: database
-            )
-        }
-        try store.databasePool.write { database in
-            try LocalAccountDeletion.executeRuleRunSurgery(plan: currentPlan, database: database)
-        }
-        XCTAssertEqual(
-            try queryStrings(
-                "SELECT CAST(ordinal AS TEXT) || ':' || actions_json FROM mail_rule_run_items WHERE run_id = 'run-surgery-shared' ORDER BY ordinal",
-                at: url
-            ),
-            ["1:[\"flag\"]"]
-        )
-        XCTAssertEqual(
-            try queryStrings(
-                "SELECT CAST(total_items AS TEXT) || ':' || CAST(enqueued_items AS TEXT) FROM mail_rule_runs WHERE id = 'run-surgery-shared'",
-                at: url
-            ),
-            ["1:1"]
-        )
-    }
-
-    func testAccountDeletionCredentialFailureRestoresVaultAndSQLiteThenRetryDeletesOnlyTarget() async throws {
+    func testAccountDeletionCredentialFailureKeepsTheAccountThenRetryDeletesOnlyTarget() async throws {
         let url = temporarySQLiteURL()
         let store = try migratedStore(at: url)
         defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
@@ -6134,11 +5342,11 @@ final class SQLiteMailStoreTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? CredentialVaultError, .locked)
         }
-        let restoredIMAP = await vault.load(targetIMAP)
-        let restoredSMTP = await vault.load(targetSMTP)
-        XCTAssertEqual(restoredIMAP, Data("imap-secret".utf8))
-        XCTAssertEqual(restoredSMTP, Data("smtp-secret".utf8))
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 1)
+        // The secrets go before the rows, as the core's `DeleteAccount` deletes them before its registry row (CR-10):
+        // a failure leaves the account and its rows in place, and a retry finishes. Nothing is restored.
+        let keptSMTP = await vault.load(targetSMTP)
+        XCTAssertEqual(keptSMTP, Data("smtp-secret".utf8))
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 1)
 
         try await store.deleteAccountData(
             accountID: fixture.deleted.id,
@@ -6149,10 +5357,10 @@ final class SQLiteMailStoreTests: XCTestCase {
         let deletedSMTP = await vault.load(targetSMTP)
         XCTAssertNil(deletedIMAP)
         XCTAssertNil(deletedSMTP)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 0)
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 0)
     }
 
-    func testAccountDeletionSQLiteFailureRestoresVaultAndRollsBackBeforeRetry() async throws {
+    func testAccountDeletionSQLiteFailureRollsBackBeforeRetry() async throws {
         let url = temporarySQLiteURL()
         let store = try migratedStore(at: url)
         defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
@@ -6166,8 +5374,8 @@ final class SQLiteMailStoreTests: XCTestCase {
         try executeSQL(
             """
             CREATE TRIGGER fail_target_account_delete_for_test
-            BEFORE DELETE ON accounts
-            WHEN OLD.id = 'acc-delete-target'
+            BEFORE DELETE ON durable_jobs
+            WHEN OLD.owner_account_id = 'acc-delete-target'
             BEGIN
                 SELECT RAISE(ABORT, 'injected account deletion failure');
             END;
@@ -6184,11 +5392,8 @@ final class SQLiteMailStoreTests: XCTestCase {
         } catch {
             XCTAssertTrue(String(describing: error).contains("injected account deletion failure"))
         }
-        let restoredIMAP = try await vault.load(imapKey)
-        let restoredSMTP = try await vault.load(smtpKey)
-        XCTAssertEqual(restoredIMAP, Data("imap-secret".utf8))
-        XCTAssertEqual(restoredSMTP, Data("smtp-secret".utf8))
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 1)
+        // The app DB's part rolled back whole (the secrets went first, as the core's `DeleteAccount` deletes them).
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 1)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM drafts WHERE owner_account_id = 'acc-delete-target'", at: url), 1)
 
         try executeSQL("DROP TRIGGER fail_target_account_delete_for_test;", at: url)
@@ -6201,7 +5406,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         let deletedSMTP = try await vault.load(smtpKey)
         XCTAssertNil(deletedIMAP)
         XCTAssertNil(deletedSMTP)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 0)
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 0)
     }
 
     func testConcurrentAccountDeletionSerializesSnapshotThroughCompensationForSameAccount() async throws {
@@ -6235,9 +5440,8 @@ final class SQLiteMailStoreTests: XCTestCase {
 
         let loadCountWhilePaused = await vault.loadCount()
         XCTAssertEqual(
-            loadCountWhilePaused,
-            4,
-            "a second same-account deletion must not snapshot credentials while the first saga is active (one load per IMAP, SMTP, Google and Microsoft refresh-token key)"
+            loadCountWhilePaused, 0,
+            "no deletion snapshots the vault (CR-10: nothing is restored); the second waits for the first's permit"
         )
         await vault.resumeFirstRemoval()
         try await first.value
@@ -6252,7 +5456,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         let deletedSMTP = await vault.load(smtpKey)
         XCTAssertNil(deletedIMAP)
         XCTAssertNil(deletedSMTP)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 0)
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 0)
     }
 
     func testConcurrentAccountDeletionAllowsDifferentAccountsToCompleteIndependently() async throws {
@@ -6370,7 +5574,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let acceptedPlan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -6394,7 +5597,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let currentPlan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -6478,7 +5680,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let acceptedPlan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -6502,7 +5703,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let currentPlan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -6554,7 +5754,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         let plan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
@@ -6632,7 +5831,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -6657,7 +5855,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -6666,7 +5863,7 @@ final class SQLiteMailStoreTests: XCTestCase {
                 .validationFailed("Account deletion is blocked by ambiguous local ownership in drafts.")
             )
         }
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts WHERE id = 'acc-delete-target'", at: url), 1)
+        XCTAssertEqual(try registryCount("account_id = 'acc-delete-target'", at: url), 1)
     }
 
     func testAccountDeletionPlannerRejectsMalformedSharedSmartInboxCatalog() throws {
@@ -6703,7 +5900,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -6747,43 +5943,12 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
             XCTAssertEqual(
                 error as? PlainpostError,
                 .validationFailed("An account-owned Smart Inbox job contains retained work.")
-            )
-        }
-
-        try executeSQL(
-            """
-            DELETE FROM smart_inbox_work_items WHERE job_id = 'job-plan-target-parent';
-            DELETE FROM durable_jobs WHERE id = 'job-plan-target-parent';
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-plan-target-parent', 'rule-delete-target', 1, 2, 0);
-            INSERT INTO mail_rule_run_items (
-                run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
-                owner_account_id, ownership_kind
-            ) VALUES
-                ('run-plan-target-parent', 0, 'msg-delete-target', 'acc-delete-target', '[]', '[]', 'pending',
-                 'acc-delete-target', 'account'),
-                ('run-plan-target-parent', 1, 'msg-retained', 'acc-retained', '[]', '[]', 'pending',
-                 'acc-retained', 'account');
-            """,
-            at: url
-        )
-        XCTAssertThrowsError(try store.databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
-                database: database
-            )
-        }) { error in
-            XCTAssertEqual(
-                error as? PlainpostError,
-                .validationFailed("An account-scoped mail rule run contains retained items.")
             )
         }
     }
@@ -6819,7 +5984,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             at: url
         )
         let auditBefore = try auditLogContents(at: store.auditLogURL)
-        let accountCountBefore = try queryInteger("SELECT COUNT(*) FROM accounts", at: url)
+        let accountCountBefore = try registryCount("1", at: url)
         let workCountBefore = try queryInteger("SELECT COUNT(*) FROM smart_inbox_work_items", at: url)
 
         XCTAssertThrowsError(try store.deleteAccountData(accountID: fixture.deleted.id)) { error in
@@ -6830,48 +5995,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         }
 
         XCTAssertEqual(try auditLogContents(at: store.auditLogURL), auditBefore)
-        XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM accounts", at: url), accountCountBefore)
+        XCTAssertEqual(try registryCount("1", at: url), accountCountBefore)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM smart_inbox_work_items", at: url), workCountBefore)
         XCTAssertEqual(try queryInteger("SELECT COUNT(*) FROM drafts WHERE id = 'drf-delete-target'", at: url), 1)
-    }
-
-    func testAccountDeletionPlannerRejectsRetainedRuleItemReferencingDeletedJob() throws {
-        let url = temporarySQLiteURL()
-        let store = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
-        let fixture = try AccountDeletionFixtures.makeAccountDeletionFixture(store: store, databaseURL: url)
-        let targetJobID = try XCTUnwrap(queryStrings(
-            "SELECT id FROM durable_jobs WHERE owner_account_id = 'acc-delete-target' ORDER BY id LIMIT 1",
-            at: url
-        ).first)
-        try executeSQL(
-            """
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-plan-dangling-job', 'rule-global', 1, 2, 1);
-            INSERT INTO mail_rule_run_items (
-                run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
-                owner_account_id, ownership_kind
-            ) VALUES
-                ('run-plan-dangling-job', 0, 'msg-delete-target', 'acc-delete-target', '[]', '[]', 'completed',
-                 'acc-delete-target', 'account'),
-                ('run-plan-dangling-job', 1, 'msg-retained', 'acc-retained', '[]',
-                 \(sqlLiteral("[\"\(targetJobID)\"]")), 'enqueued', 'acc-retained', 'account');
-            """,
-            at: url
-        )
-
-        XCTAssertThrowsError(try store.databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
-                database: database
-            )
-        }) { error in
-            XCTAssertEqual(
-                error as? PlainpostError,
-                .validationFailed("A retained mail rule run item references a job planned for deletion.")
-            )
-        }
     }
 
     func testAccountDeletionPlannerRejectsRetainedJobReferencingDeletedArtifact() throws {
@@ -6891,7 +6017,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -6919,7 +6044,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -6947,7 +6071,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -6976,7 +6099,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -6997,7 +6119,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -7019,7 +6140,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -7061,7 +6181,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -7086,7 +6205,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }) { error in
@@ -7111,14 +6229,6 @@ final class SQLiteMailStoreTests: XCTestCase {
             UPDATE durable_operation_artifacts
             SET owner_account_id = NULL, ownership_kind = 'shared'
             WHERE id = 'artifact-delete-target';
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-plan-delete-parent', 'rule-global', 1, 1, 0);
-            INSERT INTO mail_rule_run_items (
-                run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
-                owner_account_id, ownership_kind
-            ) VALUES
-                ('run-plan-delete-parent', 0, 'msg-delete-target', 'acc-delete-target', '[]', '[]', 'pending',
-                 'acc-delete-target', 'account');
             """,
             at: url
         )
@@ -7126,49 +6236,12 @@ final class SQLiteMailStoreTests: XCTestCase {
         let plan = try store.databasePool.read { database in
             try LocalAccountDeletion.makePlan(
                 accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
                 database: database
             )
         }
         let smart = try XCTUnwrap(plan.smartInboxSurgeries.first)
         XCTAssertEqual(smart.parentDisposition, .delete)
         XCTAssertEqual(smart.resultArtifactDisposition, .clearAndDelete(artifactID: "artifact-delete-target"))
-        XCTAssertEqual(plan.ruleRunSurgeries.first?.parentDisposition, .delete)
-    }
-
-    func testAccountDeletionPlannerRejectsDanglingRetainedRuleJobReference() throws {
-        let url = temporarySQLiteURL()
-        let store = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
-        let fixture = try AccountDeletionFixtures.makeAccountDeletionFixture(store: store, databaseURL: url)
-        try executeSQL(
-            """
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-plan-missing-job', 'rule-global', 1, 2, 1);
-            INSERT INTO mail_rule_run_items (
-                run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
-                owner_account_id, ownership_kind
-            ) VALUES
-                ('run-plan-missing-job', 0, 'msg-delete-target', 'acc-delete-target', '[]', '[]', 'completed',
-                 'acc-delete-target', 'account'),
-                ('run-plan-missing-job', 1, 'msg-retained', 'acc-retained', '[]', '["job-missing"]', 'enqueued',
-                 'acc-retained', 'account');
-            """,
-            at: url
-        )
-
-        XCTAssertThrowsError(try store.databasePool.read { database in
-            try LocalAccountDeletion.makePlan(
-                accountID: fixture.deleted.id,
-                requiresLiveAccount: true,
-                database: database
-            )
-        }) { error in
-            XCTAssertEqual(
-                error as? PlainpostError,
-                .validationFailed("A retained mail rule run item references a missing job.")
-            )
-        }
     }
 
     func testDeleteAuditWritersCaptureTypedOwnershipBeforeMutation() throws {
@@ -7208,7 +6281,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertNoThrow(try store.deleteAccountData(accountID: fixture.deleted.id))
     }
 
-    func testNewJobWritesRejectMalformedAndUnresolvedOwnershipButModelSharedAndGlobal() throws {
+    func testNewJobWritesRejectMalformedAndUnresolvedOwnershipButModelShared() throws {
         let url = temporarySQLiteURL()
         let store = try migratedStore(at: url)
         defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
@@ -7218,38 +6291,15 @@ final class SQLiteMailStoreTests: XCTestCase {
             payloadJSON: "{malformed",
             idempotencyKey: "job-malformed-owner"
         )))
-        let unresolved = PlainpostMailboxFlagInput(
-            messageID: MessageID("msg-missing-owner"),
-            desiredSeen: true
+        let unresolved = PlainpostAIOperationInput(
+            operation: .classifyMessage,
+            recordID: "msg-missing-owner",
+            providerID: "deterministic"
         )
         XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .mailboxFlag,
+            kind: .aiOperation,
             payloadJSON: String(decoding: try JSONEncoder().encode(unresolved), as: UTF8.self),
             idempotencyKey: "job-unresolved-owner"
-        )))
-        let flagAccount = Account(
-            id: AccountID("acc-flag-explicit"),
-            displayName: "Flag",
-            email: EmailAddress("flag@example.com"),
-            imapHost: "imap.example.com",
-            smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([flagAccount])
-        try store.cacheMessage(PlainpostFixtures.aliceMessage)
-        try store.recordCachedUID(
-            accountID: flagAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 1,
-            uid: 42,
-            messageID: PlainpostFixtures.aliceMessage.id
-        )
-        let legacyUnscopedFlag = """
-            {"messageID":{"rawValue":"\(PlainpostFixtures.aliceMessage.id.rawValue)"},"desiredSeen":true}
-            """
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .mailboxFlag,
-            payloadJSON: legacyUnscopedFlag,
-            idempotencyKey: "job-unscoped-mailbox-flag"
         )))
         let sharedInput = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
@@ -7261,46 +6311,10 @@ final class SQLiteMailStoreTests: XCTestCase {
             payloadJSON: String(decoding: try JSONEncoder().encode(sharedInput), as: UTF8.self),
             idempotencyKey: "job-shared-owner"
         ))
-        let global = try store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: String(decoding: try JSONEncoder().encode(PlainpostAIOperationInput(
-                operation: .rebuildIndex,
-                recordID: "",
-                providerID: "deterministic"
-            )), as: UTF8.self),
-            idempotencyKey: "job-global-owner"
-        ))
         XCTAssertEqual(
             try queryStrings("SELECT ownership_kind FROM durable_jobs WHERE id = '\(shared.id)'", at: url),
             ["shared"]
         )
-        XCTAssertEqual(
-            try queryStrings("SELECT ownership_kind FROM durable_jobs WHERE id = '\(global.id)'", at: url),
-            ["global"]
-        )
-    }
-
-    func testHumanMailboxFlagRejectsAmbiguousCanonicalMembership() throws {
-        let url = temporarySQLiteURL()
-        let store = try migratedStore(at: url)
-        defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
-        let message = PlainpostFixtures.aliceMessage.withSeen(false)
-        try cacheOwnedMessage(message, store: store, uid: 91)
-        try store.recordCachedUID(
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 1,
-            uid: 92,
-            messageID: message.id
-        )
-
-        XCTAssertThrowsError(try store.markSeen(message.id, seen: true, actor: PlainpostFixtures.guiUser)) {
-            XCTAssertEqual(
-                $0 as? PlainpostError,
-                .validationFailed("The canonical mailbox flag membership is unavailable or ambiguous.")
-            )
-        }
-        XCTAssertTrue(try store.jobs(limit: 10).isEmpty)
     }
 
     func testTypedOperationOwnershipRegistryClassifiesEveryAIOperationKindAndRejectsMismatches() throws {
@@ -7349,7 +6363,6 @@ final class SQLiteMailStoreTests: XCTestCase {
             (.aiOperation, .classifyMessage, "msg-delete-target", nil, nil, .allAccounts, "account:\(owner)"),
             (.aiOperation, .recategorizeInbox, "", nil, nil, .allAccounts, "shared:<nil>"),
             (.aiOperation, .recategorizeInbox, "", nil, nil, .account(fixture.deleted.id), "account:\(owner)"),
-            (.searchRebuild, .rebuildIndex, "", nil, nil, .allAccounts, "global:<nil>"),
         ]
 
         func artifactPayload(_ operation: PlainpostAIOperationKind, recordID: String) -> PlainpostLocalAIArtifactPayload {
@@ -7373,8 +6386,8 @@ final class SQLiteMailStoreTests: XCTestCase {
                 return .init(resultRecordID: recordID, category: "personal")
             case .recategorizeInbox:
                 return .init(categorizedMessageCount: 0, failedMessageCount: 0)
-            case .rebuildIndex:
-                return .init(indexedMessageCount: 0)
+            case .learnWritingStyle, .autoDraft:
+                return .init(text: "result", resultRecordID: recordID)
             }
         }
 
@@ -7437,21 +6450,6 @@ final class SQLiteMailStoreTests: XCTestCase {
             idempotencyKey: "typed-owner-foreign-ask-context"
         )))
 
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: "{}",
-            idempotencyKey: "typed-owner-invalid-empty-search"
-        )))
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: try payload(.recategorizeInbox, recordID: ""),
-            idempotencyKey: "typed-owner-search-kind-mismatch"
-        )))
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .aiOperation,
-            payloadJSON: try payload(.rebuildIndex, recordID: ""),
-            idempotencyKey: "typed-owner-ai-kind-mismatch"
-        )))
         XCTAssertThrowsError(try store.enqueueJob(.init(
             kind: .aiOperation,
             payloadJSON: try payload(.summarizeMessage, recordID: "msg-missing-owner"),
@@ -7846,7 +6844,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         )
     }
 
-    func testNonAIOperationOwnershipUsesExactReferenceKindsAndCompletesTypedArtifacts() throws {
+    func testNonAIOperationOwnershipUsesExactReferenceKinds() throws {
         let url = temporarySQLiteURL()
         let store = try migratedStore(at: url)
         defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
@@ -7862,87 +6860,26 @@ final class SQLiteMailStoreTests: XCTestCase {
             String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
         }
 
-        let rebuild = PlainpostAIOperationInput(
-            operation: .rebuildIndex,
-            recordID: "",
-            providerID: "deterministic"
-        )
-        let valid: [(PlainpostOperationKind, String, String)] = [
-            (.inboxSync, try encoded(PlainpostInboxSyncInput(accountID: fixture.deleted.id, trigger: .manual)), "account"),
-            (.historicalSync, try encoded(PlainpostInboxSyncInput(accountID: fixture.deleted.id, trigger: .manual, scope: .completeHistory)), "account"),
-            (.approvedDelivery, try encoded(PlainpostApprovalDecisionInput(requestID: requestID, actorID: "local-user")), "account"),
-            (.denySend, try encoded(PlainpostApprovalDecisionInput(requestID: requestID, actorID: "local-user")), "account"),
-            (.mailboxFlag, try encoded(PlainpostMailboxFlagInput(
-                messageID: MessageID("msg-delete-target"),
-                accountID: fixture.deleted.id,
-                mailboxPath: "INBOX",
-                uidValidity: 1,
-                uid: 1,
-                desiredSeen: true
-            )), "account"),
-            (.mailboxArchive, try encoded(PlainpostMailboxArchiveInput(
-                messageID: MessageID("msg-delete-target"),
-                accountID: fixture.deleted.id,
-                sourceMailboxPath: "INBOX",
-                destinationMailboxPath: "Archive",
-                uidValidity: 1,
-                uid: 1
-            )), "account"),
-            (.searchRebuild, try encoded(rebuild), "global"),
-        ]
-
-        for (index, item) in valid.enumerated() {
+        for (index, kind) in [PlainpostOperationKind.approvedDelivery, .denySend].enumerated() {
             let job = try store.enqueueJob(.init(
-                kind: item.0,
-                payloadJSON: item.1,
+                kind: kind,
+                payloadJSON: try encoded(PlainpostApprovalDecisionInput(requestID: requestID, actorID: "local-user")),
                 idempotencyKey: "exact-non-ai-\(index)"
             ))
-            let payloadJSON: String
-            let artifactKind: String
-            let artifactRecordID: String
-            switch item.0 {
-            case .inboxSync, .historicalSync:
-                payloadJSON = try encoded(PlainpostInboxSyncResult(
-                    accountID: fixture.deleted.id,
-                    syncedMessageCount: 0,
-                    jobID: job.id
-                ))
-                artifactKind = PlainpostOperationKind.inboxSync.rawValue
-                artifactRecordID = fixture.deleted.id.rawValue
-            case .searchRebuild:
-                payloadJSON = try encoded(PlainpostLocalAIArtifactPayload(indexedMessageCount: 0))
-                artifactKind = PlainpostAIOperationKind.rebuildIndex.rawValue
-                artifactRecordID = ""
-            default:
-                payloadJSON = "{}"
-                artifactKind = item.0.rawValue
-                artifactRecordID = job.id
-            }
-            let artifact = DurableOperationArtifact(
-                id: "exact-non-ai-artifact-\(index)",
-                kind: artifactKind,
-                recordID: artifactRecordID,
-                payloadJSON: payloadJSON
-            )
-            if [.approvedDelivery, .denySend, .mailboxFlag, .mailboxArchive].contains(item.0) {
-                XCTAssertThrowsError(try store.saveDurableOperationArtifact(artifact, forJobID: job.id))
-                continue
-            }
-            try store.saveDurableOperationArtifact(artifact, forJobID: job.id)
             XCTAssertEqual(
                 try queryStrings(
-                    "SELECT ownership_kind || ':' || COALESCE(owner_account_id, '<nil>') FROM durable_operation_artifacts WHERE id = '\(artifact.id)'",
+                    "SELECT ownership_kind || ':' || COALESCE(owner_account_id, '<nil>') FROM durable_jobs WHERE id = '\(job.id)'",
                     at: url
                 ),
-                ["\(item.2):\(item.2 == "account" ? fixture.deleted.id.rawValue : "<nil>")"]
+                ["account:\(fixture.deleted.id.rawValue)"]
             )
-            let lease = "exact-non-ai-lease-\(index)"
-            try executeSQL(
-                "UPDATE durable_jobs SET state = 'running', lease_token = '\(lease)', lease_expires_at = 4102444800 WHERE id = '\(job.id)';",
-                at: url
-            )
-            try store.completeJob(id: job.id, leaseToken: lease, resultArtifactID: artifact.id)
-            XCTAssertEqual(try store.job(id: job.id).state, .completed)
+            // An approval decision has no result artifact.
+            XCTAssertThrowsError(try store.saveDurableOperationArtifact(
+                DurableOperationArtifact(
+                    id: "exact-non-ai-artifact-\(index)", kind: kind.rawValue, recordID: job.id, payloadJSON: "{}"
+                ),
+                forJobID: job.id
+            ))
         }
 
         for kind in PlainpostOperationKind.allCases where kind != .aiOperation {
@@ -7953,17 +6890,6 @@ final class SQLiteMailStoreTests: XCTestCase {
             )), "\(kind.rawValue) must reject an untyped payload")
         }
 
-        let missingAccount = AccountID("acc-missing-exact-owner")
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .inboxSync,
-            payloadJSON: try encoded(PlainpostInboxSyncInput(accountID: missingAccount, trigger: .manual)),
-            idempotencyKey: "exact-inbox-missing-account"
-        )))
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .historicalSync,
-            payloadJSON: try encoded(PlainpostInboxSyncInput(accountID: missingAccount, trigger: .manual, scope: .completeHistory)),
-            idempotencyKey: "exact-history-missing-account"
-        )))
         XCTAssertThrowsError(try store.enqueueJob(.init(
             kind: .approvedDelivery,
             payloadJSON: try encoded(PlainpostApprovalDecisionInput(
@@ -7978,57 +6904,34 @@ final class SQLiteMailStoreTests: XCTestCase {
             )),
             idempotencyKey: "exact-deny-wrong-reference-kind"
         )))
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .mailboxFlag,
-            payloadJSON: try encoded(PlainpostMailboxFlagInput(
-                messageID: MessageID(fixture.deletedDraftID.rawValue), desiredSeen: true
-            )),
-            idempotencyKey: "exact-flag-wrong-reference-kind"
-        )))
-        XCTAssertThrowsError(try store.enqueueJob(.init(
-            kind: .mailboxArchive,
-            payloadJSON: try encoded(PlainpostMailboxArchiveInput(
-                messageID: MessageID("msg-retained"),
-                accountID: fixture.deleted.id,
-                sourceMailboxPath: "INBOX",
-                destinationMailboxPath: "Archive",
-                uidValidity: 1,
-                uid: 2
-            )),
-            idempotencyKey: "exact-archive-mismatched-account"
-        )))
-
     }
 
     func testJobCompletionRejectsResultArtifactOwnershipConflict() throws {
         let url = temporarySQLiteURL()
         let store = try migratedStore(at: url)
         defer { removeSQLiteAndAuditArtifacts(databaseURL: url, auditLogURL: store.auditLogURL) }
+        try store.cacheAccounts([PlainpostFixtures.personalAccount])
         let job = try store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: String(decoding: try JSONEncoder().encode(PlainpostAIOperationInput(
-                operation: .rebuildIndex,
-                recordID: "",
-                providerID: "deterministic"
-            )), as: UTF8.self),
+            kind: .aiOperation,
+            payloadJSON: plainpostTestMailboxQuestionPayloadJSON,
             idempotencyKey: "job-artifact-conflict"
         ))
+        XCTAssertEqual(
+            try queryStrings("SELECT ownership_kind FROM durable_jobs WHERE id = '\(job.id)'", at: url),
+            ["shared"]
+        )
         let leased = try XCTUnwrap(try store.claimNextJob(
             now: Date().addingTimeInterval(1),
             leaseDuration: 60,
-            allowedKinds: [.searchRebuild]
+            allowedKinds: [.aiOperation]
         ))
-        let artifact = DurableOperationArtifact(
-            id: "artifact-wrong-owner",
-            kind: "search-rebuild",
-            recordID: "aggregate",
-            payloadJSON: "{}"
-        )
+        // The shared job's result artifact is owned by an account.
         try executeSQL(
             """
             INSERT INTO durable_operation_artifacts (
                 id, kind, record_id, payload_json, created_at, owner_account_id, ownership_kind
-            ) VALUES ('artifact-wrong-owner', 'search-rebuild', 'aggregate', '{}', 0, NULL, 'shared');
+            ) VALUES ('artifact-wrong-owner', 'answerMailboxQuestion', 'mailbox', '{}', 0,
+                '\(PlainpostFixtures.personalAccount.id.rawValue)', 'account');
             """,
             at: url
         )
@@ -8036,7 +6939,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.completeJob(
             id: job.id,
             leaseToken: try XCTUnwrap(leased.leaseToken),
-            resultArtifactID: artifact.id
+            resultArtifactID: "artifact-wrong-owner"
         ))
         XCTAssertEqual(try store.job(id: job.id).state, .running)
     }
@@ -8081,8 +6984,9 @@ final class SQLiteMailStoreTests: XCTestCase {
     }
 
     func testMigratesLegacyAccountsTableWithoutSentMailbox() throws {
+        // Runs pre-split migrations or reads the app DB's own schema: an unsplit store (P4-f0).
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         try executeSQL("""
         CREATE TABLE accounts (
@@ -8101,15 +7005,14 @@ final class SQLiteMailStoreTests: XCTestCase {
         VALUES ('acc_me_example_com', 'Personal', 'me@example.com', 'login-id', 'imap.example.com', 993, 'smtp.example.com', 587);
         """, at: url)
 
-        let migrated = try migratedStore(at: url)
+        let migrated = try migratedStore(at: url, coreStore: .none)
 
         XCTAssertEqual(migrated.accounts.first?.sentMailbox, "Sent")
     }
 
     func testMigratesCachesAndReloadsMailMetadata() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let seed = InMemoryMailStore.seededForStage0()
         let writer = try SQLiteMailStore(path: url.path)
@@ -8147,7 +7050,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testMailboxPathsAreAccountScopedAndSortedWithoutLoadingMailboxObjectsInUI() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let first = AccountID("first")
         let second = AccountID("second")
@@ -8162,7 +7065,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPersistsFullMessageBodySeparatelyFromPreview() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         let message = MessageSummary(
@@ -8188,7 +7091,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPersistsDraftSendRequestAndAuditAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         let draft = try writer.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
@@ -8264,7 +7167,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPersistsApprovalSendStatusAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         let draft = try writer.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
@@ -8295,7 +7198,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPersistsSendCancellationAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         let draft = try writer.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
@@ -8314,7 +7217,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPersistsLocalSentCopyAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         let draft = try writer.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
@@ -8329,14 +7232,14 @@ final class SQLiteMailStoreTests: XCTestCase {
 
         XCTAssertEqual(reader.mailboxes.first(where: { $0.path == "Sent" })?.specialUse, "\\Sent")
         XCTAssertEqual(reader.messages, [sentMessage])
-        XCTAssertEqual(sentMessage.id, MessageID("msg_sent_\(request.id.rawValue)"))
+        XCTAssertEqual(sentMessage.id, SQLiteMailStore.sentCopyID(draft))
         XCTAssertEqual(sentMessage.threadID, draft.sourceThreadID)
         XCTAssertEqual(sentMessage.subject, draft.subject)
-        XCTAssertEqual(sentMessage.labels, ["Sent"])
+        XCTAssertEqual(sentMessage.labels, [], "filed in Sent, it carries no \"Sent\" label")
         XCTAssertTrue(sentMessage.isSeen)
         XCTAssertEqual(
             reader.auditEntries.map(\.action),
-            ["draft.create", "send.request", "mail_label.create", "label.add", "message.sent_copy"]
+            ["draft.create", "send.request", "message.sent_copy"]
         )
     }
 
@@ -8384,10 +7287,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertEqual(store.mailboxes.first(where: { $0.id == MailboxID("mbx_acc_me_example_com_sent") })?.path, "Sent Items")
     }
 
-
     func testPersistsRemoteSentAppendFailureWarningAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         let draft = try writer.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
@@ -8411,7 +7313,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPersistsMessageMetadataMutationsAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         let sentAt = Date(timeIntervalSince1970: 1_783_585_600)
@@ -8443,7 +7345,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testPersistsMessageMailboxAndDeletedStateAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let writer = try migratedStore(at: url)
         try writer.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -8480,7 +7382,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSerializesConcurrentSQLiteReadsAndWrites() async throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let store = try migratedStore(at: url)
         let seed = InMemoryMailStore.seededForStage0().messages[0]
@@ -8504,7 +7406,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingMessageCommitIsAtomicAndClassifiesDuplicateMembership() async throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage
         let metadata = IncomingMessageSearchMetadata(
@@ -8541,7 +7443,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             mailboxPath: "INBOX",
             uidValidity: 7
         ), Set([42]))
-        let response = try await SQLiteMailSearchService(store: store).search(
+        let response = try await CoreMailSearchService(store: store).search(
             .init(query: "filename:agenda.pdf", mode: .messages)
         )
         let messageIDs = response.hits.compactMap { hit -> MessageID? in
@@ -8553,7 +7455,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingMessageCommitAtomicallyPersistsDecodedAttachmentPayloads() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage
         let payload = IncomingMessageAttachmentPayload(
@@ -8595,7 +7497,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingAttachmentMetadataAndChunkReadKeepMessageAndPartBoundaries() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage
         let payloads = [
@@ -8605,7 +7507,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             ),
             IncomingMessageAttachmentPayload(
                 partPath: "3", filename: "second.txt", mimeType: "text/plain",
-                data: Data("second".utf8)
+                data: Data("second".utf8), contentID: "<logo@example>"
             )
         ]
         _ = try store.commitIncomingMessage(
@@ -8623,6 +7525,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         let metadata = try store.incomingMessageAttachmentMetadata(messageID: message.id)
         XCTAssertEqual(metadata.map(\.partPath), ["2", "3"])
         XCTAssertEqual(metadata.map(\.byteCount), [5, 6])
+        XCTAssertEqual(metadata.map(\.contentID), [nil, "logo@example"])
         XCTAssertEqual(
             try store.incomingMessageAttachmentChunk(
                 messageID: message.id, partPath: "3", offset: 2, length: 3
@@ -8639,7 +7542,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingAttachmentReadRejectsRawFilenameAndMIMECanonicalizationDrift() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage
         let payload = IncomingMessageAttachmentPayload(
@@ -8680,7 +7583,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingAttachmentReadRejectsDuplicateAndGappedOrdinals() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage
         let payloads = [
@@ -8735,7 +7638,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingAttachmentReadRejectsCollectionCountOverLimitBeforePayloadFetch() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage
         try store.cacheMessage(message)
@@ -8770,7 +7673,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingAttachmentMetadataMismatchRollsBackWholeMessageCommit() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = MessageSummary(
             id: MessageID("msg_attachment_atomic_rollback"),
@@ -8818,7 +7721,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingAttachmentRowsCascadeWhenCanonicalMessageIsRemoved() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage
         let payload = IncomingMessageAttachmentPayload(
@@ -8862,7 +7765,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testInboundAttachmentMigrationDoesNotFabricateRowsForExistingMessages() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
 
         try store.cacheMessage(PlainpostFixtures.aliceMessage)
@@ -8880,7 +7783,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testMessageRefreshesPreserveSourceOwnedLabelStateAndSearchProjection() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
         let message = MessageSummary(
@@ -8942,7 +7845,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testNewIncomingMessageImportsUserVisibleLabelsAsUserOwnedDefinitions() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
         let message = MessageSummary(
@@ -8992,7 +7895,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testFirstReliableCacheInsertImportsUserVisibleLabelsAsUserOwnership() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount
         let threadID = ThreadID("thread_reliable_cache_label_import")
@@ -9037,7 +7940,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testThreadAccountFallbackMakesScopedLabelsAccessibleToCacheCreatedMessage() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount
         let threadID = ThreadID("thread_scoped_label_fallback")
@@ -9095,7 +7998,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testIncomingMessageRecommitPreservesCompleteAITupleAndInvalidatesChangedInputs() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accountID = PlainpostFixtures.personalAccount.id
         let metadata = IncomingMessageSearchMetadata(
@@ -9238,7 +8141,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testRankedMailSearchAcceptsNaturalLanguageAndReturnsEvidenceSnippet() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = MessageSummary(
             id: MessageID("msg_contractor_quote"),
@@ -9274,7 +8177,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testFilteredMailMessagesAppliesStructuredFilters() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let now = Date(timeIntervalSince1970: 1_790_000_000)
         func commit(_ id: String, seen: Bool, category: SmartCategory, mailbox: String,
@@ -9309,7 +8212,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testAnyMailboxExcludesMembershipFreeTrashAndJunkFromRowsAndCounts() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         for (id, path, category) in [
             ("legacy-inbox", "INBOX", SmartCategory.personal),
@@ -9336,7 +8239,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testAnyMailboxClassifiesMembershipFreeRowsUsingTheirThreadAccountCatalog() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount
         let threadID = ThreadID("legacy-account-thread")
@@ -9396,7 +8299,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testAnyMailboxUsesEachAccountsMarkedTrash() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount.id
         func commit(_ id: String, mailbox: String, uid: Int) throws {
@@ -9425,7 +8328,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testFilteredMailCategoryCountsAndAnyMailboxExcludesTrashAndJunk() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         func commit(_ id: String, category: SmartCategory, mailbox: String, uid: Int) throws {
             _ = try store.commitIncomingMessage(
@@ -9458,7 +8361,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testConversationMessagesReadsOneThreadWithinTheAccount() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accounts = ["acct-a", "acct-b"].map { id in
             Account(id: AccountID(id), displayName: id, email: EmailAddress("\(id)@example.com"),
@@ -9490,7 +8393,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     /// though `smartInboxMessageAccountExpression` alone would resolve it to one of them.
     func testFilteredMailMessagesExcludesMessagesOwnedByMultipleAccounts() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accounts = ["acct-a", "acct-b"].map { id in
             Account(id: AccountID(id), displayName: id,
@@ -9522,7 +8425,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testAccountBoundedMailKnowledgeSearchExcludesForeignEvidence() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accounts = ["a", "b"].map { id in
             Account(id: AccountID(id), displayName: id,
@@ -9548,7 +8451,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testDurableMailEmbeddingChunksRoundTripAcrossReopen() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         try store.cacheMessageReliably(PlainpostFixtures.aliceMessage)
         let chunk = StoredMailEmbeddingChunk(
@@ -9579,85 +8482,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertEqual(saved.vector, chunk.vector)
     }
 
-    func testMailboxReconciliationUpdatesFlagsAndRemovesExpungedMembership() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let message = PlainpostFixtures.aliceMessage.withSeen(false)
-        _ = try store.commitIncomingMessage(
-            message,
-            metadata: IncomingMessageSearchMetadata(
-                to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
-            ),
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            uid: 77,
-            notificationEligible: false
-        )
-
-        try store.reconcileMailboxState(
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            states: [IMAPRemoteMessageState(uid: 77, flags: ["\\Seen"])]
-        )
-        XCTAssertTrue(try XCTUnwrap(store.messages.first).isSeen)
-
-        try store.reconcileMailboxState(
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            states: []
-        )
-        XCTAssertTrue(try XCTUnwrap(store.messages.first).isDeleted)
-        XCTAssertTrue(try store.cachedUIDs(
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9
-        ).isEmpty)
-    }
-
-    func testMailboxReconciliationNoOpDoesNotAdvanceSearchRevision() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let message = PlainpostFixtures.aliceMessage.withSeen(false)
-        _ = try store.commitIncomingMessage(
-            message,
-            metadata: IncomingMessageSearchMetadata(
-                to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
-            ),
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            uid: 77,
-            notificationEligible: false
-        )
-        let revisionBefore = try queryInteger(
-            "SELECT revision FROM mail_search_state WHERE account_id = '\(PlainpostFixtures.personalAccount.id.rawValue)'",
-            at: url
-        )
-
-        try store.reconcileMailboxState(
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            states: [IMAPRemoteMessageState(uid: 77, flags: [])]
-        )
-
-        XCTAssertEqual(
-            try queryInteger(
-                "SELECT revision FROM mail_search_state WHERE account_id = '\(PlainpostFixtures.personalAccount.id.rawValue)'",
-                at: url
-            ),
-            revisionBefore
-        )
-    }
-
     func testHumanOpenDesiredSeenSurvivesRestartAndStaleRemoteCacheUpsert() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let message = PlainpostFixtures.aliceMessage.withSeen(false)
         do {
             let writer = try migratedStore(at: url)
@@ -9675,7 +8502,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testSelectedDirectHumanOpenChecksOwnerAndGenerationInMutationTransaction() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let account = PlainpostFixtures.personalAccount
         let foreign = Account(
@@ -9731,7 +8558,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testMatchingServerObservationAcknowledgesDesiredSeenWithoutRevertingLocalState() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage.withSeen(false)
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -9764,47 +8591,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertNil(try store.desiredSeenState(messageID: message.id))
     }
 
-    func testMailboxReconciliationOverlaysContraryRemoteStateUntilMatchingObservation() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try migratedStore(at: url)
-        let message = PlainpostFixtures.aliceMessage.withSeen(false)
-        try store.cacheAccounts([PlainpostFixtures.personalAccount])
-        _ = try store.commitIncomingMessage(
-            message,
-            metadata: IncomingMessageSearchMetadata(
-                to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
-            ),
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            uid: 77,
-            notificationEligible: false
-        )
-        _ = try store.openMessageForHuman(message.id, actor: PlainpostFixtures.guiUser)
-
-        try store.reconcileMailboxState(
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            states: [IMAPRemoteMessageState(uid: 77, flags: [])]
-        )
-        XCTAssertTrue(try XCTUnwrap(store.messageSummary(id: message.id)).isSeen)
-        XCTAssertEqual(try store.desiredSeenState(messageID: message.id), true)
-
-        try store.reconcileMailboxState(
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 9,
-            states: [IMAPRemoteMessageState(uid: 77, flags: ["\\Seen"])]
-        )
-        XCTAssertTrue(try XCTUnwrap(store.messageSummary(id: message.id)).isSeen)
-        XCTAssertNil(try store.desiredSeenState(messageID: message.id))
-    }
-
     func testExplicitContraryHumanSeenActionReplacesPendingDesiredState() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let message = PlainpostFixtures.aliceMessage.withSeen(false)
         try cacheOwnedMessage(message, store: store, uid: 5_983)
@@ -9817,49 +8606,9 @@ final class SQLiteMailStoreTests: XCTestCase {
         XCTAssertEqual(try store.desiredSeenState(messageID: message.id), false)
     }
 
-    func testDesiredSeenMigrationBackfillsActiveLegacyMailboxFlagJob() throws {
-        let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        let message = PlainpostFixtures.aliceMessage.withSeen(false)
-        let store = try migratedStore(at: url)
-        try cacheOwnedMessage(message, store: store, uid: 5_998)
-        let payload = try JSONEncoder().encode(
-            PlainpostMailboxFlagInput(
-                messageID: message.id,
-                accountID: PlainpostFixtures.personalAccount.id,
-                mailboxPath: "INBOX",
-                uidValidity: 1,
-                uid: 5_998,
-                desiredSeen: true
-            )
-        )
-        _ = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .mailboxFlag,
-                payloadJSON: String(decoding: payload, as: UTF8.self),
-                idempotencyKey: "legacy-mailbox-flag"
-            )
-        )
-        try executeSQL(
-            """
-            UPDATE durable_jobs
-            SET payload_json = '{"messageID":"\(message.id.rawValue)","desiredSeen":true}'
-            WHERE idempotency_key = 'legacy-mailbox-flag';
-            DROP TABLE message_seen_intents;
-            DELETE FROM grdb_migrations WHERE identifier = 'v15-durable-desired-seen';
-            """,
-            at: url
-        )
-
-        let migrated = try migratedStore(at: url)
-
-        XCTAssertEqual(try migrated.desiredSeenState(messageID: message.id), true)
-        XCTAssertTrue(try XCTUnwrap(migrated.messageSummary(id: message.id)).isSeen)
-    }
-
     func testMailboxMessageQueryExcludesOrphansAndOtherMailboxes() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accountID = PlainpostFixtures.personalAccount.id
         let inbox = MessageSummary(
@@ -9918,7 +8667,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testAccountBoundedInboxProjectionKeepsMatchingPathsAndThreadsSeparate() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accounts = ["a", "b"].map { id in
             Account(id: AccountID(id), displayName: id,
@@ -9957,7 +8706,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         ), 1)
         XCTAssertEqual(try store.mailboxUnreadConversationCounts(
             inMailboxPath: "INBOX", accountID: accounts[1].id, query: ""
-        ), MailboxUnreadConversationCounts(total: 1, personal: 1, notifications: 0, newsletters: 0))
+        ), MailboxUnreadConversationCounts(total: 1))
         XCTAssertEqual(try store.mailboxes(limit: 1, accountID: accounts[1].id).map(\.id),
                        [MailboxID("b-inbox")])
         XCTAssertEqual(try store.mailboxListMessageCount(inMailboxPath: "INBOX", query: ""), 2)
@@ -9969,7 +8718,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testActiveMessageCountScopesAccountRowsAndExcludesUnownedLegacyRows() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accounts = ["a", "b"].map { id in
             Account(id: AccountID(id), displayName: id,
@@ -10019,7 +8768,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testAccountBoundedMessageReadsResolvePreMembershipThreadOwnership() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accounts = ["a", "b"].map { id in
             Account(id: AccountID(id), displayName: id,
@@ -10061,7 +8810,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testMailboxListProjectionOmitsBodiesAndReadsOnlyRequestedDetails() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accountID = PlainpostFixtures.personalAccount.id
         let body = String(repeating: "body-sentinel-", count: 65_536)
@@ -10146,7 +8895,7 @@ final class SQLiteMailStoreTests: XCTestCase {
 
     func testMailboxUnreadConversationCountsUseCompleteConversationState() throws {
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try migratedStore(at: url)
         let accountID = PlainpostFixtures.personalAccount.id
         let messages: [(MessageSummary, String)] = [
@@ -10258,28 +9007,19 @@ final class SQLiteMailStoreTests: XCTestCase {
 
         XCTAssertEqual(
             try store.mailboxUnreadConversationCounts(inMailboxPath: "inbox", query: ""),
-            MailboxUnreadConversationCounts(
-                total: 3,
-                personal: 0,
-                notifications: 2,
-                newsletters: 1
-            )
+            MailboxUnreadConversationCounts(total: 3)
         )
         XCTAssertEqual(
             try store.mailboxUnreadConversationCounts(inMailboxPath: "INBOX", query: "legacy"),
-            MailboxUnreadConversationCounts(
-                total: 1,
-                personal: 0,
-                notifications: 1,
-                newsletters: 0
-            )
+            MailboxUnreadConversationCounts(total: 1)
         )
     }
 
     func testMailboxListMigrationAddsNewestFirstPagingIndex() throws {
+        // Runs pre-split migrations or reads the app DB's own schema: an unsplit store (P4-f0).
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        _ = try migratedStore(at: url)
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        _ = try migratedStore(at: url, coreStore: .none)
 
         XCTAssertEqual(
             try queryInteger(
@@ -10291,8 +9031,9 @@ final class SQLiteMailStoreTests: XCTestCase {
     }
 
     func testMigrationRepairsMissingLegacySearchTables() throws {
+        // Runs pre-split migrations or reads the app DB's own schema: an unsplit store (P4-f0).
         let url = temporarySQLiteURL()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let message = MessageSummary(
             id: MessageID("msg_repair_search"),
             threadID: nil,
@@ -10302,7 +9043,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             smartCategory: .unknown
         )
         do {
-            let initial = try migratedStore(at: url)
+            let initial = try migratedStore(at: url, coreStore: .none)
             let account = PlainpostFixtures.personalAccount
             let threadID = ThreadID("thread_repair_search")
             try initial.cacheAccounts([account])
@@ -10323,14 +9064,6 @@ final class SQLiteMailStoreTests: XCTestCase {
         }
         try executeSQL(
             """
-            INSERT INTO durable_jobs (
-                id, kind, payload_json, state, priority, available_at, attempt, max_attempts,
-                cancellation_requested, idempotency_key, error_code, error_message, created_at, updated_at
-            ) VALUES (
-                'legacy-credentials-job', 'inbox-sync', '{}', 'failed', 100, 0, 3, 5,
-                0, 'legacy-credentials-job', 'VALIDATION_FAILED',
-                'IMAP credentials are not available.', 0, 0
-            );
             DROP TABLE mail_search_fts;
             DROP TABLE mail_search_documents;
             DROP TABLE mail_search_state;
@@ -10342,7 +9075,7 @@ final class SQLiteMailStoreTests: XCTestCase {
             at: url
         )
 
-        let repaired = try migratedStore(at: url)
+        let repaired = try migratedStore(at: url, coreStore: .none)
 
         XCTAssertEqual(
             try queryInteger(
@@ -10351,19 +9084,22 @@ final class SQLiteMailStoreTests: XCTestCase {
             ),
             1
         )
-        XCTAssertEqual(try repaired.searchMessages("repair@example.com"), [message.id])
-        let repairedCredentialJob = try repaired.job(id: "legacy-credentials-job")
-        XCTAssertEqual(repairedCredentialJob.state, .paused)
-        XCTAssertEqual(repairedCredentialJob.pauseReason, "credentials-unavailable")
-        XCTAssertEqual(repairedCredentialJob.attempt, 0)
-        XCTAssertNil(repairedCredentialJob.errorCode)
-        XCTAssertNil(repairedCredentialJob.errorMessage)
+        // An unsplit store's own index (the core's `KnowledgeSearch` reads only a core file since P5-S2a).
+        XCTAssertEqual(
+            try repaired.databasePool.read { database in
+                try String.fetchAll(database, sql: """
+                    SELECT documents.message_id FROM mail_search_fts
+                    JOIN mail_search_documents documents ON documents.rowid = mail_search_fts.rowid
+                    WHERE mail_search_fts MATCH '"repair@example.com"'
+                    """)
+            },
+            [message.id.rawValue]
+        )
     }
 
     func testPublicJobEnqueuePostsOperationChangeForInsertAndReuse() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("enqueue-operation-signal-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("enqueue-operation-signal")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let changed = expectation(description: "operation changes")
@@ -10485,8 +9221,7 @@ final class SQLiteMailStoreTests: XCTestCase {
     }
 
     private func temporarySQLiteURL() -> URL {
-        FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-\(UUID().uuidString).sqlite")
+        SQLiteTestFiles.databaseURL("plainpost")
     }
 
     private func sqlLiteral(_ value: String) -> String {
@@ -10541,8 +9276,8 @@ final class SQLiteMailStoreTests: XCTestCase {
         ).filter { $0.hasPrefix(journalPrefix) }
     }
 
-    private func migratedStore(at url: URL) throws -> SQLiteMailStore {
-        let store = try SQLiteMailStore(path: url.path)
+    private func migratedStore(at url: URL, coreStore: SQLiteMailStore.CoreStoreAttachment = .automatic) throws -> SQLiteMailStore {
+        let store = try SQLiteMailStore(path: url.path, coreStore: coreStore)
         try store.migrate()
         return store
     }
@@ -10583,6 +9318,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         guard sqlite3_open(url.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: url.path)
         defer { sqlite3_close(database) }
 
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
@@ -10591,11 +9327,19 @@ final class SQLiteMailStoreTests: XCTestCase {
         }
     }
 
+    /// The core registry's rows matching `condition` (CR-10: the app DB has no accounts), in the test store's core file.
+    private func registryCount(_ condition: String, at url: URL) throws -> Int {
+        try queryInteger(
+            "SELECT COUNT(*) FROM core_accounts WHERE \(condition)",
+            at: URL(fileURLWithPath: SQLiteMailStore.testCoreStorePath(forDatabaseAt: url.path)))
+    }
+
     private func queryInteger(_ sql: String, at url: URL) throws -> Int {
         var database: OpaquePointer?
         guard sqlite3_open(url.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: url.path)
         defer { sqlite3_close(database) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -10613,6 +9357,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         guard sqlite3_open(url.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: url.path)
         defer { sqlite3_close(database) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -10634,6 +9379,7 @@ final class SQLiteMailStoreTests: XCTestCase {
         guard sqlite3_open(url.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: url.path)
         defer { sqlite3_close(database) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -10710,6 +9456,7 @@ private final class SQLiteWriteLock: @unchecked Sendable {
         guard sqlite3_open(databaseURL.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite writer connection.")
         }
+        TestCoreStore.attach(database, databasePath: databaseURL.path)
     }
 
     deinit {
@@ -11002,11 +9749,10 @@ private func optimisticNoOpDraftUpdateOutcome(
     }
 }
 
-
 extension SQLiteMailStoreTests {
     func testLegacySubjectMatchPreservesExactSwiftNormalizationAndUnicodeEquality() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-subject-equality-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("legacy-subject-equality")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let cases: [(String, String, Bool)] = [

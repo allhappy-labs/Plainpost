@@ -10,6 +10,8 @@ if [[ -e "$output" ]]; then
   exit 64
 fi
 mkdir -p "$output"
+# The Go mail core first (Spec A, A8): the app links Build/PlainpostCore.xcframework.
+"$root/Scripts/build-core.sh"
 printf 'derived_data=%s logs=%s\n' "$derived" "$output"
 for scheme in PlainpostUI Plainpost; do
   log="$output/$scheme.log"

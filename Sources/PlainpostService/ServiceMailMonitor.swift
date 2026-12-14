@@ -2,21 +2,33 @@
 import PlainpostCore
 import PlainpostDB
 import PlainpostOperationRuntime
+import PlainpostOperations
 
 protocol ServiceMailMonitoring: Sendable {
     func start() async
     func stop() async
 }
 
+/// What keeps each account's INBOX watched: the service core's IDLE (`CoreIdleSupervisor`).
 protocol IMAPIdleSupervising: Sendable {
     func reconcileAccounts() async
     func stop() async
 }
 
-extension IMAPIdleSupervisor: IMAPIdleSupervising {}
+/// A monitor's request for an account's sync.
+typealias ServiceMailSignal = @Sendable (AccountID) async throws -> Void
+
+/// How the service's mail monitor asks for a sync.
+struct ServiceMailSignals: Sendable {
+    /// An IDLE wake or an account change: fetch the new mail only.
+    let realtime: ServiceMailSignal
+    /// The fallback poll: also reconcile every cached message's read state
+    /// and drop mail gone from the server, which IDLE syncs never do.
+    let reconciling: ServiceMailSignal
+}
 
 actor ServiceMailMonitor: ServiceMailMonitoring {
-    static let fallbackInterval: Duration = .seconds(5 * 60)
+    static let fallbackInterval: Duration = MailMonitorSchedule.periodicInterval
 
     private enum State {
         case inactive
@@ -26,7 +38,8 @@ actor ServiceMailMonitor: ServiceMailMonitoring {
 
     private let store: SQLiteMailStore
     private let idleSupervisor: any IMAPIdleSupervising
-    private let signal: IMAPIdleSupervisor.Signal
+    private let signal: ServiceMailSignal
+    private let reconcilingSignal: ServiceMailSignal
     private let sleep: @Sendable (Duration) async throws -> Void
     private let notificationCenter: NotificationCenter
     private let observeDistributedNotifications: Bool
@@ -44,7 +57,8 @@ actor ServiceMailMonitor: ServiceMailMonitoring {
     init(
         store: SQLiteMailStore,
         idleSupervisor: any IMAPIdleSupervising,
-        signal: @escaping IMAPIdleSupervisor.Signal,
+        signal: @escaping ServiceMailSignal,
+        reconcilingSignal: ServiceMailSignal? = nil,
         sleep: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         },
@@ -54,6 +68,7 @@ actor ServiceMailMonitor: ServiceMailMonitoring {
         self.store = store
         self.idleSupervisor = idleSupervisor
         self.signal = signal
+        self.reconcilingSignal = reconcilingSignal ?? signal
         self.sleep = sleep
         self.notificationCenter = notificationCenter
         self.observeDistributedNotifications = observeDistributedNotifications
@@ -163,8 +178,10 @@ actor ServiceMailMonitor: ServiceMailMonitoring {
         }
     }
 
+    /// Every tick, the first one included, reconciles: it is how mail read
+    /// or moved on another device, or while the runtime was closed, converges.
     private func runFallbackLoop() async {
-        await signalEnabledAccounts()
+        await signalEnabledAccounts(reconciling: true)
         while state == .running && !Task.isCancelled {
             do {
                 try await sleep(Self.fallbackInterval)
@@ -176,18 +193,16 @@ actor ServiceMailMonitor: ServiceMailMonitoring {
             // were unreadable; no `.accounts` change will come to do it.
             await idleSupervisor.reconcileAccounts()
             guard state == .running, !Task.isCancelled else { return }
-            await signalEnabledAccounts()
+            await signalEnabledAccounts(reconciling: true)
         }
     }
 
-    private func signalEnabledAccounts() async {
-        let enabledAccountIDs = store.directSyncAccounts.compactMap { account in
-            let enabled =
-                (try? store.syncPreferences(accountID: account.id)
-                    .realTimeMonitoringEnabled) == true
-            return enabled ? account.id : nil
-        }
-        for accountID in enabledAccountIDs where state == .running {
+    /// The periodic pass (and the pass after an account change): every account the service syncs
+    /// itself, Instant updates on or off (`MailMonitorSchedule`, shared with the iPhone).
+    private func signalEnabledAccounts(reconciling: Bool = false) async {
+        let accountIDs = MailMonitorSchedule.periodicPassAccountIDs(store.directSyncAccounts.map(\.id), preferences: store)
+        let signal = reconciling ? reconcilingSignal : signal
+        for accountID in accountIDs where state == .running {
             try? await signal(accountID)
         }
     }

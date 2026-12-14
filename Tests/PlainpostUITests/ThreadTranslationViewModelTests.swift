@@ -280,7 +280,7 @@ import XCTest
         XCTAssertEqual(observedCallIDs, [original.id, refreshed.id])
     }
 
-    func testTranslationReportsCompletedProgressWithoutPublishingPartialBodies() async {
+    func testFinishedMessagesShowTranslatedWhileTheRestAreStillTranslating() async {
         let handler = RecordingThreadTranslationHandler(suspendedMessageIDs: [
             "progress-1", "progress-2", "progress-3", "progress-4", "progress-5",
         ])
@@ -291,6 +291,11 @@ import XCTest
         }
 
         await handler.waitForCallCount(1)
+        XCTAssertTrue(viewModel.isTranslating)
+        XCTAssertEqual(viewModel.displayMode, .translated, "the reader switches over at once")
+        XCTAssertEqual(viewModel.displayedBody(for: messages[0]).safeText, "Original progress-1")
+        XCTAssertEqual(viewModel.actionTitle, "Translate")
+
         handler.resume(messageID: "progress-1")
         await handler.waitForCallCount(2)
         handler.resume(messageID: "progress-2")
@@ -300,11 +305,77 @@ import XCTest
         XCTAssertEqual(viewModel.completedMessageCount, 2)
         XCTAssertEqual(viewModel.totalMessageCount, 5)
         XCTAssertEqual(viewModel.progressText, "2 of 5")
-        XCTAssertTrue(viewModel.translatedBodies.isEmpty)
-        XCTAssertEqual(viewModel.displayMode, .original)
+        XCTAssertEqual(viewModel.displayedBody(for: messages[0]).safeText, "Translated progress-1")
+        XCTAssertEqual(viewModel.displayedBody(for: messages[1]).safeText, "Translated progress-2")
+        XCTAssertEqual(viewModel.displayedBody(for: messages[2]).safeText, "Original progress-3")
 
         task.cancel()
         await task.value
+
+        XCTAssertEqual(viewModel.displayMode, .original)
+        XCTAssertEqual(viewModel.displayedBody(for: messages[0]).safeText, "Original progress-1")
+    }
+
+    func testPiecesArrivingForAMessageShowInItsBodyAndInThePercentage() async {
+        let handler = RecordingThreadTranslationHandler(suspendedMessageIDs: ["live-1", "live-2"])
+        let viewModel = ThreadTranslationViewModel(handler: handler)
+        let messages = Self.messages(count: 2, prefix: "live")
+        let task = Task {
+            await viewModel.translate(messages: messages, configuration: Self.french)
+        }
+        await handler.waitForCallCount(1)
+        XCTAssertEqual(viewModel.progressText, "0 of 2")
+
+        handler.report(Self.progress(for: "live-1", text: "Half live-1", translated: 2, total: 4))
+        await Self.waitUntil { viewModel.displayedBody(for: messages[0]).safeText == "Half live-1" }
+
+        XCTAssertEqual(viewModel.displayedBody(for: messages[0]).safeText, "Half live-1")
+        XCTAssertEqual(viewModel.displayedBody(for: messages[1]).safeText, "Original live-2")
+        XCTAssertEqual(viewModel.progressText, "25%", "half of the first of two messages")
+        XCTAssertEqual(viewModel.displayMode, .translated)
+
+        // A report that is behind what is shown, for another language, or made from a body
+        // other than the one on screen changes nothing.
+        handler.report(Self.progress(for: "live-1", text: "Stale live-1", translated: 1, total: 4))
+        handler.report(Self.progress(for: "live-1", text: "Other body", translated: 3, total: 4, sourceBody: "Changed"))
+        handler.report(Self.progress(for: "live-1", text: "German live-1", translated: 3, total: 4, languageID: "de"))
+        handler.report(Self.progress(for: "live-1", text: "Most of live-1", translated: 3, total: 4))
+        await Self.waitUntil { viewModel.displayedBody(for: messages[0]).safeText == "Most of live-1" }
+        XCTAssertEqual(viewModel.displayedBody(for: messages[0]).safeText, "Most of live-1")
+
+        handler.resume(messageID: "live-1")
+        await handler.waitForCallCount(2)
+        XCTAssertEqual(viewModel.displayedBody(for: messages[0]).safeText, "Translated live-1")
+        XCTAssertEqual(viewModel.progressText, "50%")
+
+        // A report that arrives after its message is done never replaces the finished body.
+        handler.report(Self.progress(for: "live-1", text: "Late live-1", translated: 4, total: 4), to: "live-1")
+        handler.resume(messageID: "live-2")
+        await task.value
+
+        XCTAssertFalse(viewModel.isTranslating)
+        XCTAssertNil(viewModel.progressText)
+        XCTAssertEqual(viewModel.displayedBody(for: messages[0]).safeText, "Translated live-1")
+        XCTAssertEqual(viewModel.displayedBody(for: messages[1]).safeText, "Translated live-2")
+        XCTAssertEqual(viewModel.actionTitle, "Show Original")
+    }
+
+    func testAnIncompleteTranslationIsShownAndTranslatedAgainTheNextTime() async {
+        let handler = RecordingThreadTranslationHandler(incompleteMessageIDs: ["partial-2"])
+        let viewModel = ThreadTranslationViewModel(handler: handler)
+        let messages = Self.messages(count: 2, prefix: "partial")
+
+        await viewModel.translate(messages: messages, configuration: Self.french)
+
+        XCTAssertEqual(viewModel.displayMode, .translated)
+        XCTAssertNil(viewModel.statusMessage)
+        XCTAssertEqual(viewModel.displayedBody(for: messages[1]).safeText, "Translated partial-2")
+        XCTAssertEqual(viewModel.actionTitle, "Show Original")
+
+        await viewModel.translate(messages: messages, configuration: Self.french)
+
+        XCTAssertEqual(handler.translateCallIDs, ["partial-1", "partial-2", "partial-2"])
+        XCTAssertEqual(viewModel.displayMode, .translated)
     }
 
     func testFailureKeepsEveryBodyOriginalAndRetryReusesSuccessfulSiblingCache() async {
@@ -474,6 +545,34 @@ import XCTest
     private static func cacheKey(messageID: String, languageID: String) -> String {
         "\(messageID)|\(languageID)"
     }
+
+    private static func progress(
+        for messageID: String,
+        text: String,
+        translated: Int,
+        total: Int,
+        languageID: String = "fr",
+        sourceBody: String? = nil
+    ) -> MailTranslationProgress {
+        MailTranslationProgress(
+            messageID: MessageID(messageID),
+            targetLanguageID: languageID,
+            sourceFingerprint: MailTranslationFingerprint.source(
+                messageID: MessageID(messageID),
+                body: .plainText(sourceBody ?? "Original \(messageID)")
+            ),
+            renderedBody: RenderedEmailBody(kind: .plainText, safeText: text, blockedRemoteImageURLs: []),
+            translatedSegmentCount: translated,
+            totalSegmentCount: total
+        )
+    }
+
+    private static func waitUntil(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<1_000 where !condition() {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+    }
 }
 
 private final class RecordingThreadTranslationHandler: ThreadTranslationHandling, @unchecked Sendable {
@@ -487,7 +586,8 @@ private final class RecordingThreadTranslationHandler: ThreadTranslationHandling
         cachedResults: [String: MessageTranslationResult] = [:],
         failureCounts: [String: Int] = [:],
         suspendedMessageIDs: Set<String> = [],
-        sourceFingerprints: [String: String] = [:]
+        sourceFingerprints: [String: String] = [:],
+        incompleteMessageIDs: Set<String> = []
     ) {
         self.providerID = providerID
         self.modelID = modelID
@@ -495,8 +595,29 @@ private final class RecordingThreadTranslationHandler: ThreadTranslationHandling
             cachedResults: cachedResults,
             failureCounts: failureCounts,
             suspendedMessageIDs: suspendedMessageIDs,
-            sourceFingerprints: sourceFingerprints
+            sourceFingerprints: sourceFingerprints,
+            incompleteMessageIDs: incompleteMessageIDs
         )
+    }
+
+    func translate(
+        messageID: MessageID,
+        targetLanguageID: String,
+        targetLanguageName: String,
+        onProgress: @escaping @Sendable (MailTranslationProgress) -> Void
+    ) async throws -> MessageTranslationResult {
+        state.listen(messageID: messageID.rawValue, onProgress)
+        return try await translate(
+            messageID: messageID,
+            targetLanguageID: targetLanguageID,
+            targetLanguageName: targetLanguageName
+        )
+    }
+
+    /// Reports progress the way the translating code would, to the listener of the
+    /// progress's own message unless `listenerID` names another.
+    func report(_ progress: MailTranslationProgress, to listenerID: String? = nil) {
+        state.report(progress, to: listenerID ?? progress.messageID.rawValue)
     }
 
     var translateCallIDs: [String] {
@@ -523,9 +644,16 @@ private final class RecordingThreadTranslationHandler: ThreadTranslationHandling
         )
     }
 
-    func waitForCallCount(_ count: Int) async {
+    /// Until `count` translations started; a miss fails after 10 s instead of hanging the run.
+    func waitForCallCount(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = ContinuousClock.now + .seconds(10)
         while translateCallIDs.count < count {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("\(translateCallIDs.count) translations started, not \(count): \(translateCallIDs)", file: file, line: line)
+                return
+            }
             await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
     }
 
@@ -540,19 +668,31 @@ private final class RecordingThreadTranslationState: @unchecked Sendable {
     private var remainingFailureCounts: [String: Int]
     private var suspendedMessageIDs: Set<String>
     private let sourceFingerprints: [String: String]
+    private let incompleteMessageIDs: Set<String>
     private var continuations: [String: CheckedContinuation<Void, any Error>] = [:]
     private var calls: [String] = []
+    private var listeners: [String: @Sendable (MailTranslationProgress) -> Void] = [:]
 
     init(
         cachedResults: [String: MessageTranslationResult],
         failureCounts: [String: Int],
         suspendedMessageIDs: Set<String>,
-        sourceFingerprints: [String: String]
+        sourceFingerprints: [String: String],
+        incompleteMessageIDs: Set<String>
     ) {
         self.cache = cachedResults
         self.remainingFailureCounts = failureCounts
         self.suspendedMessageIDs = suspendedMessageIDs
         self.sourceFingerprints = sourceFingerprints
+        self.incompleteMessageIDs = incompleteMessageIDs
+    }
+
+    func listen(messageID: String, _ listener: @escaping @Sendable (MailTranslationProgress) -> Void) {
+        lock.withLock { listeners[messageID] = listener }
+    }
+
+    func report(_ progress: MailTranslationProgress, to listenerID: String) {
+        lock.withLock { listeners[listenerID] }?(progress)
     }
 
     var translateCallIDs: [String] {
@@ -582,15 +722,19 @@ private final class RecordingThreadTranslationState: @unchecked Sendable {
         if shouldSuspend {
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
-                    let cancelled = lock.withLock {
-                        if Task.isCancelled {
-                            return true
-                        }
+                    // The call is counted before it parks here, so a test that saw the count may resume (or cancel)
+                    // it first: it then goes on at once instead of waiting for a resume that already came.
+                    enum Park { case cancelled, resumed, parked }
+                    let park: Park = lock.withLock {
+                        if Task.isCancelled { return .cancelled }
+                        guard suspendedMessageIDs.contains(id) else { return .resumed }
                         continuations[id] = continuation
-                        return false
+                        return .parked
                     }
-                    if cancelled {
-                        continuation.resume(throwing: CancellationError())
+                    switch park {
+                    case .cancelled: continuation.resume(throwing: CancellationError())
+                    case .resumed: continuation.resume()
+                    case .parked: break
                     }
                 }
             } onCancel: {
@@ -628,10 +772,13 @@ private final class RecordingThreadTranslationState: @unchecked Sendable {
             providerID: providerID,
             modelID: modelID,
             targetLanguageID: targetLanguageID,
-            wasCached: false
+            wasCached: false,
+            isComplete: !incompleteMessageIDs.contains(id)
         )
-        lock.withLock {
-            cache["\(id)|\(targetLanguageID)"] = result
+        if result.isComplete {
+            lock.withLock {
+                cache["\(id)|\(targetLanguageID)"] = result
+            }
         }
         return result
     }

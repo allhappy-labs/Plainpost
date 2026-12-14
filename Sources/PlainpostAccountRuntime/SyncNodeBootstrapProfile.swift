@@ -2,50 +2,47 @@ import Foundation
 import PlainpostAccountProtocol
 import PlainpostNodeTransport
 
-/// One imported, installation-pinned owner-bootstrap profile. Capability
-/// bytes remain internal to the account runtime and its transport adapter.
+/// One imported, installation-pinned Server Setup file (`sync-node.bootstrap-profile.v3`):
+/// a Node that becomes the account, or replaces a lost one (§1.3). Capability bytes
+/// remain internal to the account runtime and its transport adapter.
 public struct SyncNodeBootstrapProfile: Sendable, Equatable {
     public static let maximumDocumentBytes = 4096
-    static let legacyKind = "sync-node.bootstrap-profile.v1"
-    static let currentKind = "sync-node.bootstrap-profile.v2"
-    private static let legacyKeys: Set<String> = ["capability", "capabilityID", "canonicalOrigin", "kind", "nodeDeviceID", "signingKeyDigest"]
+    static let kind = "sync-node.bootstrap-profile.v3"
+    private static let keys: Set<String> = ["capability", "capabilityID", "canonicalOrigin", "kind", "nodeDeviceID", "purpose", "signingKeyDigest"]
 
     public let canonicalOrigin: NodeEndpointURL
     public let nodeDeviceID: AccountDeviceID
     public let signingKeyDigest: Data
     public let capabilityID: Data
     let capability: Data
-    /// The Central audience the Node was provisioned for. `nil` means a
-    /// legacy v1 profile that carries no audience.
-    public let centralAudience: String?
 
-    public init(canonicalOrigin: NodeEndpointURL, nodeDeviceID: AccountDeviceID, signingKeyDigest: Data, capabilityID: Data, capability: Data, centralAudience: String?) throws {
+    /// What the file sets up: a new Node account (`genesis`) or a replacement
+    /// Node for an existing one (`replace`).
+    public enum Purpose: String, Sendable, Equatable { case genesis, replace }
+    public let purpose: Purpose
+
+    public init(canonicalOrigin: NodeEndpointURL, nodeDeviceID: AccountDeviceID, signingKeyDigest: Data, capabilityID: Data, capability: Data, purpose: Purpose) throws {
         guard signingKeyDigest.count == 32, !signingKeyDigest.allSatisfy({ $0 == 0 }),
               capabilityID.count == 16, !capabilityID.allSatisfy({ $0 == 0 }),
-              capability.count == 32, !capability.allSatisfy({ $0 == 0 }),
-              centralAudience.map(AccountCentralAudience.isPortableLabel) ?? true
+              capability.count == 32, !capability.allSatisfy({ $0 == 0 })
         else { throw AccountRuntimeError.untrustedResponse }
         self.canonicalOrigin = canonicalOrigin
         self.nodeDeviceID = nodeDeviceID
         self.signingKeyDigest = signingKeyDigest
         self.capabilityID = capabilityID
         self.capability = capability
-        self.centralAudience = centralAudience
+        self.purpose = purpose
     }
 
-    public func replacingOrigin(with origin: NodeEndpointURL) throws -> SyncNodeBootstrapProfile {
-        try SyncNodeBootstrapProfile(
-            canonicalOrigin: origin,
-            nodeDeviceID: nodeDeviceID,
-            signingKeyDigest: signingKeyDigest,
-            capabilityID: capabilityID,
-            capability: capability,
-            centralAudience: centralAudience
-        )
+    /// The bootstrap routes' `Authorization` value. It carries the capability,
+    /// so it stays inside the account runtime.
+    var bootstrapAuthorization: String {
+        "Plainpost-Bootstrap-v1 \(NodeSessionWire.encodeBase64URL(capabilityID)).\(NodeSessionWire.encodeBase64URL(capability))"
     }
 
     /// Accepts compact canonical JSON with either no suffix or exactly one
-    /// terminal newline. Arbitrary whitespace and trailing data are rejected.
+    /// terminal newline. Arbitrary whitespace and trailing data are rejected,
+    /// and so are the retired v1 and v2 files (Central-enrolled Nodes).
     public static func decode(_ document: Data) throws -> SyncNodeBootstrapProfile {
         guard !document.isEmpty, document.count <= maximumDocumentBytes else { throw AccountRuntimeError.untrustedResponse }
         var owned = document
@@ -54,21 +51,10 @@ public struct SyncNodeBootstrapProfile: Sendable, Equatable {
         guard !owned.isEmpty,
               let object = try? JSONSerialization.jsonObject(with: owned),
               let values = object as? [String: String],
-              let kind = values["kind"]
+              values["kind"] == Self.kind,
+              Set(values.keys) == Self.keys,
+              let purpose = values["purpose"].flatMap(Purpose.init(rawValue:))
         else { throw AccountRuntimeError.untrustedResponse }
-        let audience: String?
-        switch kind {
-        case Self.legacyKind:
-            guard Set(values.keys) == Self.legacyKeys else { throw AccountRuntimeError.untrustedResponse }
-            audience = nil
-        case Self.currentKind:
-            guard Set(values.keys) == Self.legacyKeys.union(["centralAudience"]),
-                  let value = values["centralAudience"], AccountCentralAudience.isPortableLabel(value)
-            else { throw AccountRuntimeError.untrustedResponse }
-            audience = value
-        default:
-            throw AccountRuntimeError.untrustedResponse
-        }
         guard let originText = values["canonicalOrigin"], let nodeText = values["nodeDeviceID"],
               let digestText = values["signingKeyDigest"], let idText = values["capabilityID"],
               let capabilityText = values["capability"]
@@ -83,7 +69,7 @@ public struct SyncNodeBootstrapProfile: Sendable, Equatable {
                 signingKeyDigest: NodeSessionWire.decodeBase64URL(digestText),
                 capabilityID: NodeSessionWire.decodeBase64URL(idText),
                 capability: NodeSessionWire.decodeBase64URL(capabilityText),
-                centralAudience: audience
+                purpose: purpose
             )
         } catch {
             throw AccountRuntimeError.untrustedResponse
@@ -93,15 +79,15 @@ public struct SyncNodeBootstrapProfile: Sendable, Equatable {
     /// Canonical Keychain-ready representation. Task 3 owns durable storage;
     /// this method deliberately remains internal to the runtime module.
     func encodedForStorage() throws -> Data {
-        var values: [String: String] = [
+        let values: [String: String] = [
             "capability": NodeSessionWire.encodeBase64URL(capability),
             "capabilityID": NodeSessionWire.encodeBase64URL(capabilityID),
             "canonicalOrigin": canonicalOrigin.url.absoluteString,
-            "kind": centralAudience == nil ? Self.legacyKind : Self.currentKind,
+            "kind": Self.kind,
             "nodeDeviceID": nodeDeviceID.rawValue,
+            "purpose": purpose.rawValue,
             "signingKeyDigest": NodeSessionWire.encodeBase64URL(signingKeyDigest),
         ]
-        if let centralAudience { values["centralAudience"] = centralAudience }
         guard var wire = Self.canonicalDocument(values), wire.count < Self.maximumDocumentBytes else {
             throw AccountRuntimeError.untrustedResponse
         }
@@ -112,30 +98,17 @@ public struct SyncNodeBootstrapProfile: Sendable, Equatable {
     private static func canonicalDocument(_ values: [String: String]) -> Data? {
         guard let capability = values["capability"], let capabilityID = values["capabilityID"],
               let canonicalOrigin = values["canonicalOrigin"], let kind = values["kind"],
-              let nodeDeviceID = values["nodeDeviceID"], let signingKeyDigest = values["signingKeyDigest"]
+              let nodeDeviceID = values["nodeDeviceID"], let purpose = values["purpose"],
+              let signingKeyDigest = values["signingKeyDigest"]
         else { return nil }
-        let audience = values["centralAudience"].map { #","centralAudience":"\#($0)""# } ?? ""
-        return Data(#"{"capability":"\#(capability)","capabilityID":"\#(capabilityID)","canonicalOrigin":"\#(canonicalOrigin)"\#(audience),"kind":"\#(kind)","nodeDeviceID":"\#(nodeDeviceID)","signingKeyDigest":"\#(signingKeyDigest)"}"#.utf8)
+        return Data(#"{"capability":"\#(capability)","capabilityID":"\#(capabilityID)","canonicalOrigin":"\#(canonicalOrigin)","kind":"\#(kind)","nodeDeviceID":"\#(nodeDeviceID)","purpose":"\#(purpose)","signingKeyDigest":"\#(signingKeyDigest)"}"#.utf8)
     }
 }
 
 public protocol SyncNodeBootstrapProfileStoring: Sendable {
     func load() throws -> SyncNodeBootstrapProfile?
     func importProfile(_ profile: SyncNodeBootstrapProfile) throws
-    func replaceOrigin(
-        _ origin: NodeEndpointURL,
-        expectedCapabilityID: Data
-    ) throws -> SyncNodeBootstrapProfile
     func retire(expectedCapabilityID: Data) throws
-}
-
-public extension SyncNodeBootstrapProfileStoring {
-    func replaceOrigin(
-        _: NodeEndpointURL,
-        expectedCapabilityID _: Data
-    ) throws -> SyncNodeBootstrapProfile {
-        throw AccountRuntimeError.secretUnavailable
-    }
 }
 
 /// Owns the one discoverable, device-only bootstrap profile slot. All writes
@@ -176,7 +149,7 @@ public final class SyncNodeBootstrapProfileStore: SyncNodeBootstrapProfileStorin
         guard record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
         switch try decodeSlot(record.value) {
         case .profile(let profile): return profile
-        case .retired: return nil
+        case .retired, .legacy: return nil
         }
     }
 
@@ -192,7 +165,7 @@ public final class SyncNodeBootstrapProfileStore: SyncNodeBootstrapProfileStorin
                 return
             case .retired(let capabilityID) where capabilityID == profile.capabilityID:
                 throw AccountRuntimeError.corruptSecret
-            case .profile, .retired:
+            case .profile, .retired, .legacy:
                 break
             }
         }
@@ -205,30 +178,6 @@ public final class SyncNodeBootstrapProfileStore: SyncNodeBootstrapProfileStorin
         guard changed else { throw AccountRuntimeError.secretUnavailable }
     }
 
-    public func replaceOrigin(
-        _ origin: NodeEndpointURL,
-        expectedCapabilityID: Data
-    ) throws -> SyncNodeBootstrapProfile {
-        guard let current = try secretStore.load(key),
-              current.attributes == .deviceOnly
-        else { throw AccountRuntimeError.corruptSecret }
-        guard case .profile(let profile) = try decodeSlot(current.value),
-              profile.capabilityID == expectedCapabilityID
-        else { throw AccountRuntimeError.corruptSecret }
-        guard profile.canonicalOrigin != origin else { return profile }
-        let replacement = try profile.replacingOrigin(with: origin)
-        var replacementData = try replacement.encodedForStorage()
-        defer { replacementData.resetBytes(in: replacementData.startIndex ..< replacementData.endIndex) }
-        let changed = try secretStore.compareAndSwap(
-            expected: current.value,
-            replacement: replacementData,
-            key: key,
-            attributes: .deviceOnly
-        )
-        guard changed else { throw AccountRuntimeError.secretUnavailable }
-        return replacement
-    }
-
     public func retire(expectedCapabilityID: Data) throws {
         guard expectedCapabilityID.count == 16,
               !expectedCapabilityID.allSatisfy({ $0 == 0 }) else {
@@ -237,7 +186,7 @@ public final class SyncNodeBootstrapProfileStore: SyncNodeBootstrapProfileStorin
         guard let current = try secretStore.load(key) else { return }
         guard current.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
         switch try decodeSlot(current.value) {
-        case .retired:
+        case .retired, .legacy:
             return
         case .profile(let profile):
             guard profile.capabilityID == expectedCapabilityID else { return }
@@ -255,11 +204,20 @@ public final class SyncNodeBootstrapProfileStore: SyncNodeBootstrapProfileStorin
     private enum Slot {
         case profile(SyncNodeBootstrapProfile)
         case retired(capabilityID: Data)
+        /// A v1 or v2 file an older build imported for a Central-enrolled Node: no
+        /// longer used, so it reads as no profile and the next import replaces it.
+        case legacy
     }
+
+    private static let legacyKinds: Set<String> = ["sync-node.bootstrap-profile.v1", "sync-node.bootstrap-profile.v2"]
 
     private func decodeSlot(_ document: Data) throws -> Slot {
         if let profile = try? SyncNodeBootstrapProfile.decode(document) {
             return .profile(profile)
+        }
+        if let object = try? JSONSerialization.jsonObject(with: document) as? [String: String],
+           let kind = object["kind"], Self.legacyKinds.contains(kind) {
+            return .legacy
         }
         guard !document.isEmpty, document.count <= SyncNodeBootstrapProfile.maximumDocumentBytes,
               document.last == 0x0a else { throw AccountRuntimeError.corruptSecret }
@@ -285,26 +243,5 @@ public final class SyncNodeBootstrapProfileStore: SyncNodeBootstrapProfileStorin
         Data(
             #"{"capabilityID":"\#(NodeSessionWire.encodeBase64URL(capabilityID))","kind":"\#(retiredKind)"}"#.utf8
         ) + Data([0x0a])
-    }
-}
-
-public protocol SyncNodeEnrollmentPresenting: Sendable {
-    func fetchPresentation(for profile: SyncNodeBootstrapProfile) async throws -> SyncNodeEnrollmentPresentation
-}
-
-/// Keeps profile parsing and capability custody in AccountRuntime while the
-/// dependency-neutral HTTPS client remains in PlainpostNodeTransport.
-public struct NodeTransportSyncNodeEnrollmentPresenter: SyncNodeEnrollmentPresenting {
-    private let client: SyncNodeEnrollmentPresentationClient
-
-    public init(client: SyncNodeEnrollmentPresentationClient = SyncNodeEnrollmentPresentationClient()) {
-        self.client = client
-    }
-
-    public func fetchPresentation(for profile: SyncNodeBootstrapProfile) async throws -> SyncNodeEnrollmentPresentation {
-        var capability = profile.capability
-        defer { capability.resetBytes(in: capability.startIndex ..< capability.endIndex) }
-        let request = try SyncNodeEnrollmentPresentationRequest(endpoint: profile.canonicalOrigin, capabilityID: profile.capabilityID, capability: capability)
-        return try await client.fetch(request)
     }
 }

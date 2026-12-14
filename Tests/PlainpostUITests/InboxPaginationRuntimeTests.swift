@@ -8,9 +8,8 @@ import PlainpostRuntimeTestSupport
 final class InboxPaginationRuntimeTests: XCTestCase {
     @MainActor
     func testInboxLoadMoreAdvancesRuntimePageByRepositoryPageSize() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("inbox-pagination-runtime-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("inbox-pagination-runtime")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let isolation = RuntimeKeychainIsolation(
             testCase: self, databaseURL: databaseURL,
             keychainService: "InboxPaginationRuntimeTests.\(UUID().uuidString)"
@@ -31,7 +30,7 @@ final class InboxPaginationRuntimeTests: XCTestCase {
         )
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: account.id,
+                databaseURL: databaseURL,
                 runtimeDependencies: isolation.runtimeDependencies
             ), notificationScheduler: NoopLocalNotificationScheduler()
         )

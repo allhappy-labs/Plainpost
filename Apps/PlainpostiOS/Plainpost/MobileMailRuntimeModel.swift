@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 import PlainpostAccountProtocol
 import PlainpostAccountRuntime
 import PlainpostCore
@@ -59,7 +60,7 @@ struct MobileMailAuthorityReference: Equatable {
     /// without one (a legacy single-account Node, a development fixture)
     /// belong to no listed account.
     static func scopedAccount(of authority: (any PlainpostMailAuthority)?) -> NodeMailAccount? {
-        (authority as? PlainpostNodeMailAuthority)?.mailAccount
+        (authority as? any NodeScopedMailAuthority)?.mailAccount
     }
 
     func refers(to other: (any PlainpostMailAuthority)?) -> Bool {
@@ -145,38 +146,20 @@ struct MobileMailRuntimeSwitchHoldStatus: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                if hold == .finishingSend {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Sending")
-                } else if hold == .unsavedComposer {
-                    Image(systemName: "square.and.pencil")
-                        .accessibilityLabel("Draft open")
-                } else {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel("Send failed")
-                }
-                Text(hold.statusText)
-                    .font(.footnote)
-            }
-            // One element: the icon or spinner and its text are read together.
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(MobileMailRuntimeSwitchHold.statusIdentifier)
-            Spacer(minLength: 0)
-            if hold.canDismiss {
-                Button("Dismiss", action: dismiss)
-                    .font(.footnote)
-                    .accessibilityIdentifier(MobileMailRuntimeSwitchHold.dismissIdentifier)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(.bar)
+        AppShellStatusStrip(
+            status, message: hold.statusText, identifier: MobileMailRuntimeSwitchHold.statusIdentifier,
+            dismiss: hold.canDismiss ? dismiss : nil, dismissIdentifier: MobileMailRuntimeSwitchHold.dismissIdentifier)
         .onAppear { announce(hold) }
         .onChange(of: hold) { _, next in announce(next) }
+    }
+
+    /// A spinner while the send finishes, the draft's glyph while it's open, a warning once it failed.
+    private var status: AppShellStripStatus {
+        switch hold {
+        case .finishingSend: .working
+        case .unsavedComposer: .notice(.neutral, systemImage: "square.and.pencil")
+        case .sendFailed: .notice(.warning)
+        }
     }
 
     private func announce(_ hold: MobileMailRuntimeSwitchHold) {
@@ -213,25 +196,9 @@ struct MobileMailReleasedFailedSendNotice: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel("Send failed")
-                Text(notice.statusText)
-                    .font(.footnote)
-            }
-            // One element: the icon and its text are read together.
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(Self.statusIdentifier)
-            Spacer(minLength: 0)
-            Button("Dismiss", action: dismiss)
-                .font(.footnote)
-                .accessibilityIdentifier(Self.dismissIdentifier)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(.bar)
+        AppShellStatusStrip(
+            .notice(.warning), message: notice.statusText, identifier: Self.statusIdentifier,
+            dismiss: dismiss, dismissIdentifier: Self.dismissIdentifier)
     }
 }
 
@@ -239,24 +206,27 @@ typealias MobileMailRuntimeModel = MobileMailRuntimeController<PlainpostAppRunti
 
 extension MobileMailRuntimeController where Runtime == PlainpostAppRuntime {
     convenience init(localLaunchModel: MobileLocalMailLaunchModel = MobileLocalMailLaunchModel()) {
-        self.init(makeRouteRuntime: { readOnly, route in
-            switch route {
-            case .localSetup:
+        self.init(makeRouteRuntime: { readOnly, target in
+            switch target {
+            case .route(.localSetup):
                 return try localLaunchModel.makeLocalRuntime()
-            case .allDirect:
+            case .route(.allDirect):
                 return try localLaunchModel.makeLocalRuntime(readOnly: readOnly)
-            case .node(let authority):
-                guard let accountID = authority.accountID else {
-                    throw PlainpostError.permissionDenied("Selected Sync Node account is unavailable.")
-                }
-                return try localLaunchModel.makeNodeRuntime(
-                    for: accountID, authority: authority, readOnly: readOnly
-                )
-            case .nodeUnavailable:
-                throw PlainpostError.permissionDenied("Sync Node is unavailable.")
+            case .route(.nodeUnavailable), .authority:
+                // The phone opens no runtime of one Node authority (P6-h1, decision 22): its Sync Node's
+                // accounts are the device-wide runtime's.
+                throw PlainpostError.permissionDenied("\(NodeWording.current.productName) is unavailable.")
             }
         })
     }
+}
+
+/// What the runtime controller opens: a launch route, or one mail authority's runtime. The phone's launch has no
+/// authority route since P6-h1 (decision 22); the controller keeps it generic, so its account-switch holds stay
+/// covered by its tests over fixture authorities.
+enum MobileRuntimeTarget {
+    case route(MobileMailRoute)
+    case authority(any PlainpostMailAuthority)
 }
 
 private enum MobilePreparedRoute: Equatable {
@@ -265,19 +235,19 @@ private enum MobilePreparedRoute: Equatable {
     case node(MobileMailAuthorityReference)
     case nodeUnavailable(AccountID)
 
-    init(_ route: MobileMailRoute) {
-        switch route {
-        case .localSetup: self = .localSetup
-        case .allDirect: self = .allDirect
-        case .node(let authority): self = .node(MobileMailAuthorityReference(authority))
-        case .nodeUnavailable(let id): self = .nodeUnavailable(id)
+    init(_ target: MobileRuntimeTarget) {
+        switch target {
+        case .route(.localSetup): self = .localSetup
+        case .route(.allDirect): self = .allDirect
+        case .authority(let authority): self = .node(MobileMailAuthorityReference(authority))
+        case .route(.nodeUnavailable(let id)): self = .nodeUnavailable(id)
         }
     }
 }
 
 @MainActor
 final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableObject {
-    typealias MakeRuntime = @MainActor (_ readOnly: Bool, _ route: MobileMailRoute) throws -> Runtime
+    typealias MakeRuntime = @MainActor (_ readOnly: Bool, _ target: MobileRuntimeTarget) throws -> Runtime
 
     @Published private(set) var runtime: Runtime?
     @Published private(set) var failure: String?
@@ -329,11 +299,11 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
         pollInterval: Duration = .milliseconds(50),
         announce: @escaping @MainActor (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
     ) {
-        self.init(makeRouteRuntime: { readOnly, route in
-            switch route {
-            case .node(let authority): return try makeRuntime(readOnly, authority)
-            case .localSetup, .allDirect: return try makeRuntime(readOnly, nil)
-            case .nodeUnavailable: throw PlainpostError.permissionDenied("Sync Node is unavailable.")
+        self.init(makeRouteRuntime: { readOnly, target in
+            switch target {
+            case .authority(let authority): return try makeRuntime(readOnly, authority)
+            case .route(.localSetup), .route(.allDirect): return try makeRuntime(readOnly, nil)
+            case .route(.nodeUnavailable): throw PlainpostError.permissionDenied("\(NodeWording.current.productName) is unavailable.")
             }
         }, pollInterval: pollInterval, announce: announce)
     }
@@ -353,7 +323,7 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
 
     var initialDestination: PlainpostDestination? {
         switch notificationOpen?.destination {
-        case .allInboxes?, .messageUnavailable?: .allInboxes
+        case .allInboxes?, .messageUnavailable?, .syncNodeUnreachable?: .allInboxes
         default: nil
         }
     }
@@ -382,9 +352,20 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
         isAccountListed: @MainActor (LogicalMailboxID) -> Bool = { _ in true },
         beforeReplacing: @MainActor () async -> Void = {}
     ) async {
+        await prepare(readOnly: readOnly, target: .route(route), isUserAccountSwitch: isUserAccountSwitch,
+                      isAccountListed: isAccountListed, beforeReplacing: beforeReplacing)
+    }
+
+    func prepare(
+        readOnly: Bool,
+        target: MobileRuntimeTarget,
+        isUserAccountSwitch: Bool = false,
+        isAccountListed: @MainActor (LogicalMailboxID) -> Bool = { _ in true },
+        beforeReplacing: @MainActor () async -> Void = {}
+    ) async {
         let mailAuthority: (any PlainpostMailAuthority)?
-        if case .node(let authority) = route { mailAuthority = authority } else { mailAuthority = nil }
-        let routeIdentity = MobilePreparedRoute(route)
+        if case .authority(let authority) = target { mailAuthority = authority } else { mailAuthority = nil }
+        let routeIdentity = MobilePreparedRoute(target)
         let generation = preparationFence.begin()
         // Any older deferred preparation is superseded from here on.
         switchHold = nil
@@ -394,7 +375,7 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
         else { previousAuthority = MobileMailAuthorityReference(nil) }
         let userSwitch = isUserAccountSwitch && mailAuthority != nil && !previousAuthority.refersToAccount(of: mailAuthority)
         let preservesSetupComposer: Bool
-        if case .some(.localSetup) = preparedRoute, case .allDirect = route {
+        if case .some(.localSetup) = preparedRoute, case .route(.allDirect) = target {
             preservesSetupComposer = true
         } else {
             preservesSetupComposer = false
@@ -477,9 +458,11 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
         // authority must never fall back to whatever local SQLite happens to
         // be present on the device. Development fixtures explicitly leave
         // requiresMailAuthority false.
-        guard case .nodeUnavailable = route else {
+        guard case .route(.nodeUnavailable) = target else {
             do {
-                let nextRuntime = try makeRuntime(readOnly, route)
+                let buildStarted = ContinuousClock.now
+                let nextRuntime = try makeRuntime(readOnly, target)
+                launchTimingLogger.info("runtime_built elapsed=\(buildStarted.duration(to: .now).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
                 guard !Task.isCancelled, preparationFence.isCurrent(generation) else {
                     await nextRuntime.shutdown()
                     return
@@ -491,7 +474,7 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
             }
             return
         }
-            failure = "Sync Node is unavailable or this session is no longer authorized."
+            failure = "\(NodeWording.current.productName) is unavailable or this session is no longer authorized."
     }
 
     func prepare(
@@ -502,10 +485,10 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
         isAccountListed: @MainActor (LogicalMailboxID) -> Bool = { _ in true },
         beforeReplacing: @MainActor () async -> Void = {}
     ) async {
-        let route: MobileMailRoute = if let mailAuthority { .node(mailAuthority) }
-            else if requiresMailAuthority { .nodeUnavailable(AccountID("unavailable")) }
-            else { .localSetup }
-        await prepare(readOnly: readOnly, route: route,
+        let target: MobileRuntimeTarget = if let mailAuthority { .authority(mailAuthority) }
+            else if requiresMailAuthority { .route(.nodeUnavailable(AccountID("unavailable"))) }
+            else { .route(.localSetup) }
+        await prepare(readOnly: readOnly, target: target,
                       isUserAccountSwitch: isUserAccountSwitch, isAccountListed: isAccountListed,
                       beforeReplacing: beforeReplacing)
     }
@@ -544,6 +527,41 @@ final class MobileMailRuntimeController<Runtime: MobileMailRuntime>: ObservableO
         notificationOpenToken &+= 1
         notificationOpen = nil
         return notificationOpenToken
+    }
+
+    /// Resolves a notification's open on the runtime on screen. One replaced while the open waited can't publish it (a
+    /// phone with no mail account yet gets its runtime replaced when its Sync Node's accounts arrive, the message among
+    /// them): the open is resolved again on the one now on screen, a few times at most, all within the first one's
+    /// `deadline` (passed to each, so the retries share one wait). A replacement still under way (no runtime for a
+    /// moment) is waited for briefly. Nil without a runtime.
+    func resolveNotificationOpen(
+        until deadline: ContinuousClock.Instant,
+        _ resolve: @MainActor (Runtime, ContinuousClock.Instant) async -> PlainpostNotificationOpenDestination
+    ) async -> (destination: PlainpostNotificationOpenDestination, resolvedBy: Runtime)? {
+        guard var resolver = await runtimeOnScreen() else { return nil }
+        var destination = await resolve(resolver, deadline)
+        for _ in 0..<Self.notificationOpenRetries {
+            guard !Task.isCancelled, let current = await runtimeOnScreen(), current !== resolver else { break }
+            resolver = current
+            destination = await resolve(current, deadline)
+        }
+        return (destination, resolver)
+    }
+
+    /// The runtime on screen, after waiting up to two seconds for one a replacement is still preparing.
+    private func runtimeOnScreen() async -> Runtime? {
+        for _ in 0..<40 where runtime == nil && !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return runtime
+    }
+
+    /// How many times an open is resolved again on a runtime that replaced the one it waited on.
+    static var notificationOpenRetries: Int { 3 }
+
+    /// Whether an open resolved by `resolvedBy` is still the latest, for the runtime on screen.
+    func isCurrentNotificationOpen(token: UInt64, resolvedBy resolver: Runtime?) -> Bool {
+        token == notificationOpenToken && resolver != nil && resolver === runtime
     }
 
     /// Publishes a destination resolved by `resolvedBy`, only while that runtime

@@ -1,0 +1,1072 @@
+{
+  "comment" : "Written by Tests\/PlainpostDBTests\/SearchRepairCorpusFixtureTests.swift (Swift's projection writer): digests of the search documents of each search-results-v1 case's corpus and of the synthetic corpus after its gaps. Read by core\/store\/sqlite\/search_repair_test.go.",
+  "sqliteVersion" : "3.54.0",
+  "synthetic" : {
+    "blocks" : [
+      "33ff8f64c6a2c5e2251fc40fb2c39ccb0b82f31e27d3f22f3d08ed685b47fb1d",
+      "80589c1a8c6871b369e8c31da21866f27cf25d57dfdd797e877de92db6fd0716",
+      "85e26cd569471ebe01bab798e5ad96a1d280f49dafeb1e8d5b26da07fafb23b2",
+      "94d1ab7b19c9a381f45efe39541968d808696ed12c2c306d67b099a4cbc20181",
+      "c6a58ed0a409d0cb8627a08d253121e63b76c7ff41f4be0234f4f14aa4a64265",
+      "3801bb0bca6b4696ad5bec25b76568d3d692d49c07316938f6c78229e0fa2a63",
+      "1f483623fb3ba91b9810a308ba5f1274f0c9fd2a9e7eb5b8cdfe51641eb2eef7",
+      "b6cb445ca1ba14edf3110bd3c1a8e7f889ac2c611526cda42dcd7365fa353265",
+      "10a358be6e519dda76b4c7860c6d6e58388c78367e76687546b96d03716f1278",
+      "9fb69cf2805c21f55aeb789bd92415222c627c53c55bbaadc03b1b4e5cb10311",
+      "6a642dfd4fb4538b656090ea219dc57785341de400d0c54476846f229d395a33",
+      "cb792c66ea6a3633782540466d7feff492735b21fa8b4e45a8f022a88af9f54b",
+      "350f0d568e9a27df91bb2ca8d3b7efd18bdd2ed2347dc85545787b2fa683eb84",
+      "1e34c422205f6efba0812abb9a86e3d4f925051f1df47483189c7aca99f18f58",
+      "d083837f621620d25a84bbbeb3fff73c02d7e533db8d1c19e630ba3656f36487",
+      "f6d703a368fb3b0109c21c30c3f53778d8b5a3c6e49e2b1010d70a6b689add16",
+      "7d73598aa4f30e972d449bea73daa2a359e17ef8dd3a564d705732607caa7a1d",
+      "08ca5356ed7fc2c12d29192b2e49f80db6c103296dabf1ca4ba3a2ee23b83238",
+      "884c18639d25b311ae76a6f2a754d81fbad9d9de9e64e29c54088c483645d9f0",
+      "c7c38ca70fc133c985114c118fed5ee636cef36cb9fb43e480bd6b8590965cee"
+    ],
+    "blockSize" : 500,
+    "digest" : "20c899f9f607d071507d078c3202eb497cedc1917c448a1bb892ac956c4be7a6",
+    "documents" : 10000,
+    "expectedRewrites" : 469
+  },
+  "vectorCases" : [
+    {
+      "digest" : "6ba628a1569acb199121a5a193570fbc248de211ffd684064d5f61b8e658bb3f",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "term-is-a-prefix"
+    },
+    {
+      "digest" : "86fd737a06bf853e9dc0f82dae13e8bf2ea3424300a694d49ac8fd2e3c8591c5",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "term-matches-body"
+    },
+    {
+      "digest" : "1fac9ea80cb099f8514bcc1103aded07c56e16603165b85e4dab1c576de4bc8f",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "term-without-match"
+    },
+    {
+      "digest" : "6656322d0f5f41fa528d1bda6d6fa82df08ff1c329ecc65431474acd8048e042",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "terms-are-anded"
+    },
+    {
+      "digest" : "bbcb73751d9658b4c66cc90294196e3f9a5196b2f95984bc750a4b32e362f8a1",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "or-of-terms"
+    },
+    {
+      "digest" : "18fc83febb4f36705c7147b6a66b742f0e6db8c1aa97e535f28e97e293a84896",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "minus-negates-a-term"
+    },
+    {
+      "digest" : "f73ecd4471b5223fcc2807b88562b23ea8348c2a6ead133da2d5b87d33056121",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "not-group"
+    },
+    {
+      "digest" : "018cd06a0a342e5d9a91aeefbc8e60a3989448b89705f01a5eb1e3bf9f0ab65d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "phrase-needs-adjacent-words"
+    },
+    {
+      "digest" : "b7e40d1cb5c42e0c544db87f983044763583aea33808ec25a3a589be58be84b7",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "phrase-is-not-a-prefix"
+    },
+    {
+      "digest" : "61898645dbfacdfe9d279441c1c1a87552290ee68ccc2a6cb3a29cf658291a1a",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "matching-ignores-case"
+    },
+    {
+      "digest" : "48d42fb4b6fb280a745f4ec328b306f0e9123bf535dd675b28fe85d3e2690934",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "matching-ignores-diacritics"
+    },
+    {
+      "digest" : "07f6d1d82f2949f41cf1d41f35b9b497025b99589d4cd42211e764583396ac5d",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "decomposed-query-matches-composed-mail"
+    },
+    {
+      "digest" : "ef9f53dec9eb0b525365c19aab57fbc4b18a16f81df15d13fd8792a881fd4eec",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "non-ascii-term"
+    },
+    {
+      "digest" : "52ed8185973d797338856c7b289cced954af463286d64667eb204196e38a833d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "hyphenated-word-matches-its-parts"
+    },
+    {
+      "digest" : "589d1755e105283a06227fed38f5158b6a95bcea3ebf929eb54271b8bf895e3f",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "injection-like-phrase-is-text"
+    },
+    {
+      "digest" : "3d9f011d4f6752d2034794df1c971a7dc0b9c097458757a92da4813fbc57e12d",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "labels-are-searchable"
+    },
+    {
+      "digest" : "ea11dfc7c401b35a13bb7aa19b13d56e3deea6459cb7753dcd09ddb2a2bc8970",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "identifiers-are-searchable"
+    },
+    {
+      "digest" : "da920edae24c5e8ac35b5d342645bd11ca61ddf47528f57fef6e90be60c1e2da",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "mailbox-names-are-searchable"
+    },
+    {
+      "digest" : "43d6c1f6ac2c41f3619ce1cbc9e578073dc523f568c2e7e9a2dd5b301020e440",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "filenames-are-searchable"
+    },
+    {
+      "digest" : "92989f35902526da37c0af46309be08416d908373979946e33c2a61efc5fa6cb",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "html-only-body-is-searchable"
+    },
+    {
+      "digest" : "be81bc6c28acc2bf8e8277aa720bcd10c5e153312728f0a66591078077874b4c",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "plain-body-wins-over-html"
+    },
+    {
+      "digest" : "aba519b40983e9710343d9339dba08baa590c25090afc33e8764314c933b57d2",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "deleted-mail-never-matches"
+    },
+    {
+      "digest" : "e99721bb50bf00e751eda7b6db9ff0d61427dbc6a0cc2b6f4aecb1b375c9f3b9",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "text-fields"
+    },
+    {
+      "digest" : "e99721bb50bf00e751eda7b6db9ff0d61427dbc6a0cc2b6f4aecb1b375c9f3b9",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "structured-fields"
+    },
+    {
+      "digest" : "e99721bb50bf00e751eda7b6db9ff0d61427dbc6a0cc2b6f4aecb1b375c9f3b9",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "fields-in-an-account-scope"
+    },
+    {
+      "digest" : "8e0d20ce15bf4fadff9607eefa1ef4cf70b843d6d6128a2289722a5709a7c2e0",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "subject-field-skips-body"
+    },
+    {
+      "digest" : "4424ced7a3306567bc1bdf3a3e8b955a86264a6055824617aadd4b1d3ce6b46d",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "from-field-skips-recipients"
+    },
+    {
+      "digest" : "cbbabce09a66feec5fade44eaa1dd049aa1d8efb87d0fb770505e70fdc699522",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "field-with-phrase"
+    },
+    {
+      "digest" : "2ad9b795cf53a7d76546909d55b81e8c135a29b21dd2400a0278474b2c6f6659",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "field-with-group"
+    },
+    {
+      "digest" : "590235950db44b927f7dda3417bb8565b464f602888cef37c81fa213aaed80d9",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "negated-field"
+    },
+    {
+      "digest" : "ebe3383d0f1714d2b63dae471d35dd17d7503e719472e90bb4c3110d4adebeee",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "flagged-label-counts-as-flagged"
+    },
+    {
+      "digest" : "f5af34ef30b8d6746204f2eb5dff660f5b607565cb9d74c91fb3473091bebe69",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "document-needs-a-document-type"
+    },
+    {
+      "digest" : "33064197463dbf38c73b309a994220a6218d4cd7375017594dc22fd937a7bd8b",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "in-sent"
+    },
+    {
+      "digest" : "a116621dc50291c4dd62176958c1caf09bf0fc5d7f6c5c3a819976f42ecba8c6",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "sent-by-name-without-special-use"
+    },
+    {
+      "digest" : "20dc375b14e28ba1d71e57056e1af8cc0c244a765fdbee2dd0fea89354ade773",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "trash-by-name-without-special-use"
+    },
+    {
+      "digest" : "99b507d2da3f0734f7862923f2f08c71499f23cf71759321b353524ddfedc7a1",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "boolean-structure-with-trash"
+    },
+    {
+      "digest" : "7de7d4b031ca3ad109c5c4336fc26595b2660c4f0e1e695bf4652afe2e38f94d",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "after-starts-the-next-local-day"
+    },
+    {
+      "digest" : "7de7d4b031ca3ad109c5c4336fc26595b2660c4f0e1e695bf4652afe2e38f94d",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "before-is-exclusive-local-day"
+    },
+    {
+      "digest" : "7de7d4b031ca3ad109c5c4336fc26595b2660c4f0e1e695bf4652afe2e38f94d",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "on-is-one-local-day"
+    },
+    {
+      "digest" : "7de7d4b031ca3ad109c5c4336fc26595b2660c4f0e1e695bf4652afe2e38f94d",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "since-relative-days"
+    },
+    {
+      "digest" : "7de7d4b031ca3ad109c5c4336fc26595b2660c4f0e1e695bf4652afe2e38f94d",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "today"
+    },
+    {
+      "digest" : "7de7d4b031ca3ad109c5c4336fc26595b2660c4f0e1e695bf4652afe2e38f94d",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "date-in-utc"
+    },
+    {
+      "digest" : "1f3726a2b1d52d3f92041739456a4ea34d8351c990d11b14e999c19b227ee9a4",
+      "documents" : 6,
+      "file" : "search-v1.json",
+      "id" : "date-range-and-text"
+    },
+    {
+      "digest" : "7de7d4b031ca3ad109c5c4336fc26595b2660c4f0e1e695bf4652afe2e38f94d",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "undated-mail-and-date-filters"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "all-accounts-leave-out-trash"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "account-scope"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "mailbox-scope"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "account-and-mailbox-scope"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "in-trash-searches-trash"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "or-in-trash-brings-trash-in"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "trash-mailbox-scope-still-needs-in-trash"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "whitespace-query-with-scope-matches-all"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "empty-query-without-scope-is-refused"
+    },
+    {
+      "digest" : "ee7336b7bb184c19f48f54d55904f23bfe07a9b18c4f75cf32cd88d31ab2c766",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "message-in-trash-and-inbox"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "too-many-accounts"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "too-many-mailboxes"
+    },
+    {
+      "digest" : "7be056d98682f66f15b5533202e2220c20cfcb975ffe619d1b43c8eec762d22c",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "scope-identifier-too-long"
+    },
+    {
+      "digest" : "d27990e0950384bfbc59dcd24898d9db70c8a201a875c1d7832e27e0d05bf1a5",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "maximum-scope-pages"
+    },
+    {
+      "digest" : "5d6b2dc6ad04f85285fda5b0848511530f95b8fdfa093956dc15931c2bfb203d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "selected-account-searches-only-it"
+    },
+    {
+      "digest" : "5d6b2dc6ad04f85285fda5b0848511530f95b8fdfa093956dc15931c2bfb203d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "selected-account-refuses-another-account-scope"
+    },
+    {
+      "digest" : "5d6b2dc6ad04f85285fda5b0848511530f95b8fdfa093956dc15931c2bfb203d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "selected-account-other-mailbox-is-empty"
+    },
+    {
+      "digest" : "5d6b2dc6ad04f85285fda5b0848511530f95b8fdfa093956dc15931c2bfb203d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "selected-account-pages-its-own-mail"
+    },
+    {
+      "digest" : "63d5f518e6709d73f56bf32de30a954ac0abeba2c8bf3dcebfb485c148b54744",
+      "documents" : 6,
+      "file" : "search-v1.json",
+      "id" : "exact-subject-tier-first"
+    },
+    {
+      "digest" : "a0697e3f481b8afa17cef38eb86920eec00a102cf6e34510a3d0137308f01388",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "exact-sender-tier"
+    },
+    {
+      "digest" : "18192b9fa513f46f216ba266a8751b702f0c211fd876cdfa1cfea58971f7ae45",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "exact-filename-tier"
+    },
+    {
+      "digest" : "a2f96c0db01b4aa5b45c46745998defc8ddbfd945f1b8c34ea014b4231fcaee4",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "field-exact-tiers"
+    },
+    {
+      "digest" : "5a7916cb85b2313e490c5c97b2b1ae9f269a9d8880294dde17ecf0fb08c14c11",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "subject-outweighs-body"
+    },
+    {
+      "digest" : "4c317984099a631e59c2a3cdb08ea91c45301ad4ff3b46c7018905b8513f2e0d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "recency-breaks-lexical-ties"
+    },
+    {
+      "digest" : "039831d620954caf2902f08c054fe76d67330e3b521b20bc59687b7e485f1807",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "message-id-breaks-full-ties"
+    },
+    {
+      "digest" : "5c9919eacc89fe116088e3972a778f75eb2c810d4238d4001c5f090d06b88952",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "structured-only-orders-by-date"
+    },
+    {
+      "digest" : "953337e2699e77060dd7582b9d265df61f5039dbb8aec575fb641cec8205b2fb",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "term-frequency-matters"
+    },
+    {
+      "digest" : "b8d10c2558a3c03e36c3b8e245934f8d1dd92266b58848bf26cb959f60c54241",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "body-match-highlighted"
+    },
+    {
+      "digest" : "45f24606b9ac35eda6be31ebe2ade734c08ef05fb5bc53c195354c5ea8d869ea",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "subject-match-marks-subject"
+    },
+    {
+      "digest" : "cb1cf0a238bd8eaa9213843e4f4491e1f4150a0d9268e481917c343b03911659",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "subject-only-match-takes-body-opening"
+    },
+    {
+      "digest" : "f0afe37f8beac17ea285f091034c405f5856ea0c4d8c9f0365fe10f79a2420cd",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "prefix-match-highlight"
+    },
+    {
+      "digest" : "5fc18778cbeb51f5c9ecdfb59e49633e5e01915ad493f64dd8eaadc3083c3d64",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "diacritic-match-highlight"
+    },
+    {
+      "digest" : "90ba1a66c31b2c7878fc7ea788007def16f872872b5342b54d2aca4d066713a3",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "several-highlights"
+    },
+    {
+      "digest" : "68eb91ce7a2345ffa35a11436a4c097c05775860035ae3390bfbc42c475011eb",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "long-body-window"
+    },
+    {
+      "digest" : "04a61003ce0567a119489f860c49e9f820065d50cda4b09a6cf26befcd6a37c2",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "emoji-utf16-ranges"
+    },
+    {
+      "digest" : "c3b40736aad238d1356c07432dadf27a983de48af973b7ba01edcd8aa82b7c32",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "snippet-bounded-to-320-utf16"
+    },
+    {
+      "digest" : "1444e5b388e588b387bdae0eb55d64641473830fae9294b1fc5c3db92b695bcc",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "structured-snippet-is-preview"
+    },
+    {
+      "digest" : "3a9b8001ba2f76aa89b01056a34290fc9a4a20dcfae65d868c061777e2a799ea",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "structured-snippet-preview-bounded"
+    },
+    {
+      "digest" : "eff971e0153453a9a40cdbc305a1e9a79e63fd9112f55e41db7e682e51f971d8",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "separator-characters-drop-highlights"
+    },
+    {
+      "digest" : "092509bf2385999b316e818e67bc1bc4fe89e2c7a6b558ed5ee3f8ea1c2ce88d",
+      "documents" : 8,
+      "file" : "search-v1.json",
+      "id" : "forged-markers-never-highlight"
+    },
+    {
+      "digest" : "68bc450888d9b1e02662ef2fbc617f551b4b5c00e3d0f6dfa1b523f536b200ec",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "active-marker-in-body"
+    },
+    {
+      "digest" : "369c12222253ede70fac803741517cf4deb271150c1b3579e5e832dddfbd2912",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "conversation-subject-snippet"
+    },
+    {
+      "digest" : "bfb5f800b43c26a56310dd4051dfc25cb683801d71471ef4c45c4ea93efeaf34",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "conversation-best-match-and-aggregates"
+    },
+    {
+      "digest" : "bfb5f800b43c26a56310dd4051dfc25cb683801d71471ef4c45c4ea93efeaf34",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "conversation-all-threads"
+    },
+    {
+      "digest" : "f165c478083e33445f6e4d5d62b294abe95d1c446f08cf8ec5bb955372e14d3d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "conversation-best-match-sender"
+    },
+    {
+      "digest" : "e63ead430253efb4bf8180bea783aeb296cee6cddb7c67de93d59e3c09260a20",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "conversation-identity-by-account-and-threadless"
+    },
+    {
+      "digest" : "e15e807102e0af512d7017cb383013898254100f0a65b2bbc641906fdba23b5d",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "conversation-received-count-skips-sent"
+    },
+    {
+      "digest" : "95e9009fb596e3569f6c5f85ffb3df7e83dd8ce4aaac4dfd3a7fc5af3c165a05",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "conversation-counts-trash-members"
+    },
+    {
+      "digest" : "d33764784c6fa1bcb89b4998be853f4b8c371677adbb5bfa8fe7c9132edc01c5",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "conversation-ranks-by-tier-then-activity"
+    },
+    {
+      "digest" : "6e5e85dc41048644b404918218a4f7f6416b8baacd3f2b8cad09e565f54b6e48",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "conversation-structured-only"
+    },
+    {
+      "digest" : "eae837d1806c8e0ab254289fb4aab7f53a0402744e7ef511fe34b6fed78c1f8b",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "conversation-matching-count"
+    },
+    {
+      "digest" : "b86679ba5ea941dc846685253e284ccbad1ef88913bf542c5817a6b4950f9038",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "conversation-scope-limits-matches"
+    },
+    {
+      "digest" : "fc52f9d811e3b8498d4edcc826db6c7cd6699a1f8bdca13b62aedac4fdbaa1a2",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "conversation-thread-id-with-delimiters"
+    },
+    {
+      "digest" : "b5a6cebed63f1efab97796ade3891497251b75332121077f91cad4e63435a868",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "conversation-latest-activity-undated"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "message-pages"
+    },
+    {
+      "digest" : "039831d620954caf2902f08c054fe76d67330e3b521b20bc59687b7e485f1807",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "tie-pages-by-message-id"
+    },
+    {
+      "digest" : "4d79f6f836afe6fe085e9a2d9edbc48b9e85427ca040a9ccb1b0cdd544fa3489",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "conversation-pages"
+    },
+    {
+      "digest" : "cf284db1593bd37f90e989de89cfdebd16b5f62e92acaaafa1315ed85def73b3",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "conversation-tie-pages-by-identity"
+    },
+    {
+      "digest" : "dfe976b1d1ab735b335c1f67007f640a741b9ed44044707f3e669641485aaf3e",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "structured-pages"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "limit-clamps-to-one"
+    },
+    {
+      "digest" : "32d6ccb6235c7ef37f05c5e6bf180a3f44908f20a2c080e04530ddde6ed049ac",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "normalised-query-keeps-cursor"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "changed-query-is-stale"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "changed-limit-is-stale"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "changed-mode-is-stale"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "changed-scope-is-stale"
+    },
+    {
+      "digest" : "5b35ddff8f0c414edcf7c89c1790ec29a70d990a1eec862120e06200d19b7e31",
+      "documents" : 6,
+      "file" : "search-v1.json",
+      "id" : "new-mail-makes-cursor-stale"
+    },
+    {
+      "digest" : "6c7152ad8c74ed3fb4bdaa3e5d0b5c95973f5514e8d5583fdfb2ac66e8523d0c",
+      "documents" : 4,
+      "file" : "search-v1.json",
+      "id" : "other-account-mail-keeps-mailbox-cursor"
+    },
+    {
+      "digest" : "d27990e0950384bfbc59dcd24898d9db70c8a201a875c1d7832e27e0d05bf1a5",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "expired-cursor-is-invalid"
+    },
+    {
+      "digest" : "d27990e0950384bfbc59dcd24898d9db70c8a201a875c1d7832e27e0d05bf1a5",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "cursor-at-23-hours-still-works"
+    },
+    {
+      "digest" : "cf8962164395e54c95dcc71ed0d0e2f3955e6a22f2bd28f36d47dc9cfcd00421",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "relative-dates-keep-the-first-page-anchor"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "garbage-cursor-is-invalid"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "oversized-cursor-is-invalid"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "index-not-ready-before-cursor"
+    },
+    {
+      "digest" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "documents" : 0,
+      "file" : "search-v1.json",
+      "id" : "index-state-empty-store"
+    },
+    {
+      "digest" : "d58ae79eb1e38c5b2438060b53ad3c047c1fe1aea747e217220955d98ab2aac8",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "index-state-ready"
+    },
+    {
+      "digest" : "d58ae79eb1e38c5b2438060b53ad3c047c1fe1aea747e217220955d98ab2aac8",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "index-state-preparing"
+    },
+    {
+      "digest" : "d58ae79eb1e38c5b2438060b53ad3c047c1fe1aea747e217220955d98ab2aac8",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "index-state-rebuilding-outranks-preparing"
+    },
+    {
+      "digest" : "d58ae79eb1e38c5b2438060b53ad3c047c1fe1aea747e217220955d98ab2aac8",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "index-state-unavailable-outranks-all"
+    },
+    {
+      "digest" : "d58ae79eb1e38c5b2438060b53ad3c047c1fe1aea747e217220955d98ab2aac8",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "not-ready-account-outside-scope"
+    },
+    {
+      "digest" : "d58ae79eb1e38c5b2438060b53ad3c047c1fe1aea747e217220955d98ab2aac8",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "selected-account-index-state"
+    },
+    {
+      "digest" : "d58ae79eb1e38c5b2438060b53ad3c047c1fe1aea747e217220955d98ab2aac8",
+      "documents" : 2,
+      "file" : "search-v1.json",
+      "id" : "selected-account-without-state-row"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "parse-error-unsupported-field"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "parse-error-unsupported-value"
+    },
+    {
+      "digest" : "4104bc7d4b6956573d00701fd4c7243b53150cf1559b8cc442b794997fa5cbac",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "parse-error-invalid-query"
+    },
+    {
+      "digest" : "e0fafaefe88c2077a5a9726cc3603f2ea39e928ee026adc8ed43f3588d4d088b",
+      "documents" : 12,
+      "file" : "search-v1.json",
+      "id" : "suggestions-sections-and-global-bound"
+    },
+    {
+      "digest" : "fc0ffa2eba6c623a93a8ec6df5395d27a7b37e5002b3589926066d155a93c6e8",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-empty-query"
+    },
+    {
+      "digest" : "c380c9d8f379aafc5e698b08d55bcd4951d63f628ae99b0d69c85e90e346ef8e",
+      "documents" : 5,
+      "file" : "search-v1.json",
+      "id" : "suggestions-people-scoped-to-account"
+    },
+    {
+      "digest" : "a34907815450874d507a631fa74fc3a976740a933b47fac0ca6bca2715fd0dd4",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "suggestions-people-grouped-by-address"
+    },
+    {
+      "digest" : "8e3dc5c73fc90dcabf7cefe2df723ea2188e6278f84234cf85c7e1eceb9f5fb1",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-no-people-for-subject-field"
+    },
+    {
+      "digest" : "70bb3cfc1fa0898a325a8579d4e50acdcb0b4d3b5853ffced00b89096ca61f49",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-no-people-inside-quoted-subject"
+    },
+    {
+      "digest" : "70bb3cfc1fa0898a325a8579d4e50acdcb0b4d3b5853ffced00b89096ca61f49",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-people-inside-quoted-from"
+    },
+    {
+      "digest" : "70bb3cfc1fa0898a325a8579d4e50acdcb0b4d3b5853ffced00b89096ca61f49",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-person-insertion-range"
+    },
+    {
+      "digest" : "6efa2881139cc39361e072af96ab16034da9337a0bf63dbada773d3aaf141bcd",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-person-outside-a-field"
+    },
+    {
+      "digest" : "70bb3cfc1fa0898a325a8579d4e50acdcb0b4d3b5853ffced00b89096ca61f49",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-grouped-field-stays-local"
+    },
+    {
+      "digest" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "documents" : 0,
+      "file" : "search-v1.json",
+      "id" : "suggestions-unicode-without-range"
+    },
+    {
+      "digest" : "85ed09b756d0b789b37b896931189e5a6f337b91fe9e689d85fa201fac722a6b",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-range-inside-surrogate-pair"
+    },
+    {
+      "digest" : "8e3dc5c73fc90dcabf7cefe2df723ea2188e6278f84234cf85c7e1eceb9f5fb1",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-range-inside-decomposed-grapheme"
+    },
+    {
+      "digest" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "documents" : 0,
+      "file" : "search-v1.json",
+      "id" : "suggestions-field-names"
+    },
+    {
+      "digest" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "documents" : 0,
+      "file" : "search-v1.json",
+      "id" : "suggestions-filter-values"
+    },
+    {
+      "digest" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "documents" : 0,
+      "file" : "search-v1.json",
+      "id" : "suggestions-mailboxes"
+    },
+    {
+      "digest" : "ffa33c470de50a06bf80dc9caeec46ecfd96f783a5c02661191415dc34f78ec4",
+      "documents" : 1,
+      "file" : "search-v1.json",
+      "id" : "suggestions-mailbox-names-quoted"
+    },
+    {
+      "digest" : "5d6b2dc6ad04f85285fda5b0848511530f95b8fdfa093956dc15931c2bfb203d",
+      "documents" : 3,
+      "file" : "search-v1.json",
+      "id" : "suggestions-selected-account-drops-recent"
+    },
+    {
+      "digest" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "documents" : 0,
+      "file" : "search-v1.json",
+      "id" : "suggestions-oversized-scope"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-stop-words-dropped"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-only-stop-words"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-prefix-terms"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-duplicate-tokens"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-twelve-token-cap"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-punctuation-splits"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-deleted-left-out"
+    },
+    {
+      "digest" : "dac23a772c93801a0027c72416d8f2bcaf7392389a6ba6c9b345c4d2f1b80b55",
+      "documents" : 8,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-evidence-snippet"
+    },
+    {
+      "digest" : "dc87b8c67cc8ba7c447681014c2ed774342f4cf9b646a9195f1b3fe5a7e07041",
+      "documents" : 1,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-subject-only-match-uses-preview"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-limit"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-unread-only"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-mailbox-inbox"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-mailbox-sent"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-mailbox-archive"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-sender-contains"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-sent-window"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-categories"
+    },
+    {
+      "digest" : "a56f5e7830305bdaab72bcb9b5a4c76d8f0e9b155b6d3ad42559c64d5508908e",
+      "documents" : 8,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-account"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-active-conversation"
+    },
+    {
+      "digest" : "b6be503f84fdee18f6b4ac8947cfa8602af15297e6bf84d0b2cdb921426453d5",
+      "documents" : 8,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-threadless-message-key"
+    },
+    {
+      "digest" : "bc94321c9d8f23c43109c34c40f25e1942b68b0097051393272e169b2a3b5944",
+      "documents" : 3,
+      "file" : "knowledge-v1.json",
+      "id" : "ranked-legacy-subject-key"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "phrase-search"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "phrase-search-blank"
+    },
+    {
+      "digest" : "a386804910c209af1eef19e42709214112d56fde6b04ae68914c83d8a8908ddb",
+      "documents" : 1,
+      "file" : "knowledge-v1.json",
+      "id" : "phrase-search-quotes"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "phrase-search-limit"
+    },
+    {
+      "digest" : "25f6599eb956742b9c9b27977ee0cae8a834e3ae55f8c8d38eef279dcb6ed144",
+      "documents" : 7,
+      "file" : "knowledge-v1.json",
+      "id" : "phrase-search-includes-deleted"
+    }
+  ]
+}

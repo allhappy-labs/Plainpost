@@ -10,8 +10,8 @@ final class MailboxScrollRuntimeTests: XCTestCase {
     func testNativeScrollRestorationWaitsForTheMountedScrollView() {
         let runtime = MailboxNativeScrollViewRuntime()
         let scrollRuntime = MailboxScrollRuntime()
-        let staleToken = scrollRuntime.installScrollContext(.smartInboxOverview)
-        let mountedToken = scrollRuntime.installScrollContext(.smartInboxOverview)
+        let staleToken = scrollRuntime.installScrollContext(.mailbox(destination: .smartInbox))
+        let mountedToken = scrollRuntime.installScrollContext(.mailbox(destination: .smartInbox))
         let scrollView = NSScrollView(
             frame: CGRect(x: 0, y: 0, width: 320, height: 480)
         )
@@ -170,7 +170,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
         let appendedItems = Self.items + [
             MailboxScrollItem(
                 id: "message-d",
-                sectionID: .smartInboxBundle(.people)
+                sectionID: .mailbox
             )
         ]
 
@@ -190,7 +190,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
     func testActiveScrollDisruptiveUpdateDefersRestorationUntilSettledMeasurement()
         throws
     {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -213,7 +213,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
         let disruptiveItems = [
             MailboxScrollItem(
                 id: "message-inserted",
-                sectionID: .smartInboxToday
+                sectionID: .mailbox
             )
         ] + Self.items
 
@@ -264,7 +264,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
     func testActiveScrollRemovalOfLiveAnchorDefersToNewSettledAnchor()
         throws
     {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -358,7 +358,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
     func testIdleUnmeasuredPrependSchedulesImmediatePostUpdateMeasurement()
         throws
     {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -374,7 +374,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
         let prependedItems = [
             MailboxScrollItem(
                 id: "message-inserted",
-                sectionID: .smartInboxToday
+                sectionID: .mailbox
             )
         ] + Self.items
 
@@ -405,7 +405,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
     func testIdleUnmeasuredRemovalSchedulesMeasurementWhenNewAnchorArrives()
         throws
     {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -454,7 +454,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testSameIDStaleFrameCannotCompleteDisruptiveRearm() throws {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -470,7 +470,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
         let prependedItems = [
             MailboxScrollItem(
                 id: "message-inserted",
-                sectionID: .smartInboxToday
+                sectionID: .mailbox
             )
         ] + Self.items
         let plan = runtime.orderedItemsUpdatePlan(to: prependedItems)
@@ -522,11 +522,8 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testCanceledContextRequestCannotCompleteSameIDInNewContext() throws {
-        let originalContext = MailboxListContext.smartInboxOverview
-        let replacementContext = MailboxListContext.mailbox(
-            destination: .drafts,
-            mode: .simpleList
-        )
+        let originalContext = MailboxListContext.mailbox(destination: .smartInbox)
+        let replacementContext = MailboxListContext.mailbox(destination: .drafts)
         let runtime = MailboxScrollRuntime()
         let originalContextToken = runtime.installScrollContext(
             originalContext
@@ -581,7 +578,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testOrdinaryIdleRequestRearmsFromAToBAndRejectsStaleA() throws {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -640,7 +637,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testAcceptedAToIdleTopBRequiresFreshMeasurement() throws {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -684,7 +681,7 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testQueuedStaleGenerationsReuseAuthoritativeCurrentRequest() throws {
-        let context = MailboxListContext.smartInboxOverview
+        let context = MailboxListContext.mailbox(destination: .smartInbox)
         let runtime = MailboxScrollRuntime()
         let contextToken = runtime.installScrollContext(context)
         runtime.updateOrderedItems(Self.items)
@@ -742,11 +739,8 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testInstalledBRejectsStaleAVisibilityCallback() throws {
-        let contextA = MailboxListContext.smartInboxOverview
-        let contextB = MailboxListContext.mailbox(
-            destination: .drafts,
-            mode: .simpleList
-        )
+        let contextA = MailboxListContext.mailbox(destination: .smartInbox)
+        let contextB = MailboxListContext.mailbox(destination: .drafts)
         let runtime = MailboxScrollRuntime()
         runtime.updateOrderedItems(Self.items)
         let tokenA = runtime.installScrollContext(contextA)
@@ -785,11 +779,8 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testInstalledBRejectsStaleAActiveAndIdlePhaseCallbacks() throws {
-        let contextA = MailboxListContext.smartInboxOverview
-        let contextB = MailboxListContext.mailbox(
-            destination: .drafts,
-            mode: .simpleList
-        )
+        let contextA = MailboxListContext.mailbox(destination: .smartInbox)
+        let contextB = MailboxListContext.mailbox(destination: .drafts)
         let runtime = MailboxScrollRuntime()
         runtime.updateOrderedItems(Self.items)
         let tokenA = runtime.installScrollContext(contextA)
@@ -824,11 +815,8 @@ final class MailboxScrollRuntimeTests: XCTestCase {
 
     @MainActor
     func testInstallingBResetsActiveAToIdleWithoutBPhaseCallback() throws {
-        let contextA = MailboxListContext.smartInboxOverview
-        let contextB = MailboxListContext.mailbox(
-            destination: .drafts,
-            mode: .simpleList
-        )
+        let contextA = MailboxListContext.mailbox(destination: .smartInbox)
+        let contextB = MailboxListContext.mailbox(destination: .drafts)
         let runtime = MailboxScrollRuntime()
         runtime.updateOrderedItems(Self.items)
         let tokenA = runtime.installScrollContext(contextA)
@@ -907,11 +895,11 @@ final class MailboxScrollRuntimeTests: XCTestCase {
     @MainActor
     func testInitialRestorationWaitsForMatchingMountedSurfaceAndIsConsumedOnce() {
         let scrollRuntime = MailboxScrollRuntime()
-        let staleToken = scrollRuntime.installScrollContext(.smartInboxOverview)
-        let mountedToken = scrollRuntime.installScrollContext(.smartInboxOverview)
+        let staleToken = scrollRuntime.installScrollContext(.mailbox(destination: .smartInbox))
+        let mountedToken = scrollRuntime.installScrollContext(.mailbox(destination: .smartInbox))
         let restorationRuntime = MailboxScrollRestorationRuntime()
         let input = MailboxScrollSurfaceRestorationInput(
-            context: .smartInboxOverview,
+            context: .mailbox(destination: .smartInbox),
             orderedItems: Self.items,
             orderedMessageIDs: ["a", "b", "c"]
         )
@@ -967,10 +955,10 @@ final class MailboxScrollRuntimeTests: XCTestCase {
     }
 
     private static let items: [MailboxScrollItem] = [
-        .init(id: "message-a", sectionID: .smartInboxToday),
-        .init(id: "message-b", sectionID: .smartInboxHistorical(.yesterday)),
-        .init(id: "message-c", sectionID: .smartInboxBundle(.people)),
-        .init(id: "bundle-people", sectionID: .smartInboxToday),
+        .init(id: "message-a", sectionID: .mailbox),
+        .init(id: "message-b", sectionID: .mailbox),
+        .init(id: "message-c", sectionID: .mailbox),
+        .init(id: "bundle-people", sectionID: .mailbox),
     ]
 }
 

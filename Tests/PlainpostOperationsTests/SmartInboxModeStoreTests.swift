@@ -7,8 +7,7 @@ import Testing
 import PlainpostTestSupport
 
 private func makeStore() throws -> (SQLiteMailStore, URL) {
-    let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-mode-\(UUID().uuidString).sqlite")
+    let url = SQLiteTestFiles.databaseURL("smart-inbox-mode")
     let store = try SQLiteMailStore(path: url.path)
     try store.migrate()
     return (store, url)
@@ -29,6 +28,7 @@ private func executeModeStoreSQL(_ sql: String, at databaseURL: URL, arguments: 
     guard sqlite3_open(databaseURL.path, &database) == SQLITE_OK, let database else {
         throw NSError(domain: "SmartInboxModeStoreTests", code: 1)
     }
+    TestCoreStore.attach(database, databasePath: databaseURL.path)
     defer { sqlite3_close(database) }
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -61,14 +61,14 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func missingPolicyRowReadsAsAllMail() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     #expect(try store.smartInboxMode() == .allMail)
     #expect(try store.smartInboxEnabled())
 }
 
 @Test func modeRoundTripsThroughThePolicyRow() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     let since = Date(timeIntervalSince1970: 1_700_000_000)
     try store.setSmartInboxMode(.newMailOnly(since: since))
     #expect(try store.smartInboxMode() == .newMailOnly(since: since))
@@ -81,7 +81,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func newMailOnlyExcludesOnlyMailWithAKnownEarlierDate() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     let cutoff = Date(timeIntervalSince1970: 1_700_000_000)
     try store.cacheOwnedTestMessage(message("old", sentAt: cutoff.addingTimeInterval(-60)))
     try store.cacheOwnedTestMessage(message("edge", sentAt: cutoff))
@@ -99,7 +99,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func switchingToNewMailOnlyCancelsRunningAndQueuedSortingJobs() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     try store.cacheOwnedTestMessage(message("m", sentAt: Date(timeIntervalSince1970: 1)))
     let input = PlainpostAIOperationInput(
         operation: .recategorizeInbox, recordID: "", providerID: "deterministic"
@@ -122,7 +122,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func switchingToNewMailOnlyCancelsAPausedMailSyncSortingJob() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     try store.cacheOwnedTestMessage(message("m", sentAt: Date(timeIntervalSince1970: 1)))
     let jobID = try enqueuedRecategorizeInboxJobID(store)
     try executeModeStoreSQL(
@@ -138,7 +138,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func switchingToNewMailOnlyCancelsARunningSortingJob() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     try store.cacheOwnedTestMessage(message("m", sentAt: Date(timeIntervalSince1970: 1)))
     let jobID = try enqueuedRecategorizeInboxJobID(store)
     try executeModeStoreSQL(
@@ -154,7 +154,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func reapplyingTheSameNewMailOnlyModeDoesNotCancelQueuedWork() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     let since = Date(timeIntervalSince1970: 1_700_000_000)
     try store.setSmartInboxMode(.newMailOnly(since: since))
     try store.cacheOwnedTestMessage(message("m", sentAt: since.addingTimeInterval(60)))
@@ -169,7 +169,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func movingFromOffToNewMailOnlyCancelsAQueuedJobSeededEarlier() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     try store.cacheOwnedTestMessage(message("m", sentAt: Date(timeIntervalSince1970: 1)))
     let jobID = try enqueuedRecategorizeInboxJobID(store)
     try store.setSmartInboxMode(.off)
@@ -185,7 +185,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func movingFromOffToNewMailOnlyCancelsAJobOffPausedWhileRunning() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     try store.cacheOwnedTestMessage(message("m", sentAt: Date(timeIntervalSince1970: 1)))
     let jobID = try enqueuedRecategorizeInboxJobID(store)
     // Simulate the runtime having already carried out the pause that `setSmartInboxMode(.off)`
@@ -205,7 +205,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func reapplyingAFractionalCutoffDoesNotCancelQueuedWork() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     // A fractional cutoff that doesn't round-trip exactly through `timeIntervalSince1970`
     // must not be treated as "later" than itself; this mirrors Task 3 persisting the mode
     // as JSON and re-deriving a `Date` on the next launch.
@@ -223,7 +223,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func reapplyingTheCurrentDateAsCutoffDoesNotCancelQueuedWork() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     let since = Date()
     try store.setSmartInboxMode(.newMailOnly(since: since))
     try store.cacheOwnedTestMessage(message("m", sentAt: since.addingTimeInterval(60)))
@@ -238,7 +238,7 @@ private func enqueuedRecategorizeInboxJobID(_ store: SQLiteMailStore) throws -> 
 
 @Test func movingTheCutoffEarlierDoesNotCancelQueuedWork() throws {
     let (store, url) = try makeStore()
-    defer { try? FileManager.default.removeItem(at: url) }
+    defer { FileManager.default.removeSQLiteDatabase(at: url) }
     let since = Date(timeIntervalSince1970: 1_700_000_000)
     try store.setSmartInboxMode(.newMailOnly(since: since))
     try store.cacheOwnedTestMessage(message("m", sentAt: since.addingTimeInterval(60)))

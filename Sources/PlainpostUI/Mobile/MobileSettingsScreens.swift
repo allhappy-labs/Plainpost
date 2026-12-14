@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// The iPhone Settings list: the mail account rows and Add Account first, then the Mail,
-/// Plainpost and Troubleshooting groups. Each row pushes its page, except another local
+/// Plainpost and Advanced groups. Each row pushes its page, except another local
 /// account's row, which switches to that account first (the host then opens its page).
 struct MobileSettingsListScreen: View {
     @Environment(\.plainpostSettingsHost) private var settingsHost
@@ -20,7 +20,7 @@ struct MobileSettingsListScreen: View {
         // A held switch's status (`mail-account.switch-hold`) shows on the screen where the
         // switch was made.
         .safeAreaInset(edge: .top, spacing: 0) { environment.banner }
-        // Sync Node accounts read "Via Sync Node".
+        // Node accounts read "Via Plainpost Sync".
         .task { await accountSetup.refreshSyncNodeSignIns() }
     }
 }
@@ -45,7 +45,7 @@ struct MobileSettingsDestinationScreen: View {
         SettingsDetailWorkspace(
             destination: destination,
             accountSetup: session.accountSetup,
-            accountSessionModel: session.accountSessionModel,
+            deviceAccount: session.deviceAccount,
             nodeSettings: session.nodeSettings,
             aiProviderSettings: session.aiProviderSettings,
             translationSettings: session.translationSettings,
@@ -53,9 +53,11 @@ struct MobileSettingsDestinationScreen: View {
             auditLog: session.auditLog,
             mailRules: session.mailRules,
             mailLabels: session.mailLabels,
+            mailTemplates: session.mailTemplates,
             maintenance: session.maintenance,
-            searchIndexRebuild: session.searchIndexRebuild
+            inboxSplits: session.splits
         )
+        .environment(\.plainpostCalendarRecordStores, session.calendarRecordStores)
         .navigationTitle(destination.title(accountSetup: accountSetup, nodeAccounts: settingsHost.nodeMailAccounts))
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -1,6 +1,10 @@
+import Combine
 import Foundation
 import PlainpostAccountRuntime
+import PlainpostCalendarPresentation
+import PlainpostCore
 import PlainpostNodeTransport
+import PlainpostProtocolTypes
 
 /// One user response intent. The frozen command keeps its operation ID until
 /// the durable receipt is terminal; a changed response is a new intent.
@@ -9,10 +13,14 @@ struct CalendarResponseIntent: Codable, Equatable, Sendable {
     var receipt: NodeCalendarReceipt?
     /// Last ledger write; orders eviction of settled history. Absent in older ledgers.
     var updatedAt: Date?
+    /// The core stopped checking it (P7-u1): final, outcome unknown, never sent again. Absent in older ledgers.
+    var abandoned: Bool?
     var response: NodeCalendarParticipation { command.response ?? .none }
+    /// Nothing more happens to it: a terminal receipt, or given up.
+    var isFinal: Bool { abandoned == true || receipt.map(ThreadInvitationViewModel.isTerminal) == true }
     /// Settled history that can never produce another external effect.
     var isEvictable: Bool {
-        guard let receipt, ThreadInvitationViewModel.isTerminal(receipt) else { return false }
+        guard abandoned != true, let receipt, ThreadInvitationViewModel.isTerminal(receipt) else { return false }
         return receipt.delivery != .uncertain && receipt.calendar != .uncertain
     }
     var isSuccessful: Bool {
@@ -21,30 +29,32 @@ struct CalendarResponseIntent: Codable, Equatable, Sendable {
     }
 }
 
-/// Account-scoped intent ledger. In the app it is disk-backed next to the
-/// calendar snapshot cache, so recreated views and relaunches re-read the same
-/// durable operations instead of creating new ones.
+/// The responses this process sent, by invitation: what a card shows while its operation is on its way, shared by the
+/// thread card and the event popover of the same calendar. The core keeps the durable ledger (phase 7 decision 12):
+/// it follows every response to its end, and a relaunch reads the invitation's state from it; the pre-switch
+/// `response-intents.json` is handed to the core once (`CalendarSwitchImport`).
 @MainActor final class CalendarResponseIntentStore {
     private final class WeakStore { weak var value: CalendarResponseIntentStore? }
     private static var stores: [String: WeakStore] = [:]
-    /// One live ledger per account cache: the thread card and the event
-    /// popover share the same durable intents instead of overwriting each other.
-    static func shared(cache: CalendarSnapshotCache) -> CalendarResponseIntentStore {
-        let key = cache.directory.standardizedFileURL.path
+    /// One live ledger per calendar: the thread card and the event popover share it instead of overwriting each other.
+    static func shared(key: String) -> CalendarResponseIntentStore {
         if let existing = stores[key]?.value { return existing }
-        let store = CalendarResponseIntentStore(cache: cache)
+        let store = CalendarResponseIntentStore()
         let box = WeakStore(); box.value = store
         stores = stores.filter { $0.value.value != nil }
         stores[key] = box
         return store
     }
-    private var intents: [String: CalendarResponseIntent]
-    private let cache: CalendarSnapshotCache?
+    /// The ledger of a calendar service: by its account, else its own.
+    static func shared(for service: any CalendarServing) -> CalendarResponseIntentStore {
+        if let calendar = service as? any AccountCalendar { return shared(key: "account:" + calendar.accountID) }
+        return CalendarResponseIntentStore()
+    }
+    private var intents: [String: CalendarResponseIntent] = [:]
     private let limit: Int
     private let clock: () -> Date
-    init(cache: CalendarSnapshotCache? = nil, limit: Int = 512, clock: @escaping () -> Date = Date.init) {
-        self.cache = cache; self.limit = limit; self.clock = clock
-        intents = (try? cache?.loadResponseIntents()) ?? [:]
+    init(limit: Int = 512, clock: @escaping () -> Date = Date.init) {
+        self.limit = limit; self.clock = clock
     }
     subscript(invitationID: String) -> CalendarResponseIntent? {
         get { intents[invitationID] }
@@ -53,7 +63,6 @@ struct CalendarResponseIntent: Codable, Equatable, Sendable {
             value?.updatedAt = clock()
             intents[invitationID] = value
             evict(keeping: invitationID)
-            try? cache?.saveResponseIntents(intents)
         }
     }
     /// Only settled history is evicted, oldest successful entries first.
@@ -107,6 +116,8 @@ public struct ThreadInvitationCardModel: Identifiable, Equatable, Sendable {
     /// The destination calendar chosen for a new attendee copy.
     public var selectedDestination: String?
     public var receipt: NodeCalendarReceipt? { intent?.receipt }
+    /// The core stopped checking this response (P7-u1): its outcome is unknown for good.
+    public var outcomeUnknown: Bool { intent?.abandoned == true }
 }
 
 @MainActor
@@ -116,30 +127,32 @@ public final class ThreadInvitationViewModel: ObservableObject {
     private var connections: [NodeCalendarConnection] = []
     private let service: any CalendarServing
     private let intents: CalendarResponseIntentStore
-    private let sleep: @Sendable (Duration) async throws -> Void
     private var messageIDs: [String] = []
-    /// Advances on every thread read; fences invitation reads and polling.
+    /// Advances on every thread read; fences invitation reads.
     private var generation: UInt64 = 0
     /// Advances only on stop (account switch or leaving); fences response results.
     private var lifetime: UInt64 = 0
-    private var pollTask: Task<Void, Never>?
     private var updatesTask: Task<Void, Never>?
+    private var changesTask: Task<Void, Never>?
     /// A Node without the calendar capability enabled shows no cards.
     private var calendarEnabled: Bool?
+    /// The mail account of a message (nil when unknown): on a merged calendar its invitations are read from that
+    /// account's calendar, and a Direct account's never wait on the Node's capability (P7-u3).
+    var messageAccount: (@MainActor (String) -> String?)?
 
     public convenience init(service: any CalendarServing) {
         self.init(service: service, intents: CalendarResponseIntentStore())
     }
-    init(service: any CalendarServing, intents: CalendarResponseIntentStore, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
-        self.service = service; self.intents = intents; self.sleep = sleep
+    init(service: any CalendarServing, intents: CalendarResponseIntentStore) {
+        self.service = service; self.intents = intents
     }
 
     public func cards(forMessageID messageID: String) -> [ThreadInvitationCardModel] {
         cards.filter { $0.invitation.messageID == messageID }
     }
 
-    /// Reads invitations for a thread. The Node prepares old messages lazily;
-    /// `pending_parse` placeholders are polled with bounded backoff.
+    /// Reads invitations for a thread. The Node prepares old messages lazily; a `pending_parse` placeholder is read
+    /// again when the core announces the thread's invitations changed (decision 5; P7-d removed the backoff poll).
     public func prepare(messageIDs requested: [String]) async {
         var seen: Set<String> = []
         let ids = requested.filter { !$0.isEmpty && $0.utf8.count <= 512 && !$0.contains("\0") && seen.insert($0).inserted }
@@ -147,7 +160,7 @@ public final class ThreadInvitationViewModel: ObservableObject {
         if ids != messageIDs { cards = []; reachabilityMessage = nil }
         messageIDs = ids
         guard !ids.isEmpty else { return }
-        if calendarEnabled != true {
+        if calendarEnabled != true, !onlyDirectMessages(ids) {
             do {
                 calendarEnabled = try await service.capabilities().enabled
             } catch let error as NodeCalendarError where error == .unsupported {
@@ -166,7 +179,6 @@ public final class ThreadInvitationViewModel: ObservableObject {
             await refreshReceipt(invitationID: card.id)
             guard generation == started else { return }
         }
-        schedulePolling()
     }
 
     public func respond(invitation: NodeCalendarInvitation, response: NodeCalendarParticipation) async {
@@ -203,8 +215,6 @@ public final class ThreadInvitationViewModel: ObservableObject {
             update(invitation.id) { $0.isSubmitting = false }
             await submissionFailed(error, intent: intent)
         }
-        guard lifetime == started else { return }
-        schedulePolling()
     }
 
     /// Chooses where a new attendee copy is saved; only an eligible writable
@@ -219,12 +229,19 @@ public final class ThreadInvitationViewModel: ObservableObject {
     /// results discarded. Durable intents remain for the next reopen.
     public func stop() {
         generation &+= 1; lifetime &+= 1
-        pollTask?.cancel(); pollTask = nil
         updatesTask?.cancel(); updatesTask = nil
+        changesTask?.cancel(); changesTask = nil
         cards = []; messageIDs = []; reachabilityMessage = nil
     }
 
     // MARK: Presentation
+
+    /// A response the core stopped checking (P7-u1): final, and it may have been saved.
+    nonisolated public static func abandonedText(receipt: NodeCalendarReceipt?) -> String {
+        receipt?.calendar == .confirmed
+            ? "Calendar saved; couldn’t confirm the response was sent"
+            : "Couldn’t confirm this response. It may have been saved; check your calendar."
+    }
 
     nonisolated public static func statusText(receipt: NodeCalendarReceipt) -> String {
         if receipt.calendar == .confirmed && receipt.delivery == .pending {
@@ -289,11 +306,20 @@ public final class ThreadInvitationViewModel: ObservableObject {
     nonisolated static let indexPending = "calendar_index_pending"
     nonisolated static let indexPendingText = "Calendar is still syncing. Respond when it finishes."
 
+    /// What a card's time label resolves: the event's span or the invitation's, and the start alone.
+    nonisolated static func timeSpans(_ card: ThreadInvitationCardModel) -> [(start: NodeCalendarTime, end: NodeCalendarTime)] {
+        let start = card.event?.start ?? card.invitation.start, end = card.event?.end ?? card.invitation.end
+        guard let start else { return [] }
+        return (end.map { [(start, $0)] } ?? []) + [(start, start)]
+    }
+
     nonisolated static func canRespond(_ card: ThreadInvitationCardModel, response: NodeCalendarParticipation) -> Bool {
         guard case .respond = card.availability, !card.isSubmitting else { return false }
         guard let intent = card.intent else {
             return destinationOptions(card).count <= 1 || card.selectedDestination != nil
         }
+        // Given up: it may have been saved, so nothing is sent over it.
+        guard intent.abandoned != true else { return false }
         // Unconfirmed admission may only replay the same frozen response.
         guard let receipt = intent.receipt else { return intent.response == response }
         // Admitted/pending intents and uncertain delivery never offer another send.
@@ -375,21 +401,49 @@ public final class ThreadInvitationViewModel: ObservableObject {
     nonisolated static func unreachableMessage(_ error: Error) -> String {
         switch error as? NodeCalendarError {
         case .unauthorized: return "Calendar authorization expired. Reconnect in Calendar settings."
-        case .unsupported: return "Calendar is unavailable. Update your Sync Node to respond to invitations."
+        case .unsupported:
+            return NodeWording.current.isHosted ? PlainpostSyncCopy.invitationsNotNow : "Calendar is unavailable. Update your server to respond to invitations."
         case .conflict: return "Calendar access changed. Showing the last known invitation status."
-        default: return "Can’t reach your Sync Node. Showing the last known invitation status."
+        default: return "Can’t reach \(NodeWording.current.yourName). Showing the last known invitation status."
         }
     }
 
     // MARK: Loading
 
+    /// The thread's messages by mail account, in the order each account first appears (an unknown account is nil).
+    private func messagesByAccount(_ ids: [String]) -> [(account: String?, ids: [String])] {
+        var groups: [(account: String?, ids: [String])] = []
+        for id in ids {
+            let account = messageAccount?(id)
+            if let index = groups.firstIndex(where: { $0.account == account }) {
+                groups[index].ids.append(id)
+            } else {
+                groups.append((account, [id]))
+            }
+        }
+        return groups
+    }
+
+    /// Every message is a Direct account's: its calendar is this device's own, whatever the Node offers.
+    private func onlyDirectMessages(_ ids: [String]) -> Bool {
+        guard let direct = (service as? any AccountCalendar)?.directAccountIDs, !direct.isEmpty, let messageAccount else { return false }
+        return ids.allSatisfy { messageAccount($0).map(direct.contains) ?? false }
+    }
+
     private func reload(generation started: UInt64) async {
         let ids = messageIDs
         do {
             var invitations: [NodeCalendarInvitation] = []
-            for start in stride(from: 0, to: ids.count, by: 200) {
-                invitations += try await service.invitations(messageIDs: Array(ids[start..<min(ids.count, start + 200)]))
-                guard generation == started else { return }
+            for (account, accountIDs) in messagesByAccount(ids) {
+                for start in stride(from: 0, to: accountIDs.count, by: 200) {
+                    let batch = Array(accountIDs[start..<min(accountIDs.count, start + 200)])
+                    if let calendar = service as? any AccountCalendar {
+                        invitations += try await calendar.invitations(messageIDs: batch, accountID: account)
+                    } else {
+                        invitations += try await service.invitations(messageIDs: batch)
+                    }
+                    guard generation == started else { return }
+                }
             }
             let order = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
             var unique: Set<String> = []
@@ -422,6 +476,10 @@ public final class ThreadInvitationViewModel: ObservableObject {
                     intent: intent, isSubmitting: previous?.isSubmitting ?? false, message: previous?.message,
                     selectedDestination: previous?.selectedDestination))
             }
+            // The cards' times are the core's (decision 11), resolved off the main actor before they draw (in the
+            // device's zone, the cards' calendar).
+            await CalendarTimes.prepare(spans: next.flatMap(Self.timeSpans), zone: TimeZone.current)
+            guard generation == started else { return }
             cards = next
             reachabilityMessage = nil
         } catch {
@@ -441,15 +499,28 @@ public final class ThreadInvitationViewModel: ObservableObject {
             // One requested operation: an alias answers with its original receipt.
             if let receipt = receipts.first { apply(receipt, invitationID: invitationID) }
         } catch {
-            guard lifetime == started, !(error is CancellationError), intents[invitationID] == intent else { return }
-            if (error as? NodeCalendarError) == .unknownOperation {
+            guard lifetime == started, !(error is CancellationError) else { return }
+            if (error as? NodeCalendarError) == .deliveryUncertain {
+                // The core gave it up (P7-u1): final, never sent again, and no more polling. Its last receipt may have
+                // been applied meanwhile: the same operation is enough.
+                guard var given = intents[invitationID], given.command.operationID == intent.command.operationID,
+                      given.abandoned != true else { return }
+                given.abandoned = true
+                intents[invitationID] = given
+                update(invitationID) { card in
+                    card.intent = given
+                    card.message = nil
+                }
+            } else if intents[invitationID] != intent {
+                return
+            } else if (error as? NodeCalendarError) == .unknownOperation {
                 guard intent.receipt == nil else { return }
                 // Only the Node's explicit unknown-operation signal proves it was never admitted.
                 intents[invitationID] = nil
                 update(invitationID) { card in
                     card.intent = nil
                     if case .respond = card.availability, card.message == nil {
-                        card.message = "Your Sync Node didn’t receive this response. Choose a response to send it."
+                        card.message = "\(NodeWording.current.yourNameCapitalized) didn’t receive this response. Choose a response to send it."
                     }
                 }
             } else {
@@ -466,7 +537,7 @@ public final class ThreadInvitationViewModel: ObservableObject {
         let id = intent.command.invitationID
         switch error as? NodeCalendarError {
         case .unavailable:
-            update(id) { $0.message = "Can’t reach your Sync Node. Your response isn’t confirmed; choose it again to resend the same response." }
+            update(id) { $0.message = "Can’t reach \(NodeWording.current.yourName). Your response isn’t confirmed; choose it again to resend the same response." }
         case .conflict:
             update(id) { $0.message = "Response not confirmed. The invitation, calendar connection, or sending mailbox may have changed. Checking…" }
             await reload(generation: beginGeneration())
@@ -483,7 +554,7 @@ public final class ThreadInvitationViewModel: ObservableObject {
             }
             await reload(generation: beginGeneration())
         default:
-            update(id) { $0.message = "Plainpost couldn’t confirm that your Sync Node received this response. Checking again…" }
+            update(id) { $0.message = "Plainpost couldn’t confirm that \(NodeWording.current.yourName) received this response. Checking again…" }
         }
     }
 
@@ -498,7 +569,6 @@ public final class ThreadInvitationViewModel: ObservableObject {
 
     private func beginGeneration() -> UInt64 {
         generation &+= 1
-        pollTask?.cancel(); pollTask = nil
         return generation
     }
 
@@ -507,9 +577,35 @@ public final class ThreadInvitationViewModel: ObservableObject {
         change(&cards[index])
     }
 
-    // MARK: Shared refresh and polling
+    // MARK: Shared refresh
+
+    private func observeChanges() {
+        guard changesTask == nil, let calendar = service as? any AccountCalendar else { return }
+        let started = lifetime
+        changesTask = Task { [weak self] in
+            for await change in await calendar.calendarChanges() {
+                guard let self, self.lifetime == started, !Task.isCancelled else { return }
+                switch change.scope {
+                case .invitations, .window:
+                    // A parsed invitation, a resolved event or a settled response: read the thread's cards again.
+                    let current = self.generation
+                    await self.reload(generation: current)
+                    for card in self.cards where card.intent.map({ !$0.isFinal }) == true {
+                        await self.refreshReceipt(invitationID: card.id)
+                    }
+                case .receipts:
+                    for card in self.cards where card.intent.map({ change.operationIDs.isEmpty || change.operationIDs.contains($0.command.operationID) }) == true {
+                        await self.refreshReceipt(invitationID: card.id)
+                    }
+                case .connections, .access:
+                    break
+                }
+            }
+        }
+    }
 
     private func observeUpdates() {
+        observeChanges()
         guard updatesTask == nil else { return }
         let service = service, started = lifetime
         updatesTask = Task { [weak self] in
@@ -522,54 +618,12 @@ public final class ThreadInvitationViewModel: ObservableObject {
     }
 
     private func receiptObserved(_ receipt: NodeCalendarReceipt) async {
-        let started = lifetime
         apply(receipt)
         guard receipt.calendar == .confirmed,
               cards.contains(where: { $0.invitation.eventID == receipt.eventID || $0.event?.id == receipt.eventID || $0.intent?.command.operationID == receipt.operationID })
-        else { return schedulePolling() }
+        else { return }
         // A confirmed response (invitation identity) or calendar edit (stored
         // event) re-reads invitations, picking up a newly resolved event.
         await reload(generation: beginGeneration())
-        guard lifetime == started else { return }
-        schedulePolling()
-    }
-
-    private var needsPolling: Bool {
-        cards.contains { card in
-            if card.invitation.revision == "pending_parse" || card.invitation.revision == Self.indexPending { return true }
-            guard let intent = card.intent, !card.isSubmitting else { return false }
-            return intent.receipt.map { !Self.isTerminal($0) } ?? true
-        }
-    }
-
-    /// Bounded exponential backoff while the thread is visible; cancelled by
-    /// prepare and stop. Uncertain delivery is terminal and never resent.
-    private func schedulePolling() {
-        guard pollTask == nil, needsPolling else { return }
-        let sleep = sleep, started = generation
-        pollTask = Task { [weak self] in
-            var attempt = 0
-            while !Task.isCancelled {
-                do { try await sleep(Self.backoff(attempt: attempt)) } catch { return }
-                attempt += 1
-                guard let self, self.generation == started, !Task.isCancelled else { return }
-                await self.pollOnce(generation: started)
-                guard self.generation == started else { return }
-                if !self.needsPolling { self.pollTask = nil; return }
-            }
-        }
-    }
-
-    nonisolated static func backoff(attempt: Int) -> Duration { .seconds(min(30, 1 << min(attempt, 5))) }
-
-    private func pollOnce(generation started: UInt64) async {
-        if cards.contains(where: { $0.invitation.revision == "pending_parse" || $0.invitation.revision == Self.indexPending }) {
-            await reload(generation: started)
-            guard generation == started else { return }
-        }
-        for card in cards where !card.isSubmitting && card.intent.map({ $0.receipt.map { !Self.isTerminal($0) } ?? true }) == true {
-            await refreshReceipt(invitationID: card.id)
-            guard generation == started else { return }
-        }
     }
 }

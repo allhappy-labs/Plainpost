@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/graph-send-v1/vectors.schema.json",
+  "title": "graph-send-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Input: what Graph's /me/sendMail did with one request (an HTTP answer, or no answer). Expect: the facts the core's SendGraph reports (result or failure), the Node's reading of them (sendMicrosoftGraph) and the apps' decision on them (MicrosoftGraphMailSender, kept in Swift).",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": { "type": "integer", "minimum": 200, "maximum": 599 },
+            "retryAfter": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        },
+        "transport": { "enum": ["refused", "dropAfterRequest"] },
+        "messageBytes": { "type": "integer", "minimum": 1, "maximum": 8000000 }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "requestWritten", "retryAfterSeconds"],
+          "properties": {
+            "status": { "type": "integer", "minimum": 200, "maximum": 599 },
+            "requestWritten": { "type": "boolean" },
+            "retryAfterSeconds": { "type": "integer", "minimum": 0, "maximum": 86400 }
+          }
+        },
+        "failure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "requestWritten"],
+          "properties": {
+            "kind": { "enum": ["unavailable", "uncertain", "tooLarge", "timeout", "cancelled"] },
+            "requestWritten": { "type": "boolean" }
+          }
+        },
+        "node": { "enum": ["sent", "notSent", "unauthorized", "forbidden", "tooLarge", "rejected", "uncertain"] },
+        "app": { "enum": ["sent", "smtpFallback", "refreshAndRetry", "unreachableBeforeData", "deliveryUncertain"] }
+      }
+    }
+  }
+}

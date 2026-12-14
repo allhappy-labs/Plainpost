@@ -185,6 +185,40 @@ describe('RuntimePlainpostClient', () => {
   });
 });
 
+describe('pairing code on a refusal (#81)', () => {
+  const pairing = { code: 'plainpost-browser-client:eyJhZ2VudEtleSI6IkJBQkMifQ', fingerprint: 'A1B2 C3D4 E5F6 0718 293A' };
+
+  it('carries the host pairing code from the native port through the background to the popup', async () => {
+    const native = new FakeNativePort();
+    const handle = createBackgroundRequestHandler(() => native);
+    const result = handle({ type: 'plainpost.request', method: 'session.status', parameters: {} });
+    native.emitFailure(native.sent[0]!.requestID, {
+      code: 'PERMISSION_DENIED', message: 'Not approved.', pairing,
+    } as never);
+    const response = await result;
+    expect(response).toEqual({ ok: false, error: { code: 'PERMISSION_DENIED', message: 'Not approved.', pairing } });
+
+    const client = new RuntimePlainpostClient(vi.fn().mockResolvedValue(response));
+    await expect(client.sessionStatus()).rejects.toMatchObject({ code: 'PERMISSION_DENIED', pairing });
+  });
+
+  it('drops a pairing field that is not a browser client code', async () => {
+    for (const bad of [
+      { code: 'plainpost-mcp-client:eyJhZ2VudEtleSI6IkJBQkMifQ', fingerprint: 'A1B2' },
+      { code: 'plainpost-browser-client:<img src=x>', fingerprint: 'A1B2' },
+      { code: pairing.code, fingerprint: 'x'.repeat(200) },
+      'plainpost-browser-client:eyJhZ2VudEtleSI6IkJBQkMifQ',
+    ]) {
+      const client = new RuntimePlainpostClient(vi.fn().mockResolvedValue({
+        ok: false, error: { code: 'PERMISSION_DENIED', message: 'Not approved.', pairing: bad },
+      }));
+      const error = await client.sessionStatus().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(PlainpostAPIError);
+      expect((error as PlainpostAPIError).pairing).toBeUndefined();
+    }
+  });
+});
+
 describe('createBackgroundRequestHandler', () => {
   it('ignores unrelated messages and lazily shares one native port', async () => {
     const native = new FakeNativePort();

@@ -29,6 +29,8 @@ final class ReaderHTMLWebView: WKWebView {
 struct HTMLMessageView: NSViewRepresentable {
     let html: String
     let allowsRemoteContent: Bool
+    /// Folds the quoted history under a reply behind a "Show quoted text" button. Read once, when the view is made.
+    let foldsQuotedHistory: Bool
     let onExternalURL: (@MainActor (URL) -> Void)?
     @Binding var contentHeight: CGFloat
     @Environment(\.colorScheme) private var colorScheme
@@ -36,11 +38,13 @@ struct HTMLMessageView: NSViewRepresentable {
     init(
         html: String,
         allowsRemoteContent: Bool,
+        foldsQuotedHistory: Bool = false,
         onExternalURL: (@MainActor (URL) -> Void)? = nil,
         contentHeight: Binding<CGFloat>
     ) {
         self.html = html
         self.allowsRemoteContent = allowsRemoteContent
+        self.foldsQuotedHistory = foldsQuotedHistory
         self.onExternalURL = onExternalURL
         _contentHeight = contentHeight
     }
@@ -50,7 +54,7 @@ struct HTMLMessageView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> WKWebView {
-        let webView = Self.makeWebView(coordinator: context.coordinator)
+        let webView = Self.makeWebView(coordinator: context.coordinator, foldsQuotedHistory: foldsQuotedHistory)
         webView.underPageBackgroundColor = HTMLMessageDocument.underPageBackgroundColor(for: colorScheme)
         return webView
     }
@@ -75,6 +79,8 @@ import UIKit
 struct HTMLMessageView: UIViewRepresentable {
     let html: String
     let allowsRemoteContent: Bool
+    /// Folds the quoted history under a reply behind a "Show quoted text" button. Read once, when the view is made.
+    let foldsQuotedHistory: Bool
     let onExternalURL: (@MainActor (URL) -> Void)?
     @Binding var contentHeight: CGFloat
     @Environment(\.colorScheme) private var colorScheme
@@ -82,11 +88,13 @@ struct HTMLMessageView: UIViewRepresentable {
     init(
         html: String,
         allowsRemoteContent: Bool,
+        foldsQuotedHistory: Bool = false,
         onExternalURL: (@MainActor (URL) -> Void)? = nil,
         contentHeight: Binding<CGFloat>
     ) {
         self.html = html
         self.allowsRemoteContent = allowsRemoteContent
+        self.foldsQuotedHistory = foldsQuotedHistory
         self.onExternalURL = onExternalURL
         _contentHeight = contentHeight
     }
@@ -96,7 +104,7 @@ struct HTMLMessageView: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> WKWebView {
-        Self.makeWebView(coordinator: context.coordinator)
+        Self.makeWebView(coordinator: context.coordinator, foldsQuotedHistory: foldsQuotedHistory)
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -121,6 +129,7 @@ extension HTMLMessageView {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private var contentHeight: Binding<CGFloat>
+        private var hasMeasured = false
         private let onExternalURL: (@MainActor (URL) -> Void)?
         private var loadedHTML: String?
         private var loadedRemoteContentPolicy: Bool?
@@ -177,6 +186,7 @@ extension HTMLMessageView {
         }
 
         private func start(_ request: PreparationRequest) {
+            notificationOpenLogger.notice("reader_body_preparing")
             let generation = request.generation
             let webView = request.webView
             let documentTask = prepareDocument(request.html, request.allowsRemoteContent, request.colorScheme)
@@ -194,6 +204,7 @@ extension HTMLMessageView {
                 guard self.documentGeneration == generation, let webView else { return }
                 let signposter = OSSignposter(subsystem: "com.plainpost.performance", category: "reader")
                 signposter.emitEvent("HTMLDocumentSubmitted")
+                notificationOpenLogger.notice("reader_body_submitted bytes=\(document.utf8.count, privacy: .public)")
                 webView.loadHTMLString(document, baseURL: nil)
             }
         }
@@ -211,6 +222,18 @@ extension HTMLMessageView {
             webView.stopLoading()
             webView.navigationDelegate = nil
             webView.configuration.userContentController.removeScriptMessageHandler(forName: "mailHeight")
+        }
+
+        /// iOS ends the web content process of a suspended app, which leaves the reader empty
+        /// at its old height: load the message again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            guard !isDismantled, let html = loadedHTML, let allowsRemoteContent = loadedRemoteContentPolicy else {
+                return
+            }
+            notificationOpenLogger.notice("reader_process_ended_reloading")
+            let colorScheme = loadedColorScheme ?? .light
+            loadedHTML = nil
+            load(html: html, allowsRemoteContent: allowsRemoteContent, colorScheme: colorScheme, in: webView)
         }
 
         private static func prepare(
@@ -235,7 +258,13 @@ extension HTMLMessageView {
             guard !isDismantled, message.name == "mailHeight", let number = message.body as? NSNumber else {
                 return
             }
-            let height = min(max(CGFloat(truncating: number), 120), 100_000)
+            // 0: the page shows nothing (heightObserverScript), and the reader says so instead.
+            let reported = CGFloat(truncating: number)
+            let height = reported <= 0 ? 0 : min(max(reported, 44), 100_000)
+            if !hasMeasured {
+                hasMeasured = true
+                notificationOpenLogger.error("reader_body_measured height=\(Int(height), privacy: .public)")
+            }
             if abs(contentHeight.wrappedValue - height) > 1 {
                 contentHeight.wrappedValue = height
             }
@@ -273,8 +302,19 @@ extension HTMLMessageView {
         }
     }
 
-    static func makeWebView(coordinator: Coordinator) -> WKWebView {
+    static func makeWebView(coordinator: Coordinator, foldsQuotedHistory: Bool = false) -> WKWebView {
         let webView = HTMLMessageWebViewPool.take()
+        if foldsQuotedHistory {
+            // After the appearance script, so the fold hides an email already recoloured and
+            // fitted; the height observer picks the shorter page up on its own.
+            webView.configuration.userContentController.addUserScript(
+                WKUserScript(
+                    source: HTMLMessageDocument.quotedHistoryScript,
+                    injectionTime: .atDocumentEnd,
+                    forMainFrameOnly: true
+                )
+            )
+        }
         webView.configuration.userContentController.add(coordinator, name: "mailHeight")
         webView.navigationDelegate = coordinator
         return webView
@@ -283,6 +323,11 @@ extension HTMLMessageView {
     /// A reader web view with its scripts, not yet attached to a message.
     static func makeBareWebView() -> WKWebView {
         let contentController = WKUserContentController()
+        // First, so the recolouring, the fit and the height all see the email without its
+        // blank edges.
+        contentController.addUserScript(
+            WKUserScript(source: HTMLMessageDocument.blankEdgesScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
         // Ahead of the height observer, so it measures the recoloured, fitted email. User
         // scripts run whatever the message's Content-Security-Policy says; the message's
         // own scripts never do.
@@ -291,6 +336,9 @@ extension HTMLMessageView {
         )
         contentController.addUserScript(
             WKUserScript(source: HTMLMessageDocument.appearanceScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
+        contentController.addUserScript(
+            WKUserScript(source: HTMLMessageDocument.brokenImageScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         )
         contentController.addUserScript(
             WKUserScript(
@@ -302,6 +350,7 @@ extension HTMLMessageView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = sharedWebsiteDataStore
         configuration.userContentController = contentController
+        configuration.setURLSchemeHandler(RemoteImageSchemeHandler.shared, forURLScheme: RemoteImageSchemeHandler.scheme)
 
         let webView: WKWebView
 #if os(macOS)
@@ -345,14 +394,26 @@ public enum HTMLMessageWebViewPool {
         isEnabled = true
         guard spare == nil else { return }
         let webView = HTMLMessageView.makeBareWebView()
+        // iOS can end an idle web content process while the app is suspended: a new spare
+        // replaces one whose process ended, and a spare that survived stays warm.
+        webView.navigationDelegate = spareWatcher
         webView.loadHTMLString("", baseURL: nil)
         spare = webView
+    }
+
+    private static let spareWatcher = SpareProcessWatcher()
+
+    fileprivate static func spareProcessEnded(_ webView: WKWebView) {
+        guard webView === spare else { return }
+        spare = nil
+        prewarm()
     }
 
     static func take() -> WKWebView {
         guard isEnabled else { return HTMLMessageView.makeBareWebView() }
         let webView = spare ?? HTMLMessageView.makeBareWebView()
         spare = nil
+        if webView.navigationDelegate === spareWatcher { webView.navigationDelegate = nil }
         replenish()
         return webView
     }
@@ -369,27 +430,165 @@ public enum HTMLMessageWebViewPool {
     }
 }
 
+/// Rebuilds the pool's spare when its web content process ends.
+@MainActor
+private final class SpareProcessWatcher: NSObject, WKNavigationDelegate {
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        notificationOpenLogger.notice("reader_spare_process_ended")
+        HTMLMessageWebViewPool.spareProcessEnded(webView)
+    }
+}
+
 enum HTMLMessageDocument {
+    /// Hides an image that fails to load, such as a logo whose address is the sender's home
+    /// page, rather than leaving WebKit's broken-image glyph in its place. A blocked remote
+    /// image has no `src`, so it never fails.
+    static let brokenImageScript = """
+    (() => {
+      const hide = image => image.style.setProperty('display', 'none', 'important');
+      document.addEventListener('error', event => {
+        if (event.target instanceof HTMLImageElement) hide(event.target);
+      }, true);
+      document.querySelectorAll('img[src]').forEach(image => {
+        if (image.complete && image.naturalWidth === 0 && image.getAttribute('src')) hide(image);
+      });
+    })();
+    """
+
+    /// Hides the blank lines an email opens or closes with: `<br>`s, `&nbsp;` and empty
+    /// paragraphs above its first and below its last content, which drew a band of empty card
+    /// around a short message. It walks into the first (and last) block that holds content, so a
+    /// wrapper's blank lines go too. Space the sender laid out stays: a blank element with its own
+    /// height, padding, border or background (a spacer, a coloured band), anything in a row of
+    /// several cells, and preformatted text. A message with no content is left as it is.
+    static let blankEdgesScript = """
+    (() => {
+      const body = document.body;
+      if (!body) return;
+      const invisible = /[\\s\\u00A0\\u00AD\\u034F\\u200B-\\u200D\\u2060\\uFEFF]/g;
+      const media = 'img, svg, video, canvas, picture, input, select, textarea, button, iframe, object, embed, hr, table';
+      const pixel = image => ['width', 'height'].some(side =>
+        parseFloat(image.getAttribute(side)) <= 2 || parseFloat(image.style[side]) <= 2);
+      const laidOut = element => {
+        if (['height', 'bgcolor', 'background'].some(name => element.hasAttribute(name))) return true;
+        if (/(?:^|;)\\s*(?:min-)?height\\s*:/i.test(element.getAttribute('style') || '')) return true;
+        const style = getComputedStyle(element);
+        return parseFloat(style.paddingTop) > 0 || parseFloat(style.paddingBottom) > 0
+          || (style.borderTopStyle !== 'none' && parseFloat(style.borderTopWidth) > 0)
+          || (style.borderBottomStyle !== 'none' && parseFloat(style.borderBottomWidth) > 0)
+          || style.backgroundImage !== 'none'
+          || !/^(?:transparent|rgba\\(0, 0, 0, 0\\))$/.test(style.backgroundColor);
+      };
+      // What an edge node is: blank (hidden), not drawn at all (passed over), or content.
+      const kind = node => {
+        if (node.nodeType === 3) return node.data.replace(invisible, '') === '' ? 'blank' : 'content';
+        if (node.nodeType !== 1) return 'none';
+        if (getComputedStyle(node).display === 'none') return 'none';
+        if (node.tagName === 'BR') return 'blank';
+        if (node.matches('img') && pixel(node)) return 'blank';
+        if (node.textContent.replace(invisible, '') !== '') return 'content';
+        for (const element of node.querySelectorAll(media)) {
+          if (!(element.matches('img') && pixel(element))) return 'content';
+        }
+        for (const element of [node, ...node.querySelectorAll('*')]) {
+          if (laidOut(element)) return 'content';
+        }
+        return 'blank';
+      };
+      const enterable = element => !element.matches('pre, textarea, button, select, a')
+        && !getComputedStyle(element).whiteSpace.startsWith('pre')
+        && !(element.matches('tr') && element.querySelectorAll(':scope > td, :scope > th').length > 1);
+      // The blank nodes from one edge of `container` to its first content, or null when the
+      // container holds no content. The content it reaches is marked as the edge, which drops
+      // the reader's own paragraph margin there (a sender's margin stays).
+      const blanks = (container, first, next, edge) => {
+        const found = [];
+        for (let node = container[first]; node; node = node[next]) {
+          const what = kind(node);
+          if (what === 'blank') found.push(node);
+          else if (what === 'content') {
+            if (node.nodeType === 1) {
+              node.setAttribute(edge, '');
+              if (enterable(node)) found.push(...(blanks(node, first, next, edge) || []));
+            }
+            return found;
+          }
+        }
+        return null;
+      };
+      const leading = blanks(body, 'firstChild', 'nextSibling', 'data-plainpost-first');
+      if (!leading) return;
+      const trailing = blanks(body, 'lastChild', 'previousSibling', 'data-plainpost-last') || [];
+      for (const node of [...leading, ...trailing]) {
+        if (node.nodeType === 3) node.remove();
+        else node.style.setProperty('display', 'none', 'important');
+      }
+    })();
+    """
+
+    /// Reports the page's height to `mailHeight`, or 0 when the page shows nothing: no text a
+    /// person can see (text a sender's stylesheet hides, as a mobile-only `display: none`, doesn't
+    /// count) and no image, drawing, control or background bigger than a tracking pixel. A
+    /// blocked remote image counts unless it declares itself a pixel; so does one still loading.
     static let heightObserverScript = """
     (() => {
-      let lastHeight = 0;
+      let lastHeight = -2; // so a blank page's first 0 is reported
+      const invisible = /[\\s\\u00AD\\u034F\\u200B-\\u200D\\u2060\\uFEFF]/g;
+      const visible = element => !element.checkVisibility
+        || element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const pixel = element => [element.getAttribute('width'), element.getAttribute('height'),
+        element.style.width, element.style.height].some(value => parseFloat(value) <= 2);
+      const drawn = element => {
+        const box = element.getBoundingClientRect();
+        return box.width > 2 && box.height > 2 && visible(element);
+      };
+      const media = 'img, svg, video, canvas, picture, input, select, textarea, button, iframe, object, embed';
+      const showsNothing = body => {
+        // A long page is never blank; this keeps the check off newsletters.
+        if (body.textContent.length > 20000) return false;
+        if ((body.innerText || '').replace(invisible, '') !== '') return false;
+        for (const element of body.querySelectorAll(media)) {
+          const waiting = element instanceof HTMLImageElement
+            && (element.hasAttribute('data-mail-remote-src') || !element.complete);
+          if (waiting ? !pixel(element) && visible(element) : drawn(element)) return false;
+        }
+        for (const element of [body, ...body.querySelectorAll('*')]) {
+          if (getComputedStyle(element).backgroundImage !== 'none' && drawn(element)) return false;
+        }
+        return true;
+      };
       let scheduled = false;
+      // A page in a view that isn't on screen yet gets no animation frames.
+      const defer = callback => document.visibilityState === 'hidden' ? setTimeout(callback, 0) : requestAnimationFrame(callback);
+      const contentBottom = body => {
+        const content = document.createRange();
+        content.selectNodeContents(body);
+        const style = getComputedStyle(body);
+        const inset = (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.borderBottomWidth) || 0)
+          + (parseFloat(style.marginBottom) || 0);
+        // A fitted body's transform is "scale(<factor>)".
+        const scale = parseFloat(body.style.transform.slice('scale('.length)) || 1;
+        return content.getBoundingClientRect().bottom + window.scrollY + inset * scale;
+      };
       const reportHeight = () => {
         if (scheduled) return;
         scheduled = true;
-        requestAnimationFrame(() => {
+        defer(() => {
           scheduled = false;
         const body = document.body;
         const root = document.documentElement;
-        // A fitted (scaled) email's body still reports its unscaled offset height.
-        const height = body && body.style.zoom
-          ? Math.max(root ? root.scrollHeight : 0, body.getBoundingClientRect().bottom)
-          : Math.max(
-            body ? body.scrollHeight : 0,
-            body ? body.offsetHeight : 0,
-            root ? root.scrollHeight : 0,
-            root ? root.offsetHeight : 0
-          );
+        // The page's scroll height never drops below the view's own height, and in quirks mode
+        // (mail with its own <html> and no doctype) neither do the page's and the body's boxes.
+        // Measuring those would keep a reader that opened taller than its message (or that
+        // showed a folded history) at that height. So quirks mode, a folded history and a
+        // fitted (scaled) email, whose page still has its unscaled height, are measured by
+        // where the shown content ends, and standards mode by the body's and the page's boxes.
+        const folded = document.querySelector('[data-plainpost-quoted-history][aria-expanded="false"]');
+        const height = !body || showsNothing(body)
+          ? 0
+          : folded || body.style.transform || document.compatMode !== 'CSS1Compat'
+          ? contentBottom(body)
+          : Math.max(body.scrollHeight, body.offsetHeight, root ? root.offsetHeight : 0);
           const roundedHeight = Math.ceil(height);
           if (Math.abs(roundedHeight - lastHeight) > 1) {
             lastHeight = roundedHeight;
@@ -399,6 +598,7 @@ enum HTMLMessageDocument {
       };
       new ResizeObserver(reportHeight).observe(document.documentElement);
       window.addEventListener('load', reportHeight);
+      window.addEventListener('plainpost-refit', reportHeight);
       document.querySelectorAll('img').forEach(image => {
         image.addEventListener('load', reportHeight);
         image.addEventListener('error', reportHeight);
@@ -434,26 +634,229 @@ enum HTMLMessageDocument {
         } catch (error) {}
         document.documentElement.style.backgroundColor = '\(darkPalette.page)';
       }
+      // The view is as tall as the page reports, so a page as tall as the view (a sender's
+      // `height: 100%` on the page or on a wrapper table) would hold the reader at whatever
+      // height it opened at, the wrapper's rows stretched apart.
+      for (const element of [document.documentElement, body]) {
+        element.style.setProperty('height', 'auto', 'important');
+        element.style.setProperty('min-height', '0', 'important');
+      }
+      // In quirks mode a percentage height passes over every block of automatic height up
+      // to the view itself. A positioned page stops it there.
+      if (document.compatMode !== 'CSS1Compat') {
+        const root = document.documentElement.style;
+        root.setProperty('position', 'absolute', 'important');
+        root.setProperty('inset', '0 0 auto 0', 'important');
+      }
+      // A transform, not CSS zoom: iOS sizes text with -webkit-text-size-adjust set (as many
+      // senders set it) without the zoom, so zoomed text stayed full size, wider than the
+      // reader. The email is laid out at its own width and drawn scaled to the reader's.
+      // The body's own values for what the fit sets, put back before each fit.
+      const own = ['transform', 'transform-origin', 'width', 'max-width']
+        .map(property => [property, body.style.getPropertyValue(property), body.style.getPropertyPriority(property)]);
+      // The width the page is laid out at. Unlike `innerWidth` it ignores a zoom WebKit applies
+      // on its own, as it does for a moment to a page wider than the view.
+      const readerWidth = () => document.documentElement.clientWidth;
+      const refit = () => window.dispatchEvent(new Event('plainpost-refit'));
+      // The reader can load a message before it has its final width (none yet, or WebKit's 980 px
+      // until the view has its size), and WebKit can be back at the reader's width by the next
+      // frame without a resize event. An email fitted to the passing width then stayed cut off
+      // on the right until it was opened again. A media query on the width fitted to reports the
+      // next change of width, whatever its cause; when it doesn't hold already, the fit is
+      // checked again once the page has settled.
+      let fittedWidth = -1;
+      let widthWatch = null;
+      const watchWidth = width => {
+        fittedWidth = width;
+        if (widthWatch) widthWatch.removeEventListener('change', refit);
+        widthWatch = window.matchMedia('(min-width: ' + (width - 0.5) + 'px) and (max-width: ' + (width + 0.5) + 'px)');
+        widthWatch.addEventListener('change', refit);
+        if (!widthWatch.matches) setTimeout(() => { if (readerWidth() !== fittedWidth) refit(); }, 0);
+      };
       const fit = () => {
-        body.style.zoom = '';
+        for (const [property, value, priority] of own) body.style.setProperty(property, value, priority);
         const width = document.documentElement.scrollWidth;
-        const viewport = window.innerWidth;
-        if (viewport > 0 && width > viewport + 1) body.style.zoom = String(viewport / width);
+        const viewport = readerWidth();
+        if (viewport > 0 && width > viewport + 1) {
+          body.style.setProperty('width', width + 'px', 'important');
+          body.style.setProperty('max-width', 'none', 'important');
+          body.style.setProperty('transform-origin', '0 0', 'important');
+          body.style.setProperty('transform', 'scale(' + viewport / width + ')', 'important');
+        }
+        if (viewport !== fittedWidth) watchWidth(viewport);
       };
       fit();
       window.addEventListener('load', fit);
+      window.addEventListener('plainpost-refit', fit);
+      // A change of width fits the email again, and the height observer re-measures it.
+      window.addEventListener('resize', () => { if (readerWidth() !== fittedWidth) refit(); });
       document.querySelectorAll('img').forEach(image => image.addEventListener('load', fit));
     })();
     """
+
+    /// Folds the history quoted under a reply behind a "Show quoted text" button, which shows it again. It
+    /// finds a trailing quote block (Gmail, Apple Mail and other clients' markup, or a plain
+    /// `<blockquote>` with nothing after it, with the quote blocks right above it) or an Outlook "From: … Sent: …" header, whichever
+    /// comes first. A message with nothing above its quote, such as a forward, is left whole.
+    static let quotedHistoryScript = #"""
+    (() => {
+      const body = document.body;
+      if (!body) return;
+      const quoteMarkup = '.gmail_quote_container, .gmail_quote, .yahoo_quoted, .protonmail_quote, .zmail_extra, .tutanota_quote, blockquote';
+      const knownQuote = '.gmail_quote_container, .gmail_quote, .yahoo_quoted, .protonmail_quote, .zmail_extra, .tutanota_quote, blockquote[type="cite"]';
+      const fromLabel = '(?:From|Von|De|Da|Van|Od|Від|От)';
+      const sentLabel = '(?:Sent|Date|Gesendet|Datum|Envoyé|Enviado|Fecha|Inviato|Data|Verzonden|Надіслано|Отправлено|Дата)';
+      const fromStart = new RegExp('^\\s*' + fromLabel + '\\s*:', 'i');
+      const header = new RegExp('^\\s*(?:[-_]{2,}[^\\n]{0,60}?[-_]{2,}\\s*)?' + fromLabel + '\\s*:[\\s\\S]{1,400}?' + sentLabel + '\\s*:', 'i');
+      const separator = /^[-_\s]*(?:Original Message|Ursprüngliche Nachricht|Message d'origine|Mensaje original|Messaggio originale|Oorspronkelijk bericht)[-_\s]*$/i;
+      // An "On … wrote:" line carries a date, an address or the verb; "See below:" has none.
+      const attribution = /\d|@|wrote|schrieb|écrit|escribió|scritto|schreef|пише|написа/i;
+      const forwarded = /forwarded message|weitergeleitete nachricht|message transféré|mensaje reenviado|messaggio inoltrato|doorgestuurd bericht|пересла/i;
+
+      // A line holding only ">" is a quote's empty line that its sender left unquoted.
+      const hasContent = node => node.nodeType === 3
+        ? node.data.replace(/>/g, '').trim() !== ''
+        : node.nodeType === 1 && node.tagName !== 'HR'
+          && (node.textContent.replace(/>/g, '').trim() !== '' || node.matches('img') || node.querySelector('img') !== null);
+      const contentBeside = (node, sibling) => {
+        for (let level = node; level && level !== body; level = level.parentNode) {
+          for (let other = level[sibling]; other; other = other[sibling]) {
+            if (hasContent(other)) return true;
+          }
+        }
+        return false;
+      };
+      const opening = node => node.textContent.trim().slice(0, 160);
+
+      // The last quote block that isn't inside another one.
+      let quote = null;
+      const blocks = [...body.querySelectorAll(quoteMarkup)].filter(block => !block.parentElement.closest(quoteMarkup));
+      const last = blocks[blocks.length - 1];
+      if (last && !forwarded.test(opening(last))) {
+        const trailing = !contentBeside(last, 'nextSibling');
+        // Quotes with replies between them are a conversation, not history.
+        if (trailing || (blocks.length === 1 && last.matches(knownQuote))) quote = { start: last, end: trailing ? null : last };
+      }
+
+      // Outlook's header for the message below it, which it doesn't wrap in a quote block.
+      let outlook = null;
+      const texts = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        if (!fromStart.test(text.data)) continue;
+        let block = text.parentElement.closest('p, div, td, th, li, blockquote, body');
+        // "From:" and "Sent:" may each sit in a block of their own.
+        if (!header.test(block.textContent) && block !== body) block = block.parentElement;
+        if (!header.test(block.textContent)) continue;
+        if (!forwarded.test(opening(block))) {
+          let start = block;
+          if (block.matches('td, th, li, blockquote, body')) {
+            start = block.firstChild;
+            while (start && !hasContent(start)) start = start.nextSibling;
+          }
+          if (start) outlook = { start, end: null };
+        }
+        break;
+      }
+
+      let fold = quote;
+      if (outlook && (!quote || (outlook.start.compareDocumentPosition(quote.start) & Node.DOCUMENT_POSITION_FOLLOWING))) {
+        fold = outlook;
+      }
+      if (!fold) return;
+
+      // Take the rule, the blank lines and the "On … wrote:" line above the quote with it.
+      let attributed = fold === outlook;
+      const lead = start => {
+        for (;;) {
+          let before = start.previousSibling;
+          while (before && before.nodeType !== 1 && !hasContent(before)) before = before.previousSibling;
+          if (!before || before.nodeType !== 1) return start;
+          const text = before.textContent.trim();
+          if (forwarded.test(text.slice(0, 160))) return null;
+          // A quote sent as one block per line is still one quote.
+          if (!hasContent(before) || separator.test(text) || (fold === quote && !fold.end && before.matches(quoteMarkup))) {
+            start = before;
+          } else if (!attributed && text.length <= 300 && text.endsWith(':') && attribution.test(text)) {
+            attributed = true;
+            start = before;
+          } else {
+            return start;
+          }
+        }
+      };
+      let start = fold.start;
+      for (;;) {
+        start = lead(start);
+        if (!start) return;
+        const parent = start.parentNode;
+        if (fold.end || parent === body || parent.matches('td, th, li')) break;
+        let before = start.previousSibling;
+        while (before && !hasContent(before)) before = before.previousSibling;
+        if (before) break;
+        start = parent;
+      }
+      if (!contentBeside(start, 'previousSibling')) return;
+
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.setAttribute('data-plainpost-quoted-history', '');
+      toggle.style.cssText = 'display:block;min-height:24px;margin:8px 0 0;padding:0 10px;border:0;border-radius:12px;'
+        + 'background:rgba(127,127,127,0.22);color:inherit;opacity:0.75;font:500 12px/1 -apple-system,sans-serif;'
+        + 'cursor:pointer;-webkit-appearance:none;appearance:none;';
+
+      const folded = [];
+      const sweep = (node, end) => {
+        while (node) {
+          const next = node === end ? null : node.nextSibling;
+          if (node.nodeType === 3 && node.data.trim() !== '') {
+            const wrapper = document.createElement('span');
+            node.parentNode.insertBefore(wrapper, node);
+            wrapper.appendChild(node);
+            folded.push(wrapper);
+          } else if (node.nodeType === 1) {
+            folded.push(node);
+          }
+          node = next;
+        }
+      };
+      const parent = start.parentNode;
+      parent.insertBefore(toggle, start);
+      sweep(start, fold.end);
+      if (!fold.end) {
+        for (let level = parent; level !== body; level = level.parentNode) sweep(level.nextSibling, null);
+      }
+
+      const shown = folded.map(node => [node.style.getPropertyValue('display'), node.style.getPropertyPriority('display')]);
+      let collapsed = true;
+      const apply = () => {
+        folded.forEach((node, index) => {
+          if (collapsed) node.style.setProperty('display', 'none', 'important');
+          else node.style.setProperty('display', shown[index][0], shown[index][1]);
+        });
+        toggle.setAttribute('aria-expanded', String(!collapsed));
+        toggle.textContent = collapsed ? 'Show quoted text' : 'Hide quoted text';
+        toggle.setAttribute('aria-label', collapsed ? 'Show quoted text' : 'Hide quoted text');
+        window.dispatchEvent(new Event('plainpost-refit'));
+      };
+      toggle.addEventListener('click', event => {
+        event.preventDefault();
+        collapsed = !collapsed;
+        apply();
+      });
+      apply();
+    })();
+    """#
 
     static func document(
         html: String,
         allowsRemoteContent: Bool,
         colorScheme: ColorScheme = .light
     ) -> String {
-        let imageSources = allowsRemoteContent ? "http: https: data: cid:" : "data: cid:"
+        let imageSources = allowsRemoteContent ? "http: https: data: cid: \(RemoteImageSchemeHandler.scheme):" : "data: cid:"
         let csp = "default-src 'none'; img-src \(imageSources); style-src 'unsafe-inline'; font-src data:; media-src data:; script-src 'none'; frame-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'"
-        let displayedHTML = allowsRemoteContent ? html : blockingRemoteContent(in: html)
+        let displayedHTML = droppingSenderViewports(
+            in: allowsRemoteContent ? routingRemoteImages(in: html) : blockingRemoteContent(in: html)
+        )
         // Every email is laid out in light colours, as senders design them; in dark mode
         // `appearanceScript` recolours it as a whole, the email's own colours included.
         let palette = lightPalette
@@ -480,7 +883,13 @@ enum HTMLMessageDocument {
             min-height: 1px;
             background: var(--plainpost-page);
             color: var(--plainpost-text);
-            text-size-adjust: 100%;
+          }
+          /* iOS text autosizing enlarged an email's text after the reader had fitted it, with
+             no event to fit it again, which pushed the email past the reader's right edge. Off
+             on every element, ahead of a sender's own setting. */
+          :root, :root * {
+            -webkit-text-size-adjust: none !important;
+            text-size-adjust: none !important;
           }
           body {
             margin: 0;
@@ -493,15 +902,17 @@ enum HTMLMessageDocument {
             background: var(--plainpost-surface);
             color: var(--plainpost-text);
             font-family: "Atkinson Hyperlegible", "Atkinson Hyperlegible Next", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-            font-size: 16px;
+            font-size: \(bodyFontSize)px;
             font-weight: 400;
-            line-height: 1.62;
+            line-height: \(bodyLineHeight);
             letter-spacing: 0;
             -webkit-font-smoothing: antialiased;
             text-rendering: optimizeLegibility;
           }
           body > :first-child { margin-top: 0; }
           body > :last-child { margin-bottom: 0; }
+          [data-plainpost-first] { margin-top: 0; }
+          [data-plainpost-last] { margin-bottom: 0; }
           p, ul, ol, dl, blockquote, pre { margin: 0 0 1.15em; }
           ul, ol { padding-left: 1.35em; }
           h1, h2, h3, h4, h5, h6 {
@@ -551,6 +962,19 @@ enum HTMLMessageDocument {
         return "<!doctype html><html><head>\(headContent)</head><body>\(displayedHTML)</body></html>"
     }
 
+    /// Removes the email's own viewport tags. WebKit on iOS honours the last one, so a sender's
+    /// `width=750` replaced the reader's `width=device-width`: the email was laid out 750 px wide
+    /// and zoomed to the phone, while the reader took its unzoomed height and showed the rest
+    /// blank. The Mac ignores viewport tags.
+    static func droppingSenderViewports(in html: String) -> String {
+        let attribute = #"(?:[^"'<>]|"[^"]*"|'[^']*')"#
+        let names = #"[\s/]name\s*=\s*["']?\s*viewport(?![\w-])"#
+        return html.replacingAllMatches(
+            pattern: "(?i)<meta(?=[\\s/])(?=" + attribute + "*?" + names + ")" + attribute + "*>",
+            with: ""
+        )
+    }
+
     static func loadOnceDocument(html: String, colorScheme: ColorScheme = .light) -> String {
         document(html: html, allowsRemoteContent: true, colorScheme: colorScheme)
     }
@@ -566,8 +990,15 @@ enum HTMLMessageDocument {
     /// The phone's reader is narrow: a slim inset leaves the email its width.
     #if os(iOS)
     static let bodyPadding = "12px 8px"
+    static let bodyFontSize = "16"
+    static let bodyLineHeight = "1.62"
     #else
-    static let bodyPadding = "28px 32px"
+    // The Mac reader's one body size, the plain-text body's too (`readerBodySize`, 15/1.5).
+    static let bodyFontSize = "\(Int(PlainpostTokens.Typography.readerBodySize))"
+    static let bodyLineHeight = "\(PlainpostTokens.Typography.readerBodyLineHeight)"
+    // The Mac's message card pads the email already; this keeps a 600 px newsletter at its
+    // width inside the 640 pt reading column.
+    static let bodyPadding = "16px 20px"
     #endif
 
     private static let lightPalette = palette(for: .light)
@@ -609,6 +1040,15 @@ enum HTMLMessageDocument {
         let visitedLink: String
         let rule: String
         let code: String
+    }
+
+    /// Shown https images load through `RemoteImageSchemeHandler`, not WebKit. App Transport
+    /// Security keeps the app's own requests off cleartext http, so http images stay with WebKit.
+    private static func routingRemoteImages(in html: String) -> String {
+        html.replacingAllMatches(
+            pattern: #"(?i)(<img\b[^>]*?\bsrc\s*=\s*["']?)(https://)"#,
+            with: "$1\(RemoteImageSchemeHandler.scheme):$2"
+        )
     }
 
     private static func blockingRemoteContent(in html: String) -> String {

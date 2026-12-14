@@ -1,6 +1,7 @@
 import GRDB
 import PlainpostOperations
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostDB
 
 /// A store that ran v66 but not v68 keeps only `enabled`; v68 backfills `mode` from it.
@@ -17,9 +18,8 @@ final class SmartInboxPolicyMigrationTests: XCTestCase {
         enabled: Bool, storedMode: String, reads expected: SmartInboxMode,
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-v68-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("smart-inbox-v68")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         // Rewind to the v66 shape with a legacy row.

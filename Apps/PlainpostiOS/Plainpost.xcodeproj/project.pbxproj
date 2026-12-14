@@ -7,37 +7,45 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CA1E0000000000000000AA03 /* MobileOnboardingGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0000000000000000AA04 /* MobileOnboardingGateTests.swift */; };
+		CA1E0000000000000000AA05 /* MobileNotificationPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0000000000000000AA06 /* MobileNotificationPolicyTests.swift */; };
+		CA1E0000000000000000AA07 /* MobileSettingsParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0000000000000000AA08 /* MobileSettingsParityTests.swift */; };
+		CA1E0000000000000000AA01 /* MobileCalendarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E0000000000000000AA02 /* MobileCalendarTests.swift */; };
 		A10000000000000000000018 /* PlainpostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* PlainpostApp.swift */; };
 		A10000000000000000000041 /* PlainpostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000039 /* PlainpostTests.swift */; };
 		A10000000000000000000051 /* PlainpostUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000049 /* PlainpostUITests.swift */; };
 		D20000000000000000000001 /* MobileMailUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20000000000000000000002 /* MobileMailUITests.swift */; };
 		1B7F013874DC425CAB45AB01 /* ContactAutocompleteAcceptanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7F013874DC425CAB45AB02 /* ContactAutocompleteAcceptanceTests.swift */; };
+		FA0C0000000000000000AA01 /* ParityCaptureUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0C0000000000000000AA02 /* ParityCaptureUITests.swift */; };
+		CA1E7000000000000000AA01 /* CalendarTimingUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1E7000000000000000AA02 /* CalendarTimingUITests.swift */; };
 		C2ECF3CD4300C2E28A5014E7 /* UITestDeviceIdiom.swift in Sources */ = {isa = PBXBuildFile; fileRef = DED4265E0A820CCCAAC7469D /* UITestDeviceIdiom.swift */; };
+		A1C0A0000000000000000001 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1C0A0000000000000000002 /* AppIcon.icon */; };
 		A10000000000000000000069 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000068 /* Assets.xcassets */; };
-		A100000000000000000000F1 /* MobileAccountModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000F0 /* MobileAccountModel.swift */; };
-		A100000000000000000000F3 /* MobileAccountRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000F2 /* MobileAccountRootView.swift */; };
-		D10000000000000000000002 /* MobileAccountLaunchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000001 /* MobileAccountLaunchModel.swift */; };
-		A100000000000000000000FB /* MobileAccountSecurityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A100000000000000000000FA /* MobileAccountSecurityView.swift */; };
-		D13A00000000000000000001 /* MobilePlainpostAccountPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D13A00000000000000000011 /* MobilePlainpostAccountPage.swift */; };
-		D13A00000000000000000002 /* MobileSyncNodePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D13A00000000000000000012 /* MobileSyncNodePage.swift */; };
 		B80000000000000000000002 /* MobileMailRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80000000000000000000012 /* MobileMailRootView.swift */; };
 		E80000000000000000000002 /* DebugTwoAccountNodeSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80000000000000000000012 /* DebugTwoAccountNodeSender.swift */; };
+		E8000000000000000000F001 /* DebugNodeScheduling.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8000000000000000000F002 /* DebugNodeScheduling.swift */; };
+		E80000000000000000000063 /* RecoveryKeyLocalNodeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80000000000000000000073 /* RecoveryKeyLocalNodeTests.swift */; };
+		F30000000000000000000001 /* HostedStoreKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000011 /* HostedStoreKitTests.swift */; };
+		F30000000000000000000002 /* Plainpost.storekit in Resources */ = {isa = PBXBuildFile; fileRef = F30000000000000000000012 /* Plainpost.storekit */; };
 		E80000000000000000000003 /* MobileNodeMailTestSenders.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80000000000000000000013 /* MobileNodeMailTestSenders.swift */; };
+		E8000000000000000000A001 /* MobileSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8000000000000000000A011 /* MobileSelectionTests.swift */; };
+		E8000000000000000000B001 /* MobileNodeMirrorThreadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8000000000000000000B011 /* MobileNodeMirrorThreadingTests.swift */; };
 		E80000000000000000000004 /* MobileMailRuntimeModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80000000000000000000014 /* MobileMailRuntimeModel.swift */; };
 		E80000000000000000000005 /* MobileLocalMailLaunchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E80000000000000000000015 /* MobileLocalMailLaunchModel.swift */; };
-		F90000000000000000000002 /* MobileNodeSendJournal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90000000000000000000001 /* MobileNodeSendJournal.swift */; };
 		F90000000000000000000004 /* PlainpostNodeMailMode in Frameworks */ = {isa = PBXBuildFile; productRef = F90000000000000000000003 /* PlainpostNodeMailMode */; };
 		E80000000000000000000006 /* PlainpostDB in Frameworks */ = {isa = PBXBuildFile; productRef = E80000000000000000000016 /* PlainpostDB */; };
 		E80000000000000000000007 /* PlainpostSecrets in Frameworks */ = {isa = PBXBuildFile; productRef = E80000000000000000000017 /* PlainpostSecrets */; };
 		E80000000000000000000008 /* PlainpostAccounts in Frameworks */ = {isa = PBXBuildFile; productRef = E80000000000000000000018 /* PlainpostAccounts */; };
 		C90000000000000000000001 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90000000000000000000011 /* NotificationService.swift */; };
 		C90000000000000000000002 /* PlainpostAccountProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = C90000000000000000000050 /* PlainpostAccountProtocol */; };
+		C90000000000000000000004 /* PlainpostNotificationAvatar in Frameworks */ = {isa = PBXBuildFile; productRef = C90000000000000000000051 /* PlainpostNotificationAvatar */; };
 		C90000000000000000000003 /* PlainpostNotificationService.appex in PlugIns */ = {isa = PBXBuildFile; fileRef = C90000000000000000000010 /* PlainpostNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A100000000000000000000F5 /* PlainpostAccountProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000F4 /* PlainpostAccountProtocol */; };
 		A100000000000000000000F7 /* PlainpostAccountRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000F6 /* PlainpostAccountRuntime */; };
-		A100000000000000000000FD /* PlainpostNotificationRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000FC /* PlainpostNotificationRuntime */; };
 		A100000000000000000000F9 /* PlainpostUI in Frameworks */ = {isa = PBXBuildFile; productRef = A100000000000000000000F8 /* PlainpostUI */; };
 		D90000000000000000000002 /* PlainpostIOSRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = D90000000000000000000001 /* PlainpostIOSRuntime */; };
+		B70000000000000000000002 /* PlainpostCoreBridge in Frameworks */ = {isa = PBXBuildFile; productRef = B70000000000000000000001 /* PlainpostCoreBridge */; };
+		E80000000000000000000009 /* PlainpostNodeSeeding in Frameworks */ = {isa = PBXBuildFile; productRef = E80000000000000000000019 /* PlainpostNodeSeeding */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -65,6 +73,10 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		CA1E0000000000000000AA04 /* MobileOnboardingGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileOnboardingGateTests.swift; sourceTree = "<group>"; };
+		CA1E0000000000000000AA06 /* MobileNotificationPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileNotificationPolicyTests.swift; sourceTree = "<group>"; };
+		CA1E0000000000000000AA08 /* MobileSettingsParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSettingsParityTests.swift; sourceTree = "<group>"; };
+		CA1E0000000000000000AA02 /* MobileCalendarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCalendarTests.swift; sourceTree = "<group>"; };
 		A10000000000000000000005 /* Plainpost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Plainpost.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000008 /* PlainpostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlainpostApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -72,6 +84,7 @@
 		A10000000000000000000015 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000016 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000017 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		C90000000000000000000014 /* NotificationAvatars.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NotificationAvatars.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000035 /* PlainpostTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PlainpostTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000036 /* PlainpostUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PlainpostUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C90000000000000000000010 /* PlainpostNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = PlainpostNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -82,20 +95,22 @@
 		A10000000000000000000049 /* PlainpostUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlainpostUITests.swift; sourceTree = "<group>"; };
 		D20000000000000000000002 /* MobileMailUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMailUITests.swift; sourceTree = "<group>"; };
 		1B7F013874DC425CAB45AB02 /* ContactAutocompleteAcceptanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactAutocompleteAcceptanceTests.swift; sourceTree = "<group>"; };
+		FA0C0000000000000000AA02 /* ParityCaptureUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityCaptureUITests.swift; sourceTree = "<group>"; };
+		CA1E7000000000000000AA02 /* CalendarTimingUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarTimingUITests.swift; sourceTree = "<group>"; };
 		DED4265E0A820CCCAAC7469D /* UITestDeviceIdiom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestDeviceIdiom.swift; sourceTree = "<group>"; };
+		A1C0A0000000000000000002 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = ../../Support/AppIcon.icon; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000068 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		A100000000000000000000F0 /* MobileAccountModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAccountModel.swift; sourceTree = "<group>"; };
-		A100000000000000000000F2 /* MobileAccountRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAccountRootView.swift; sourceTree = "<group>"; };
-		D10000000000000000000001 /* MobileAccountLaunchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAccountLaunchModel.swift; sourceTree = "<group>"; };
-		A100000000000000000000FA /* MobileAccountSecurityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAccountSecurityView.swift; sourceTree = "<group>"; };
-		D13A00000000000000000011 /* MobilePlainpostAccountPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePlainpostAccountPage.swift; sourceTree = "<group>"; };
-		D13A00000000000000000012 /* MobileSyncNodePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSyncNodePage.swift; sourceTree = "<group>"; };
 		B80000000000000000000012 /* MobileMailRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMailRootView.swift; sourceTree = "<group>"; };
 		E80000000000000000000012 /* DebugTwoAccountNodeSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugTwoAccountNodeSender.swift; sourceTree = "<group>"; };
+		E8000000000000000000F002 /* DebugNodeScheduling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugNodeScheduling.swift; sourceTree = "<group>"; };
+		E80000000000000000000073 /* RecoveryKeyLocalNodeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoveryKeyLocalNodeTests.swift; sourceTree = "<group>"; };
+		F30000000000000000000011 /* HostedStoreKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostedStoreKitTests.swift; sourceTree = "<group>"; };
+		F30000000000000000000012 /* Plainpost.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; name = Plainpost.storekit; path = ../Plainpost.storekit; sourceTree = "<group>"; };
 		E80000000000000000000013 /* MobileNodeMailTestSenders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileNodeMailTestSenders.swift; sourceTree = "<group>"; };
+		E8000000000000000000A011 /* MobileSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSelectionTests.swift; sourceTree = "<group>"; };
+		E8000000000000000000B011 /* MobileNodeMirrorThreadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileNodeMirrorThreadingTests.swift; sourceTree = "<group>"; };
 		E80000000000000000000014 /* MobileMailRuntimeModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMailRuntimeModel.swift; sourceTree = "<group>"; };
 		E80000000000000000000015 /* MobileLocalMailLaunchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileLocalMailLaunchModel.swift; sourceTree = "<group>"; };
-		F90000000000000000000001 /* MobileNodeSendJournal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileNodeSendJournal.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -105,12 +120,13 @@
 			files = (
 				A100000000000000000000F5 /* PlainpostAccountProtocol in Frameworks */,
 				A100000000000000000000F7 /* PlainpostAccountRuntime in Frameworks */,
-				A100000000000000000000FD /* PlainpostNotificationRuntime in Frameworks */,
 				A100000000000000000000F9 /* PlainpostUI in Frameworks */,
 				D90000000000000000000002 /* PlainpostIOSRuntime in Frameworks */,
 				F90000000000000000000004 /* PlainpostNodeMailMode in Frameworks */,
 				E80000000000000000000006 /* PlainpostDB in Frameworks */,
 				E80000000000000000000007 /* PlainpostSecrets in Frameworks */,
+				B70000000000000000000002 /* PlainpostCoreBridge in Frameworks */,
+				E80000000000000000000009 /* PlainpostNodeSeeding in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -132,7 +148,7 @@
 		C90000000000000000000031 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
-			files = (C90000000000000000000002 /* PlainpostAccountProtocol in Frameworks */);
+			files = (C90000000000000000000002 /* PlainpostAccountProtocol in Frameworks */, C90000000000000000000004 /* PlainpostNotificationAvatar in Frameworks */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
@@ -166,17 +182,12 @@
 			children = (
 				A10000000000000000000008 /* PlainpostApp.swift */,
 				A10000000000000000000068 /* Assets.xcassets */,
-				A100000000000000000000F0 /* MobileAccountModel.swift */,
-				A100000000000000000000F2 /* MobileAccountRootView.swift */,
-				D10000000000000000000001 /* MobileAccountLaunchModel.swift */,
-				A100000000000000000000FA /* MobileAccountSecurityView.swift */,
-				D13A00000000000000000011 /* MobilePlainpostAccountPage.swift */,
-				D13A00000000000000000012 /* MobileSyncNodePage.swift */,
+				A1C0A0000000000000000002 /* AppIcon.icon */,
 				B80000000000000000000012 /* MobileMailRootView.swift */,
 				E80000000000000000000012 /* DebugTwoAccountNodeSender.swift */,
+				E8000000000000000000F002 /* DebugNodeScheduling.swift */,
 				E80000000000000000000014 /* MobileMailRuntimeModel.swift */,
 				E80000000000000000000015 /* MobileLocalMailLaunchModel.swift */,
-				F90000000000000000000001 /* MobileNodeSendJournal.swift */,
 			);
 			path = Plainpost;
 			sourceTree = "<group>";
@@ -189,6 +200,7 @@
 				A10000000000000000000015 /* Base.xcconfig */,
 				A10000000000000000000016 /* Debug.xcconfig */,
 				A10000000000000000000017 /* Release.xcconfig */,
+				C90000000000000000000014 /* NotificationAvatars.xcconfig */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -207,7 +219,16 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000039 /* PlainpostTests.swift */,
+				CA1E0000000000000000AA02 /* MobileCalendarTests.swift */,
+				CA1E0000000000000000AA04 /* MobileOnboardingGateTests.swift */,
+				CA1E0000000000000000AA06 /* MobileNotificationPolicyTests.swift */,
+				CA1E0000000000000000AA08 /* MobileSettingsParityTests.swift */,
 				E80000000000000000000013 /* MobileNodeMailTestSenders.swift */,
+				E80000000000000000000073 /* RecoveryKeyLocalNodeTests.swift */,
+				F30000000000000000000011 /* HostedStoreKitTests.swift */,
+				F30000000000000000000012 /* Plainpost.storekit */,
+				E8000000000000000000A011 /* MobileSelectionTests.swift */,
+				E8000000000000000000B011 /* MobileNodeMirrorThreadingTests.swift */,
 			);
 			path = PlainpostTests;
 			sourceTree = "<group>";
@@ -219,6 +240,8 @@
 				D20000000000000000000002 /* MobileMailUITests.swift */,
 				1B7F013874DC425CAB45AB02 /* ContactAutocompleteAcceptanceTests.swift */,
 				DED4265E0A820CCCAAC7469D /* UITestDeviceIdiom.swift */,
+				FA0C0000000000000000AA02 /* ParityCaptureUITests.swift */,
+				CA1E7000000000000000AA02 /* CalendarTimingUITests.swift */,
 			);
 			path = PlainpostUITests;
 			sourceTree = "<group>";
@@ -230,6 +253,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = A10000000000000000000020 /* Build configuration list for PBXNativeTarget "Plainpost" */;
 			buildPhases = (
+				B70000000000000000000003 /* Build the Go core */,
 				A10000000000000000000010 /* Sources */,
 				A10000000000000000000011 /* Frameworks */,
 				A10000000000000000000012 /* Resources */,
@@ -244,12 +268,13 @@
 			packageProductDependencies = (
 				A100000000000000000000F4 /* PlainpostAccountProtocol */,
 				A100000000000000000000F6 /* PlainpostAccountRuntime */,
-				A100000000000000000000FC /* PlainpostNotificationRuntime */,
 				A100000000000000000000F8 /* PlainpostUI */,
 				D90000000000000000000001 /* PlainpostIOSRuntime */,
 				F90000000000000000000003 /* PlainpostNodeMailMode */,
 				E80000000000000000000016 /* PlainpostDB */,
 				E80000000000000000000017 /* PlainpostSecrets */,
+				B70000000000000000000001 /* PlainpostCoreBridge */,
+				E80000000000000000000019 /* PlainpostNodeSeeding */,
 			);
 			productName = Plainpost;
 			productReference = A10000000000000000000005 /* Plainpost.app */;
@@ -268,6 +293,7 @@
 			name = PlainpostNotificationService;
 			packageProductDependencies = (
 				C90000000000000000000050 /* PlainpostAccountProtocol */,
+				C90000000000000000000051 /* PlainpostNotificationAvatar */,
 			);
 			productName = PlainpostNotificationService;
 			productReference = C90000000000000000000010 /* PlainpostNotificationService.appex */;
@@ -371,6 +397,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000069 /* Assets.xcassets in Resources */,
+				A1C0A0000000000000000001 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -378,6 +405,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F30000000000000000000002 /* Plainpost.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -414,17 +442,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000018 /* PlainpostApp.swift in Sources */,
-				A100000000000000000000F1 /* MobileAccountModel.swift in Sources */,
-				A100000000000000000000F3 /* MobileAccountRootView.swift in Sources */,
-				D10000000000000000000002 /* MobileAccountLaunchModel.swift in Sources */,
-				A100000000000000000000FB /* MobileAccountSecurityView.swift in Sources */,
-				D13A00000000000000000001 /* MobilePlainpostAccountPage.swift in Sources */,
-				D13A00000000000000000002 /* MobileSyncNodePage.swift in Sources */,
 				B80000000000000000000002 /* MobileMailRootView.swift in Sources */,
 				E80000000000000000000002 /* DebugTwoAccountNodeSender.swift in Sources */,
+				E8000000000000000000F001 /* DebugNodeScheduling.swift in Sources */,
 				E80000000000000000000004 /* MobileMailRuntimeModel.swift in Sources */,
 				E80000000000000000000005 /* MobileLocalMailLaunchModel.swift in Sources */,
-				F90000000000000000000002 /* MobileNodeSendJournal.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -433,7 +455,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000041 /* PlainpostTests.swift in Sources */,
+				CA1E0000000000000000AA01 /* MobileCalendarTests.swift in Sources */,
+				CA1E0000000000000000AA03 /* MobileOnboardingGateTests.swift in Sources */,
+				CA1E0000000000000000AA05 /* MobileNotificationPolicyTests.swift in Sources */,
+				CA1E0000000000000000AA07 /* MobileSettingsParityTests.swift in Sources */,
 				E80000000000000000000003 /* MobileNodeMailTestSenders.swift in Sources */,
+				E80000000000000000000063 /* RecoveryKeyLocalNodeTests.swift in Sources */,
+				F30000000000000000000001 /* HostedStoreKitTests.swift in Sources */,
+				E8000000000000000000A001 /* MobileSelectionTests.swift in Sources */,
+				E8000000000000000000B001 /* MobileNodeMirrorThreadingTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -445,6 +475,8 @@
 				D20000000000000000000001 /* MobileMailUITests.swift in Sources */,
 				1B7F013874DC425CAB45AB01 /* ContactAutocompleteAcceptanceTests.swift in Sources */,
 				C2ECF3CD4300C2E28A5014E7 /* UITestDeviceIdiom.swift in Sources */,
+				FA0C0000000000000000AA01 /* ParityCaptureUITests.swift in Sources */,
+				CA1E7000000000000000AA01 /* CalendarTimingUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -474,16 +506,41 @@
 		};
 /* End PBXTargetDependency section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		B70000000000000000000003 /* Build the Go core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build the Go core";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Fails the build if Build/PlainpostCore.xcframework is stale: the scheme's pre-action rebuilds it before the build reads it.\n\"$SRCROOT/../../Scripts/build-core.sh\" --xcode-phase\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin XCBuildConfiguration section */
 		A10000000000000000000022 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A10000000000000000000016 /* Debug.xcconfig */;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Config/Plainpost.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(PLAINPOST_APP_ENTITLEMENTS)";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = Config/PlainpostSimulator.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 9XN7WN8JN2;
 				GENERATE_INFOPLIST_FILE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Config/Info.plist;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.marynavdovenko.Plainpost.iOS;
@@ -497,11 +554,12 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A10000000000000000000017 /* Release.xcconfig */;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Config/Plainpost.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(PLAINPOST_APP_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 9XN7WN8JN2;
 				GENERATE_INFOPLIST_FILE = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Config/Info.plist;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.marynavdovenko.Plainpost.iOS;
@@ -514,6 +572,7 @@
 		A10000000000000000000024 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
@@ -521,6 +580,7 @@
 		A10000000000000000000025 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Release;
@@ -585,9 +645,11 @@
 		};
 		C90000000000000000000042 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C90000000000000000000014 /* NotificationAvatars.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = PlainpostNotificationService/PlainpostNotificationService.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(PLAINPOST_NSE_ENTITLEMENTS)";
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = PlainpostNotificationService/PlainpostNotificationServiceAvatars.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 9XN7WN8JN2;
@@ -606,9 +668,10 @@
 		};
 		C90000000000000000000043 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C90000000000000000000014 /* NotificationAvatars.xcconfig */;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = PlainpostNotificationService/PlainpostNotificationService.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(PLAINPOST_NSE_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 9XN7WN8JN2;
@@ -689,11 +752,6 @@
 			package = A10000000000000000000029 /* XCLocalSwiftPackageReference "../.." */;
 			productName = PlainpostAccountRuntime;
 		};
-		A100000000000000000000FC /* PlainpostNotificationRuntime */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = A10000000000000000000029 /* XCLocalSwiftPackageReference "../.." */;
-			productName = PlainpostNotificationRuntime;
-		};
 		A100000000000000000000F8 /* PlainpostUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000029 /* XCLocalSwiftPackageReference "../.." */;
@@ -728,6 +786,21 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000000000000000000029 /* XCLocalSwiftPackageReference "../.." */;
 			productName = PlainpostAccountProtocol;
+		};
+		C90000000000000000000051 /* PlainpostNotificationAvatar */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000029 /* XCLocalSwiftPackageReference "../.." */;
+			productName = PlainpostNotificationAvatar;
+		};
+		B70000000000000000000001 /* PlainpostCoreBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000029 /* XCLocalSwiftPackageReference "../.." */;
+			productName = PlainpostCoreBridge;
+		};
+		E80000000000000000000019 /* PlainpostNodeSeeding */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000029 /* XCLocalSwiftPackageReference "../.." */;
+			productName = PlainpostNodeSeeding;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

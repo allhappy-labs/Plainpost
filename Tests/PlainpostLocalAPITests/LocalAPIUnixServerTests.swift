@@ -4,6 +4,7 @@ import XCTest
 import PlainpostCore
 import PlainpostLocalAPI
 import PlainpostOperations
+import PlainpostServiceIPC
 @testable import PlainpostLocalServer
 
 final class LocalAPIUnixServerTests: XCTestCase {
@@ -89,6 +90,53 @@ final class LocalAPIUnixServerTests: XCTestCase {
         XCTAssertTrue(decoded.result.ready)
     }
 
+    /// Issue #18: by default the socket admits only Plainpost's signed browser native host. The test process runs
+    /// as the same user but isn't that host, so it is closed on before its request is read: no method runs.
+    func testAPeerThatIsNotTheSignedBrowserHostIsRefusedBeforeAnyMethodRuns() throws {
+        let fixture = try ServerFixture()
+        let route = CountingStatusRoute()
+        let server = try LocalAPIUnixServer(
+            socketURL: fixture.socketURL,
+            router: LocalAPIRouter(routes: [route]),
+            inboundFrameTimeout: 1
+        )
+        try server.start()
+        defer { server.stop() }
+
+        let connection = try RawUnixConnection(socketURL: fixture.socketURL)
+        XCTAssertThrowsError(try connection.request(statusRequest()), "a refused peer gets no answer")
+        XCTAssertTrue(waitUntil(timeout: 1) { server.activeConnectionCount == 0 })
+        XCTAssertEqual(route.calls, 0)
+    }
+
+    func testOnlyTheBrowserHostCapabilityActsAsTheExtension() {
+        for capability in PlainpostClientCapability.allCases {
+            XCTAssertEqual(
+                LocalAPIPeerPolicy.caller(for: capability)?.id,
+                capability == .browserHost ? LocalAPICaller.browserExtension.id : nil,
+                "\(capability)"
+            )
+        }
+        XCTAssertNil(LocalAPIPeerPolicy.caller(for: nil), "an unvalidated peer is no caller")
+    }
+
+    func testAnAdmittedPeerReachesTheRouteAsTheBrowserExtension() throws {
+        let fixture = try ServerFixture()
+        let route = CountingStatusRoute()
+        let server = try LocalAPIUnixServer(
+            socketURL: fixture.socketURL,
+            router: LocalAPIRouter(routes: [route]),
+            peerPolicy: LocalAPIPeerPolicy { _ in .browserExtension },
+            inboundFrameTimeout: 1
+        )
+        try server.start()
+        defer { server.stop() }
+
+        let response = try RawUnixConnection(socketURL: fixture.socketURL).request(statusRequest())
+        XCTAssertTrue(try JSONDecoder().decode(LocalAPISuccess<LocalAPISessionStatus>.self, from: response).ok)
+        XCTAssertEqual(route.calls, 1)
+    }
+
     func testServerAcceptsPartialFrameReadsAndWritesFramedResponse() async throws {
         let fixture = try ServerFixture()
         let server = try fixture.makeServer()
@@ -139,6 +187,7 @@ final class LocalAPIUnixServerTests: XCTestCase {
         let server = try LocalAPIUnixServer(
             socketURL: fixture.socketURL,
             router: LocalAPIRouter(routes: [route]),
+            peerPolicy: .anySameUserPeerForTesting,
             inboundFrameTimeout: 1
         )
         try server.start()
@@ -167,6 +216,7 @@ final class LocalAPIUnixServerTests: XCTestCase {
         let server = try LocalAPIUnixServer(
             socketURL: fixture.socketURL,
             router: LocalAPIRouter(routes: [route]),
+            peerPolicy: .anySameUserPeerForTesting,
             inboundFrameTimeout: 1
         )
         try server.start()
@@ -313,13 +363,15 @@ final class LocalAPIUnixServerTests: XCTestCase {
             .appendingPathComponent("api.sock")
         let first = try LocalAPIUnixServer(
             socketURL: realSocketURL,
-            router: LocalAPIRouter(routes: [SessionStatusRoute()])
+            router: LocalAPIRouter(routes: [SessionStatusRoute()]),
+            peerPolicy: .anySameUserPeerForTesting
         )
         try first.start()
         defer { first.stop() }
         let second = try LocalAPIUnixServer(
             socketURL: aliasSocketURL,
-            router: LocalAPIRouter(routes: [SessionStatusRoute()])
+            router: LocalAPIRouter(routes: [SessionStatusRoute()]),
+            peerPolicy: .anySameUserPeerForTesting
         )
 
         XCTAssertThrowsError(try second.start())
@@ -352,7 +404,8 @@ final class LocalAPIUnixServerTests: XCTestCase {
         let originalIdentity = try socketIdentity(at: fixture.socketURL)
         let server = try LocalAPIUnixServer(
             socketURL: encodedSocketURL,
-            router: LocalAPIRouter(routes: [SessionStatusRoute()])
+            router: LocalAPIRouter(routes: [SessionStatusRoute()]),
+            peerPolicy: .anySameUserPeerForTesting
         )
         defer { server.stop() }
 
@@ -560,6 +613,7 @@ private final class ServerFixture {
         try LocalAPIUnixServer(
             socketURL: socketURL,
             router: LocalAPIRouter(routes: [SessionStatusRoute()]),
+            peerPolicy: .anySameUserPeerForTesting,
             inboundFrameTimeout: inboundFrameTimeout
         )
     }
@@ -629,6 +683,18 @@ private final class RawUnixConnection: @unchecked Sendable {
             descriptor: descriptor,
             maximumChunkSize: .max
         )
+    }
+}
+
+private final class CountingStatusRoute: LocalAPIRoute, @unchecked Sendable {
+    let method = LocalAPIMethod.sessionStatus
+    private let lock = NSLock()
+    private var count = 0
+    var calls: Int { lock.withLock { count } }
+
+    func handle(requestData: Data, requestID: String) async throws -> Data {
+        lock.withLock { count += 1 }
+        return try await SessionStatusRoute().handle(requestData: requestData, requestID: requestID)
     }
 }
 

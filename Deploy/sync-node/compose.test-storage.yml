@@ -1,0 +1,65 @@
+# Task 6 live-storage harness. Image pins were resolved from the official
+# Docker Hub and Quay registry APIs on 2026-08-16 and are immutable. The
+# MinIO index digest contains linux/amd64, linux/arm64/v8, and linux/ppc64le.
+services:
+  postgres:
+    image: postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    environment:
+      POSTGRES_DB: plainpost_task6
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_USER: plainpost_task6
+    ports:
+      - "127.0.0.1:${PLAINPOST_TASK6_POSTGRES_PORT:?required}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plainpost_task6 -d plainpost_task6 >/dev/null"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+    networks: [task6]
+
+  minio:
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    command: ["server", "/data", "--address", ":9000"]
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_access_key
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_secret_key
+    volumes:
+      - minio-data:/data
+      - type: bind
+        source: ${PLAINPOST_TASK6_SECRET_DIR:?set by test-task6-live.sh}/minio_access_key
+        target: /run/secrets/minio_access_key
+        read_only: true
+      - type: bind
+        source: ${PLAINPOST_TASK6_SECRET_DIR:?set by test-task6-live.sh}/minio_secret_key
+        target: /run/secrets/minio_secret_key
+        read_only: true
+    ports:
+      - "127.0.0.1:${PLAINPOST_TASK6_MINIO_PORT:?required}:9000"
+    networks: [task6]
+
+  minio-init:
+    image: quay.io/minio/mc:RELEASE.2025-08-13T08-35-41Z@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727
+    depends_on: [minio]
+    volumes:
+      - type: bind
+        source: ${PLAINPOST_TASK6_SECRET_DIR:?set by test-task6-live.sh}/minio_access_key
+        target: /run/secrets/minio_access_key
+        read_only: true
+      - type: bind
+        source: ${PLAINPOST_TASK6_SECRET_DIR:?set by test-task6-live.sh}/minio_secret_key
+        target: /run/secrets/minio_secret_key
+        read_only: true
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        until mc alias set task6 http://minio:9000 "$$(cat /run/secrets/minio_access_key)" "$$(cat /run/secrets/minio_secret_key)" >/dev/null 2>&1; do sleep 1; done
+        mc mb --ignore-existing task6/plainpost-task6 >/dev/null
+        mc version enable task6/plainpost-task6 >/dev/null
+    networks: [task6]
+
+networks:
+  task6:
+    internal: true
+
+volumes:
+  minio-data:

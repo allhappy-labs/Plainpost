@@ -1,0 +1,633 @@
+{
+  "kind": "conversation-key-v1.vectors",
+  "schemaVersion": 1,
+  "description": "One message's conversation key (cv1_, cv1s_, cvl_) and a Gmail thread's alias (gmt1_), per the design's §2.2. Expects are computed from the formulas, not captured. Go reader: core/policy/convkey TestVectorConversationKey; Swift reads the key through core-api-v1.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "own-message-id",
+      "doc": "A message with no reply headers keys on its own Message-ID.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<root.1@mail.example.org>"
+        }
+      },
+      "expect": {
+        "key": "cv1_103c175662388cf2024912bbeb9e578b74c5b77a"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "late-root-reply-keys-on-root-name",
+      "doc": "A reply naming the root first in References has the root's own key, so a root that arrives later needs no re-key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<reply.1@other.example>",
+          "inReplyTo": [
+            "<reply.0@other.example>"
+          ],
+          "references": [
+            "<root.1@mail.example.org>",
+            "<reply.0@other.example>"
+          ]
+        }
+      },
+      "expect": {
+        "key": "cv1_103c175662388cf2024912bbeb9e578b74c5b77a"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "references-first",
+      "doc": "The first References entry wins over In-Reply-To and Message-ID.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<m3@x.example>",
+          "inReplyTo": [
+            "<m2@x.example>"
+          ],
+          "references": [
+            "<m1@x.example>",
+            "<m2@x.example>"
+          ]
+        }
+      },
+      "expect": {
+        "key": "cv1_e29e6c859690347cdbadfcbbd18f391c9533705f"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "references-skips-malformed-token",
+      "doc": "Entries that aren't one bracketed token are skipped; the first valid one is the root.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<m3@x.example>",
+          "references": [
+            "m0@x.example",
+            "<>",
+            "<a b@x.example>",
+            "  ",
+            "<m1@x.example>",
+            "<m2@x.example>"
+          ]
+        }
+      },
+      "expect": {
+        "key": "cv1_e29e6c859690347cdbadfcbbd18f391c9533705f"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "references-all-malformed-falls-to-in-reply-to",
+      "doc": "With no valid References entry the root is the first valid In-Reply-To.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<m3@x.example>",
+          "inReplyTo": [
+            "<m2@x.example>"
+          ],
+          "references": [
+            "m1@x.example",
+            "<<m0@x.example>>"
+          ]
+        }
+      },
+      "expect": {
+        "key": "cv1_5521fa0b392e0dba7bea4fecd1f5556e2b558f33"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "in-reply-to-only",
+      "doc": "A reply with only In-Reply-To keys on the parent it names (a broken chain keys on the parent, not the thread's root).",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<child@x.example>",
+          "inReplyTo": [
+            "<parent@x.example>"
+          ]
+        }
+      },
+      "expect": {
+        "key": "cv1_62a2b6f8ca82c4fbba5405f4b5bedd93c00a22d0"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "in-reply-to-skips-malformed",
+      "doc": "In-Reply-To's first valid msg-id is the root; a malformed first entry is skipped.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<child@x.example>",
+          "inReplyTo": [
+            "parent@x.example",
+            "<parent@x.example>"
+          ]
+        }
+      },
+      "expect": {
+        "key": "cv1_62a2b6f8ca82c4fbba5405f4b5bedd93c00a22d0"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "in-reply-to-all-malformed-falls-to-message-id",
+      "doc": "No valid reply header: the root is the message's own Message-ID.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<child@x.example>",
+          "inReplyTo": [
+            "parent@x.example"
+          ]
+        }
+      },
+      "expect": {
+        "key": "cv1_52e7e90ab8d180f60b3ce419cdfd489fb676680d"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "case-and-whitespace-fold",
+      "doc": "Foundation whitespace around a msg-id is trimmed and the value lowercased, so case and padding don't change the key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": " \t<ROOT.1@Mail.Example.ORG>\r\n"
+        }
+      },
+      "expect": {
+        "key": "cv1_103c175662388cf2024912bbeb9e578b74c5b77a"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "unicode-lowercase",
+      "doc": "The lowercase mapping is Swift's full one: U+0130 becomes i + U+0307, other scalars their lowercase.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<İD.ÄÖÜ@例え.JP>"
+        }
+      },
+      "expect": {
+        "key": "cv1_c73d9ecf06a89a4fe95c0a80ced7bd795bbba34f"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "same-root-other-account-same-key",
+      "doc": "The key hashes no account: another account's copy of the root has the root's key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<root.1@mail.example.org>",
+          "accountID": "acc2_00112233445566778899aabbccddeeff",
+          "providerStableID": "gm:1844674407370955161"
+        }
+      },
+      "expect": {
+        "key": "cv1_103c175662388cf2024912bbeb9e578b74c5b77a"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "message-id-without-at-is-valid",
+      "doc": "The canonical form needs one bracketed token, not an @: <abc> is a root.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<abc>"
+        }
+      },
+      "expect": {
+        "key": "cv1_e53c7c34a32befe8e4f5cb07761b89d53d7451da"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "invalid-message-id-no-brackets",
+      "doc": "A Message-ID without brackets is absent: the message takes a synthetic key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "root.1@mail.example.org",
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "invalid-message-id-empty-brackets",
+      "doc": "<> is absent.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<>",
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "invalid-message-id-inner-space",
+      "doc": "A msg-id with whitespace inside (here U+00A0) is absent.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<root 1@mail.example.org>",
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "invalid-message-id-nested-brackets",
+      "doc": "A bracket inside the token makes it absent.",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<<root.1@mail.example.org>>",
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "invalid-message-id-trailing-text",
+      "doc": "A value that is more than one token after trimming is absent (no token is picked out of it).",
+      "input": {
+        "op": "key",
+        "message": {
+          "messageID": "<root.1@mail.example.org> (comment)",
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-no-ids",
+      "doc": "No Message-ID and no reply headers: cv1s_ from Date (UTC seconds), lowercased From and the normalised subject.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-differs-by-date",
+      "doc": "Same sender and subject a second later: another key, so years of receipts don't share objects.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T05:06:08Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_dc5330e1875184c17d575c0fbdedaa76d3fa61e9"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-date-offset-is-utc",
+      "doc": "The Date is taken in UTC: 07:06:07+02:00 is synthetic-no-ids' key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T07:06:07+02:00",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-date-fraction-dropped",
+      "doc": "A fractional second is dropped, not rounded: synthetic-no-ids' key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T05:06:07.999Z",
+          "from": "billing@shop.example",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-from-case-folds",
+      "doc": "The From addr-spec is lowercased: synthetic-no-ids' key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T05:06:07Z",
+          "from": "Billing@Shop.EXAMPLE",
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-subject-normalised",
+      "doc": "The subject is threading's normalised subject (reply prefixes, case, padding): synthetic-no-ids' key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example",
+          "subject": "  RE: Fwd[2]: YOUR RECEIPT "
+        }
+      },
+      "expect": {
+        "key": "cv1s_b4b1f50de6deecade30b482398b5c3bda386482c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "synthetic-empty-subject",
+      "doc": "An absent subject is the empty normalised subject.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T05:06:07Z",
+          "from": "billing@shop.example"
+        }
+      },
+      "expect": {
+        "key": "cv1s_2584300e96f1450ae26d751cb4948cbb6611e8a2"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "local-no-date-no-from",
+      "doc": "No root, Date or From: cvl_ from the mail account ID and the provider stable ID; local, not portable.",
+      "input": {
+        "op": "key",
+        "message": {
+          "subject": "Your receipt",
+          "accountID": "acc_alice_example_com",
+          "providerStableID": "imap:INBOX:1700000000:42"
+        }
+      },
+      "expect": {
+        "key": "cvl_8a107b537a4bb71b3c8ab109dd29da136c883871"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "local-no-date",
+      "doc": "A From without a Date isn't enough for the synthetic key: local.",
+      "input": {
+        "op": "key",
+        "message": {
+          "from": "billing@shop.example",
+          "subject": "Your receipt",
+          "accountID": "acc_alice_example_com",
+          "providerStableID": "imap:INBOX:1700000000:42"
+        }
+      },
+      "expect": {
+        "key": "cvl_8a107b537a4bb71b3c8ab109dd29da136c883871"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "local-no-from",
+      "doc": "A Date without a From isn't enough either: local, the same key as local-no-date.",
+      "input": {
+        "op": "key",
+        "message": {
+          "date": "2026-03-04T05:06:07Z",
+          "subject": "Your receipt",
+          "accountID": "acc_alice_example_com",
+          "providerStableID": "imap:INBOX:1700000000:42"
+        }
+      },
+      "expect": {
+        "key": "cvl_8a107b537a4bb71b3c8ab109dd29da136c883871"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "local-differs-by-stable-id",
+      "doc": "Another message of the mailbox gets another local key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "accountID": "acc_alice_example_com",
+          "providerStableID": "imap:INBOX:1700000000:43"
+        }
+      },
+      "expect": {
+        "key": "cvl_9477f100c9fd90ee18c50c5a42e346f1428c3d0c"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "local-differs-by-account",
+      "doc": "The same provider stable ID in another mailbox gets another local key.",
+      "input": {
+        "op": "key",
+        "message": {
+          "accountID": "acc_bob_example_com",
+          "providerStableID": "imap:INBOX:1700000000:42"
+        }
+      },
+      "expect": {
+        "key": "cvl_3fcb8cbd36ed250991ee276e9784c7355d0f7c86"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "local-needs-identity",
+      "doc": "A message needing a local key without the account and stable ID is refused.",
+      "input": {
+        "op": "key",
+        "message": {
+          "subject": "Your receipt"
+        }
+      },
+      "expect": {
+        "error": "local-key-needs-identity"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "minimal-message-with-references",
+      "doc": "A minimal message (structure past the bound) fetched with IN-REPLY-TO and REFERENCES keys on its References root, not its own Message-ID. Read by core/provider (TestVectorConversationKeyMinimalFetch), which syncs it from a server that returns only the header fields the minimal fetch names.",
+      "input": {
+        "op": "minimalFetch",
+        "headers": [
+          "Date: Wed, 04 Mar 2026 05:06:07 +0000",
+          "From: carol@x.example",
+          "Subject: Re: plan",
+          "Message-ID: <m9@x.example>",
+          "In-Reply-To: <m8@x.example>",
+          "References: <m1@x.example> <m8@x.example>"
+        ]
+      },
+      "expect": {
+        "key": "cv1_e29e6c859690347cdbadfcbbd18f391c9533705f"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "gmail-alias",
+      "doc": "A Gmail thread's alias: gmt1_ from the lowercased account address and X-GM-THRID.",
+      "input": {
+        "op": "gmailAlias",
+        "accountAddress": "alice@gmail.com",
+        "gmailThreadID": "1844674407370955161"
+      },
+      "expect": {
+        "key": "gmt1_0c90a0c4ee1a1ad6715024c8a86a4b95af4284ec"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "gmail-alias-address-case-folds",
+      "doc": "The account address is lowercased: gmail-alias' value.",
+      "input": {
+        "op": "gmailAlias",
+        "accountAddress": "Alice@GMail.com",
+        "gmailThreadID": "1844674407370955161"
+      },
+      "expect": {
+        "key": "gmt1_0c90a0c4ee1a1ad6715024c8a86a4b95af4284ec"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    },
+    {
+      "id": "gmail-alias-other-account-differs",
+      "doc": "The alias is scoped to the Google account: another address, another alias for the same THRID.",
+      "input": {
+        "op": "gmailAlias",
+        "accountAddress": "bob@gmail.com",
+        "gmailThreadID": "1844674407370955161"
+      },
+      "expect": {
+        "key": "gmt1_63b09619c63cb9a2cf03888f512d9ffd7448ce32"
+      },
+      "pending": {
+        "swift": "swift reads the key through core-api-v1 (slice 5); no Swift reader yet"
+      }
+    }
+  ]
+}

@@ -3,7 +3,9 @@ import XCTest
 import PlainpostAccounts
 import PlainpostCore
 import PlainpostDB
+import PlainpostCoreTestSupport
 import PlainpostLocalServer
+import PlainpostNodeTransport
 import PlainpostOperationRuntime
 import PlainpostOperations
 import PlainpostUI
@@ -22,6 +24,9 @@ public enum RuntimeForegroundOperationKind: String, Equatable, Sendable {
     case replaceAccountCredentials
     case googleAccountAdd
     case replaceGoogleAccountCredential
+    case microsoftAccountAdd
+    case replaceMicrosoftAccountCredential
+    case switchGoogleAccountToAppPassword
     case deleteAccount
     case deliverDirectDraft
     case deliverBrowserReply
@@ -34,7 +39,7 @@ public enum RuntimeForegroundOperationKind: String, Equatable, Sendable {
     case move
     case addLabel
     case removeLabel
-    case labelCommand
+    case uploadNodeDraft
 }
 
 public actor RuntimeServiceClientFake: PlainpostServiceClientProtocol {
@@ -53,6 +58,7 @@ public actor RuntimeServiceClientFake: PlainpostServiceClientProtocol {
     private var unlockReasons: [String] = []
     private var lockCallCount = 0
     private var foregroundOperationKinds: [RuntimeForegroundOperationKind] = []
+    private var foregroundOperations: [PlainpostForegroundOperation] = []
 
     public init(
         availability: PlainpostVaultStatus.Availability = .unlocked
@@ -95,6 +101,7 @@ public actor RuntimeServiceClientFake: PlainpostServiceClientProtocol {
     {
         let kind = Self.kind(operation)
         foregroundOperationKinds.append(kind)
+        foregroundOperations.append(operation)
         if let nextOperationFailure, nextOperationFailure.kind == kind {
             self.nextOperationFailure = nil
             throw nextOperationFailure.error
@@ -121,6 +128,13 @@ public actor RuntimeServiceClientFake: PlainpostServiceClientProtocol {
                     accountID: "acc-runtime-service-fake", email: input.email, isIMAPVerified: true,
                     isSMTPVerified: true, syncedMessageCount: 0))
         case .replaceGoogleAccountCredential: return .replaceGoogleAccountCredential
+        case .microsoftAccountAdd(let input):
+            return .microsoftAccountAdd(
+                PlainpostAccountSetupSemanticResult(
+                    accountID: "acc-runtime-service-fake", email: input.email, isIMAPVerified: true,
+                    isSMTPVerified: true, syncedMessageCount: 0))
+        case .replaceMicrosoftAccountCredential: return .replaceMicrosoftAccountCredential
+        case .switchGoogleAccountToAppPassword: return .switchGoogleAccountToAppPassword
         case .deleteAccount: return .deleteAccount
         case .deliverDirectDraft(let input):
             return .deliverDirectDraft(
@@ -130,16 +144,9 @@ public actor RuntimeServiceClientFake: PlainpostServiceClientProtocol {
             return .deliverBrowserReply(
                 PlainpostBrowserReplyDeliverySemanticResult(
                     requestID: "request-1", jobID: "job-1", state: "sent"))
-        case .archive(let input): return .archive(Self.mailResult(input, mailboxPath: "Archive"))
         case .delete(let input): return .delete(Self.mailResult(input, isDeleted: true))
-        case .markRead(let input): return .markRead(Self.mailResult(input, seen: true))
-        case .markUnread(let input): return .markUnread(Self.mailResult(input, seen: false))
-        case .flag(let input): return .flag(Self.mailResult(input))
-        case .unflag(let input): return .unflag(Self.mailResult(input))
-        case .move(let input): return .move(Self.mailResult(input, mailboxPath: input.archiveMailbox))
-        case .addLabel: return .addLabel
-        case .removeLabel: return .removeLabel
-        case .labelCommand: return .labelCommand
+        case .uploadNodeDraft(let input):
+            return .uploadNodeDraft(PlainpostNodeDraftUploadSemanticResult(draftID: input.draftID, state: .confirmed, message: nil))
         }
     }
 
@@ -156,6 +163,11 @@ public actor RuntimeServiceClientFake: PlainpostServiceClientProtocol {
         with error: PlainpostServiceClientError
     ) {
         nextOperationFailure = (kind, error)
+    }
+
+    /// The operations performed so far, with their payloads (the snapshot keeps only kinds).
+    public func performedOperations() -> [PlainpostForegroundOperation] {
+        foregroundOperations
     }
 
     public func snapshot() -> Snapshot {
@@ -198,19 +210,14 @@ public actor RuntimeServiceClientFake: PlainpostServiceClientProtocol {
         case .replaceAccountCredentials: .replaceAccountCredentials
         case .googleAccountAdd: .googleAccountAdd
         case .replaceGoogleAccountCredential: .replaceGoogleAccountCredential
+        case .microsoftAccountAdd: .microsoftAccountAdd
+        case .replaceMicrosoftAccountCredential: .replaceMicrosoftAccountCredential
+        case .switchGoogleAccountToAppPassword: .switchGoogleAccountToAppPassword
         case .deleteAccount: .deleteAccount
         case .deliverDirectDraft: .deliverDirectDraft
         case .deliverBrowserReply: .deliverBrowserReply
-        case .archive: .archive
         case .delete: .delete
-        case .markRead: .markRead
-        case .markUnread: .markUnread
-        case .flag: .flag
-        case .unflag: .unflag
-        case .move: .move
-        case .addLabel: .addLabel
-        case .removeLabel: .removeLabel
-        case .labelCommand: .labelCommand
+        case .uploadNodeDraft: .uploadNodeDraft
         }
     }
 }
@@ -264,6 +271,10 @@ public final class InMemoryAppRuntimeDependencies:
     private let constructionLock = NSLock()
     private var constructionCalls = 0
     public let deviceNodeMail: (any DeviceNodeMailBridging)?
+    /// When set, the mailbox action handler the runtime gets, in place of the IMAP-backed one.
+    public var inboxMailActionHandler: (any InboxMailActionHandling)?
+    /// When set, the app's Node session sender (the iPhone's in-process broker in production).
+    public var nodeAppSender: (any NodeSessionRequestSending)?
 
     public var constructionCallCount: Int {
         constructionLock.withLock { constructionCalls }
@@ -296,23 +307,6 @@ public final class InMemoryAppRuntimeDependencies:
         )
     }
 
-    public func makeOperationRuntime(
-        store: SQLiteMailStore,
-        allowedJobKinds: Set<PlainpostOperationKind>,
-        selectedDirectAccountID: AccountID?,
-        expectedDirectSourceGeneration: Int64?
-    ) -> LocalOperationRuntime {
-        recordConstruction()
-        return LocalOperationRuntime(
-            store: store,
-            credentials: credentials,
-            allowedJobKinds: allowedJobKinds,
-            selectedDirectAccountID: selectedDirectAccountID,
-            expectedDirectSourceGeneration: expectedDirectSourceGeneration,
-            requireSelectedDirectClaimScope: true
-        )
-    }
-
     public func makeAccountSetupHandler(
         store: SQLiteMailStore,
         inboxSyncOrchestrator: any AccountInboxSyncOrchestrating
@@ -329,7 +323,8 @@ public final class InMemoryAppRuntimeDependencies:
     public func saveAccountCredentials(
         accountID: AccountID,
         imapPassword: String,
-        smtpPassword: String
+        smtpPassword: String,
+        store: SQLiteMailStore
     ) async throws {
         recordConstruction()
         try await credentials.store(
@@ -346,16 +341,19 @@ public final class InMemoryAppRuntimeDependencies:
         )
     }
 
-    public func makeInboxMailActionHandler(
-        store: SQLiteMailStore,
-        mailboxFlagScheduler: any MailboxFlagScheduling
-    ) -> any InboxMailActionHandling {
+    public func makeInboxMailActionHandler(store: SQLiteMailStore) -> any InboxMailActionHandling {
         recordConstruction()
-        return InMemoryRuntimeInboxMailActionHandler(
-            store: store,
-            credentials: credentials,
-            mailboxFlagScheduler: mailboxFlagScheduler
-        )
+        if let inboxMailActionHandler { return inboxMailActionHandler }
+        return InboxMailActionService(store: store)
+    }
+
+    /// When set, the runtime's Node mail writer (a real bridge's, `DeviceNodeMailBridge.writer`).
+    public var nodeMailWriter: (any NodeHostMailWriting)?
+
+    /// The tests' Node mail writes go through the store's DEBUG-only Swift writer unless one is set
+    /// (the apps' runtime gets the core's, or the refusing one; R4-F4).
+    public func nodeMailStoreWriter(store: SQLiteMailStore) -> any NodeHostMailWriting {
+        nodeMailWriter ?? store
     }
 
     private func recordConstruction() {
@@ -365,110 +363,11 @@ public final class InMemoryAppRuntimeDependencies:
     }
 }
 
-private final class InMemoryRuntimeDirectComposerSender:
-    DirectComposerSending,
-    @unchecked Sendable
-{
-    private let deliveryService: LocalDraftDeliveryService
-    private let actor = Actor(
-        id: "local-user",
-        kind: .user,
-        displayName: "Local User",
-        permissions: .guiUser
-    )
-
-    init(
-        store: SQLiteMailStore,
-        credentials: InMemoryCredentialVault
-    ) {
-        self.deliveryService = LocalDraftDeliveryService(
-            store: store,
-            credentials: credentials
-        )
-    }
+/// Sends nothing: Direct sends are the mail core's (P4-g); runtime tests that send use a core.
+private final class InMemoryRuntimeDirectComposerSender: DirectComposerSending, @unchecked Sendable {
+    init(store: SQLiteMailStore, credentials: InMemoryCredentialVault) {}
 
     func send(draft: Draft) async throws -> DirectComposerSendResult {
-        let result = try await deliveryService.deliver(
-            draftID: draft.id,
-            expectedHash: draft.contentHash,
-            actor: actor
-        )
-        return DirectComposerSendResult(
-            messageID: result.messageID,
-            remoteSentCopyAppended: result.remoteSentCopyAppended
-        )
-    }
-}
-
-private final class InMemoryRuntimeInboxMailActionHandler:
-    InboxMailActionHandling,
-    @unchecked Sendable
-{
-    private let store: SQLiteMailStore
-    private let credentials: InMemoryCredentialVault
-    private let mailboxFlagScheduler: any MailboxFlagScheduling
-
-    init(
-        store: SQLiteMailStore,
-        credentials: InMemoryCredentialVault,
-        mailboxFlagScheduler: any MailboxFlagScheduling
-    ) {
-        self.store = store
-        self.credentials = credentials
-        self.mailboxFlagScheduler = mailboxFlagScheduler
-    }
-
-    func perform(
-        _ action: InboxMailAction,
-        messageID: MessageID
-    ) async throws -> InboxMailActionResult {
-        if action == .markRead || action == .markUnread {
-            return try await InboxMailActionService(
-                store: store,
-                mailboxFlagScheduler: mailboxFlagScheduler
-            ).perform(action, messageID: messageID)
-        }
-
-        let store = self.store
-        let credentials = self.credentials
-        let mailboxFlagScheduler = self.mailboxFlagScheduler
-        return try await Task.detached(priority: .utility) {
-            guard let account = store.accounts.first else {
-                return try await InboxMailActionService(
-                    store: store,
-                    mailboxFlagScheduler: mailboxFlagScheduler
-                ).perform(action, messageID: messageID)
-            }
-            guard let passwordData = try await credentials.load(
-                CredentialRecordKey(
-                    rawValue: "account:\(account.id.rawValue):imap-password"
-                )
-            ) else {
-                throw PlainpostError.validationFailed(
-                    "IMAP credentials are not available."
-                )
-            }
-            guard let password = String(
-                data: passwordData,
-                encoding: .utf8
-            ) else {
-                throw CredentialVaultError.ciphertextInvalid
-            }
-
-            let imapClient = MailTransportClientFactory.imapClient(
-                host: account.imapHost,
-                port: account.imapPort
-            )
-            try await imapClient.login(
-                username: account.username,
-                password: password
-            )
-            _ = try await imapClient.selectMailbox("INBOX")
-            return try await InboxMailActionService(
-                store: store,
-                imapClient: imapClient,
-                mailboxFlagScheduler: mailboxFlagScheduler
-            ).perform(action, messageID: messageID)
-        }.value
+        throw LocalOperationRuntime.mailRunsInCore
     }
 }

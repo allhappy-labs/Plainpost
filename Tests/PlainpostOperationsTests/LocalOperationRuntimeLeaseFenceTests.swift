@@ -4,8 +4,10 @@ import XCTest
 @testable import PlainpostDB
 @testable import PlainpostOperations
 @testable import PlainpostOperationRuntime
+import PlainpostCoreBridge
 import PlainpostSecrets
 import PlainpostTestSupport
+import PlainpostNodeSeeding
 
 /// A runtime claims a job, waits for its execution gate, then fences on the
 /// lease before running. These tests pin each outcome of that fence:
@@ -20,72 +22,6 @@ final class LocalOperationRuntimeLeaseFenceTests: XCTestCase {
 
     func testCancelledQueuedAdmissionRefundsOwnedLeaseForReleasingCaller() async throws {
         try await assertCancelledQueuedAdmission(releaseLease: true)
-    }
-
-    func testRemovingCancelledExclusiveWaiterAdmitsOtherAccountBeforeSyncHolderFinishes() async throws {
-        let fixture = try AdmissionFixture()
-        defer { fixture.remove() }
-        for job in fixture.jobs.dropFirst() { try fixture.store.requestJobCancellation(id: job.id) }
-        try fixture.store.cacheAccounts([PlainpostFixtures.personalAccount] + ["holding-account", "other-account"].map {
-            Account(id: AccountID($0), displayName: $0, email: EmailAddress("\($0)@example.com"),
-                    imapHost: "imap.example.com", smtpHost: "smtp.example.com")
-        })
-        func enqueueSync(_ account: String, priority: Int) throws -> PlainpostDurableJob {
-            let input = PlainpostInboxSyncInput(accountID: AccountID(account), trigger: .manual)
-            return try fixture.store.enqueueJob(PlainpostJobRequest(
-                kind: .inboxSync, payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-                priority: priority, maxAttempts: 1, idempotencyKey: account
-            ))
-        }
-        let holder = try enqueueSync("holding-account", priority: 200)
-        let successor = try enqueueSync("other-account", priority: 50)
-        let holderEntered = expectation(description: "First account holds a sync permit")
-        let successorEntered = expectation(description: "Other account runs before holder finishes")
-        let finishHolder = DispatchSemaphore(value: 0)
-        defer { finishHolder.signal() }
-        let log = ExecutionLog()
-        let runtime = LocalOperationRuntime(
-            store: fixture.store, credentials: InMemoryCredentialVault(),
-            beforeJobExecution: { job in
-                log.record(job.id)
-                if job.id == holder.id {
-                    holderEntered.fulfill()
-                    _ = finishHolder.wait(timeout: .now() + 10)
-                } else if job.id == successor.id {
-                    successorEntered.fulfill()
-                }
-                throw Sentinel()
-            }
-        )
-        let first = Task { try await runtime.processNextJobContinuingAfterFailure() }
-        await fulfillment(of: [holderEntered], timeout: 3)
-        let cancelled = expectation(description: "Cancelled exclusive admission returned before sync holder")
-        let second = Task {
-            let result: Result<PlainpostDurableJob, Error>
-            do {
-                result = .success(try await runtime.runUntilTerminalReleasingLeaseOnCancellation(jobID: fixture.jobs[0].id))
-            } catch { result = .failure(error) }
-            cancelled.fulfill()
-            return result
-        }
-        try await fixture.waitUntilClaimed(0)
-        second.cancel()
-        await fulfillment(of: [cancelled], timeout: 2)
-        // Admission must forget the cancelled exclusive waiter even while a
-        // different account still owns a permit. Keep its refunded row from
-        // being claimed again by the later drainer.
-        try fixture.store.requestJobCancellation(id: fixture.jobs[0].id)
-        let later = Task { try await runtime.processNextJobContinuingAfterFailure() }
-        await fulfillment(of: [successorEntered], timeout: 2)
-        finishHolder.signal()
-        _ = try await first.value
-        _ = try await later.value
-        switch await second.value {
-        case .failure(let error): XCTAssertTrue(error is CancellationError)
-        case .success: XCTFail("Expected cancelled exclusive admission to return.")
-        }
-        XCTAssertEqual(log.executedIDs, [holder.id, successor.id])
-        XCTAssertEqual(try fixture.store.job(id: fixture.jobs[0].id).attempt, 0)
     }
 
     func testCancellationAfterGrantBeforeExecutionReturnsPermitAndRefundsUnusedAttempt() async throws {
@@ -211,78 +147,6 @@ final class LocalOperationRuntimeLeaseFenceTests: XCTestCase {
         XCTAssertNil(stopped.leaseToken)
         let later = try await runtime.processNextJob()
         XCTAssertEqual(later?.id, fixture.jobs[1].id)
-    }
-
-    func testCancellationAfterSMTPDataPreservesSuccessfulDelivery() async throws {
-        try await assertCancellationAfterSMTPData(disconnectAfterData: false)
-    }
-
-    func testCancellationAfterSMTPDataPreservesUncertainDelivery() async throws {
-        try await assertCancellationAfterSMTPData(disconnectAfterData: true)
-    }
-
-    func testCancellationDuringCredentialsBeforeSMTPAdmissionStillRefundsUnusedLease() async throws {
-        let fixture = try AdmissionFixture(nodeBacked: false)
-        defer { fixture.remove() }
-        let runtime = LocalOperationRuntime(store: fixture.store, credentials: CancelledAdmissionCredentials())
-        do {
-            _ = try await runtime.runUntilTerminalReleasingLeaseOnCancellation(jobID: fixture.jobs[0].id)
-            XCTFail("Expected cancellation from credential loading before SMTP admission.")
-        } catch { XCTAssertTrue(error is CancellationError) }
-        let stopped = try fixture.store.job(id: fixture.jobs[0].id)
-        XCTAssertEqual(stopped.state, .queued)
-        XCTAssertEqual(stopped.attempt, 0)
-        XCTAssertNil(stopped.leaseToken)
-        XCTAssertFalse(stopped.cancellationRequested)
-    }
-
-    private func assertCancellationAfterSMTPData(disconnectAfterData: Bool) async throws {
-        let dataReceived = expectation(description: "SMTP has received DATA before caller cancellation")
-        let finishData = DispatchSemaphore(value: 0)
-        let smtp = LocalSMTPServer(
-            username: "me@example.com", password: "synthetic-password", disconnectAfterData: disconnectAfterData,
-            onDataReceived: {
-                dataReceived.fulfill()
-                _ = finishData.wait(timeout: .now() + 10)
-            }
-        )
-        try await smtp.start()
-        defer { finishData.signal(); smtp.stop() }
-        let fixture = try AdmissionFixture(nodeBacked: false)
-        defer { fixture.remove() }
-        let account = Account(
-            id: PlainpostFixtures.personalAccount.id, displayName: "SMTP admission", email: EmailAddress("me@example.com"),
-            imapHost: "127.0.0.1", smtpHost: "127.0.0.1", smtpPort: smtp.port
-        )
-        try fixture.store.cacheAccounts([account])
-        let vault = InMemoryCredentialVault()
-        try await vault.store(
-            Data("synthetic-password".utf8), for: CredentialRecordKey(rawValue: "account:\(account.id.rawValue):smtp-password")
-        )
-        let runtime = LocalOperationRuntime(store: fixture.store, credentials: vault)
-        let running = Task {
-            try await runtime.runUntilTerminalReleasingLeaseOnCancellation(jobID: fixture.jobs[0].id)
-        }
-        await fulfillment(of: [dataReceived], timeout: 5)
-        running.cancel()
-        finishData.signal()
-        do {
-            let completed = try await running.value
-            XCTAssertFalse(disconnectAfterData)
-            XCTAssertEqual(completed.state, .completed)
-        } catch {
-            XCTAssertTrue(disconnectAfterData)
-            XCTAssertTrue(SMTPDeliveryAmbiguity.isAmbiguous(error))
-        }
-        let stopped = try fixture.store.job(id: fixture.jobs[0].id)
-        XCTAssertEqual(stopped.state, disconnectAfterData ? .deliveryUncertain : .completed)
-        XCTAssertEqual(stopped.attempt, 1)
-        XCTAssertNil(stopped.leaseToken)
-        XCTAssertFalse(stopped.cancellationRequested)
-        let input = try JSONDecoder().decode(PlainpostApprovalDecisionInput.self, from: Data(stopped.payloadJSON.utf8))
-        XCTAssertEqual(try fixture.store.sendRequest(id: input.requestID).status, disconnectAfterData ? .deliveryUncertain : .sent)
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1)
     }
 
     private func assertCancelledQueuedAdmission(releaseLease: Bool) async throws {
@@ -695,13 +559,4 @@ actor AdmissionProvider {
         held?.resume()
         held = nil
     }
-}
-
-private struct CancelledAdmissionCredentials: CredentialVault {
-    func load(_ key: CredentialRecordKey) async throws -> Data? { throw CancellationError() }
-    func store(_ secret: Data, for key: CredentialRecordKey) async throws { throw CancellationError() }
-    func remove(_ key: CredentialRecordKey) async throws { throw CancellationError() }
-    func loadOrCreate(
-        _ keys: [CredentialRecordKey], create: @escaping @Sendable () throws -> [Data]
-    ) async throws -> [Data?] { throw CancellationError() }
 }

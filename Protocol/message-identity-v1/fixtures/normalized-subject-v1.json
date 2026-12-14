@@ -1,0 +1,158 @@
+{
+  "kind": "message-identity-v1.vectors",
+  "schemaVersion": 1,
+  "description": "MailThreading.normalizedSubject: trimmed, leading Re/Fw/Fwd prefixes (any case, optional [n], \\s around the colon) removed, trimmed, lowercased; it keys the fallback thread and the thread's subject. Captured from Swift; readers: Tests/PlainpostDBTests/MessageIdentityVectorTests.swift, Services/PlainpostGo/core/policy/threading/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "subject-plain",
+      "doc": "A plain subject lowercases.",
+      "input": {
+        "subject": "Quarterly Report"
+      },
+      "expect": {
+        "normalizedSubject": "quarterly report"
+      }
+    },
+    {
+      "id": "subject-re",
+      "doc": "Re: goes.",
+      "input": {
+        "subject": "Re: Quarterly Report"
+      },
+      "expect": {
+        "normalizedSubject": "quarterly report"
+      }
+    },
+    {
+      "id": "subject-repeated-prefixes",
+      "doc": "Every leading prefix goes.",
+      "input": {
+        "subject": "RE: Fwd: fw: Re:Quarterly Report"
+      },
+      "expect": {
+        "normalizedSubject": "quarterly report"
+      }
+    },
+    {
+      "id": "subject-counted",
+      "doc": "A bracketed count goes with its prefix.",
+      "input": {
+        "subject": "Re[3]: Quarterly Report"
+      },
+      "expect": {
+        "normalizedSubject": "quarterly report"
+      }
+    },
+    {
+      "id": "subject-spaced-colon",
+      "doc": "Spaces around the colon.",
+      "input": {
+        "subject": "Fwd :  Quarterly Report"
+      },
+      "expect": {
+        "normalizedSubject": "quarterly report"
+      }
+    },
+    {
+      "id": "subject-prefix-not-word",
+      "doc": "A word starting with re isn't a prefix.",
+      "input": {
+        "subject": "Report: Q3"
+      },
+      "expect": {
+        "normalizedSubject": "report: q3"
+      }
+    },
+    {
+      "id": "subject-inner-re-kept",
+      "doc": "A prefix after the start stays.",
+      "input": {
+        "subject": "Quarterly Re: Report"
+      },
+      "expect": {
+        "normalizedSubject": "quarterly re: report"
+      }
+    },
+    {
+      "id": "subject-only-prefix",
+      "doc": "A subject that is only a prefix is empty.",
+      "input": {
+        "subject": "Re:"
+      },
+      "expect": {
+        "normalizedSubject": ""
+      }
+    },
+    {
+      "id": "subject-trims",
+      "doc": "Surrounding whitespace and line breaks are trimmed.",
+      "input": {
+        "subject": "\t Re: Hello \r\n"
+      },
+      "expect": {
+        "normalizedSubject": "hello"
+      }
+    },
+    {
+      "id": "subject-nbsp",
+      "doc": "A no-break space counts as \\s and as whitespace.",
+      "input": {
+        "subject": "Re: Hello "
+      },
+      "expect": {
+        "normalizedSubject": "hello"
+      }
+    },
+    {
+      "id": "subject-ideographic-space",
+      "doc": "U+3000 is \\s between prefix parts.",
+      "input": {
+        "subject": "Re　:　Hello"
+      },
+      "expect": {
+        "normalizedSubject": "hello"
+      }
+    },
+    {
+      "id": "subject-localised-prefix-kept",
+      "doc": "Localised prefixes (AW:, SV:) aren't removed.",
+      "input": {
+        "subject": "AW: Hallo"
+      },
+      "expect": {
+        "normalizedSubject": "aw: hallo"
+      }
+    },
+    {
+      "id": "subject-bracket-tag-kept",
+      "doc": "A list tag before the prefix stops the prefix match.",
+      "input": {
+        "subject": "[list] Re: Hello"
+      },
+      "expect": {
+        "normalizedSubject": "[list] re: hello"
+      }
+    },
+    {
+      "id": "subject-dotted-capital-i",
+      "doc": "İ lowercases to i plus a combining dot.",
+      "input": {
+        "subject": "Re: İzmir"
+      },
+      "expect": {
+        "normalizedSubject": "i̇zmir"
+      }
+    },
+    {
+      "id": "subject-zero-width-space",
+      "doc": "U+200B at the ends is trimmed.",
+      "input": {
+        "subject": "​Re: Hello​"
+      },
+      "expect": {
+        "normalizedSubject": "hello"
+      }
+    }
+  ]
+}

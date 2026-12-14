@@ -1,0 +1,25 @@
+From: Billing <billing@vendor.example.test>
+To: me@example.test
+Subject: Invoice 2026-10
+Date: Fri, 02 Oct 2026 09:30:00 +0000
+Message-ID: <invoice-3@vendor.example.test>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="mixed-boundary-3"
+
+--mixed-boundary-3
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Your invoice for October is attached.
+--mixed-boundary-3
+Content-Type: application/pdf; name="invoice-2026-10.pdf"
+Content-Disposition: attachment; filename="invoice-2026-10.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2Jq
+CjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2Jq
+CjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAyMDAg
+MTAwXSA+PgplbmRvYmoKeHJlZgowIDQKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAw
+MDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAp0cmFpbGVyCjw8
+IC9TaXplIDQgL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjE4NgolJUVPRgo=
+--mixed-boundary-3--

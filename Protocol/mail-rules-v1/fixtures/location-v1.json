@@ -1,0 +1,253 @@
+{
+  "kind": "mail-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Where a scope's rules run, as one answer for Rules & Labels (issue #82): the pass and the scope's accounts (each as routing-v1's source) in, device, node, nodeAndDevice, or none with a reason out. Each account is routed as routing-v1 says (Route); a none answer names nodeLacksFeature before checkFailed before connecting, so 'Your server needs an update' is said only when a Node was read and lacks rules.v1, and a Node not read yet says it is connecting. Go reads it in core/policy/rules (TestVectorRuleLocation, Locate); the core answers it as MailRuleRoutesResult.location. Swift: PlainpostOperationsTests MailRuleRoutingVectorTests, each account seeded as routing-v1's and the location read from the core's MailRuleRoutes; Rules & Labels maps it to copy.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "location-direct-only",
+      "doc": "Every account in scope is Direct: the rule runs on this device (no note).",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "direct"
+          },
+          {
+            "source": "direct"
+          }
+        ]
+      },
+      "expect": {
+        "route": "device"
+      }
+    },
+    {
+      "id": "location-node-only",
+      "doc": "Every account's Node runs rules: 'Runs on your server'.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "route": "node"
+      }
+    },
+    {
+      "id": "location-node-and-device",
+      "doc": "Some of each: 'Runs on your server and on this device'.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "direct"
+          },
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "route": "nodeAndDevice"
+      }
+    },
+    {
+      "id": "location-fallback-still-node",
+      "doc": "A fallback account's Node still runs its rules.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "fallback",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "route": "node"
+      }
+    },
+    {
+      "id": "location-connecting",
+      "doc": "Issue #82: the Node's capabilities weren't read yet. Not 'needs an update': a connecting state.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": null
+          }
+        ]
+      },
+      "expect": {
+        "route": "none",
+        "reason": "connecting"
+      }
+    },
+    {
+      "id": "location-connecting-beside-direct",
+      "doc": "One account connecting is enough: the rule doesn't run everywhere yet.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "direct"
+          },
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": null
+          }
+        ]
+      },
+      "expect": {
+        "route": "none",
+        "reason": "connecting"
+      }
+    },
+    {
+      "id": "location-older-node",
+      "doc": "A Node that was read and lacks rules.v1: the server needs an update.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": [
+              "mail.v1"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "route": "none",
+        "reason": "nodeLacksFeature"
+      }
+    },
+    {
+      "id": "location-older-node-wins-over-connecting",
+      "doc": "A definite answer first: one Node needs an update, another is still connecting.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": null
+          },
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": [
+              "mail.v1"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "route": "none",
+        "reason": "nodeLacksFeature"
+      }
+    },
+    {
+      "id": "location-unknown-source",
+      "doc": "An unreadable source: the core couldn't check.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "unknown"
+          },
+          {
+            "source": "direct"
+          }
+        ]
+      },
+      "expect": {
+        "route": "none",
+        "reason": "checkFailed"
+      }
+    },
+    {
+      "id": "location-unknown-wins-over-connecting",
+      "doc": "checkFailed is said before connecting.",
+      "input": {
+        "pass": "existingMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "node",
+            "nodeCapabilities": null
+          },
+          {
+            "source": "unknown"
+          }
+        ]
+      },
+      "expect": {
+        "route": "none",
+        "reason": "checkFailed"
+      }
+    },
+    {
+      "id": "location-new-mail-fallback-older-node-on-device",
+      "doc": "New mail of a fallback account whose older Node runs none runs here.",
+      "input": {
+        "pass": "newMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "fallback",
+            "nodeCapabilities": [
+              "mail.v1"
+            ]
+          },
+          {
+            "source": "direct"
+          }
+        ]
+      },
+      "expect": {
+        "route": "device"
+      }
+    },
+    {
+      "id": "location-new-mail-connecting",
+      "doc": "New mail waits for the capability read too.",
+      "input": {
+        "pass": "newMail",
+        "accounts": [
+          {
+            "source": "nodeBacked",
+            "mode": "fallback",
+            "nodeCapabilities": null
+          }
+        ]
+      },
+      "expect": {
+        "route": "none",
+        "reason": "connecting"
+      }
+    }
+  ]
+}

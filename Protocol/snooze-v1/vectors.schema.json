@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/snooze-v1/vectors.schema.json",
+  "title": "snooze-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"].",
+  "$defs": {
+    "timestamp": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$" },
+    "utcSecond": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "mailboxID": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "mode": { "enum": ["standard", "if_no_reply", "regardless"] },
+    "snoozeState": { "enum": ["awaiting_folder", "active", "returning", "returned", "cancelled", "failed"] },
+    "ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageID", "rfcMessageID"],
+      "properties": { "messageID": { "type": "string", "minLength": 1 }, "rfcMessageID": { "type": "string" } }
+    },
+    "payload": {
+      "$comment": "A snooze_return payload's fields as the codecs read them (wire names message_id, subject, sender, manual, mode, conversation_key).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageID", "subject", "sender", "manual", "mode", "conversationKey"],
+      "properties": {
+        "messageID": { "type": "string", "minLength": 1 },
+        "subject": { "type": "string" },
+        "sender": { "type": "string" },
+        "manual": { "type": "boolean" },
+        "mode": { "$ref": "#/$defs/mode" },
+        "conversationKey": { "type": ["string", "null"] }
+      }
+    },
+    "payload-v1.input": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "payload"],
+          "properties": { "op": { "const": "encode" }, "payload": { "$ref": "#/$defs/payload" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "json"],
+          "properties": { "op": { "const": "decode" }, "json": { "type": "string" } }
+        }
+      ]
+    },
+    "payload-v1.expect": {
+      "$comment": "encode: the canonical bytes. decode: the payload read, or null when it is refused.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["json"], "properties": { "json": { "type": "string", "minLength": 2 } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["payload"],
+          "properties": { "payload": { "oneOf": [{ "$ref": "#/$defs/payload" }, { "type": "null" }] } }
+        }
+      ]
+    },
+    "recordSnooze": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jobID", "mailboxID", "threadID", "subject", "sender", "refs"],
+      "properties": {
+        "jobID": { "type": "string", "minLength": 1 },
+        "mailboxID": { "$ref": "#/$defs/mailboxID" },
+        "threadID": { "type": "string" },
+        "subject": { "type": "string" },
+        "sender": { "type": "string" },
+        "refs": { "type": "array", "items": { "$ref": "#/$defs/ref" } }
+      }
+    },
+    "return-record-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["snooze", "returnedAt"],
+      "properties": { "snooze": { "$ref": "#/$defs/recordSnooze" }, "returnedAt": { "$ref": "#/$defs/timestamp" } }
+    },
+    "return-record-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["json", "record"],
+      "properties": {
+        "json": { "type": "string", "minLength": 2 },
+        "record": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["jobID", "mailboxID", "threadID", "rfcMessageIDs", "subject", "sender", "returnedAt"],
+          "properties": {
+            "jobID": { "type": "string", "minLength": 1 },
+            "mailboxID": { "$ref": "#/$defs/mailboxID" },
+            "threadID": { "type": "string" },
+            "rfcMessageIDs": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^<.+>$" } },
+            "subject": { "type": "string" },
+            "sender": { "type": "string" },
+            "returnedAt": { "$ref": "#/$defs/utcSecond" }
+          }
+        }
+      }
+    },
+    "decision-v1.input": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "snooze", "message", "ownAddresses", "senderSilenced", "alreadyWoken"],
+          "properties": {
+            "op": { "const": "reply-wake" },
+            "snooze": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["state", "mailboxID", "mode", "earlyWake", "refs"],
+              "properties": {
+                "state": { "$ref": "#/$defs/snoozeState" },
+                "mailboxID": { "$ref": "#/$defs/mailboxID" },
+                "mode": { "$ref": "#/$defs/mode" },
+                "earlyWake": { "type": "boolean" },
+                "refs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ref" } }
+              }
+            },
+            "message": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["mailboxID", "inInbox", "inSent", "messageID", "rfcMessageID", "from"],
+              "properties": {
+                "mailboxID": { "$ref": "#/$defs/mailboxID" },
+                "inInbox": { "type": "boolean" },
+                "inSent": { "type": "boolean" },
+                "messageID": { "type": "string", "minLength": 1 },
+                "rfcMessageID": { "type": "string" },
+                "from": { "type": "string" },
+                "autoSubmitted": { "type": "boolean", "$comment": "an auto-reply or other machine mail (CAL-7); absent is false" }
+              }
+            },
+            "ownAddresses": { "type": "array", "items": { "type": "string" } },
+            "senderSilenced": { "type": "boolean" },
+            "alreadyWoken": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "dueAt", "now"],
+          "properties": {
+            "op": { "enum": ["schedule", "return-wait"] },
+            "dueAt": { "$ref": "#/$defs/utcSecond" },
+            "now": { "$ref": "#/$defs/utcSecond" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "state", "earlyWake", "manual"],
+          "properties": {
+            "op": { "const": "change-time" },
+            "state": { "$ref": "#/$defs/snoozeState" },
+            "earlyWake": { "type": "boolean" },
+            "manual": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "earlyWake", "wakeReason", "manual", "failed"],
+          "properties": {
+            "op": { "const": "return-outcome" },
+            "earlyWake": { "type": "boolean" },
+            "wakeReason": { "enum": ["", "reply"] },
+            "manual": { "type": "boolean" },
+            "failed": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "snooze", "returnedAt"],
+          "properties": {
+            "op": { "const": "reminder-record" },
+            "snooze": { "$ref": "#/$defs/recordSnooze" },
+            "returnedAt": { "$ref": "#/$defs/timestamp" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "state", "folderPath", "present", "gone", "held", "rescueHistory", "now"],
+          "properties": {
+            "op": { "const": "pause" },
+            "state": { "$ref": "#/$defs/snoozeState" },
+            "folderPath": { "type": "string" },
+            "present": { "type": "array", "items": { "$ref": "#/$defs/ref" } },
+            "gone": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "held": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+            "rescueHistory": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["messageID", "failures", "lastFailed"],
+                "properties": {
+                  "messageID": { "type": "string", "minLength": 1 },
+                  "failures": { "type": "integer", "minimum": 1 },
+                  "lastFailed": { "$ref": "#/$defs/utcSecond" }
+                }
+              }
+            },
+            "now": { "$ref": "#/$defs/utcSecond" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "ensure"],
+          "properties": {
+            "op": { "const": "first-snooze" },
+            "ensure": { "enum": ["ready", "refused", "not-synced", "not-ready", "transient"] }
+          }
+        },
+        {
+          "$comment": "The local variant (P6-d1g): how a Direct account's snooze on the device ends.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "end", "earlyWake", "wakeReason", "silenced"],
+          "properties": {
+            "op": { "const": "local-end" },
+            "end": { "enum": ["due", "reply", "cancel", "handedOff", "returnedNow"] },
+            "earlyWake": { "type": "boolean" },
+            "wakeReason": { "enum": ["", "reply"] },
+            "silenced": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "decision-v1.expect": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["wakes"], "properties": { "wakes": { "type": "boolean" } } },
+        { "type": "object", "additionalProperties": false, "required": ["allowed"], "properties": { "allowed": { "type": "boolean" } } },
+        { "type": "object", "additionalProperties": false, "required": ["defers"], "properties": { "defers": { "type": "boolean" } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["push", "record"],
+          "properties": { "push": { "type": "boolean" }, "record": { "type": "boolean" } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["json"], "properties": { "json": { "type": "null" } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ends", "rescue"],
+          "properties": { "ends": { "type": "boolean" }, "rescue": { "type": "array", "items": { "type": "string", "minLength": 1 } } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["step"], "properties": { "step": { "enum": ["start", "refuse", "wait"] } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unhide", "record", "notify", "markUnread"],
+          "properties": {
+            "unhide": { "type": "boolean" },
+            "record": { "type": "boolean" },
+            "notify": { "type": "boolean" },
+            "markUnread": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "target-v1.input": {
+      "$comment": "ScheduleMail's target of a snooze or Remind Me (core-api-v1 mailScheduleTarget's snooze member; the core's router builds the job from it).",
+      "type": "object", "additionalProperties": false, "required": ["kind", "target"],
+      "properties": {
+        "kind": { "enum": ["snooze", "remind"] },
+        "target": {
+          "type": "object", "additionalProperties": false, "required": ["snooze"],
+          "properties": {
+            "snooze": {
+              "type": "object", "additionalProperties": false, "required": ["messageID", "subject", "sender"],
+              "properties": {
+                "messageID": { "type": "string" }, "subject": { "type": "string" }, "sender": { "type": "string" },
+                "mode": { "$ref": "#/$defs/mode" }, "conversationKey": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "target-v1.expect": {
+      "$comment": "Accepted: the Node job's kind and its exact payload bytes, and the device job's kind. Refused: the target isn't its kind's or misses what it needs.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["nodeJobKind", "deviceJobKind", "payload"],
+          "properties": { "nodeJobKind": { "type": "string", "minLength": 1 }, "deviceJobKind": { "type": "string", "minLength": 1 }, "payload": { "type": "string", "minLength": 2 } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["refused"], "properties": { "refused": { "const": true } } }
+      ]
+    }
+  }
+}

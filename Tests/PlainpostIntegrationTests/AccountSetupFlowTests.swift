@@ -1,11 +1,26 @@
 import XCTest
+import PlainpostCoreBridge
 @testable import PlainpostAccounts
 @testable import PlainpostCore
 @testable import PlainpostDB
+import PlainpostProtocolTypes
+import PlainpostRuntimeTestSupport
 import PlainpostSecrets
 import PlainpostTestSupport
+import GRDB
 
+/// Account setup through the core's registry calls (core-account-registry CR-6): adding an account is `AddAccount`
+/// (the core checks the IMAP and SMTP logins, puts the credentials into the vault once and writes the account), new
+/// passwords are `UpdateAccount`. The core's calls are stood in for by `SeedingAccountRegistry` on a seeding store;
+/// the iPhone's real writer core runs them in `IOSDirectMailLifecycleTests`. Swift no longer writes or rolls back
+/// vault records itself, so the tests of that rollback went with it (the core's `putSecrets` runs after the check).
 final class AccountSetupFlowTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // Sends go through the process's core (ProviderTransportRuntime).
+        PlainpostCoreRuntime.startForTesting()
+    }
+
     func testICloudProviderUsesFullAddressAndOneAppSpecificPassword() {
         let request = MailProviderProfile.icloud.makeRequest(
             displayName: "Personal",
@@ -28,7 +43,7 @@ final class AccountSetupFlowTests: XCTestCase {
     }
 
     func testICloudDirectSetupPublishesReopenableAccountAndBothCredentialRecords() async throws {
-        let fixture = try AccountSetupFixture(deleteFails: false, publishDirectMailSource: true)
+        let fixture = try AccountSetupFixture(publishDirectMailSource: true)
         defer { fixture.cleanup() }
         let request = MailProviderProfile.icloud.makeRequest(
             displayName: "Personal", email: EmailAddress("person@icloud.com"),
@@ -47,28 +62,6 @@ final class AccountSetupFlowTests: XCTestCase {
         let storedSMTP = try await fixture.credentials.load(smtpKey)
         XCTAssertEqual(storedIMAP, Data("abcdefghijklmnop".utf8))
         XCTAssertEqual(storedSMTP, Data("abcdefghijklmnop".utf8))
-    }
-
-    func testICloudFailedSecondCredentialWriteLeavesNoPublishedAccountOrSecret() async throws {
-        let credentials = FaultingCredentialVault(initial: [:], failingStoreCall: 2)
-        let fixture = try AccountSetupFixture(
-            deleteFails: false, credentials: credentials, publishDirectMailSource: true
-        )
-        defer { fixture.cleanup() }
-        let request = MailProviderProfile.icloud.makeRequest(
-            displayName: "Personal", email: EmailAddress("person@icloud.com"),
-            appPassword: "abcd efgh ijkl mnop"
-        )
-
-        await XCTAssertThrowsErrorAsync { _ = try await fixture.service.addAccount(request) }
-
-        let accountID = AccountID.stableAccountID(email: request.email)
-        XCTAssertTrue(fixture.store.accounts.isEmpty)
-        XCTAssertNil(try fixture.store.explicitMailSource(accountID: accountID))
-        let storedIMAP = try await credentials.load(CredentialRecordKey(rawValue: "account:\(accountID.rawValue):imap-password"))
-        let storedSMTP = try await credentials.load(CredentialRecordKey(rawValue: "account:\(accountID.rawValue):smtp-password"))
-        XCTAssertNil(storedIMAP)
-        XCTAssertNil(storedSMTP)
     }
 
     func testICloudCredentialReplacementRequiresSameAppSpecificPassword() async throws {
@@ -175,178 +168,99 @@ final class AccountSetupFlowTests: XCTestCase {
     }
 
     func testAddsVerifiedAccountToSQLiteAndVaultWithoutPlaintextSecrets() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
+        let fixture = try AccountSetupFixture()
+        defer { fixture.cleanup() }
+        let imapPort: UInt16 = 1143
+        let request = AccountSetupRequest(
+            displayName: "Personal", email: EmailAddress("me@example.com"),
+            imapHost: "127.0.0.1", imapPort: imapPort, smtpHost: "127.0.0.1", smtpPort: 2525,
+            username: "me@example.com", imapPassword: "imap-secret", smtpPassword: "smtp-secret")
 
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-account-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let result = try await fixture.service.addAccount(request)
 
-        let credentials = InMemoryCredentialVault()
-
-        let store = try SQLiteMailStore(path: dbURL.path)
-        let service = AccountSetupService(store: store, credentials: credentials)
-
-        let result = try await service.addAccount(
-            AccountSetupRequest(
-                displayName: "Personal",
-                email: EmailAddress("me@example.com"),
-                imapHost: "127.0.0.1",
-                imapPort: imap.port,
-                smtpHost: "127.0.0.1",
-                smtpPort: smtp.port,
-                username: "me@example.com",
-                imapPassword: "imap-secret",
-                smtpPassword: "smtp-secret"
-            )
-        )
-
-        XCTAssertEqual(result.account.id, AccountID("acc_me_example_com"))
+        XCTAssertEqual(result.account.id, AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal))
         XCTAssertTrue(result.imapVerified)
         XCTAssertTrue(result.smtpVerified)
-
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
+        let reloaded = try SQLiteMailStore(path: fixture.dbURL.path)
         try reloaded.migrate()
         XCTAssertEqual(reloaded.accounts, [result.account])
-        XCTAssertEqual(reloaded.accounts[0].imapPort, imap.port)
-        XCTAssertEqual(reloaded.accounts[0].smtpPort, smtp.port)
+        XCTAssertEqual(reloaded.accounts[0].imapPort, imapPort)
+        XCTAssertEqual(reloaded.accounts[0].smtpPort, 2525)
+        XCTAssertEqual(fixture.checks.logins, [.init(
+            imapHost: "127.0.0.1", imapPort: Int(imapPort), smtpHost: "127.0.0.1", smtpPort: 2525,
+            username: "me@example.com", credentials: .password(.init(imapPassword: "imap-secret", smtpPassword: "smtp-secret")))])
+        XCTAssertEqual(fixture.syncer.reasons, [.accountSetup])
         XCTAssertEqual(reloaded.mailboxes.map(\.path), ["INBOX"])
-
         XCTAssertEqual(try reloaded.accountAuthentication(accountID: result.account.id).method, .password)
         XCTAssertEqual(try reloaded.accountAuthentication(accountID: result.account.id).state, .ready)
 
-        let storedIMAP = try await credentials.load(
-            CredentialRecordKey(rawValue: "account:acc_me_example_com:imap-password")
-        )
-        let storedSMTP = try await credentials.load(
-            CredentialRecordKey(rawValue: "account:acc_me_example_com:smtp-password")
-        )
+        let storedIMAP = try await fixture.credentials.load(MailCredentialKeys.imapPassword(result.account.id))
+        let storedSMTP = try await fixture.credentials.load(MailCredentialKeys.smtpPassword(result.account.id))
         XCTAssertEqual(storedIMAP, Data("imap-secret".utf8))
         XCTAssertEqual(storedSMTP, Data("smtp-secret".utf8))
 
-        let sqliteBytes = try Data(contentsOf: dbURL)
-        let sqliteText = String(decoding: sqliteBytes, as: UTF8.self)
-        XCTAssertFalse(sqliteText.contains("imap-secret"))
-        XCTAssertFalse(sqliteText.contains("smtp-secret"))
-    }
-
-    func testAccountSetupDeletesMarkedVerificationDeliveryBeforeInitialSync() async throws {
-        let fixture = try AccountSetupFixture(deleteFails: false)
-        defer { fixture.cleanup() }
-
-        let result = try await fixture.service.addAccount(fixture.request)
-
-        XCTAssertTrue(result.smtpVerified)
-        XCTAssertEqual(fixture.imap.deletedUIDs, [8])
-        XCTAssertTrue(fixture.smtp.data?.contains("X-Plainpost-Account-Verification: v1") == true)
-        XCTAssertEqual(fixture.syncer.reasons, [.accountSetup])
-        XCTAssertEqual(fixture.syncer.deletedUIDSnapshots, [[8]])
-    }
-
-    func testAccountSetupContinuesSilentlyWhenVerificationDeleteFails() async throws {
-        let fixture = try AccountSetupFixture(deleteFails: true)
-        defer { fixture.cleanup() }
-
-        let result = try await fixture.service.addAccount(fixture.request)
-
-        XCTAssertEqual(result.account.email, EmailAddress("me@example.com"))
-        XCTAssertTrue(result.smtpVerified)
-        XCTAssertEqual(fixture.store.accounts.map(\.id), [result.account.id])
-        XCTAssertEqual(fixture.syncer.reasons, [.accountSetup])
-        XCTAssertEqual(fixture.syncer.deletedUIDSnapshots, [[]])
-    }
-
-    func testSecondVaultWriteFailureRestoresPreexistingCredentialsAndLeavesNoMetadata() async throws {
-        let imapKey = CredentialRecordKey(
-            rawValue: "account:acc_me_example_com:imap-password"
-        )
-        let smtpKey = CredentialRecordKey(
-            rawValue: "account:acc_me_example_com:smtp-password"
-        )
-        let credentials = FaultingCredentialVault(
-            initial: [
-                imapKey: Data("old-imap".utf8),
-                smtpKey: Data("old-smtp".utf8),
-            ],
-            failingStoreCall: 2
-        )
-        let fixture = try AccountSetupFixture(
-            deleteFails: false,
-            credentials: credentials
-        )
-        defer { fixture.cleanup() }
-
-        await XCTAssertThrowsErrorAsync {
-            _ = try await fixture.service.addAccount(fixture.request)
+        for file in [fixture.dbURL.path, try XCTUnwrap(fixture.store.coreStorePath)] {
+            let text = String(decoding: try Data(contentsOf: URL(fileURLWithPath: file)), as: UTF8.self)
+            XCTAssertFalse(text.contains("imap-secret"), file)
+            XCTAssertFalse(text.contains("smtp-secret"), file)
         }
-
-        let restoredIMAP = try await credentials.load(imapKey)
-        let restoredSMTP = try await credentials.load(smtpKey)
-        XCTAssertEqual(restoredIMAP, Data("old-imap".utf8))
-        XCTAssertEqual(restoredSMTP, Data("old-smtp".utf8))
-        XCTAssertTrue(fixture.store.accounts.isEmpty)
-        XCTAssertTrue(fixture.store.mailboxes.isEmpty)
     }
 
-    func testMetadataWriteFailureRemovesNewVaultRecordsAndRollsBackAccount() async throws {
+    /// Setup is the core's `AddAccount` with the typed login, then the first sync. Setup sends no verification
+    /// message any more: the core checks the SMTP login itself (`ProbeSMTP`).
+    func testAccountSetupIsTheCoresAddAccountThenTheFirstSync() async throws {
+        let fixture = try AccountSetupFixture()
+        defer { fixture.cleanup() }
+
+        let result = try await fixture.service.addAccount(fixture.request)
+
+        XCTAssertTrue(result.imapVerified)
+        XCTAssertTrue(result.smtpVerified)
+        XCTAssertEqual(fixture.checks.logins.map(\.username), ["custom-login"])
+        XCTAssertEqual(fixture.registry.calls, ["add \(result.account.id.rawValue)"])
+        XCTAssertNil(fixture.smtp.data, "no self-send")
+        XCTAssertEqual(fixture.syncer.reasons, [.accountSetup])
+    }
+
+    /// A refused login (the core's check) adds nothing and starts no sync.
+    func testARefusedLoginAddsNothing() async throws {
+        let fixture = try AccountSetupFixture(publishDirectMailSource: true, refuse: true)
+        defer { fixture.cleanup() }
+
+        await XCTAssertThrowsErrorAsync { _ = try await fixture.service.addAccount(fixture.request) }
+
+        XCTAssertTrue(fixture.store.accounts.isEmpty)
+        XCTAssertTrue(fixture.syncer.reasons.isEmpty)
+        let stored = try await fixture.credentials.load(MailCredentialKeys.imapPassword(
+            AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal)))
+        XCTAssertNil(stored)
+    }
+
+    /// Without the mail core (no IMAP check) setup refuses before storing anything.
+    func testAccountSetupWithoutTheMailCoreRefusesBeforeAnyChange() async throws {
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-account")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let credentials = InMemoryCredentialVault()
-        let fixture = try AccountSetupFixture(
-            deleteFails: false,
-            credentials: credentials
-        )
+        let store = try SQLiteMailStore(path: dbURL.path)
+        let service = AccountSetupService(store: store, credentials: credentials)
+        let fixture = try AccountSetupFixture()
         defer { fixture.cleanup() }
-        try fixture.store.migrate()
-        try await fixture.store.databasePool.write { database in
-            try database.execute(
-                sql: """
-                    CREATE TRIGGER fail_account_setup
-                    BEFORE INSERT ON accounts
-                    BEGIN
-                        SELECT RAISE(FAIL, 'injected account metadata failure');
-                    END
-                    """
-            )
-        }
 
-        await XCTAssertThrowsErrorAsync {
-            _ = try await fixture.service.addAccount(fixture.request)
-        }
+        await XCTAssertThrowsErrorAsync { _ = try await service.addAccount(fixture.request) }
 
-        let imap = try await credentials.load(
-            CredentialRecordKey(rawValue: "account:acc_me_example_com:imap-password")
-        )
-        let smtp = try await credentials.load(
-            CredentialRecordKey(rawValue: "account:acc_me_example_com:smtp-password")
-        )
-        XCTAssertNil(imap)
-        XCTAssertNil(smtp)
-        XCTAssertTrue(fixture.store.accounts.isEmpty)
-        XCTAssertTrue(fixture.store.mailboxes.isEmpty)
+        try store.migrate()
+        XCTAssertTrue(store.accounts.isEmpty)
+        let stored = try await credentials.load(CredentialRecordKey(rawValue: "account:\(AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal).rawValue):imap-password"))
+        XCTAssertNil(stored)
     }
 
     func testDirectSetupPublishesPasswordAuthenticationWithoutSeparateAuthWrite() async throws {
-        let fixture = try AccountSetupFixture(deleteFails: false, publishDirectMailSource: true)
+        let fixture = try AccountSetupFixture(publishDirectMailSource: true)
         defer { fixture.cleanup() }
         try fixture.store.migrate()
-        try await fixture.store.databasePool.write { database in
-            try database.execute(sql: """
-                CREATE TRIGGER fail_auth_write
-                BEFORE INSERT ON account_authentication
-                BEGIN
-                    SELECT RAISE(FAIL, 'injected authentication write failure');
-                END
-                """)
-        }
+        // The app DB has no authentication table to write (CR-10): the sign-in method is the registry's.
+        let tables = try await fixture.store.databasePool.read { try String.fetchAll($0, sql: "SELECT name FROM main.sqlite_master WHERE name = 'account_authentication'") }
+        XCTAssertEqual(tables, [])
 
         let result = try await fixture.service.addAccount(fixture.request)
 
@@ -355,41 +269,6 @@ final class AccountSetupFlowTests: XCTestCase {
         XCTAssertEqual(try fixture.store.accountAuthentication(accountID: result.account.id).method, .password)
         XCTAssertEqual(try fixture.store.explicitMailSource(accountID: result.account.id)?.kind, .direct)
         XCTAssertEqual(fixture.syncer.reasons, [.accountSetup])
-    }
-
-    func testDirectSetupRefreshTokenRemovalFailureLeavesNoPublishedAccount() async throws {
-        let accountID = AccountID("acc_me_example_com")
-        let imapKey = CredentialRecordKey(rawValue: "account:acc_me_example_com:imap-password")
-        let smtpKey = CredentialRecordKey(rawValue: "account:acc_me_example_com:smtp-password")
-        let refreshKey = MailCredentialKeys.googleRefreshToken(accountID)
-        let credentials = FaultingCredentialVault(
-            initial: [
-                imapKey: Data("old-imap".utf8),
-                smtpKey: Data("old-smtp".utf8),
-                refreshKey: Data("old-refresh".utf8),
-            ],
-            failingStoreCall: .max,
-            failingRemoveKey: refreshKey
-        )
-        let fixture = try AccountSetupFixture(
-            deleteFails: false, credentials: credentials, publishDirectMailSource: true
-        )
-        defer { fixture.cleanup() }
-
-        await XCTAssertThrowsErrorAsync {
-            _ = try await fixture.service.addAccount(fixture.request)
-        }
-
-        XCTAssertTrue(fixture.store.accounts.isEmpty)
-        XCTAssertTrue(fixture.store.mailboxes.isEmpty)
-        XCTAssertNil(try fixture.store.explicitMailSource(accountID: accountID))
-        let restoredIMAP = try await credentials.load(imapKey)
-        let restoredSMTP = try await credentials.load(smtpKey)
-        let restoredRefresh = try await credentials.load(refreshKey)
-        XCTAssertEqual(restoredIMAP, Data("old-imap".utf8))
-        XCTAssertEqual(restoredSMTP, Data("old-smtp".utf8))
-        XCTAssertEqual(restoredRefresh, Data("old-refresh".utf8))
-        XCTAssertTrue(fixture.syncer.reasons.isEmpty)
     }
 
     func testGmailProviderMatchesCanonicalEndpointsCaseInsensitively() {
@@ -510,128 +389,6 @@ final class AccountSetupFlowTests: XCTestCase {
         XCTAssertEqual(storedSMTP, Data("old-smtp".utf8))
     }
 
-    func testReplacementRestoresBothGmailCredentialsWhenSecondVaultWriteFails() async throws {
-        let imapKey = CredentialRecordKey(rawValue: "account:acc_gmail:imap-password")
-        let smtpKey = CredentialRecordKey(rawValue: "account:acc_gmail:smtp-password")
-        let credentials = FaultingCredentialVault(
-            initial: [
-                imapKey: Data("old-imap".utf8),
-                smtpKey: Data("old-smtp".utf8),
-            ],
-            failingStoreCall: 2
-        )
-        let fixture = try await CredentialReplacementFixture(
-            account: CredentialReplacementFixture.gmail,
-            credentials: credentials
-        )
-        defer { fixture.cleanup() }
-        await credentials.resetRecordedOperations()
-
-        await XCTAssertThrowsInjectedSecondStoreErrorAsync {
-            try await fixture.service.replaceCredentials(
-                accountID: fixture.account.id,
-                imapPassword: "abcd efgh ijkl mnop",
-                smtpPassword: "abcd efgh ijkl mnop"
-            )
-        }
-
-        let operations = await credentials.recordedOperations()
-        XCTAssertEqual(
-            operations,
-            [
-                .load(imapKey),
-                .load(smtpKey),
-                .store(imapKey),
-                .store(smtpKey),
-                .store(imapKey),
-                .store(smtpKey),
-            ]
-        )
-        let restoredIMAP = try await credentials.load(imapKey)
-        let restoredSMTP = try await credentials.load(smtpKey)
-        XCTAssertEqual(restoredIMAP, Data("old-imap".utf8))
-        XCTAssertEqual(restoredSMTP, Data("old-smtp".utf8))
-    }
-
-    func testReplacementRemovesNewIMAPCredentialWhenSecondWriteFailsWithNoPriorRecords() async throws {
-        let imapKey = CredentialRecordKey(rawValue: "account:acc_gmail:imap-password")
-        let smtpKey = CredentialRecordKey(rawValue: "account:acc_gmail:smtp-password")
-        let credentials = FaultingCredentialVault(initial: [:], failingStoreCall: 2)
-        let fixture = try await CredentialReplacementFixture(
-            account: CredentialReplacementFixture.gmail,
-            credentials: credentials,
-            seedMissingCredentials: false
-        )
-        defer { fixture.cleanup() }
-        await credentials.resetRecordedOperations()
-
-        await XCTAssertThrowsInjectedSecondStoreErrorAsync {
-            try await fixture.service.replaceCredentials(
-                accountID: fixture.account.id,
-                imapPassword: "abcd efgh ijkl mnop",
-                smtpPassword: "abcd efgh ijkl mnop"
-            )
-        }
-
-        let operations = await credentials.recordedOperations()
-        XCTAssertEqual(
-            operations,
-            [
-                .load(imapKey),
-                .load(smtpKey),
-                .store(imapKey),
-                .store(smtpKey),
-                .remove(imapKey),
-                .remove(smtpKey),
-            ]
-        )
-        let restoredIMAP = try await credentials.load(imapKey)
-        let restoredSMTP = try await credentials.load(smtpKey)
-        XCTAssertNil(restoredIMAP)
-        XCTAssertNil(restoredSMTP)
-    }
-
-    func testReplacementRemovesNewIMAPAndRestoresSMTPWhenSecondWriteFails() async throws {
-        let imapKey = CredentialRecordKey(rawValue: "account:acc_gmail:imap-password")
-        let smtpKey = CredentialRecordKey(rawValue: "account:acc_gmail:smtp-password")
-        let credentials = FaultingCredentialVault(
-            initial: [smtpKey: Data("old-smtp".utf8)],
-            failingStoreCall: 2
-        )
-        let fixture = try await CredentialReplacementFixture(
-            account: CredentialReplacementFixture.gmail,
-            credentials: credentials,
-            seedMissingCredentials: false
-        )
-        defer { fixture.cleanup() }
-        await credentials.resetRecordedOperations()
-
-        await XCTAssertThrowsInjectedSecondStoreErrorAsync {
-            try await fixture.service.replaceCredentials(
-                accountID: fixture.account.id,
-                imapPassword: "abcd efgh ijkl mnop",
-                smtpPassword: "abcd efgh ijkl mnop"
-            )
-        }
-
-        let operations = await credentials.recordedOperations()
-        XCTAssertEqual(
-            operations,
-            [
-                .load(imapKey),
-                .load(smtpKey),
-                .store(imapKey),
-                .store(smtpKey),
-                .remove(imapKey),
-                .store(smtpKey),
-            ]
-        )
-        let restoredIMAP = try await credentials.load(imapKey)
-        let restoredSMTP = try await credentials.load(smtpKey)
-        XCTAssertNil(restoredIMAP)
-        XCTAssertEqual(restoredSMTP, Data("old-smtp".utf8))
-    }
-
     func testReplacementPreservesNonGmailWhitespaceExactly() async throws {
         let fixture = try await CredentialReplacementFixture(account: CredentialReplacementFixture.custom)
         defer { fixture.cleanup() }
@@ -648,23 +405,39 @@ final class AccountSetupFlowTests: XCTestCase {
         XCTAssertEqual(storedSMTP, Data("smtp secret with spaces".utf8))
     }
 
-    func testPasswordReplacementRefusesGoogleOAuthAccountsWithoutMutatingCredentials() async throws {
+    func testPasswordReplacementRefusesMicrosoftAccountsWithoutMutatingCredentials() async throws {
         let fixture = try await CredentialReplacementFixture(account: CredentialReplacementFixture.custom)
         defer { fixture.cleanup() }
-        try fixture.store.setAccountAuthentication(accountID: fixture.account.id, method: .googleOAuth, state: .ready)
+        try fixture.store.setAccountAuthentication(accountID: fixture.account.id, method: .microsoftOAuth, state: .ready)
         let beforeIMAP = try await fixture.credentials.load(fixture.imapKey)
 
         do {
             try await fixture.service.replaceCredentials(
                 accountID: fixture.account.id, imapPassword: "new-imap", smtpPassword: "new-smtp")
-            XCTFail("a Google OAuth account accepted a password replacement")
+            XCTFail("a Microsoft account accepted a password replacement")
         } catch PlainpostError.validationFailed(let message) {
-            XCTAssertEqual(message, "This account signs in with Google. Use Sign in again instead of a password.")
+            XCTAssertEqual(message, "This account signs in with Microsoft. Use Sign in again instead of a password.")
         }
 
         let afterIMAP = try await fixture.credentials.load(fixture.imapKey)
         XCTAssertEqual(afterIMAP, beforeIMAP)
-        XCTAssertEqual(try fixture.store.accountAuthentication(accountID: fixture.account.id).method, .googleOAuth)
+        XCTAssertEqual(fixture.registry.calls, [], "the core was never asked")
+        XCTAssertEqual(try fixture.store.accountAuthentication(accountID: fixture.account.id).method, .microsoftOAuth)
+    }
+
+    /// A Gmail account signed in with Google before the cutover moves to an app password (#50): `UpdateAccount`
+    /// with the password makes it a password account.
+    func testPasswordReplacementMovesAGoogleSignedInGmailAccountToAnAppPassword() async throws {
+        let fixture = try await CredentialReplacementFixture(account: CredentialReplacementFixture.gmail)
+        defer { fixture.cleanup() }
+        try fixture.store.setAccountAuthentication(accountID: fixture.account.id, method: .googleOAuth, state: .ready)
+
+        try await fixture.service.replaceCredentials(
+            accountID: fixture.account.id, imapPassword: "abcd efgh ijkl mnop", smtpPassword: "abcdefghijklmnop")
+
+        XCTAssertEqual(try fixture.store.accountAuthentication(accountID: fixture.account.id).method, .password)
+        let storedIMAP = try await fixture.credentials.load(fixture.imapKey)
+        XCTAssertEqual(storedIMAP, Data("abcdefghijklmnop".utf8))
     }
 
     func testPasswordReplacementClearsSignInAgainForAPasswordAccount() async throws {
@@ -697,11 +470,6 @@ final class AccountSetupFlowTests: XCTestCase {
         XCTAssertNil(deletedIMAP)
         XCTAssertNil(deletedSMTP)
     }
-}
-
-private enum SetupVerificationFailure: Error {
-    case missingDelivery
-    case delete
 }
 
 private enum FaultingCredentialVaultError: Error, Equatable {
@@ -792,21 +560,6 @@ private func XCTAssertThrowsErrorAsync(
     }
 }
 
-private func XCTAssertThrowsInjectedSecondStoreErrorAsync(
-    _ expression: () async throws -> Void,
-    file: StaticString = #filePath,
-    line: UInt = #line
-) async {
-    do {
-        try await expression()
-        XCTFail("Expected the injected second-store error.", file: file, line: line)
-    } catch let error as FaultingCredentialVaultError {
-        XCTAssertEqual(error, .injectedSecondStore, file: file, line: line)
-    } catch {
-        XCTFail("Expected the injected second-store error.", file: file, line: line)
-    }
-}
-
 private final class VerificationDeliveryRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var storedData: String?
@@ -844,110 +597,6 @@ private final class RecordingVerificationSMTPClient: SMTPClientProtocol, @unchec
     }
 }
 
-private final class SetupVerificationIMAPClient: IMAPClientProtocol, @unchecked Sendable {
-    private let recorder: VerificationDeliveryRecorder
-    private let deleteFails: Bool
-    private let lock = NSLock()
-    private var deletedStorage: [Int] = []
-
-    init(recorder: VerificationDeliveryRecorder, deleteFails: Bool) {
-        self.recorder = recorder
-        self.deleteFails = deleteFails
-    }
-
-    var deletedUIDs: [Int] {
-        lock.lock()
-        defer { lock.unlock() }
-        return deletedStorage
-    }
-
-    func login(username: String, password: String) async throws {}
-
-    func listMailboxes() async throws -> [Mailbox] {
-        [Mailbox(
-            id: MailboxID("mbx_setup_inbox"),
-            accountID: AccountID("acc_me_example_com"),
-            name: "INBOX",
-            path: "INBOX",
-            specialUse: "\\Inbox"
-        )]
-    }
-
-    func selectMailbox(_ path: String) async throws -> String {
-        "* 1 EXISTS\n* OK [UIDVALIDITY 1] UIDs valid"
-    }
-
-    func allMessageUIDs() async throws -> [Int] { [7] }
-
-    func messageUIDs(after uid: Int?) async throws -> [Int] {
-        recorder.data == nil ? [] : [8]
-    }
-
-    func fetchHeader(uid: Int) async throws -> String {
-        guard let data = recorder.data else { throw SetupVerificationFailure.missingDelivery }
-        return data.components(separatedBy: "\r\n\r\n")[0]
-    }
-
-    func fetchBody(uid: Int) async throws -> String {
-        guard let data = recorder.data else { throw SetupVerificationFailure.missingDelivery }
-        return data
-    }
-
-    func markRead(uid: Int) async throws {}
-    func markUnread(uid: Int) async throws {}
-    func archive(uid: Int, archiveMailbox: String) async throws {}
-
-    func delete(uid: Int) async throws {
-        if deleteFails { throw SetupVerificationFailure.delete }
-        recordDeleted(uid)
-    }
-
-    private func recordDeleted(_ uid: Int) {
-        lock.lock()
-        deletedStorage.append(uid)
-        lock.unlock()
-    }
-
-    func appendMessage(to mailbox: String, flags: [String], data: String) async throws -> IMAPAppendResult {
-        IMAPAppendResult(mailbox: mailbox, uid: nil)
-    }
-}
-
-private final class RecordingAccountInboxSyncer: AccountInboxSyncOrchestrating, @unchecked Sendable {
-    private let lock = NSLock()
-    private let deletedUIDs: @Sendable () -> [Int]
-    private var reasonStorage: [AccountInboxSyncReason] = []
-    private var snapshotStorage: [[Int]] = []
-
-    init(deletedUIDs: @escaping @Sendable () -> [Int]) {
-        self.deletedUIDs = deletedUIDs
-    }
-
-    var reasons: [AccountInboxSyncReason] {
-        lock.lock()
-        defer { lock.unlock() }
-        return reasonStorage
-    }
-
-    var deletedUIDSnapshots: [[Int]] {
-        lock.lock()
-        defer { lock.unlock() }
-        return snapshotStorage
-    }
-
-    func syncInbox(for account: Account, reason: AccountInboxSyncReason) async throws -> IMAPSyncResult {
-        record(reason: reason)
-        return IMAPSyncResult(syncedMessageCount: 0)
-    }
-
-    private func record(reason: AccountInboxSyncReason) {
-        lock.lock()
-        reasonStorage.append(reason)
-        snapshotStorage.append(deletedUIDs())
-        lock.unlock()
-    }
-}
-
 private final class CredentialReplacementFixture {
     static let gmail = Account(
         id: AccountID("acc_gmail"),
@@ -969,6 +618,7 @@ private final class CredentialReplacementFixture {
     let credentials: any CredentialVault
     let store: SQLiteMailStore
     let service: AccountSetupService
+    let registry: SeedingAccountRegistry
     let imapKey: CredentialRecordKey
     let smtpKey: CredentialRecordKey
 
@@ -977,8 +627,7 @@ private final class CredentialReplacementFixture {
         credentials: any CredentialVault = InMemoryCredentialVault(),
         seedMissingCredentials: Bool = true
     ) async throws {
-        dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-credential-replacement-\(UUID().uuidString).sqlite")
+        dbURL = SQLiteTestFiles.databaseURL("plainpost-credential-replacement")
         self.account = account
         self.credentials = credentials
         store = try SQLiteMailStore(path: dbURL.path)
@@ -1004,11 +653,13 @@ private final class CredentialReplacementFixture {
                 try await credentials.store(Data("old-smtp".utf8), for: smtpKey)
             }
         }
+        registry = SeedingAccountRegistry.install(on: store, credentials: credentials)
         service = AccountSetupService(store: store, credentials: credentials)
     }
 
     func cleanup() {
-        try? FileManager.default.removeItem(at: dbURL)
+        registry.uninstall()
+        FileManager.default.removeSQLiteDatabase(at: dbURL)
     }
 }
 
@@ -1016,37 +667,38 @@ private final class AccountSetupFixture {
     let dbURL: URL
     let credentials: any CredentialVault
     let store: SQLiteMailStore
-    let imap: SetupVerificationIMAPClient
+    let checks = RegistryLoginChecks()
+    let registry: SeedingAccountRegistry
     let smtp: RecordingVerificationSMTPClient
-    let syncer: RecordingAccountInboxSyncer
+    let syncer: RecordingSetupInboxSyncer
     let service: AccountSetupService
     let request: AccountSetupRequest
 
+    /// `refuse`: the core's login check refuses every login (an `authFailed`).
     init(
-        deleteFails: Bool,
         credentials: any CredentialVault = InMemoryCredentialVault(),
-        publishDirectMailSource: Bool = false
+        publishDirectMailSource: Bool = false,
+        refuse: Bool = false
     ) throws {
-        dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-verification-setup-\(UUID().uuidString).sqlite")
+        dbURL = SQLiteTestFiles.databaseURL("plainpost-verification-setup")
         self.credentials = credentials
         store = try SQLiteMailStore(path: dbURL.path)
+        // The store is migrated (and, on the iPhone, split) before setup runs: setup itself never migrates.
+        try store.migrate()
+        registry = SeedingAccountRegistry.install(on: store, credentials: credentials, check: checks.check(refusing: refuse))
 
         let recorder = VerificationDeliveryRecorder()
-        let imap = SetupVerificationIMAPClient(recorder: recorder, deleteFails: deleteFails)
         let smtp = RecordingVerificationSMTPClient(recorder: recorder)
-        let syncer = RecordingAccountInboxSyncer { imap.deletedUIDs }
-        self.imap = imap
+        let syncer = RecordingSetupInboxSyncer()
         self.smtp = smtp
         self.syncer = syncer
         self.service = AccountSetupService(
             store: store,
             credentials: credentials,
             inboxSyncOrchestrator: syncer,
-            imapClientFactory: { _, _ in imap },
             smtpClientFactory: { _, _ in smtp },
-            verificationCleanup: AccountVerificationCleanup(maximumAttempts: 1, sleep: { _ in }),
-            publishDirectMailSource: publishDirectMailSource
+            publishDirectMailSource: publishDirectMailSource,
+            imapVerifier: RecordingSetupIMAPVerifier().verifier
         )
         request = AccountSetupRequest(
             displayName: "Personal",
@@ -1062,6 +714,49 @@ private final class AccountSetupFixture {
     }
 
     func cleanup() {
-        try? FileManager.default.removeItem(at: dbURL)
+        registry.uninstall()
+        FileManager.default.removeSQLiteDatabase(at: dbURL)
+    }
+}
+
+/// The logins the core's registry calls were asked to check (`SeedingAccountRegistry`'s check).
+final class RegistryLoginChecks: @unchecked Sendable {
+    struct Login: Equatable {
+        let imapHost: String
+        let imapPort: Int
+        let smtpHost: String
+        let smtpPort: Int
+        let username: String
+        let credentials: CoreAPIV1.AccountCredentials
+    }
+
+    private let lock = NSLock()
+    private var recorded: [Login] = []
+    var logins: [Login] { lock.withLock { recorded } }
+
+    func check(refusing: Bool = false) -> SeedingAccountRegistry.Check {
+        { [self] servers, username, credentials in
+            lock.withLock {
+                recorded.append(Login(
+                    imapHost: servers.imap.host, imapPort: servers.imap.port, smtpHost: servers.smtp.host,
+                    smtpPort: servers.smtp.port, username: username, credentials: credentials))
+            }
+            if refusing { throw ProviderFailure(kind: .authFailed, phase: .auth, message: "refused") }
+        }
+    }
+}
+
+/// The core's registry login check against a local fixture: IMAP through the process's core on `imapPort`, with the
+/// login `AddAccount`/`UpdateAccount` was given (a password, or Microsoft's Exchange access token). Its refusal is
+/// the core's `ProviderFailure`, as the registry call answers it.
+func fixtureLoginCheck(imapPort: UInt16) -> SeedingAccountRegistry.Check {
+    { _, username, credentials in
+        let core = PlainpostCoreRuntime.startForTesting()
+        let auth: CoreAPIV1.SubmitAuth = switch credentials {
+        case .password(let password): .plain(.init(username: username, password: password.imapPassword))
+        case .microsoftOAuth(let grant): .xoauth2(.init(username: username, accessToken: grant.accessToken ?? ""))
+        }
+        _ = try await core.verifyIMAP(.init(
+            endpoint: .init(host: "127.0.0.1", port: Int(imapPort), security: .onThisMac), auth: auth, timeoutSeconds: 15))
     }
 }

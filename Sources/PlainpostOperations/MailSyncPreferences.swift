@@ -8,21 +8,29 @@ public enum MailboxSyncMode: String, Codable, CaseIterable, Sendable {
 }
 
 public struct MailSyncPreferences: Equatable, Codable, Sendable {
+    /// Default time-based "Keep on this device" window (1 month = 30 days).
+    public static let defaultKeepDays = 30
+
     public let accountID: AccountID
     public var downloadCompleteHistory: Bool
     public var recentMessageLimit: Int
     public var realTimeMonitoringEnabled: Bool
+    /// Time-based "Keep on this device" window in days (e.g. 30, 90, 180, 365). Nil uses count-based
+    /// `recentMessageLimit` (or defaults to 30 days in the UI picker).
+    public var keepDays: Int?
 
     public init(
         accountID: AccountID,
         downloadCompleteHistory: Bool = false,
         recentMessageLimit: Int = 100,
-        realTimeMonitoringEnabled: Bool = true
+        realTimeMonitoringEnabled: Bool = true,
+        keepDays: Int? = nil
     ) {
         self.accountID = accountID
         self.downloadCompleteHistory = downloadCompleteHistory
         self.recentMessageLimit = max(1, min(recentMessageLimit, 10_000))
         self.realTimeMonitoringEnabled = realTimeMonitoringEnabled
+        self.keepDays = keepDays.map { max(1, min($0, 3_650)) }
     }
 }
 

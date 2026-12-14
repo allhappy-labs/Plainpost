@@ -1,4 +1,3 @@
-import AppKit
 import XCTest
 @testable import PlainpostUI
 
@@ -47,6 +46,4 @@ private func temporaryDirectory() -> URL {
     return url
 }
 
-private func makePNG() -> Data {
-    NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.representation(using: .png, properties: [:])!
-}
+private func makePNG() -> Data { onePixelPNG() }

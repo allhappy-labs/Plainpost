@@ -6,18 +6,6 @@ import PlainpostDB
 import PlainpostOperations
 import PlainpostSecrets
 
-/// A durable direct mailbox job whose account is now in Node mode.
-public enum NodeModeMailboxWork: Equatable, Sendable {
-    case flag(jobID: String, messageID: MessageID, seen: Bool)
-    case archive(jobID: String, messageID: MessageID, destinationMailboxPath: String)
-}
-
-/// Converts a Node-mode account's queued flag or archive job into a routed
-/// mail intent. Returns true only when the local store may apply the change
-/// now (the Node took it, or its direct write is confirmed); an archive job
-/// then completes locally. Throwing retries the job.
-public typealias NodeModeMailboxHandoff = @Sendable (NodeModeMailboxWork) async throws -> Bool
-
 /// An approved send (agent approval or browser reply) of a Node-backed
 /// account, or one whose intent is already journaled.
 public struct NodeModeApprovedSend: Equatable, Sendable {
@@ -48,27 +36,34 @@ public struct NodeModeApprovedSendUnroutable: Error, Equatable, Sendable {}
 public final class LocalOperationRuntime: @unchecked Sendable {
     public let store: SQLiteMailStore
     private let credentials: any CredentialVault
-    private let credentialResolver: MailCredentialResolver
     private let environment: [String: String]
     private let allowedJobKinds: Set<PlainpostOperationKind>?
     private let requireExplicitDirectSource: Bool
-    private let selectedDirectAccountID: AccountID?
-    private let expectedDirectSourceGeneration: Int64?
-    private let requireSelectedDirectClaimScope: Bool
     private let aiProviderResolver: (@Sendable (PlainpostAIOperationInput) throws -> any AIProvider)?
-    private let mailboxFlagClientFactory: @Sendable (Account) -> any IMAPClientProtocol
-    private let inboxSyncClientFactory: @Sendable (String, UInt16) -> any IMAPClientProtocol
-    private let workerSignal: any OperationWorkerSignaling
     private let failureDateProvider: @Sendable () -> Date
     private var beforeJobExecution: (@Sendable (PlainpostDurableJob) throws -> Void)?
-    /// Set by the service's background runtime: a queued direct flag or
-    /// archive job of an account now in Node mode goes to the mutation
-    /// router instead of failing permanently at the flip.
-    private let nodeModeMailboxHandoff: NodeModeMailboxHandoff?
     /// Set by the service: approved sends of Node-backed accounts go to
     /// the mutation router instead of direct SMTP.
     private let nodeModeApprovedSendHandoff: NodeModeApprovedSendHandoff?
     private var afterSmartInboxProviderFailureSelected: (@Sendable () async -> Void)?
+    /// Set by the Mac service with its writer core, before first use (P4-f2): an approved-delivery
+    /// or deny-send job of a Direct account (queued before the switch) is decided on the core
+    /// (`DeliverApprovedSend`, `DenySend`). It answers false for a request the core doesn't decide
+    /// (a Node-backed account's: its Node handoff, until phase 6). A delivery that may have gone
+    /// out throws an `SMTPDeliveryAmbiguity` error, so the job is marked uncertain. There is no
+    /// Swift send path (P4-g): without it a Direct approval fails before anything is sent.
+    public var coreApprovalDecision: (@Sendable (PlainpostDurableJob, PlainpostApprovalDecisionInput) async throws -> Bool)?
+    /// The mail rule evaluator; nil uses the process's installed one (the Go core's, installed at
+    /// composition: `MailRuleEvaluation`).
+    public var mailRuleEvaluator: (any MailRuleEvaluating)?
+    /// Whether the user turned AI off now. An AI job queued before that is cancelled instead of
+    /// run. In process (the iPhone) the app's own defaults; the Mac service reads the app's.
+    public var aiTurnedOff: @Sendable () -> Bool = { LocalAIProviderResolver.isTurnedOff(in: .standard) }
+    /// The Auto Drafts toggle and daily cap now. In process the app's own defaults; the Mac service
+    /// reads the app's.
+    public var autoDraftSettings: @Sendable () -> AutoDraftSettings = { AutoDraftSettings.load(from: .standard) }
+    /// Low Power Mode holds bulk AI that costs battery or money and can wait.
+    public var isLowPowerMode: @Sendable () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled }
     private let executionGate = RuntimeExecutionGate()
     private let smartInboxProviderCache = SmartInboxProviderResolutionCache()
     private let smartInboxPreemptionPollInterval: Duration = .milliseconds(25)
@@ -90,8 +85,6 @@ public final class LocalOperationRuntime: @unchecked Sendable {
 
     private enum JobExecutionOutcome {
         case completed(String?)
-        case syncCompleted
-        case credentialsPaused
         case yielded
     }
 
@@ -110,8 +103,11 @@ public final class LocalOperationRuntime: @unchecked Sendable {
     }
 
     static let credentialsUnavailablePauseReason = "credentials-unavailable"
-    static let nodeModeSkippedPhase = "skipped-node-mode"
-    static let nodeModeRefusal = "This account's mail is handled by the Sync Node."
+    /// Mail sync, the mailbox actions and Direct sends run in the Go mail core (phase 4, P4-g):
+    /// a Swift caller that still asks for one gets this, before any change.
+    public static let mailRunsInCore = PlainpostError.validationFailed(
+        "Mail can't start. Restart Plainpost and try again."
+    )
 
     public init(
         store: SQLiteMailStore,
@@ -119,37 +115,17 @@ public final class LocalOperationRuntime: @unchecked Sendable {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         allowedJobKinds: Set<PlainpostOperationKind>? = nil,
         requireExplicitDirectSource: Bool = false,
-        selectedDirectAccountID: AccountID? = nil,
-        expectedDirectSourceGeneration: Int64? = nil,
-        requireSelectedDirectClaimScope: Bool = false,
-        inboxSyncClientFactory: @escaping @Sendable (String, UInt16) -> any IMAPClientProtocol = {
-            MailTransportClientFactory.imapClient(host: $0, port: $1)
-        },
         aiProviderResolver: (@Sendable (PlainpostAIOperationInput) throws -> any AIProvider)? = nil,
-        credentialResolver: MailCredentialResolver? = nil,
         failureDateProvider: @escaping @Sendable () -> Date = { Date() },
-        nodeModeMailboxHandoff: NodeModeMailboxHandoff? = nil,
         nodeModeApprovedSendHandoff: NodeModeApprovedSendHandoff? = nil
     ) {
         self.store = store
-        self.nodeModeMailboxHandoff = nodeModeMailboxHandoff
         self.nodeModeApprovedSendHandoff = nodeModeApprovedSendHandoff
         self.credentials = credentials
-        self.credentialResolver = credentialResolver
-            ?? .withoutGoogleOAuth(store: store, credentials: credentials)
         self.environment = environment
         self.allowedJobKinds = allowedJobKinds
         self.requireExplicitDirectSource = requireExplicitDirectSource
-        self.selectedDirectAccountID = selectedDirectAccountID
-        self.expectedDirectSourceGeneration = expectedDirectSourceGeneration
-        self.requireSelectedDirectClaimScope = requireSelectedDirectClaimScope
-        self.inboxSyncClientFactory = inboxSyncClientFactory
         self.aiProviderResolver = aiProviderResolver
-        // Write-back reaches the provider the same way sync does.
-        self.mailboxFlagClientFactory = { account in
-            inboxSyncClientFactory(account.imapHost, account.imapPort)
-        }
-        self.workerSignal = NoopOperationWorkerSignal()
         self.failureDateProvider = failureDateProvider
     }
 
@@ -193,45 +169,6 @@ public final class LocalOperationRuntime: @unchecked Sendable {
         self.afterSmartInboxProviderFailureSelected = afterSmartInboxProviderFailureSelected
     }
 
-    public init(
-        store: SQLiteMailStore,
-        credentials: any CredentialVault,
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        allowedJobKinds: Set<PlainpostOperationKind>? = nil,
-        requireExplicitDirectSource: Bool = false,
-        selectedDirectAccountID: AccountID? = nil,
-        expectedDirectSourceGeneration: Int64? = nil,
-        requireSelectedDirectClaimScope: Bool = false,
-        aiProviderResolver: (@Sendable (PlainpostAIOperationInput) throws -> any AIProvider)? = nil,
-        mailboxFlagClientFactory: @escaping @Sendable (Account) -> any IMAPClientProtocol,
-        inboxSyncClientFactory: @escaping @Sendable (String, UInt16) -> any IMAPClientProtocol = {
-            MailTransportClientFactory.imapClient(host: $0, port: $1)
-        },
-        workerSignal: any OperationWorkerSignaling = NoopOperationWorkerSignal(),
-        credentialResolver: MailCredentialResolver? = nil,
-        failureDateProvider: @escaping @Sendable () -> Date = { Date() },
-        nodeModeMailboxHandoff: NodeModeMailboxHandoff? = nil,
-        nodeModeApprovedSendHandoff: NodeModeApprovedSendHandoff? = nil
-    ) {
-        self.store = store
-        self.nodeModeMailboxHandoff = nodeModeMailboxHandoff
-        self.nodeModeApprovedSendHandoff = nodeModeApprovedSendHandoff
-        self.credentials = credentials
-        self.credentialResolver = credentialResolver
-            ?? .withoutGoogleOAuth(store: store, credentials: credentials)
-        self.environment = environment
-        self.allowedJobKinds = allowedJobKinds
-        self.requireExplicitDirectSource = requireExplicitDirectSource
-        self.selectedDirectAccountID = selectedDirectAccountID
-        self.expectedDirectSourceGeneration = expectedDirectSourceGeneration
-        self.requireSelectedDirectClaimScope = requireSelectedDirectClaimScope
-        self.aiProviderResolver = aiProviderResolver
-        self.mailboxFlagClientFactory = mailboxFlagClientFactory
-        self.inboxSyncClientFactory = inboxSyncClientFactory
-        self.workerSignal = workerSignal
-        self.failureDateProvider = failureDateProvider
-    }
-
     @discardableResult
     public func processNextJob(
         now: Date = Date()
@@ -262,15 +199,10 @@ public final class LocalOperationRuntime: @unchecked Sendable {
         onlyJobID: String? = nil
     ) async throws -> PlainpostDurableJob? {
         let leaseTiming = self.leaseTiming
-        // A scoped worker with no selected account is the device-wide iOS worker: it claims
-        // for every Direct account, each job at its own account's generation.
         guard let job = try store.claimNextJob(
             now: now,
             leaseDuration: leaseTiming.duration,
             allowedKinds: allowedJobKinds,
-            selectedDirectAccountID: selectedDirectAccountID,
-            expectedDirectSourceGeneration: expectedDirectSourceGeneration,
-            everyDirectAccount: requireSelectedDirectClaimScope && selectedDirectAccountID == nil,
             onlyJobID: onlyJobID
         ),
               let leaseToken = job.leaseToken else {
@@ -365,6 +297,13 @@ public final class LocalOperationRuntime: @unchecked Sendable {
             didFinishOwnedJob?(job.id, false)
             return try store.job(id: job.id)
         }
+        // AI turned off after this job was queued: it never reaches a provider.
+        if job.kind == .aiOperation, aiTurnedOff() {
+            try store.requestJobCancellation(id: job.id)
+            try store.acknowledgeJobCancellation(id: job.id, leaseToken: leaseToken)
+            didFinishOwnedJob?(job.id, false)
+            return try store.job(id: job.id)
+        }
         do {
             try Task.checkCancellation()
             try beforeJobExecution?(job)
@@ -377,12 +316,6 @@ public final class LocalOperationRuntime: @unchecked Sendable {
             case .completed(let artifactID):
                 try store.completeJob(id: job.id, leaseToken: leaseToken, resultArtifactID: artifactID)
                 didFinishOwnedJob?(job.id, true)
-            case .syncCompleted:
-                // syncInbox already performed the successful token-fenced
-                // terminal transition. A fence skip can never reach this case.
-                didFinishOwnedJob?(job.id, true)
-            case .credentialsPaused:
-                didFinishOwnedJob?(job.id, false)
             case .yielded:
                 break
             }
@@ -390,7 +323,7 @@ public final class LocalOperationRuntime: @unchecked Sendable {
             let policyError = (error as? SmartInboxSchedulerControlError)?.underlying ?? error
             if policyError is SmartInboxPolicyError {
                 _ = try store.acknowledgeSmartInboxBoundary(jobID: job.id, leaseToken: leaseToken,
-                    priority: job.priority, allowedKinds: [.aiOperation, .searchRebuild])
+                    priority: job.priority, allowedKinds: [.aiOperation])
                 return try store.job(id: job.id)
             }
             if error is CancellationError {
@@ -441,52 +374,7 @@ public final class LocalOperationRuntime: @unchecked Sendable {
     }
 
     private func runtimeExecutionKey(for job: PlainpostDurableJob) -> RuntimeExecutionKey {
-        guard job.kind == .inboxSync || job.kind == .historicalSync,
-              let input = try? decode(PlainpostInboxSyncInput.self, from: job.payloadJSON) else {
-            return .exclusive
-        }
-        return .syncAccount(input.accountID.rawValue)
-    }
-
-    public func enqueueScheduledSyncJobs(now: Date = Date(), interval _: TimeInterval = 60) throws {
-        let accounts: [Account]
-        if requireSelectedDirectClaimScope, let selectedDirectAccountID {
-            guard let expectedDirectSourceGeneration else {
-                throw PlainpostError.permissionDenied("A local mail account must be selected explicitly.")
-            }
-            try requireJobDirectSource(
-                accountID: selectedDirectAccountID,
-                generation: expectedDirectSourceGeneration
-            )
-            accounts = store.accounts.filter { $0.id == selectedDirectAccountID }
-        } else if requireSelectedDirectClaimScope {
-            // Every account this device syncs (Direct, or a Node account in fallback), each at its own generation.
-            accounts = store.directSyncAccounts.filter {
-                (try? store.requireDirectSyncSource(accountID: $0.id)) != nil
-            }
-        } else {
-            accounts = store.directSyncAccounts
-        }
-        for account in accounts {
-            let preferences = try store.syncPreferences(accountID: account.id)
-            guard preferences.realTimeMonitoringEnabled else { continue }
-            let input = PlainpostInboxSyncInput(
-                accountID: account.id, trigger: .schedule, scope: .incremental,
-                expectedDirectSourceGeneration: try scopedGeneration(for: account.id)
-            )
-            _ = try store.enqueueCoalescedInboxSyncJob(input)
-        }
-        try store.pruneTerminalJobs(before: now.addingTimeInterval(-3_600))
-    }
-
-    public func enqueueRealtimeSyncIfNeeded(accountID: AccountID) throws {
-        let generation = try scopedGeneration(for: accountID)
-        try requireJobDirectSource(accountID: accountID, generation: generation)
-        let input = PlainpostInboxSyncInput(
-            accountID: accountID, trigger: .realTimeSignal, scope: .incremental,
-            expectedDirectSourceGeneration: generation
-        )
-        _ = try store.enqueueCoalescedInboxSyncJob(input)
+        .exclusive
     }
 
     public func runUntilTerminal(jobID: String) async throws -> PlainpostDurableJob {
@@ -536,9 +424,6 @@ public final class LocalOperationRuntime: @unchecked Sendable {
     ) async throws -> PlainpostDurableJob {
         while true {
             let current = try store.job(id: jobID)
-            if current.state == .queued && requireSelectedDirectClaimScope {
-                try requireQueuedSelectedDirectJobSource(current)
-            }
             switch current.state {
             case .completed:
                 return current
@@ -583,32 +468,15 @@ public final class LocalOperationRuntime: @unchecked Sendable {
         }
     }
 
-    private func requireQueuedSelectedDirectJobSource(_ job: PlainpostDurableJob) throws {
-        switch job.kind {
-        case .inboxSync, .historicalSync:
-            let input = try decode(PlainpostInboxSyncInput.self, from: job.payloadJSON)
-            try requireJobDirectSource(
-                accountID: input.accountID,
-                generation: input.expectedDirectSourceGeneration
-            )
-        case .mailboxFlag:
-            let input = try decode(PlainpostMailboxFlagInput.self, from: job.payloadJSON)
-            guard let accountID = input.accountID else {
-                throw NodeMailModeStoreError.generationConflict
-            }
-            try requireJobDirectSource(
-                accountID: accountID,
-                generation: input.expectedDirectSourceGeneration
-            )
-        case .mailboxArchive:
-            let input = try decode(PlainpostMailboxArchiveInput.self, from: job.payloadJSON)
-            try requireJobDirectSource(
-                accountID: input.accountID,
-                generation: input.expectedDirectSourceGeneration
-            )
-        case .aiOperation, .approvedDelivery, .denySend, .searchRebuild:
-            break
-        }
+    /// When the next job queued for later (never yet attempted: an Undo window, a scheduled
+    /// start) becomes due, if that is still ahead of `now`. Such a job has no signal of its own
+    /// when the time comes, so the in-process worker sleeps until this instant. A retry backoff
+    /// is deliberately not included: it waits for the next user action or sync signal.
+    public func nextDeferredJobAvailability(after now: Date = Date()) throws -> Date? {
+        try store.earliestDeferredFirstAttemptJobAvailability(
+            strictlyAfterReadyCutoff: now,
+            allowedKinds: allowedJobKinds ?? Set(PlainpostOperationKind.allCases)
+        )
     }
 
     public func runUntilTerminalState(
@@ -650,13 +518,7 @@ public final class LocalOperationRuntime: @unchecked Sendable {
         deliveryAdmitted: inout Bool
     ) async throws -> JobExecutionOutcome {
         switch job.kind {
-        case .inboxSync, .historicalSync:
-            let input = try decode(PlainpostInboxSyncInput.self, from: job.payloadJSON)
-            try requireJobDirectSource(
-                accountID: input.accountID, generation: input.expectedDirectSourceGeneration
-            )
-            return try await syncInbox(input: input, jobID: job.id, leaseToken: leaseToken)
-        case .aiOperation, .searchRebuild:
+        case .aiOperation:
             let decodedInput = try decode(PlainpostAIOperationInput.self, from: job.payloadJSON)
             let input = decodedInput.operation == .recategorizeInbox
                 ? decodedInput.resolvingSmartInboxClassifierIdentity(environment: environment)
@@ -667,447 +529,72 @@ public final class LocalOperationRuntime: @unchecked Sendable {
                 throw PlainpostError.permissionDenied("Direct delivery requires durable send intent.")
             }
             let input = try decode(PlainpostApprovalDecisionInput.self, from: job.payloadJSON)
-            try await deliverApprovedSend(input: input, jobID: job.id, deliveryAdmitted: &deliveryAdmitted)
+            if let coreApprovalDecision, try await coreApprovalDecision(job, input) {
+                return .completed(nil)
+            }
+            try await handOffApprovedSend(input: input, jobID: job.id, deliveryAdmitted: &deliveryAdmitted)
             return .completed(nil)
         case .denySend:
             let input = try decode(PlainpostApprovalDecisionInput.self, from: job.payloadJSON)
+            if let coreApprovalDecision, try await coreApprovalDecision(job, input) {
+                return .completed(nil)
+            }
             try denySend(input: input)
             return .completed(nil)
-        case .mailboxFlag:
-            let input = try decode(PlainpostMailboxFlagInput.self, from: job.payloadJSON)
-            guard let accountID = input.accountID else {
-                throw PlainpostError.validationFailed("A mailbox flag requires an account.")
-            }
-            try requireJobDirectSource(
-                accountID: accountID, generation: input.expectedDirectSourceGeneration
-            )
-            try await reconcileMailboxFlag(input, sourceJobID: job.id)
-            return .completed(nil)
-        case .mailboxArchive:
-            let input = try decode(PlainpostMailboxArchiveInput.self, from: job.payloadJSON)
-            try requireJobDirectSource(
-                accountID: input.accountID, generation: input.expectedDirectSourceGeneration
-            )
-            try await reconcileMailboxArchive(input, sourceJobID: job.id)
-            return .completed(nil)
         }
     }
 
-    private func requireDirectSource(accountID: AccountID) throws {
-        if requireExplicitDirectSource {
-            try store.requireDirectSyncSource(accountID: accountID)
-        }
-    }
-
-    /// The generation a scoped worker's sync job carries: the selected one, or (device-wide)
-    /// the account's own current Direct generation. Unscoped workers carry none.
-    private func scopedGeneration(for accountID: AccountID) throws -> Int64? {
-        guard requireSelectedDirectClaimScope else { return nil }
-        if selectedDirectAccountID != nil { return expectedDirectSourceGeneration }
-        try store.requireDirectSyncSource(accountID: accountID)
-        return try store.mailSource(accountID: accountID).generation
-    }
-
-    private func requireJobDirectSource(accountID: AccountID, generation: Int64?) throws {
-        if requireSelectedDirectClaimScope, let selectedDirectAccountID {
-            guard accountID == selectedDirectAccountID,
-                  let generation,
-                  generation == expectedDirectSourceGeneration else {
-                throw NodeMailModeStoreError.generationConflict
-            }
-        } else if requireSelectedDirectClaimScope {
-            // Device-wide: every job names its own account's generation.
-            guard generation != nil else { throw NodeMailModeStoreError.generationConflict }
-        }
-        if let generation {
-            try requireUnchangedDirectSource(accountID: accountID, generation: generation)
-        } else {
-            try requireDirectSource(accountID: accountID)
-        }
-    }
-
-    private func directSourceGeneration(accountID: AccountID) throws -> Int64? {
-        guard requireExplicitDirectSource else { return nil }
-        try store.requireDirectSyncSource(accountID: accountID)
-        return try store.mailSource(accountID: accountID).generation
-    }
-
-    private func requireUnchangedDirectSource(accountID: AccountID, generation: Int64?) throws {
-        guard let generation else { return }
-        try store.requireDirectSyncSource(accountID: accountID)
-        guard try store.mailSource(accountID: accountID).generation == generation else {
-            throw NodeMailModeStoreError.generationConflict
-        }
-    }
-
-    private func reconcileMailboxFlag(
-        _ input: PlainpostMailboxFlagInput,
-        sourceJobID: String
-    ) async throws {
-        let desiredSeenAtStart = try store.desiredSeenState(messageID: input.messageID)
-        if let desiredSeenAtStart, desiredSeenAtStart != input.desiredSeen {
-            return
-        }
-        let beganWithDurableIntent = desiredSeenAtStart != nil
-        guard let accountID = input.accountID,
-              let mailboxPath = input.mailboxPath,
-              let uidValidity = input.uidValidity,
-              let uid = input.uid else {
-            throw PlainpostError.validationFailed("A mailbox flag requires an exact mailbox membership.")
-        }
-        let membership = try store.membership(
-            for: input.messageID,
-            accountID: accountID,
-            mailboxPath: mailboxPath,
-            uidValidity: uidValidity,
-            uid: uid
-        )
-        guard let account = store.accounts.first(where: { $0.id == membership.accountID }) else {
-            throw PlainpostError.notFound("Account not found.")
-        }
-        if let nodeModeMailboxHandoff, try !store.mailSource(accountID: account.id).runsDirectSync {
-            _ = try await nodeModeMailboxHandoff(.flag(jobID: sourceJobID, messageID: input.messageID, seen: input.desiredSeen))
-            return
-        }
-        try refuseNodeModeAccount(account.id)
-        try await withAuthenticatedIMAPClient(
-            for: account, expectedSourceGeneration: input.expectedDirectSourceGeneration
-        ) { client in
-            let selection = try await client.selectMailbox(membership.mailboxPath)
-            guard let selectedUIDValidity = IMAPSyncService.uidValidity(from: selection),
-                  selectedUIDValidity == membership.uidValidity else {
-                throw PlainpostError.validationFailed(
-                    "Mailbox state changed. Sync is required before updating message status."
-                )
-            }
-            try self.requireJobDirectSource(
-                accountID: account.id, generation: input.expectedDirectSourceGeneration
-            )
-            if input.desiredSeen {
-                try await client.markRead(uid: membership.uid)
-            } else {
-                try await client.markUnread(uid: membership.uid)
-            }
-            try await self.enqueueLatestMailboxFlagIfSuperseded(
-                completedInput: input,
-                sourceJobID: sourceJobID,
-                beganWithDurableIntent: beganWithDurableIntent
-            )
-        }
-    }
-
-    private func reconcileMailboxArchive(_ input: PlainpostMailboxArchiveInput, sourceJobID: String) async throws {
-        guard let account = store.accounts.first(where: { $0.id == input.accountID }) else {
-            throw PlainpostError.notFound("Account not found.")
-        }
-        if let nodeModeMailboxHandoff, try !store.mailSource(accountID: account.id).runsDirectSync {
-            if try await nodeModeMailboxHandoff(.archive(
-                jobID: sourceJobID, messageID: input.messageID, destinationMailboxPath: input.destinationMailboxPath)) {
-                try store.completeMailboxArchive(input)
-            }
-            return
-        }
-        try refuseNodeModeAccount(account.id)
-        try requireJobDirectSource(
-            accountID: account.id, generation: input.expectedDirectSourceGeneration
-        )
-        let accountMailboxes = store.mailboxes.filter { $0.accountID == account.id }
-        if ArchiveMailbox.isAlreadyArchived(
-            sourceMailbox: input.sourceMailboxPath, requested: input.destinationMailboxPath,
-            cachedMailboxes: accountMailboxes
-        ) {
-            // Already in the Archive: no server command and no store change.
-            return
-        }
-        let destination: String? = try await withAuthenticatedIMAPClient(
-            for: account, expectedSourceGeneration: input.expectedDirectSourceGeneration
-        ) { client -> String? in
-            let selection = try await client.selectMailbox(input.sourceMailboxPath)
-            guard let selectedUIDValidity = IMAPSyncService.uidValidity(from: selection),
-                  selectedUIDValidity == input.uidValidity else {
-                throw PlainpostError.validationFailed(
-                    "Mailbox state changed. Sync is required before archiving the message."
-                )
-            }
-            // The account's own Archive (Gmail: All Mail), also for a job queued
-            // with the old default; none refuses before any UID command.
-            let destination = try await ArchiveMailbox.resolve(
-                requested: input.destinationMailboxPath, client: client, cachedMailboxes: accountMailboxes
-            )
-            // Already in the Archive: no move into its own mailbox.
-            guard destination.caseInsensitiveCompare(input.sourceMailboxPath) != .orderedSame else { return nil }
-            try self.requireJobDirectSource(
-                accountID: account.id, generation: input.expectedDirectSourceGeneration
-            )
-            _ = try await client.move(uid: input.uid, to: destination)
-            return destination
-        }
-        // Nothing moved, so the source copy stays in the store too.
-        guard let destination else { return }
-        try store.completeMailboxArchive(PlainpostMailboxArchiveInput(
-            messageID: input.messageID, accountID: input.accountID,
-            sourceMailboxPath: input.sourceMailboxPath, destinationMailboxPath: destination,
-            uidValidity: input.uidValidity, uid: input.uid,
-            expectedDirectSourceGeneration: input.expectedDirectSourceGeneration
-        ))
-    }
-
-    /// Direct provider writes are only for accounts that run direct sync; the
-    /// mutation router sends a Node-mode account's changes to the Node instead.
-    /// A source read error propagates as itself, so the job retries rather
-    /// than failing permanently with the (permanent) Node-mode refusal.
-    private func refuseNodeModeAccount(_ accountID: AccountID) throws {
-        guard try store.mailSource(accountID: accountID).runsDirectSync else {
-            throw PlainpostError.validationFailed(Self.nodeModeRefusal)
-        }
-    }
-
-    private func enqueueLatestMailboxFlagIfSuperseded(
-        completedInput: PlainpostMailboxFlagInput,
-        sourceJobID: String,
-        beganWithDurableIntent: Bool
-    ) async throws {
-        guard try store.enqueueMailboxFlagRecoveryIfSuperseded(
-            completedInput: completedInput,
-            sourceJobID: sourceJobID,
-            beganWithDurableIntent: beganWithDurableIntent
-        ) != nil else {
-            return
-        }
-        try? await workerSignal.signalWork()
-    }
-
-    private func syncInbox(
-        input: PlainpostInboxSyncInput,
-        jobID: String,
-        leaseToken: String
-    ) async throws -> JobExecutionOutcome {
-        guard let account = store.accounts.first(where: { $0.id == input.accountID }) else {
-            throw PlainpostError.notFound("Account not found.")
-        }
-        // A Node-mode account's mail arrives through the Node mirror. A sync
-        // queued before the handover completes without touching credentials.
-        // An unreadable source throws instead, so the job fails and retries
-        // rather than being recorded as skipped.
-        guard try store.mailSource(accountID: account.id).runsDirectSync else {
-            try? store.updateJobProgress(
-                id: jobID,
-                leaseToken: leaseToken,
-                progress: .init(phase: Self.nodeModeSkippedPhase)
-            )
-            let artifactID = "sync_\(jobID)"
-            try saveArtifact(
-                id: artifactID,
-                kind: "inbox-sync",
-                recordID: account.id.rawValue,
-                jobID: jobID,
-                value: PlainpostInboxSyncResult(
-                    accountID: account.id, syncedMessageCount: 0,
-                    source: Self.syncSource(for: input.scope), jobID: jobID)
-            )
-            return .completed(artifactID)
-        }
-        let sourceGeneration: Int64?
-        if let expected = input.expectedDirectSourceGeneration {
-            sourceGeneration = expected
-        } else {
-            sourceGeneration = try directSourceGeneration(accountID: account.id)
-        }
-        try requireJobDirectSource(
-            accountID: account.id, generation: input.expectedDirectSourceGeneration
-        )
-        // Resolved once up front so a locked vault, a missing credential or a
-        // Google grant awaiting reauthorization pauses the job instead of
-        // failing it; the resolver is consulted again for the IMAP login.
-        do {
-            _ = try await credentialResolver.imapAuthentication(for: account)
-        } catch CredentialVaultError.locked,
-                MailCredentialError.unavailable,
-                MailCredentialError.reauthorizationRequired {
-            try pauseForUnavailableCredentials(jobID: jobID, leaseToken: leaseToken)
-            return .credentialsPaused
-        }
-        while true {
-            let observedReconciliationGeneration = try store.inboxSyncReconciliationGeneration(
-                id: jobID,
-                leaseToken: leaseToken
-            )
-            let persistedScope = try store.syncExecutionScope(jobID: jobID)
-            let fallbackPreferences = try store.syncPreferences(accountID: account.id)
-            let fallbackMailboxPreferences = try store.mailboxSyncPreferences(accountID: account.id)
-            let fallbackSelectedPaths = MailboxSyncSelection.selectedMailboxPaths(
-                availableMailboxes: store.mailboxes
-                    .filter { $0.accountID == account.id },
-                preferences: fallbackMailboxPreferences
-            )
-            // The Mac service is the Direct Mode producer.  Once its
-            // authenticated assignment has been installed, an incremental
-            // Inbox sync may freeze fresh publications locally; an absent or
-            // stale configuration remains explicitly ineligible.
-            let notificationConfiguration = try? store.notificationProducerConfiguration(
-                accountID: account.id, mailboxPath: "INBOX"
-            )
-            let options = IMAPSyncOptions(
-                mailboxPaths: persistedScope?.mailboxPaths ?? fallbackSelectedPaths,
-                recentMessageLimit: persistedScope?.recentMessageLimit ?? fallbackPreferences.recentMessageLimit,
-                downloadCompleteHistory: persistedScope?.downloadCompleteHistory
-                    ?? (input.scope == .completeHistory || fallbackPreferences.downloadCompleteHistory),
-                incrementalOnly: persistedScope?.incrementalOnly
-                    ?? (input.scope == .incremental && !fallbackPreferences.downloadCompleteHistory),
-                reconcileRemoteState: Self.shouldReconcileRemoteState(for: input.trigger)
-                    || observedReconciliationGeneration > 0,
-                notificationEligible: notificationConfiguration != nil,
-                notificationConfiguration: notificationConfiguration
-            )
-            let existingInboxMessageIDs = Set(try store.mailboxListMessageIDs(
-                accountID: account.id,
-                inMailboxPath: "INBOX"
-            ))
-            let result: IMAPSyncResult
-            do {
-                // Authentication is the first network step of a sync, so an
-                // OAuth rejection retries the whole pass on a fresh connection
-                // before any mailbox state is read or written.
-                result = try await credentialResolver.withIMAPAuthentication(for: account) { [store] authentication in
-                    try self.requireUnchangedDirectSource(
-                        accountID: account.id, generation: sourceGeneration
-                    )
-                    let client = self.inboxSyncClientFactory(account.imapHost, account.imapPort)
-                    return try await IMAPSyncService(client: client, cache: store).syncInbox(
-                        credentials: IMAPAccountCredentials(
-                            accountID: account.id,
-                            email: account.email,
-                            username: account.username,
-                            authentication: authentication
-                        ),
-                        options: options,
-                        foregroundCheckpoint: IMAPForegroundRefreshCheckpointHooks(
-                            capture: {
-                                try store.captureForegroundInboxRefresh(jobID: jobID, leaseToken: leaseToken)
-                            },
-                            publish: { demand, path, validity, targets, newlyDiscovered in
-                                try store.publishForegroundInboxRefresh(
-                                    jobID: jobID, leaseToken: leaseToken, demand: demand,
-                                    mailboxPath: path, uidValidity: validity,
-                                    targetUIDs: targets, newlyDiscoveredCount: newlyDiscovered
-                                )
-                            }
-                        )
-                    ) { progress in
-                        let operationProgress: PlainpostOperationProgress
-                        switch progress {
-                        case .connecting:
-                            operationProgress = .init(phase: "connecting")
-                        case .discoveringMailboxes:
-                            operationProgress = .init(phase: "mailbox-discovery")
-                        case .discoveringMessages:
-                            operationProgress = .init(phase: "message-discovery")
-                        case .downloading(let completed, let total):
-                            operationProgress = .init(current: completed, total: total, phase: "downloading")
-                        case .syncingMailbox(let path, let phase, let completed, let total):
-                            operationProgress = .init(current: completed, total: total, phase: phase, label: path)
-                        }
-                        try? store.updateJobProgress(id: jobID, leaseToken: leaseToken, progress: operationProgress)
-                    }
-                }
-            } catch CredentialVaultError.locked,
-                    MailCredentialError.unavailable,
-                    MailCredentialError.reauthorizationRequired {
-                try pauseForUnavailableCredentials(jobID: jobID, leaseToken: leaseToken)
-                return .credentialsPaused
-            }
-            let newMessageIDs = try store.mailboxListMessageIDs(
-                accountID: account.id,
-                inMailboxPath: "INBOX"
-            )
-            .filter { !existingInboxMessageIDs.contains($0) }
-            .sorted { $0.rawValue < $1.rawValue }
-            var ruleResult: MailRuleProcessingResult
-            do {
-                ruleResult = try MailRuleProcessor(
-                    store: store,
-                    workerSignal: workerSignal,
-                    expectedDirectSourceGeneration: sourceGeneration
-                ).processNewMessages(newMessageIDs, accountID: account.id)
-                try store.resolveMacNewMailEvents(
-                    accountID: account.id,
-                    messageIDs: newMessageIDs,
-                    suppressedIDs: ruleResult.suppressedNotificationMessageIDs,
-                    now: failureDateProvider()
-                )
-            } catch {
-                for messageID in newMessageIDs {
-                    try? store.recordMailRuleEvaluationFailure(messageID: messageID, error: error)
-                }
-                try? store.failMacNewMailRuleEvaluation(
-                    accountID: account.id,
-                    messageIDs: newMessageIDs,
-                    now: failureDateProvider()
-                )
-                ruleResult = MailRuleProcessingResult(
-                    newMessageIDs: newMessageIDs,
-                    suppressedNotificationMessageIDs: Set(newMessageIDs)
-                )
-            }
-            let artifactID = "sync_\(jobID)"
-            let payload = PlainpostInboxSyncResult(
-                accountID: account.id,
-                syncedMessageCount: result.syncedMessageCount,
-                newlyDiscoveredMessageCount: result.newlyDiscoveredMessageCount,
-                source: result.source,
-                newMessageIDs: ruleResult.newMessageIDs,
-                suppressedNotificationMessageIDs: ruleResult.suppressedNotificationMessageIDs
-                    .sorted { $0.rawValue < $1.rawValue },
-                jobID: jobID
-            )
-            try saveArtifact(
-                id: artifactID,
-                kind: "inbox-sync",
-                recordID: account.id.rawValue,
-                jobID: jobID,
-                value: payload
-            )
-            let needsRerun = try store.completeInboxSyncPass(
-                id: jobID,
-                leaseToken: leaseToken,
-                observedReconciliationGeneration: observedReconciliationGeneration,
-                resultArtifactID: artifactID
-            )
-            if needsRerun {
-                continue
-            }
-            return .syncCompleted
-        }
-    }
-
-    private func pauseForUnavailableCredentials(jobID: String, leaseToken: String) throws {
-        try store.pauseJob(
-            id: jobID,
-            leaseToken: leaseToken,
-            reason: Self.credentialsUnavailablePauseReason,
-            progress: .init(phase: "waiting-for-credentials", label: "Waiting for Mail Keychain"),
-            restoreAttempt: true
-        )
-    }
-
-    /// The source a pass of this scope would report, for a skipped pass.
-    static func syncSource(for scope: PlainpostSyncScope) -> IMAPSyncSource {
-        switch scope {
-        case .incremental: .incremental
-        case .completeHistory: .historicalBackfill
-        case .recent: .recentImport
-        }
-    }
-
-    static func shouldReconcileRemoteState(for trigger: PlainpostInboxSyncTrigger) -> Bool {
-        trigger != .realTimeSignal
+    private func summaryConversation(for input: PlainpostAIOperationInput) throws -> (key: String, messages: [MessageSummary]) {
+        let key = input.conversationReferenceKind == .thread && !input.recordID.hasPrefix("thr_uid_")
+            ? input.recordID
+            : try conversationKey(for: input)
+        return (key, try store.conversationMessages(conversationKey: key, accountID: input.accountID)
+            .filter { !store.isExcludedFromPrompts($0.id) })
     }
 
     private func conversationKey(for input: PlainpostAIOperationInput) throws -> String {
+        // The key is the record's thread or message metadata: no body is read.
         try Self.resolveConversationKey(
             for: input,
-            messages: store.messages(accountID: input.accountID)
+            messages: store.messagesWithoutBodies(accountID: input.accountID)
         )
+    }
+
+    /// The messages `LocalAIService` reads for `input`'s operation, from its account (nil: every account): the
+    /// record's message, or its conversation, each whole; none for an operation that reads through another service
+    /// or not at all (Smart Inbox, Auto Draft, the writing style, a translation, Ask Mail, a rewrite). Never every
+    /// message of the account with its body: on a large phone store that one core reply was 501 MB, and copying it
+    /// to the app aborted the process (2026-11-17), on each AI job, Smart Inbox's included.
+    private func aiServiceMessages(for input: PlainpostAIOperationInput) throws -> [MessageSummary] {
+        let accountID = input.accountID
+        switch input.operation {
+        case .summarizeMessage, .classifyMessage:
+            let messageID = MessageID(input.recordID)
+            return try store.messages(accountID: accountID, where: { $0.id == messageID })
+        case .answerThreadQuestion:
+            let key = try conversationKey(for: input)
+            return try store.messages(accountID: accountID, where: { MailThreading.listGroupKey(for: $0) == key })
+        case .draftReply:
+            guard accountID != nil else { return [] } // refused below: a reply draft needs its account
+            switch input.conversationReferenceKind {
+            case .message:
+                // The source and its conversation: the draft answers the conversation's newest message to the user.
+                let messageID = MessageID(input.recordID)
+                return try store.messages(accountID: accountID, picking: { rows in
+                    guard let source = rows.first(where: { $0.id == messageID }) else { return [] }
+                    let key = MailThreading.listGroupKey(for: source)
+                    return rows.filter { $0.id == messageID || MailThreading.listGroupKey(for: $0) == key }
+                })
+            case .thread:
+                let threadID = ThreadID(input.recordID)
+                return try store.messages(accountID: accountID, where: { $0.threadID == threadID })
+            case nil:
+                return []
+            }
+        case .summarizeThread, .translateMessage, .answerMailboxQuestion, .rewriteDraft, .recategorizeInbox,
+             .learnWritingStyle, .autoDraft:
+            return []
+        }
     }
 
     static func resolveConversationKey(
@@ -1122,14 +609,14 @@ public final class LocalOperationRuntime: @unchecked Sendable {
                 }) else {
                     throw PlainpostError.notFound("Thread not found.")
                 }
-                return MailThreading.conversationKey(for: message)
+                return MailThreading.listGroupKey(for: message)
             }
             return input.recordID
         case .message:
             guard let message = messages.first(where: { $0.id.rawValue == input.recordID }) else {
                 throw PlainpostError.notFound("Message not found.")
             }
-            return MailThreading.conversationKey(for: message)
+            return MailThreading.listGroupKey(for: message)
         case nil:
             throw PlainpostError.validationFailed(
                 "An AI conversation operation requires an explicit reference kind."
@@ -1175,19 +662,28 @@ public final class LocalOperationRuntime: @unchecked Sendable {
             displayName: "Local Operation Agent",
             permissions: .guiUser
         )
+        // A summary reads its own conversation, not the mailbox: one opens with every conversation.
+        let summaryConversation = input.operation == .summarizeThread ? try summaryConversation(for: input) : nil
         let service = LocalAIService(
             provider: provider,
             store: store,
-            selectedMessages: input.accountID.map { store.messages(accountID: $0) }
+            selectedMessages: try summaryConversation?.messages ?? aiServiceMessages(for: input),
+            writingStyle: input.operation == .draftReply ? (try? store.writingStyle())?.text : nil,
+            profile: input.operation == .draftReply ? (try? store.writerProfile()) ?? nil : nil
         )
         let payload: PlainpostLocalAIArtifactPayload
 
         switch input.operation {
         case .summarizeThread:
             updateAIProgress(jobID: jobID, leaseToken: leaseToken, phase: "generating", label: "Summarizing thread")
-            let conversationKey = try conversationKey(for: input)
+            let conversationKey = try summaryConversation?.key ?? conversationKey(for: input)
             let value = try await service.summarizeThread(
-                SummarizeThreadInput(threadID: ThreadID(conversationKey), style: .actionPoints), actor: actor
+                SummarizeThreadInput(
+                    threadID: ThreadID(conversationKey),
+                    style: input.summaryStyle.flatMap(SummaryStyle.init(rawValue:)) ?? .actionPoints,
+                    languageName: input.targetLanguageName
+                ),
+                actor: actor
             )
             payload = .init(text: value.summary, items: value.actionItems.map(\.text), modelID: value.modelID,
                             localOnly: value.localOnly, resultRecordID: input.recordID)
@@ -1211,7 +707,9 @@ public final class LocalOperationRuntime: @unchecked Sendable {
                         targetLanguageName: translationTarget.name
                     ),
                     actor: actor,
-                    expectedDirectSourceGeneration: input.expectedDirectSourceGeneration
+                    expectedDirectSourceGeneration: input.expectedDirectSourceGeneration,
+                    // A reader in this process shows the message filling in as it translates.
+                    onProgress: { MailTranslationProgressHub.shared.publish($0) }
                 )
             payload = .init(
                 modelID: value.modelID,
@@ -1219,7 +717,8 @@ public final class LocalOperationRuntime: @unchecked Sendable {
                 resultRecordID: value.messageID.rawValue,
                 translatedBodyKind: value.renderedBody.kind.rawValue,
                 translatedBody: value.renderedBody.safeHTML ?? value.renderedBody.safeText,
-                sourceFingerprint: value.sourceFingerprint
+                sourceFingerprint: value.sourceFingerprint,
+                translationIncomplete: value.isComplete ? nil : true
             )
         case .answerThreadQuestion:
             updateAIProgress(jobID: jobID, leaseToken: leaseToken, phase: "generating", label: "Answering thread question")
@@ -1329,28 +828,10 @@ public final class LocalOperationRuntime: @unchecked Sendable {
                 provider: provider,
                 actor: actor
             )
-        case .rebuildIndex:
-            if provider.capabilities.supportsEmbeddings {
-                let indexedCount = try await DurableMailEmbeddingIndexer(provider: provider, store: store)
-                    .rebuild { [store] current, total in
-                    try? store.updateJobProgress(
-                        id: jobID,
-                        leaseToken: leaseToken,
-                        progress: .init(current: current, total: total, phase: "indexing", label: "Semantic index")
-                    )
-                }
-                payload = .init(
-                    modelID: input.diagnosticsModelID,
-                    localOnly: provider.capabilities.runsLocally,
-                    resultRecordID: input.recordID,
-                    indexedMessageCount: indexedCount
-                )
-            } else {
-                let value = try await LocalAIIndexService(provider: provider, store: store)
-                    .rebuild(accountID: input.recordID.isEmpty ? nil : input.recordID, actor: actor)
-                payload = .init(modelID: value.modelID, localOnly: value.localOnly,
-                                resultRecordID: input.recordID, indexedMessageCount: value.indexedMessageCount)
-            }
+        case .learnWritingStyle:
+            return try await runWritingStyleLearning(job: job, leaseToken: leaseToken, provider: provider)
+        case .autoDraft:
+            return try await runAutoDraft(input: input, job: job, provider: provider)
         }
 
         updateAIProgress(jobID: jobID, leaseToken: leaseToken, phase: "finalizing", label: input.operation.activityTitle)
@@ -1363,6 +844,116 @@ public final class LocalOperationRuntime: @unchecked Sendable {
             value: payload
         )
         return .completed(artifactID)
+    }
+
+    /// One Auto Draft: checks the message again (it may have changed while queued), counts the
+    /// attempt against a paid provider's daily cap, makes one structured call and saves the
+    /// replies as returned. Each way out without a call leaves no draft and bills nothing.
+    private func runAutoDraft(
+        input: PlainpostAIOperationInput, job: PlainpostDurableJob, provider: any AIProvider
+    ) async throws -> JobExecutionOutcome {
+        let settings = autoDraftSettings()
+        let messageID = MessageID(input.recordID)
+        let now = Date()
+        guard input.providerID != LocalAIProviderResolver.offProviderID else { throw AIUnavailableError.off }
+        guard settings.isEnabled, settings.stillSelects(input.providerID), !isLowPowerMode(),
+              let facts = try store.autoDraftFacts(messageID: messageID, now: now),
+              AutoDraftEligibility.isEligible(facts, now: now),
+              let accountID = try store.autoDraftAccountID(messageID: messageID),
+              let message = try store.messageSummary(id: messageID) else {
+            return .completed(nil)
+        }
+        // A Node message whose text hasn't come yet: nothing to answer, so nothing is claimed or
+        // billed, and it's a candidate again when the text arrives.
+        guard !message.promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              try store.beginAutoDraftAttempt(messageID: messageID, jobID: job.id, now: now) else {
+            return .completed(nil)
+        }
+        if LocalAIProviderResolver.isPaid(input.providerID) {
+            let day = AutoDraftBudget.day(for: now, calendar: .current)
+            guard try store.consumeAutoDraftBudget(day: day, cap: settings.dailyCap) else { return .completed(nil) }
+        }
+        let threadKey = MailThreading.listGroupKey(for: message)
+        let response = try await provider.generateStructured(AIStructuredGenerationRequest(
+            prompt: AutoDraftPrompt.prompt(
+                conversation: try store.promptConversation(threadKey: threadKey, accountID: accountID),
+                answering: messageID,
+                style: (try? store.writingStyle())?.text,
+                profile: (try? store.writerProfile()) ?? nil,
+                maxContextTokens: provider.capabilities.maxContextTokens,
+                timeZone: .current
+            ),
+            schema: AutoDraftPrompt.schema,
+            feature: .autoDraft,
+            accountID: accountID
+        ))
+        let replies = try AutoDraftPrompt.decode(response.json)
+        // What changed during the call: the switches, and mail that makes the replies stale.
+        let finished = Date()
+        let settingsNow = autoDraftSettings()
+        guard settingsNow.isEnabled, settingsNow.stillSelects(input.providerID), !aiTurnedOff(),
+              let latest = try store.autoDraftFacts(messageID: messageID, now: finished),
+              AutoDraftEligibility.isEligible(latest, now: finished) else {
+            return .completed(nil)
+        }
+        try store.saveAutoDraft(AutoDraft(
+            messageID: messageID, accountID: accountID, threadKey: threadKey, replies: replies,
+            providerID: input.providerID, modelID: response.modelID, createdAt: finished
+        ))
+        return .completed(nil)
+    }
+
+    /// Learns the writing style from recent sent mail (Direct and Sync Node accounts alike) and
+    /// saves it. A failure is remembered for Settings and never touches the previous style.
+    private func runWritingStyleLearning(
+        job: PlainpostDurableJob, leaseToken: String, provider: any AIProvider
+    ) async throws -> JobExecutionOutcome {
+        let jobID = job.id
+        do {
+            let sent = try store.filteredMailMessages(MailKnowledgeFilter(mailbox: .sent), accountID: nil, limit: 400).messages
+                .sorted { ($0.sentAt ?? .distantPast) > ($1.sentAt ?? .distantPast) }
+            let samples = WritingStyleSampler.samples(from: sent)
+            updateAIProgress(jobID: jobID, leaseToken: leaseToken, phase: "reading", label: "Reading 0 of \(samples.count)…")
+            let result = try await WritingStyleLearner(provider: provider).learn(
+                samples,
+                progress: { [store] report in
+                    try? store.updateJobProgress(
+                        id: jobID, leaseToken: leaseToken,
+                        progress: .init(current: report.read, total: report.total, phase: "reading",
+                                        label: "Reading \(report.read) of \(report.total)…")
+                    )
+                },
+                isCancelled: { [store] in (try? store.job(id: jobID).cancellationRequested) ?? false }
+            )
+            let now = Date()
+            try store.saveWritingStyle(WritingStyle(
+                text: String(result.text.prefix(WritingStyle.maximumTextLength)), origin: .learned, learnedAt: now,
+                sampleCount: result.sampleCount, provider: provider.id, updatedAt: now
+            ))
+            let artifactID = "ai_\(UUID().uuidString.lowercased())"
+            try saveAIArtifact(
+                id: artifactID, kind: PlainpostAIOperationKind.learnWritingStyle.rawValue, recordID: WritingStyle.recordID,
+                jobID: jobID,
+                value: PlainpostLocalAIArtifactPayload(
+                    text: result.text, modelID: result.modelID, localOnly: provider.capabilities.runsLocally,
+                    resultRecordID: WritingStyle.recordID, writingStyleSampleCount: result.sampleCount
+                )
+            )
+            return .completed(artifactID)
+        } catch WritingStyleLearningError.notEnoughMail {
+            try? store.recordWritingStyleFailure(.notEnoughMail)
+            throw PlainpostError.validationFailed("There isn't enough sent mail to learn your writing style from yet.")
+        } catch WritingStyleLearningError.cancelled {
+            // Not a CancellationError: the runner acknowledges the requested cancellation.
+            try? store.recordWritingStyleFailure(.interrupted)
+            throw PlainpostError.validationFailed("Learning your writing style was cancelled.")
+        } catch is CancellationError {
+            try? store.recordWritingStyleFailure(.interrupted)
+            throw CancellationError()
+        } catch {
+            try? store.recordWritingStyleFailure(.failed)
+            throw error
+        }
     }
 
     func resolveAIProvider(
@@ -1616,7 +1207,7 @@ public final class LocalOperationRuntime: @unchecked Sendable {
             jobID: job.id,
             leaseToken: leaseToken,
             priority: job.priority,
-            allowedKinds: allowedJobKinds ?? [.aiOperation, .searchRebuild]
+            allowedKinds: allowedJobKinds ?? [.aiOperation]
         ) {
         case .continueRunning:
             return false
@@ -1634,7 +1225,7 @@ public final class LocalOperationRuntime: @unchecked Sendable {
             jobID: job.id,
             leaseToken: leaseToken,
             priority: job.priority,
-            allowedKinds: allowedJobKinds ?? [.aiOperation, .searchRebuild],
+            allowedKinds: allowedJobKinds ?? [.aiOperation],
             pollInterval: smartInboxPreemptionPollInterval
         )
     }
@@ -1758,111 +1349,30 @@ public final class LocalOperationRuntime: @unchecked Sendable {
         )
     }
 
-    private func deliverApprovedSend(
+    /// An approved send the core didn't decide: a Node-backed account's, or one whose intent is
+    /// already journaled, goes through the mail-intent router (to the Node, or directly in
+    /// fallback). A Direct account's needs the core; without it nothing is sent.
+    private func handOffApprovedSend(
         input: PlainpostApprovalDecisionInput,
         jobID: String,
         deliveryAdmitted: inout Bool
     ) async throws {
         let request = try store.sendRequest(id: input.requestID)
         let draft = try store.draft(id: request.draftID)
-        let sourceGeneration = try directSourceGeneration(accountID: draft.accountID)
         let account = store.accounts.first(where: { $0.id == draft.accountID })
             ?? (requireExplicitDirectSource ? nil : store.accounts.first(where: { $0.email == draft.from }))
         guard let account else {
             throw PlainpostError.validationFailed("No configured account matches this draft.")
         }
-        // A Node-backed account's approved send, or one whose intent is
-        // already journaled (an earlier attempt or lease), goes through the
-        // mutation router: to the Node, or directly in fallback. It never
-        // also takes the direct SMTP path below. A source read error
-        // propagates as itself, so the job retries.
-        // This approval's intent (the claim records its operation ID).
+        // A source read error propagates as itself, so the job retries.
         let journaled = try request.deliveryOperationID.map { try store.mailIntent(operationID: $0) != nil } ?? false
         let nodeBacked = try store.mailSource(accountID: account.id).kind == .nodeBacked
-        if journaled || nodeBacked {
-            guard let nodeModeApprovedSendHandoff else { throw NodeModeApprovedSendUnroutable() }
-            deliveryAdmitted = true
-            try await nodeModeApprovedSendHandoff(
-                NodeModeApprovedSend(jobID: jobID, requestID: request.id, actorID: input.actorID)
-            )
-            return
-        }
-        let smtpAuthentication: MailAuthentication
-        do {
-            smtpAuthentication = try await credentialResolver.smtpAuthentication(for: account)
-        } catch MailCredentialError.unavailable {
-            throw PlainpostError.validationFailed("SMTP credentials are not available.")
-        }
-        let actor = Actor(id: input.actorID, kind: .user, displayName: "Authenticated Local User", permissions: .guiUser)
-        // A refused OAuth token is refreshed and retried once, in place,
-        // before `MAIL FROM`; nothing is retried after the envelope starts.
-        let smtpClient = credentialResolver.tokenRefreshingSMTPClient(for: account) {
-            MailTransportClientFactory.smtpClient(host: account.smtpHost, port: account.smtpPort)
-        }
-        let imapAuthentication: MailAuthentication?
-        if MailProviderProfile.gmail.storesSentMessagesAutomatically(for: account) {
-            imapAuthentication = nil
-        } else {
-            do {
-                imapAuthentication = try await credentialResolver.imapAuthentication(for: account)
-            } catch MailCredentialError.unavailable {
-                imapAuthentication = nil
-            }
-        }
-        try requireUnchangedDirectSource(accountID: draft.accountID, generation: sourceGeneration)
-        let imapClient = imapAuthentication.map { _ in
-            MailTransportClientFactory.imapClient(host: account.imapHost, port: account.imapPort)
-        }
-        let sentAppend = imapAuthentication.map {
-            RemoteSentAppendConfiguration(username: account.username, authentication: $0, mailbox: account.sentMailbox)
-        }
+        guard journaled || nodeBacked else { throw Self.mailRunsInCore }
+        guard let nodeModeApprovedSendHandoff else { throw NodeModeApprovedSendUnroutable() }
         deliveryAdmitted = true
-        try await ApprovalSMTPService(store: store, smtpClient: smtpClient, sentAppendClient: imapClient)
-            .approveAndSend(
-                requestID: input.requestID,
-                actor: actor,
-                configuration: SMTPDeliveryConfiguration(username: account.username, authentication: smtpAuthentication),
-                sentAppend: sentAppend
-            )
-    }
-
-    /// Runs `body` on a freshly authenticated mailbox client and always
-    /// disconnects it. Each authentication attempt uses a new connection, so
-    /// the resolver's single OAuth retry happens before any mailbox work.
-    @discardableResult
-    private func withAuthenticatedIMAPClient<T: Sendable>(
-        for account: Account,
-        expectedSourceGeneration: Int64?,
-        _ body: @escaping @Sendable (any IMAPClientProtocol) async throws -> T
-    ) async throws -> T {
-        let sourceGeneration: Int64?
-        if let expectedSourceGeneration {
-            sourceGeneration = expectedSourceGeneration
-        } else {
-            sourceGeneration = try directSourceGeneration(accountID: account.id)
-        }
-        try requireJobDirectSource(
-            accountID: account.id, generation: expectedSourceGeneration
+        try await nodeModeApprovedSendHandoff(
+            NodeModeApprovedSend(jobID: jobID, requestID: request.id, actorID: input.actorID)
         )
-        do {
-            return try await credentialResolver.withIMAPAuthentication(for: account) { [mailboxFlagClientFactory] authentication in
-                try self.requireUnchangedDirectSource(
-                    accountID: account.id, generation: sourceGeneration
-                )
-                let client = mailboxFlagClientFactory(account)
-                do {
-                    try await client.authenticate(username: account.username, authentication: authentication)
-                    let result = try await body(client)
-                    await client.disconnect()
-                    return result
-                } catch {
-                    await client.disconnect()
-                    throw error
-                }
-            }
-        } catch MailCredentialError.unavailable {
-            throw PlainpostError.validationFailed("IMAP credentials are not available.")
-        }
     }
 
     private func denySend(input: PlainpostApprovalDecisionInput) throws {
@@ -1875,25 +1385,6 @@ public final class LocalOperationRuntime: @unchecked Sendable {
     }
 
     private func saveAIArtifact<T: Encodable>(
-        id: String,
-        kind: String,
-        recordID: String,
-        jobID: String,
-        value: T
-    ) throws {
-        let data = try JSONEncoder().encode(value)
-        try store.saveDurableOperationArtifact(
-            DurableOperationArtifact(
-                id: id,
-                kind: kind,
-                recordID: recordID,
-                payloadJSON: String(decoding: data, as: UTF8.self)
-            ),
-            forJobID: jobID
-        )
-    }
-
-    private func saveArtifact<T: Encodable>(
         id: String,
         kind: String,
         recordID: String,
@@ -1962,7 +1453,8 @@ private extension PlainpostAIOperationKind {
         case .rewriteDraft: "Rewriting draft"
         case .classifyMessage: "Classifying message"
         case .recategorizeInbox: "Organizing Smart Inbox"
-        case .rebuildIndex: "Rebuilding semantic index"
+        case .learnWritingStyle: "Learning your writing style"
+        case .autoDraft: "Writing an Auto Draft"
         }
     }
 }

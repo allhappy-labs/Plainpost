@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostCore
 import SwiftUI
@@ -136,43 +137,3 @@ extension EnvironmentValues {
         set { self[PlainpostLoginItemModelKey.self] = newValue }
     }
 }
-
-#if os(macOS)
-public struct PlainpostLoginItemSettingsGroup: View {
-    @ObservedObject var model: PlainpostLoginItemModel
-
-    public init(model: PlainpostLoginItemModel) { self.model = model }
-
-    public var body: some View {
-        let presentation = model.presentation
-        VStack(alignment: .leading, spacing: 8) {
-            SystemSettingsGroup("Background") {
-                SettingsToggleRow(
-                    title: "Open Plainpost at login",
-                    detail: "Start hidden in the menu bar so new-mail notifications keep arriving with no window open.",
-                    symbol: "power",
-                    isOn: Binding(
-                        get: { model.isEnabled },
-                        set: { enabled in Task { await model.setEnabled(enabled) } }
-                    ),
-                    showsSeparator: presentation.showsLoginItemsSettingsButton
-                )
-                .disabled(!presentation.isToggleEnabled)
-
-                if presentation.showsLoginItemsSettingsButton {
-                    Button("Open Login Items Settings") { model.openLoginItemsSettings() }
-                        .padding(.horizontal, 14)
-                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                }
-            }
-
-            Text(presentation.hint ?? "Keeps notifications arriving with no window open.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-                .accessibilityIdentifier("settings.login-item.hint")
-        }
-        .task { await model.reconcile() }
-    }
-}
-#endif

@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/mail-rules-v1/vectors.schema.json",
+  "title": "mail-rules-v1 case input and expect (the new-style files; fixtures/rules-v1.json keeps its own shape)",
+  "$comment": "Read by Protocol/validate-vectors.mjs. routing-v1: where one account's rules run for a pass. new-mail-v1: what the core's sync pass does with one new Inbox message under that route (core-account-registry design §3, CR-9).",
+  "$defs": {
+    "pass": { "enum": ["newMail", "existingMail"] },
+    "capabilities": {
+      "$comment": "The Node's feature list as the core last read it; null while it has read none (connecting).",
+      "anyOf": [{ "type": "array", "items": { "type": "string", "minLength": 1 } }, { "type": "null" }]
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["source"],
+          "properties": { "source": { "enum": ["direct", "unknown"] } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["source", "mode", "nodeCapabilities"],
+          "properties": {
+            "source": { "const": "nodeBacked" },
+            "mode": { "enum": ["node", "fallback"] },
+            "nodeCapabilities": { "$ref": "#/$defs/capabilities" }
+          }
+        }
+      ]
+    },
+    "action": { "enum": ["markAsRead", "moveToJunk", "skipInbox", "suppressNotification"] },
+    "routing": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["route"],
+          "properties": { "route": { "enum": ["device", "node"] } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["route", "reason"],
+          "properties": { "route": { "const": "none" }, "reason": { "enum": ["connecting", "nodeLacksFeature", "checkFailed"] } }
+        }
+      ]
+    },
+
+    "routing-v1.input": {
+      "type": "object", "additionalProperties": false, "required": ["pass", "account"],
+      "properties": { "pass": { "$ref": "#/$defs/pass" }, "account": { "$ref": "#/$defs/source" } }
+    },
+    "routing-v1.expect": { "$ref": "#/$defs/routing" },
+
+    "new-mail-v1.input": {
+      "$comment": "rules are mail_rule.v1 records (rules-v1.json's shape, checked by the readers' decoders); message is what a rule sees.",
+      "type": "object", "additionalProperties": false, "required": ["account", "accountID", "rules", "message"],
+      "properties": {
+        "account": { "$ref": "#/$defs/source" },
+        "accountID": { "type": "string", "minLength": 1 },
+        "rules": { "type": "array", "items": { "type": "object" } },
+        "message": {
+          "type": "object", "additionalProperties": false, "required": ["from", "to", "cc", "subject"],
+          "properties": {
+            "from": { "type": "string" },
+            "to": { "type": "array", "items": { "type": "string" } },
+            "cc": { "type": "array", "items": { "type": "string" } },
+            "subject": { "type": "string" }
+          }
+        }
+      }
+    },
+    "new-mail-v1.expect": {
+      "$comment": "applies: this device runs the matching rules (records the actions and applies their labels); recorded: the actions it records (sorted); suppressed: the alert is silenced.",
+      "type": "object", "additionalProperties": false, "required": ["route", "applies", "recorded", "suppressed"],
+      "properties": {
+        "route": { "enum": ["device", "node", "none"] },
+        "applies": { "type": "boolean" },
+        "recorded": { "type": "array", "items": { "$ref": "#/$defs/action" } },
+        "suppressed": { "type": "boolean" }
+      }
+    },
+
+    "location": {
+      "$comment": "Where a scope's rules run, as Rules & Labels says it: device (every account's run on this device), node (every account's Node runs them), nodeAndDevice (some of each), or none with the reason some account's rules run nowhere: nodeLacksFeature (the server needs an update) before checkFailed before connecting (its Node's capabilities not read yet).",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["route"],
+          "properties": { "route": { "enum": ["device", "node", "nodeAndDevice"] } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["route", "reason"],
+          "properties": { "route": { "const": "none" }, "reason": { "enum": ["connecting", "nodeLacksFeature", "checkFailed"] } }
+        }
+      ]
+    },
+    "location-v1.input": {
+      "type": "object", "additionalProperties": false, "required": ["pass", "accounts"],
+      "properties": {
+        "pass": { "$ref": "#/$defs/pass" },
+        "accounts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/source" } }
+      }
+    },
+    "location-v1.expect": { "$ref": "#/$defs/location" },
+
+    "applyAccount": {
+      "$comment": "One account of an apply case: its source (as routing-v1's, plus the Node it names: nodeID and nodeCapabilities for nodeBacked), and whether it has a Junk folder here.",
+      "type": "object", "additionalProperties": false, "required": ["accountID", "source", "junkFolder"],
+      "properties": {
+        "accountID": { "type": "string", "minLength": 1 },
+        "source": { "enum": ["direct", "nodeBacked", "unknown"] },
+        "mode": { "enum": ["node", "fallback"] },
+        "nodeID": { "type": "string", "minLength": 1 },
+        "nodeCapabilities": { "$ref": "#/$defs/capabilities" },
+        "junkFolder": { "type": "boolean" }
+      }
+    },
+    "applyMessage": {
+      "$comment": "A stored message: its account, what a rule sees, whether it is in its account's Inbox and seen, and the rule moves already recorded on it (held).",
+      "type": "object", "additionalProperties": false, "required": ["id", "accountID", "from", "subject", "inInbox", "seen"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "accountID": { "type": "string", "minLength": 1 },
+        "from": { "type": "string" },
+        "subject": { "type": "string" },
+        "inInbox": { "type": "boolean" },
+        "seen": { "type": "boolean" },
+        "held": { "type": "array", "items": { "$ref": "#/$defs/action" } }
+      }
+    },
+    "applyStep": {
+      "$comment": "Each step happens atSeconds after the case's now (default 0). apply: ApplyRuleToExisting with the rule as stored (stale: the case's rule as first stored, after an editRule), nodeAccounts (Block's existing mail), undoSeconds (the Undo window), maxItems (the device items it runs before the step ends, as a crash would leave the rest; absent: all). resume: what the writer's open does with unfinished runs. undo: CancelRuleRun for the named run. nodeTakes: the Node accepted the named run's request (its put is acknowledged). editRule: the stored rule gets a new revision (updatedAt one second later). moveToNode: the account becomes Node-backed in node mode on nodeID, whose Node runs rules.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["do"],
+          "properties": {
+            "do": { "const": "apply" }, "atSeconds": { "type": "integer", "minimum": 0 },
+            "nodeAccounts": { "type": "boolean" }, "undoSeconds": { "type": "integer", "minimum": 1 },
+            "maxItems": { "type": "integer", "minimum": 0 }, "stale": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["do"],
+          "properties": { "do": { "enum": ["resume", "editRule"] }, "atSeconds": { "type": "integer", "minimum": 0 } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["do", "run"],
+          "properties": {
+            "do": { "enum": ["undo", "nodeTakes"] }, "run": { "type": "string", "minLength": 1 },
+            "atSeconds": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["do", "accountID", "nodeID"],
+          "properties": {
+            "do": { "const": "moveToNode" }, "accountID": { "type": "string", "minLength": 1 }, "nodeID": { "type": "string", "minLength": 1 },
+            "atSeconds": { "type": "integer", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "applyItem": {
+      "$comment": "One run item after the step: pending (not run yet), enqueued (its jobs are queued), completed (nothing to queue: labels only), failed, node (its Node moves it), cancelled (Undo). actions and labelIDs are what the run does there (sorted).",
+      "type": "object", "additionalProperties": false, "required": ["messageID", "state", "actions", "labelIDs"],
+      "properties": {
+        "messageID": { "type": "string" },
+        "state": { "enum": ["pending", "enqueued", "completed", "failed", "node", "cancelled"] },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } },
+        "labelIDs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "applyOutbox": {
+      "$comment": "One mail_rule_apply.v1 change waiting in the core's user-record outbox: a put (the run's request, record ID = run ID) or a delete (Undo once it may have left), for nodeID; held while its Undo window runs at the step's time.",
+      "type": "object", "additionalProperties": false, "required": ["run", "nodeID", "change", "held"],
+      "properties": {
+        "run": { "type": "string" }, "nodeID": { "type": "string" },
+        "change": { "enum": ["put", "delete"] }, "held": { "type": "boolean" }
+      }
+    },
+    "applyResult": {
+      "$comment": "A step's outcome. apply: started (a new run, named run in step order: r1, r2, …), existing (this rule revision's run, not cancelled, named run), refused (refusal; nothing written): ruleChanged (the rule sent isn't the one stored) or differentNodes (one request goes to one Node). undo: the messages restored to the Inbox, already moved, and those a Node may have moved. run, runState and items describe the step's run (apply's, or the named one); skipped lists the scope's accounts whose existing mail the rule runs on nowhere here, with the route's reason (apply only). outbox is the core's mail_rule_apply.v1 outbox after every step.",
+      "type": "object", "additionalProperties": false, "required": ["outbox"],
+      "properties": {
+        "outcome": { "enum": ["started", "existing", "refused"] },
+        "refusal": { "enum": ["ruleChanged", "differentNodes"] },
+        "run": { "type": "string" },
+        "runState": { "enum": ["applying", "applied", "cancelled"] },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/applyItem" } },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["accountID", "reason"],
+            "properties": { "accountID": { "type": "string" }, "reason": { "enum": ["connecting", "nodeLacksFeature", "checkFailed"] } }
+          }
+        },
+        "restored": { "type": "integer", "minimum": 0 },
+        "alreadyMoved": { "type": "integer", "minimum": 0 },
+        "mayHaveMoved": { "type": "integer", "minimum": 0 },
+        "outbox": { "type": "array", "items": { "$ref": "#/$defs/applyOutbox" } }
+      }
+    },
+    "apply-v1.input": {
+      "$comment": "rule is a mail_rule.v1 record (rules-v1.json's shape), stored before the first step. now is the case's clock (RFC 3339 UTC).",
+      "type": "object", "additionalProperties": false, "required": ["now", "accounts", "messages", "rule", "steps"],
+      "properties": {
+        "now": { "type": "string", "minLength": 20 },
+        "accounts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/applyAccount" } },
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/applyMessage" } },
+        "rule": { "type": "object" },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/applyStep" } }
+      }
+    },
+    "apply-v1.expect": {
+      "type": "object", "additionalProperties": false, "required": ["steps"],
+      "properties": { "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/applyResult" } } }
+    }
+  }
+}

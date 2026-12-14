@@ -1,0 +1,1206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/calendar-ical-v1/vectors.schema.json",
+  "title": "calendar-ical-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Fixtures are captured from Go (core/calendar/ical/vector_ical_test.go and core/calendar/delivery/vector_ical_test.go, PLAINPOST_VECTOR_CAPTURE=1). Each fixture file has its own $defs.",
+  "$defs": {
+    "error": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 70000
+      },
+      "maxItems": 3000
+    },
+    "nonEmptyLines": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 70000
+      },
+      "minItems": 1,
+      "maxItems": 3000
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "date",
+            "date_time",
+            "zoned"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "timezone": {
+          "type": "string",
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "kind",
+        "value",
+        "timezone"
+      ]
+    },
+    "text": {
+      "$comment": "An emitted calendar: its physical lines, or {count, head, sha256} above 160 lines.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "minItems": 1,
+              "maxItems": 3000
+            }
+          },
+          "required": [
+            "lines"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 161
+            },
+            "head": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 12,
+              "maxItems": 12
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "count",
+            "head",
+            "sha256"
+          ]
+        }
+      ]
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "organizer": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "recurrenceID": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "uid",
+        "organizer",
+        "recurrenceID"
+      ]
+    },
+    "errorOnly": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      },
+      "required": [
+        "error"
+      ]
+    },
+    "decode-v1.input": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "calendar": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "minItems": 1,
+              "maxItems": 3000
+            },
+            "generated": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "line",
+                    "foldedLine",
+                    "lines",
+                    "nest",
+                    "components"
+                  ]
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 5000
+                },
+                "length": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 70000
+                }
+              },
+              "required": [
+                "kind",
+                "count",
+                "length"
+              ]
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9-]*$"
+              }
+            }
+          },
+          "required": [
+            "calendar"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "raw": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "raw"
+          ]
+        }
+      ]
+    },
+    "decode-v1.expect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/errorOnly"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uid": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "encoded": {
+              "$ref": "#/$defs/text"
+            },
+            "values": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "required": [
+            "uid",
+            "encoded"
+          ]
+        }
+      ]
+    },
+    "invitations-v1.input": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "parse"
+            },
+            "calendar": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "maxItems": 3000
+            }
+          },
+          "required": [
+            "op",
+            "calendar"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "details"
+            },
+            "calendar": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "maxItems": 3000
+            },
+            "select": {
+              "$ref": "#/$defs/selector"
+            }
+          },
+          "required": [
+            "op",
+            "calendar",
+            "select"
+          ]
+        }
+      ]
+    },
+    "invitations-v1.expect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/errorOnly"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "invitations": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "uid": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "organizer": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "method": {
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "stamp": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+                  },
+                  "sequence": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "recurrenceID": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "attendees": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 512
+                    }
+                  },
+                  "revision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "uid",
+                  "organizer",
+                  "method",
+                  "stamp",
+                  "sequence",
+                  "recurrenceID",
+                  "attendees",
+                  "revision"
+                ]
+              }
+            }
+          },
+          "required": [
+            "invitations"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "details": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "location": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "start": {
+                  "$ref": "#/$defs/time"
+                },
+                "end": {
+                  "$ref": "#/$defs/time"
+                },
+                "meetingURL": {
+                  "type": "string",
+                  "pattern": "^https://",
+                  "maxLength": 1024
+                }
+              },
+              "required": [
+                "title",
+                "location"
+              ]
+            }
+          },
+          "required": [
+            "details"
+          ]
+        }
+      ]
+    },
+    "reconcile-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resource": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 70000
+          },
+          "minItems": 1,
+          "maxItems": 3000
+        },
+        "invitation": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 70000
+          },
+          "minItems": 1,
+          "maxItems": 3000
+        },
+        "select": {
+          "$ref": "#/$defs/selector"
+        },
+        "attendee": {
+          "type": "string",
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "resource",
+        "invitation",
+        "select",
+        "attendee"
+      ]
+    },
+    "reconcile-v1.expect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/errorOnly"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "calendar": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "calendar"
+          ]
+        }
+      ]
+    },
+    "identity-v1.input": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "resourceIdentities"
+            },
+            "calendar": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "minItems": 1,
+              "maxItems": 3000
+            }
+          },
+          "required": [
+            "op",
+            "calendar"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "occurrenceRecurrenceID"
+            },
+            "calendar": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "minItems": 1,
+              "maxItems": 3000
+            },
+            "uid": {
+              "type": "string",
+              "minLength": 1
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "op",
+            "calendar",
+            "uid",
+            "key"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "recurrenceKey"
+            },
+            "rid": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          "required": [
+            "op",
+            "rid"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "createIdentity"
+            },
+            "account": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "operationID": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "op",
+            "account",
+            "operationID"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "const": "sameWrittenIntent"
+            },
+            "written": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "minItems": 1,
+              "maxItems": 3000
+            },
+            "current": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "minItems": 1,
+              "maxItems": 3000
+            },
+            "attendee": {
+              "type": "string"
+            },
+            "response": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "written",
+            "current"
+          ]
+        }
+      ]
+    },
+    "identity-v1.expect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/errorOnly"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "identities": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "uid": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "organizer": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "recurrenceKey": {
+                    "type": "string",
+                    "pattern": "^([DFT]:.+)?$"
+                  },
+                  "nativeRecurrenceID": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "recurring": {
+                    "type": "boolean"
+                  },
+                  "cancelled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "uid",
+                  "organizer",
+                  "recurrenceKey",
+                  "nativeRecurrenceID",
+                  "recurring",
+                  "cancelled"
+                ]
+              }
+            }
+          },
+          "required": [
+            "identities"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "create": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "googleEventID": {
+                  "type": "string",
+                  "pattern": "^[0-9a-v]{26}$"
+                },
+                "caldavUID": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}@plainpost$"
+                },
+                "resourceName": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}\\.ics$"
+                }
+              },
+              "required": [
+                "googleEventID",
+                "caldavUID",
+                "resourceName"
+              ]
+            }
+          },
+          "required": [
+            "create"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "same": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "same"
+          ]
+        }
+      ]
+    },
+    "documents-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "enum": [
+            "reply",
+            "attendeeCopy",
+            "attendeeOccurrenceCopy",
+            "replyForInvitation",
+            "edit",
+            "inspectEdit",
+            "create",
+            "createdDetails",
+            "repeatRule"
+          ]
+        },
+        "calendar": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 70000
+          },
+          "maxItems": 3000
+        },
+        "invitation": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 70000
+          },
+          "maxItems": 3000
+        },
+        "select": {
+          "$ref": "#/$defs/selector"
+        },
+        "recurrenceID": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "attendee": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "participation": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "scope": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "edit": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/editTime"
+            },
+            "end": {
+              "$ref": "#/$defs/editTime"
+            }
+          },
+          "required": [
+            "title",
+            "location",
+            "notes",
+            "start",
+            "end"
+          ]
+        },
+        "create": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uid": {
+              "type": "string"
+            },
+            "organizer": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "location": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "string"
+            },
+            "start": {
+              "$ref": "#/$defs/time"
+            },
+            "end": {
+              "$ref": "#/$defs/time"
+            },
+            "repeat": {
+              "type": "string"
+            },
+            "guests": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "now": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+            }
+          },
+          "required": [
+            "uid",
+            "organizer",
+            "title",
+            "location",
+            "notes",
+            "start",
+            "end",
+            "repeat",
+            "guests",
+            "now"
+          ]
+        },
+        "preset": {
+          "type": "string"
+        },
+        "start": {
+          "$ref": "#/$defs/time"
+        }
+      },
+      "required": [
+        "op"
+      ]
+    },
+    "documents-v1.expect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/errorOnly"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "calendar": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "calendar"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "event": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string"
+                },
+                "notes": {
+                  "type": "string"
+                },
+                "start": {
+                  "$ref": "#/$defs/time"
+                },
+                "end": {
+                  "$ref": "#/$defs/time"
+                },
+                "cancelled": {
+                  "type": "boolean"
+                },
+                "canEditOccurrence": {
+                  "type": "boolean"
+                },
+                "canEditSeries": {
+                  "type": "boolean"
+                },
+                "disabledReason": {
+                  "type": "string"
+                },
+                "uid": {
+                  "type": "string"
+                },
+                "organizer": {
+                  "type": "string"
+                },
+                "recurrenceID": {
+                  "type": "string"
+                },
+                "attendees": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "title",
+                "location",
+                "notes",
+                "start",
+                "end",
+                "cancelled",
+                "canEditOccurrence",
+                "canEditSeries",
+                "disabledReason",
+                "uid",
+                "organizer",
+                "recurrenceID",
+                "attendees"
+              ]
+            }
+          },
+          "required": [
+            "event"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "details": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "title",
+                "start"
+              ]
+            }
+          },
+          "required": [
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "type": "string",
+              "pattern": "^(FREQ=[A-Z]+(;[A-Z]+=[A-Z0-9,+-]+)*)?$"
+            }
+          },
+          "required": [
+            "rule"
+          ]
+        }
+      ]
+    },
+    "deliveryResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "caldav",
+            "google"
+          ]
+        },
+        "calendar": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 70000
+          },
+          "maxItems": 3000
+        },
+        "json": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "delivery-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "enum": [
+            "invite",
+            "reply",
+            "update",
+            "inspectResponse"
+          ]
+        },
+        "resource": {
+          "$ref": "#/$defs/deliveryResource"
+        },
+        "next": {
+          "$ref": "#/$defs/deliveryResource"
+        },
+        "invitation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uid": {
+              "type": "string"
+            },
+            "organizer": {
+              "type": "string"
+            },
+            "attendee": {
+              "type": "string"
+            },
+            "recurrenceID": {
+              "type": "string"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "payload": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "maxItems": 3000
+            }
+          },
+          "required": [
+            "uid",
+            "organizer",
+            "attendee",
+            "recurrenceID",
+            "sequence"
+          ]
+        },
+        "participation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "resource"
+      ]
+    },
+    "delivery-v1.expect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/errorOnly"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ok": {
+              "const": true
+            }
+          },
+          "required": [
+            "ok"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "mime": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "headers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 998
+                  },
+                  "minItems": 1
+                },
+                "encoding": {
+                  "enum": [
+                    "7bit",
+                    "base64"
+                  ]
+                },
+                "base64Widths": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 76
+                  }
+                },
+                "body": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 70000
+                  },
+                  "minItems": 1,
+                  "maxItems": 3000
+                }
+              },
+              "required": [
+                "headers",
+                "encoding",
+                "body"
+              ]
+            },
+            "data": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 70000
+              },
+              "maxItems": 3000
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "mime"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dataJSON": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "dataJSON"
+          ]
+        }
+      ]
+    },
+    "editTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "",
+            "date",
+            "date_time",
+            "zoned"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "timezone": {
+          "type": "string",
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "kind",
+        "value",
+        "timezone"
+      ],
+      "$comment": "An edit's time: all three empty means the time is unchanged."
+    }
+  }
+}

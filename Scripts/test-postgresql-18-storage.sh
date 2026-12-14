@@ -13,7 +13,11 @@ if [[ -n ${PLAINPOST_STORAGE_RUN_ID:-} ]]; then
 else
   run_id="$$-$(date +%s%N)"
 fi
-temporary_root=$(mktemp -d "/private/tmp/plainpost-pg18-storage.${run_id}.XXXXXX")
+# macOS keeps /private/tmp; elsewhere (Linux workers) use $TMPDIR or /tmp. The Go contract test
+# (pg18StorageTemporaryParent) resolves the same parent for its cleanup globs.
+temporary_parent=/private/tmp
+[[ -d $temporary_parent ]] || temporary_parent=${TMPDIR:-/tmp}
+temporary_root=$(mktemp -d "${temporary_parent%/}/plainpost-pg18-storage.${run_id}.XXXXXX")
 container="plainpost-pg18-storage-${run_id}"
 network="plainpost-pg18-storage-network-${run_id}"
 volume="plainpost-pg18-storage-volume-${run_id}"

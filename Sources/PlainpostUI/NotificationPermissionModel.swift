@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 #if os(macOS)
@@ -32,7 +33,7 @@ public final class NotificationPermissionModel: ObservableObject {
     #endif
 
     var shouldShowEnablementCallout: Bool {
-        newMailPreferenceEnabled && status == .notDetermined && !calloutDismissed
+        status == .notDetermined && !calloutDismissed
     }
 
     var settingsLabel: String {
@@ -53,16 +54,12 @@ public final class NotificationPermissionModel: ObservableObject {
         status = current
         switch current {
         case .authorized:
-            defaults.set(true, forKey: PlainpostNotificationPreference.newMailKey)
             calloutDismissed = true
             defaults.set(true, forKey: Self.calloutDismissedKey)
         case .notDetermined:
             do {
                 let result = try await center.requestAuthorization()
                 status = result
-                if result == .authorized {
-                    defaults.set(true, forKey: PlainpostNotificationPreference.newMailKey)
-                }
                 calloutDismissed = true
                 defaults.set(true, forKey: Self.calloutDismissedKey)
             } catch {
@@ -76,13 +73,6 @@ public final class NotificationPermissionModel: ObservableObject {
     func dismissCallout() {
         calloutDismissed = true
         defaults.set(true, forKey: Self.calloutDismissedKey)
-    }
-
-    private var newMailPreferenceEnabled: Bool {
-        guard defaults.object(forKey: PlainpostNotificationPreference.newMailKey) != nil else {
-            return true
-        }
-        return defaults.bool(forKey: PlainpostNotificationPreference.newMailKey)
     }
 }
 

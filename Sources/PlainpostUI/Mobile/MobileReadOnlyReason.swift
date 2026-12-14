@@ -2,14 +2,20 @@ import Foundation
 
 /// Why the iPhone mail UI is read-only: the one-line reason a mailbox list and Compose show.
 /// The host app knows the reason; the shell only knows that mutations are refused. These are
-/// the runtime's two: an offline lease (a Plainpost account session, or a Node session the
-/// broker admits read-only) and a provider account that needs reauthorization.
+/// the runtime's two: an offline lease (a Node session the broker admits read-only) and a
+/// provider account that needs reauthorization.
 public enum MobileReadOnlyReason: Equatable, Sendable {
     /// The session is admitted only by its offline lease: cached mail stays readable until
     /// `expiresAt`, when known, and nothing can change until Plainpost reconnects.
     case offlineLease(expiresAt: Date?)
-    /// The selected provider account needs reauthorization, which happens on the Mac.
+    /// The selected provider account needs reauthorization: Sign In Again on its Settings page, on either app.
     case reauthorization
+
+    /// Whether the session is offline (admitted by its offline lease): what needs the server waits.
+    public var isOffline: Bool {
+        if case .offlineLease = self { return true }
+        return false
+    }
 
     /// Under a mailbox list: why rows can't be archived, deleted or marked.
     public var changesLine: String {
@@ -19,7 +25,7 @@ public enum MobileReadOnlyReason: Equatable, Sendable {
         case .offlineLease(nil):
             "Offline: cached mail is read-only until Plainpost reconnects."
         case .reauthorization:
-            "Sign in to this account again on your Mac to make changes."
+            "Sign in to this account again in Settings to make changes."
         }
     }
 
@@ -29,7 +35,7 @@ public enum MobileReadOnlyReason: Equatable, Sendable {
         case .offlineLease:
             "Sending is paused while you're offline."
         case .reauthorization:
-            "Sign in to this account again on your Mac to send."
+            "Sign in to this account again in Settings to send."
         }
     }
 

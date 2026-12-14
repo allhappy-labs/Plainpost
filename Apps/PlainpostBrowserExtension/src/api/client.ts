@@ -9,6 +9,7 @@ import {
   type PlainpostClient,
   type PlainpostPopupRequest,
   type LocalAPIErrorCode,
+  type PairingCode,
   type LocalAPIMethod,
   type LocalAPIParameterMap,
   type LocalAPIRequest,
@@ -41,10 +42,22 @@ export class PlainpostAPIError extends Error {
   constructor(
     readonly code: LocalAPIErrorCode,
     message: string,
+    /** The native host's pairing code, on a refusal that says the extension isn't approved yet (#81). */
+    readonly pairing?: PairingCode,
   ) {
     super(message);
     this.name = 'PlainpostAPIError';
   }
+}
+
+const pairingCodePattern = /^plainpost-browser-client:[A-Za-z0-9_-]{16,4096}$/;
+const fingerprintPattern = /^[A-Za-z0-9:_ -]{1,128}$/;
+
+/** A pairing code the host sent, if it is one: a browser client's code and a short fingerprint; nothing else passes. */
+export function parsePairingCode(value: unknown): PairingCode | undefined {
+  if (!isRecord(value) || typeof value.code !== 'string' || typeof value.fingerprint !== 'string') return undefined;
+  if (!pairingCodePattern.test(value.code) || !fingerprintPattern.test(value.fingerprint)) return undefined;
+  return { code: value.code, fingerprint: value.fingerprint };
 }
 
 export class BackgroundNativeClient {
@@ -109,7 +122,9 @@ export class BackgroundNativeClient {
       if (response.ok) {
         pending.resolve(response.result);
       } else {
-        pending.reject(new PlainpostAPIError(response.error.code, response.error.message));
+        pending.reject(new PlainpostAPIError(
+          response.error.code, response.error.message, parsePairingCode(response.error.pairing),
+        ));
       }
     };
     const onDisconnect = (): void => {
@@ -165,7 +180,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function serializableError(error: unknown): PlainpostBackgroundError {
-  if (error instanceof PlainpostAPIError) return { code: error.code, message: error.message };
+  if (error instanceof PlainpostAPIError) {
+    return error.pairing
+      ? { code: error.code, message: error.message, pairing: error.pairing }
+      : { code: error.code, message: error.message };
+  }
   return { code: 'UNAVAILABLE', message: 'Plainpost is unavailable.' };
 }
 
@@ -257,7 +276,7 @@ export class RuntimePlainpostClient implements PlainpostClient {
     if (!codes.has(error.code)) {
       throw new PlainpostAPIError('OPERATION_FAILED', 'The local operation failed.');
     }
-    throw new PlainpostAPIError(error.code as LocalAPIErrorCode, error.message);
+    throw new PlainpostAPIError(error.code as LocalAPIErrorCode, error.message, parsePairingCode(error.pairing));
   }
 }
 

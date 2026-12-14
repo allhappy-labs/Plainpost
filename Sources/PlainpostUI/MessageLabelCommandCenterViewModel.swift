@@ -1,10 +1,31 @@
+import Combine
 import Foundation
 import SwiftUI
 
+/// The conversations the label palette labels: one, or the Mac's selection. The labels on
+/// offer are the first one's account's (a selection is one account's, `MailSelectionPlan`).
 struct MessageLabelCommandCenterContext: Equatable, Sendable {
-    let messageID: String
+    let messageIDs: [String]
     let sender: String
     let subject: String
+
+    init(messageID: String, sender: String, subject: String) {
+        self.init(messageIDs: [messageID], sender: sender, subject: subject)
+    }
+
+    init(messageIDs: [String], sender: String, subject: String) {
+        self.messageIDs = messageIDs
+        self.sender = sender
+        self.subject = subject
+    }
+
+    /// The conversation whose labels the palette lists.
+    var messageID: String { messageIDs.first ?? "" }
+
+    /// "Maria Chen · Plan", or "3 conversations".
+    var line: String {
+        messageIDs.count > 1 ? "\(messageIDs.count) conversations" : "\(sender) · \(subject)"
+    }
 }
 
 struct MessageLabelCommand: Equatable, Identifiable, Sendable {
@@ -63,6 +84,13 @@ final class MessageLabelCommandCenterViewModel: ObservableObject {
     @Published private(set) var selectedLabelID: String?
 
     var isPresented: Bool { context != nil }
+    /// The palette's last label change and the actions that made it: closing leaves its Undo
+    /// in the toast stack, as the iPhone's label sheet does.
+    private var lastChange: (change: MailLabelChange, labels: MessageLabelActions)?
+
+    func record(_ change: MailLabelChange, labels: MessageLabelActions) {
+        lastChange = (change, labels)
+    }
 
     static func labelActionTitle(hasEffectiveLabels: Bool) -> String {
         hasEffectiveLabels ? "Add or remove labels" : "Add a label"
@@ -72,22 +100,35 @@ final class MessageLabelCommandCenterViewModel: ObservableObject {
         self.context = context
         query = ""
         selectedLabelID = nil
+        lastChange = nil
     }
 
     func close() {
+        if let lastChange { MailLabelUndo.offer(lastChange.change, labels: lastChange.labels) }
+        lastChange = nil
         context = nil
         query = ""
         selectedLabelID = nil
     }
 
-    func presentation(items: [MessageLabelMenuItem]) -> MessageLabelCommandPresentation {
+    /// The palette's commands for `items`. Over several conversations (`onEvery` set) a label
+    /// reads assigned when every one has it, as the iPhone's sheet shows it, and Return toggles
+    /// it on every one; rule ownership is one conversation's detail and isn't shown.
+    func presentation(
+        items: [MessageLabelMenuItem], onEvery: ((String) -> Bool)? = nil
+    ) -> MessageLabelCommandPresentation {
         let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visibleItems = normalizedQuery.isEmpty
             ? items
             : items.filter {
                 $0.title.localizedCaseInsensitiveContains(normalizedQuery)
             }
-        let commands = visibleItems.map(Self.command)
+        let commands = visibleItems.map { item in
+            guard let onEvery else { return Self.command(for: item) }
+            return MessageLabelCommand(
+                labelID: item.id, labelTitle: item.title, kind: onEvery(item.id) ? .remove : .add, ownershipHelp: nil
+            )
+        }
         return MessageLabelCommandPresentation(
             assigned: commands
                 .filter { $0.kind != .add }
@@ -95,7 +136,8 @@ final class MessageLabelCommandCenterViewModel: ObservableObject {
             available: commands
                 .filter { $0.kind == .add }
                 .sorted(by: Self.commandOrdering),
-            effectiveLabelCount: items.filter(\.isEffective).count
+            effectiveLabelCount: onEvery.map { onEvery in items.filter { onEvery($0.id) }.count }
+                ?? items.filter(\.isEffective).count
         )
     }
 
@@ -188,12 +230,19 @@ final class MailboxCommandSurfaceLifecycle: ObservableObject {
     }
 
     func openLabels(for row: MessageRowModel) {
+        openLabels(for: [row])
+    }
+
+    /// The palette over `rows`, the Mac's selection: the first one's labels, and focus back to
+    /// it on close.
+    func openLabels(for rows: [MessageRowModel]) {
+        guard let row = rows.first else { return }
         objectWillChange.send()
         globalCommandCenter.close()
         sourceMessageID = row.id
         labelCommandCenter.open(
             context: MessageLabelCommandCenterContext(
-                messageID: row.id,
+                messageIDs: rows.map(\.id),
                 sender: row.senderDisplayName ?? row.sender,
                 subject: row.subject
             )
@@ -210,10 +259,14 @@ final class MailboxCommandSurfaceLifecycle: ObservableObject {
         }
     }
 
-    func openGlobalCommandCenter() {
+    func openGlobalCommandCenter(query: String? = nil) {
         objectWillChange.send()
         closeLabels(restoringFocus: false)
-        globalCommandCenter.open()
+        if let query {
+            globalCommandCenter.open(query: query)
+        } else {
+            globalCommandCenter.open()
+        }
     }
 
     func invalidateMailboxSource() {

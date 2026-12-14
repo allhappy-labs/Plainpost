@@ -1,5 +1,7 @@
+import Combine
 import Foundation
 import PlainpostAI
+import PlainpostCore
 import PlainpostOperations
 
 public protocol AIProviderPreferenceStore {
@@ -17,9 +19,53 @@ extension AIProviderPreferenceStore {
 
 public enum AIProviderSelection {
     public static let defaultProviderID = "foundation"
-    public static let supportedProviderIDs: Set<String> = ["foundation", "ollama", OpenRouterConfiguration.providerID]
+    /// AI turned off: no provider is built and no AI call is made anywhere. Rules still sort mail.
+    public static let offProviderID = LocalAIProviderResolver.offProviderID
+    public static let supportedProviderIDs: Set<String> = Set(RemoteAIVendor.allCases.map(\.providerID))
+        .union(["foundation", "ollama", offProviderID])
     /// The providers Settings offers. Ollama stays a development option configured by environment.
-    public static let userChoosableProviderIDs: [String] = ["foundation", OpenRouterConfiguration.providerID]
+    public static let userChoosableProviderIDs: [String] = ["foundation"]
+        + [RemoteAIVendor.anthropic, .openAI, .openRouter].map(\.providerID) + [offProviderID]
+
+    /// The bring-your-own-key vendor `providerID` names, nil for a local provider or Off.
+    public static func remoteVendor(_ providerID: String) -> RemoteAIVendor? {
+        RemoteAIVendor(providerID: providerID)
+    }
+
+    /// Why an AI action can't run while `vendor` is chosen but has no key (or, without a
+    /// preset, no model).
+    public static func notSetUpReason(_ vendor: RemoteAIVendor) -> String {
+        let fields = vendor.defaultModelID == nil ? "an API key and model" : "an API key"
+        return "\(vendor.displayName) isn’t set up. Add \(fields) in Settings › AI."
+    }
+
+    /// The remote vendor chosen in Settings, if one is.
+    public static func selectedRemoteVendor(
+        from preferenceStore: any AIProviderPreferenceStore = UserDefaultsAIProviderPreferenceStore()
+    ) -> RemoteAIVendor? {
+        remoteVendor(resolvedProviderID(from: preferenceStore))
+    }
+
+    /// What an AI entry point says while AI is off.
+    public static let offTitle = "AI is off"
+    public static let offReason = AIUnavailableError.off.errorDescription ?? "AI is off."
+    public static let turnOnTitle = "Turn On AI…"
+    public static let turnOnToReclassify = "Turn on AI to reclassify"
+
+    /// Whether the user turned AI off.
+    public static func isOff(_ preferenceStore: any AIProviderPreferenceStore) -> Bool {
+        resolvedProviderID(from: preferenceStore) == offProviderID
+    }
+
+    /// Whether each call costs the user money, so Auto Drafts' daily cap applies.
+    public static func isPaid(_ providerID: String) -> Bool {
+        LocalAIProviderResolver.isPaid(providerID)
+    }
+
+    /// Called before building a provider: throws `AIUnavailableError.off` when AI is off.
+    public static func requireEnabled(_ providerID: String) throws {
+        if resolvedProviderID(providerID) == offProviderID { throw AIUnavailableError.off }
+    }
 
     public static func resolvedProviderID(_ storedProviderID: String?) -> String {
         guard let storedProviderID, supportedProviderIDs.contains(storedProviderID) else {
@@ -34,15 +80,18 @@ public enum AIProviderSelection {
         resolvedProviderID(preferenceStore.selectedProviderID())
     }
 
-    /// The model a Smart Inbox run records, so changing the OpenRouter model shows up as a
-    /// new classifier. Nil lets the classifier identity pick the provider's default.
+    /// The model a Smart Inbox run records, so changing a remote vendor's model shows up as a
+    /// new classifier; an empty model is the vendor's preset. Nil lets the classifier identity
+    /// pick the provider's default (local providers, and OpenRouter with no model).
     public static func classifierModelID(
         providerID: String,
-        openRouterStore: any OpenRouterConfigurationStoring = KeychainOpenRouterConfigurationStore.shared
+        remoteStore: (RemoteAIVendor) -> any RemoteAIConfigurationStoring = { KeychainRemoteAIConfigurationStore.shared(for: $0) }
     ) -> String? {
-        guard providerID == OpenRouterConfiguration.providerID,
-              let modelID = openRouterStore.load()?.modelID, !modelID.isEmpty else { return nil }
-        return "openrouter:\(modelID)"
+        guard let vendor = remoteVendor(providerID) else { return nil }
+        let stored = remoteStore(vendor).load() ?? RemoteAIConfiguration(apiKey: "", modelID: "")
+        let modelID = stored.filledIn(for: vendor).modelID
+        guard !modelID.isEmpty else { return nil }
+        return "\(vendor.providerID):\(modelID)"
     }
 }
 
@@ -51,11 +100,12 @@ public final class UserDefaultsAIProviderPreferenceStore: AIProviderPreferenceSt
     private let now: () -> Date
     public static let smartInboxEnabledKey = "Plainpost.smartInbox.enabled"
     public static let smartInboxModeKey = "Plainpost.smartInbox.mode"
+    public static let selectedProviderDefaultsKey = LocalAIProviderResolver.selectedProviderDefaultsKey
     private let selectedProviderKey: String
 
     public init(
         defaults: UserDefaults = .standard,
-        selectedProviderKey: String = "Plainpost.ai.selectedProviderID",
+        selectedProviderKey: String = selectedProviderDefaultsKey,
         now: @escaping () -> Date = Date.init
     ) {
         self.defaults = defaults
@@ -114,10 +164,8 @@ public final class AIProviderSettingsViewModel: ObservableObject {
     @Published public private(set) var selectedProviderID: String
     @Published public private(set) var smartInboxMode: SmartInboxMode
     @Published public private(set) var smartInboxPolicyError: String?
-    @Published public var openRouterAPIKey: String
-    @Published public var openRouterModelID: String
-    @Published public private(set) var openRouterMessage: String?
-    @Published public private(set) var isCheckingOpenRouter = false
+    /// One section model per bring-your-own-key vendor, in picker order.
+    public let remoteProviders: [RemoteAIProviderSettingsModel]
     /// Bumps whenever the selected provider's configuration changes, so open AI panes rebuild.
     @Published public private(set) var configurationRevision = 0
     private let persistSmartInboxPolicy: (SmartInboxMode) throws -> Void
@@ -129,10 +177,17 @@ public final class AIProviderSettingsViewModel: ObservableObject {
     public let title = "AI Providers"
     private var statuses: [AIProviderStatusSnapshot]
     private let preferenceStore: (any AIProviderPreferenceStore)?
-    private let openRouterStore: (any OpenRouterConfigurationStoring)?
-    private let checkOpenRouterConnection: @Sendable (OpenRouterConfiguration) async throws -> Void
+    private var remoteChanges: [AnyCancellable] = []
 
     public var smartInboxEnabled: Bool { smartInboxMode.isEnabled }
+    /// Switching to Off: the runtime cancels AI work already queued or paused.
+    var didTurnAIOff: () -> Void = {}
+    var didChangeProvider: () -> Void = {}
+    /// The writing style the page shows below the AI model; set by the runtime.
+    var writingStyle: WritingStyleCoordinator?
+    /// Who the user writes as (the "So drafts sound like you" section); set by the runtime.
+    var writerProfile: WriterProfileEditorModel?
+    var autoDrafts: AutoDraftSettingsModel?
 
     public init(
         statuses: [AIProviderStatusSnapshot],
@@ -141,17 +196,18 @@ public final class AIProviderSettingsViewModel: ObservableObject {
         now: @escaping () -> Date = Date.init,
         aiGenerationAvailable: Bool = true,
         persistSmartInboxPolicy: @escaping (SmartInboxMode) throws -> Void = { _ in },
-        openRouterStore: (any OpenRouterConfigurationStoring)? = nil,
-        checkOpenRouterConnection: @escaping @Sendable (OpenRouterConfiguration) async throws -> Void = {
-            try await OpenRouterProvider(configuration: $0).checkConnection()
+        remoteStores: [RemoteAIVendor: any RemoteAIConfigurationStoring] = [:],
+        checkRemoteConnection: @escaping @Sendable (RemoteAIVendor, RemoteAIConfiguration) async throws -> Void = {
+            try await RemoteAIProvider(vendor: $0, configuration: $1).checkConnection()
         }
     ) {
         self.aiGenerationAvailable = aiGenerationAvailable
-        self.openRouterStore = openRouterStore
-        self.checkOpenRouterConnection = checkOpenRouterConnection
-        let openRouter = openRouterStore?.load()
-        self.openRouterAPIKey = openRouter?.apiKey ?? ""
-        self.openRouterModelID = openRouter?.modelID ?? ""
+        self.remoteProviders = Self.remoteVendorOrder.map { vendor in
+            RemoteAIProviderSettingsModel(
+                vendor: vendor, store: remoteStores[vendor],
+                checkConnection: { try await checkRemoteConnection(vendor, $0) }
+            )
+        }
         self.smartInboxMode = aiGenerationAvailable
             ? preferenceStore?.smartInboxMode() ?? .allMail
             : .off
@@ -177,6 +233,39 @@ public final class AIProviderSettingsViewModel: ObservableObject {
         if preferenceStore?.selectedProviderID() != resolvedProviderID {
             preferenceStore?.saveSelectedProviderID(resolvedProviderID)
         }
+        for provider in remoteProviders {
+            provider.didSave = { [weak self] configuration in
+                self?.remoteConfigurationSaved(configuration, for: provider.vendor)
+            }
+            // The page reads the selected vendor's fields through this model (the summary and
+            // Auto Drafts lines name its model), so its edits redraw the page.
+            provider.objectWillChange
+                .sink { [weak self] _ in self?.objectWillChange.send() }
+                .store(in: &remoteChanges)
+        }
+    }
+
+    /// The order vendors appear in the picker and onboarding.
+    static let remoteVendorOrder: [RemoteAIVendor] = [.anthropic, .openAI, .openRouter]
+
+    /// `vendor`'s section model.
+    public func remote(_ vendor: RemoteAIVendor) -> RemoteAIProviderSettingsModel {
+        remoteProviders.first { $0.vendor == vendor }!
+    }
+
+    /// The selected provider's section model, when it is a remote vendor.
+    public var selectedRemote: RemoteAIProviderSettingsModel? {
+        AIProviderSelection.remoteVendor(selectedProviderID).map(remote)
+    }
+
+    /// The model the selected remote vendor runs (typed or preset); empty for local providers.
+    public var selectedRemoteModelID: String { selectedRemote?.effectiveModelID ?? "" }
+
+    private func remoteConfigurationSaved(_ configuration: RemoteAIConfiguration, for vendor: RemoteAIVendor) {
+        let status = AIProviderStatusService.remote(vendor, configuration: configuration)
+        statuses = statuses.map { $0.providerID == status.providerID ? status : $0 }
+        rows = Self.rows(for: statuses, selectedProviderID: selectedProviderID)
+        configurationRevision += 1
     }
 
     public func setSmartInboxMode(_ choice: SmartInboxModeChoice) {
@@ -213,52 +302,13 @@ public final class AIProviderSettingsViewModel: ObservableObject {
               status.state == .ready || AIProviderSelection.userChoosableProviderIDs.contains(providerID) else {
             return
         }
+        let wasOff = selectedProviderID == AIProviderSelection.offProviderID
+        let changed = selectedProviderID != providerID
         selectedProviderID = providerID
         preferenceStore?.saveSelectedProviderID(providerID)
         rows = Self.rows(for: statuses, selectedProviderID: providerID)
-    }
-
-    /// Stores the OpenRouter key and model; clearing both removes them.
-    @discardableResult
-    public func saveOpenRouter() -> Bool {
-        guard let openRouterStore else { return false }
-        let configuration = OpenRouterConfiguration(apiKey: openRouterAPIKey, modelID: openRouterModelID)
-        do {
-            if configuration.apiKey.isEmpty && configuration.modelID.isEmpty {
-                try openRouterStore.clear()
-            } else {
-                try openRouterStore.save(configuration)
-            }
-        } catch {
-            openRouterMessage = "Couldn’t save the OpenRouter settings to the Keychain."
-            return false
-        }
-        openRouterAPIKey = configuration.apiKey
-        openRouterModelID = configuration.modelID
-        openRouterMessage = configuration.isComplete ? nil : OpenRouterError.notConfigured.errorDescription
-        let status = AIProviderStatusService.openRouter(configuration: configuration)
-        statuses = statuses.map { $0.providerID == status.providerID ? status : $0 }
-        rows = Self.rows(for: statuses, selectedProviderID: selectedProviderID)
-        configurationRevision += 1
-        return true
-    }
-
-    /// Saves, then sends OpenRouter a one-word request and reports its answer.
-    @MainActor
-    public func checkOpenRouter() async {
-        guard saveOpenRouter() else { return }
-        let configuration = OpenRouterConfiguration(apiKey: openRouterAPIKey, modelID: openRouterModelID)
-        guard configuration.isComplete else { return }
-        isCheckingOpenRouter = true
-        openRouterMessage = nil
-        defer { isCheckingOpenRouter = false }
-        do {
-            try await checkOpenRouterConnection(configuration)
-            openRouterMessage = "Connected. \(configuration.modelID) answered."
-        } catch {
-            openRouterMessage = (error as? LocalizedError)?.errorDescription
-                ?? "Couldn’t reach OpenRouter. Check your connection and try again."
-        }
+        if providerID == AIProviderSelection.offProviderID, !wasOff { didTurnAIOff() }
+        if changed { didChangeProvider() }
     }
 
     public static func production(
@@ -266,14 +316,19 @@ public final class AIProviderSettingsViewModel: ObservableObject {
         now: @escaping () -> Date = Date.init,
         aiGenerationAvailable: Bool? = nil,
         persistSmartInboxPolicy: @escaping (SmartInboxMode) throws -> Void = { _ in },
-        openRouterStore: (any OpenRouterConfigurationStoring)? = KeychainOpenRouterConfigurationStore.shared
+        remoteStores: [RemoteAIVendor: any RemoteAIConfigurationStoring] = AIProviderSettingsViewModel.keychainRemoteStores
     ) -> AIProviderSettingsViewModel {
         configuredDefault(
             preferenceStore: preferenceStore, now: now,
             aiGenerationAvailable: aiGenerationAvailable ?? PlainpostAIGenerationPolicy.current,
             persistSmartInboxPolicy: persistSmartInboxPolicy,
-            openRouterStore: openRouterStore
+            remoteStores: remoteStores
         )
+    }
+
+    /// Every vendor's Keychain store.
+    public static var keychainRemoteStores: [RemoteAIVendor: any RemoteAIConfigurationStoring] {
+        Dictionary(uniqueKeysWithValues: RemoteAIVendor.allCases.map { ($0, KeychainRemoteAIConfigurationStore.shared(for: $0)) })
     }
 
     public static func preview(
@@ -287,7 +342,7 @@ public final class AIProviderSettingsViewModel: ObservableObject {
         now: @escaping () -> Date = Date.init,
         aiGenerationAvailable: Bool = true,
         persistSmartInboxPolicy: @escaping (SmartInboxMode) throws -> Void = { _ in },
-        openRouterStore: (any OpenRouterConfigurationStoring)? = nil
+        remoteStores: [RemoteAIVendor: any RemoteAIConfigurationStoring] = [:]
     ) -> AIProviderSettingsViewModel {
         AIProviderSettingsViewModel(
             statuses: [
@@ -301,14 +356,23 @@ public final class AIProviderSettingsViewModel: ObservableObject {
                     localOnly: true,
                     detail: "Ollama has not been checked in this session."
                 ),
-                AIProviderStatusService.openRouter(configuration: openRouterStore?.load()),
+            ] + remoteVendorOrder.map { AIProviderStatusService.remote($0, configuration: remoteStores[$0]?.load()) } + [
+                AIProviderStatusSnapshot(
+                    providerID: AIProviderSelection.offProviderID,
+                    displayName: "Off",
+                    state: .ready,
+                    chatModelID: nil,
+                    embeddingModelID: nil,
+                    localOnly: true,
+                    detail: "No AI features."
+                ),
             ],
             selectedProviderID: AIProviderSelection.defaultProviderID,
             preferenceStore: preferenceStore,
             now: now,
             aiGenerationAvailable: aiGenerationAvailable,
             persistSmartInboxPolicy: persistSmartInboxPolicy,
-            openRouterStore: openRouterStore
+            remoteStores: remoteStores
         )
     }
 
@@ -382,7 +446,7 @@ public struct AIProviderSettingsRowModel: Equatable, Identifiable, Sendable {
         if providerID == "foundation" {
             return "Apple system language model"
         }
-        if providerID == OpenRouterConfiguration.providerID {
+        if RemoteAIVendor(providerID: providerID) != nil {
             return chatModelID ?? "No model"
         }
         let chat = chatModelID ?? "none"
@@ -398,9 +462,10 @@ public struct AIProviderSettingsRowModel: Equatable, Identifiable, Sendable {
             return "apple.intelligence"
         case "ollama":
             return "server.rack"
-        case OpenRouterConfiguration.providerID:
+        case let id where RemoteAIVendor(providerID: id) != nil:
+            // A service the user connects with their own key; no vendor has an SF Symbol.
             return "network"
-        case "disabled":
+        case "disabled", AIProviderSelection.offProviderID:
             return "power"
         default:
             return "cpu"

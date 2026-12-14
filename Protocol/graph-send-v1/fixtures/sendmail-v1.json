@@ -1,0 +1,325 @@
+{
+  "kind": "graph-send-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Microsoft Graph /me/sendMail outcomes (Spec A phase 3). Input: what Graph did with one MIME sendMail request. Expect: the facts the core's stateless SendGraph reports (result: status, requestWritten, retryAfterSeconds; or failure: kind, requestWritten), the Node's reading of them (graphSendOutcome: node) and the apps' decision on them (MicrosoftGraphMailSender, which stays in Swift: app). Go reads result, failure and node (Services/PlainpostGo/core/provider/graph_send_vector_test.go). Swift reads result/failure -> app through MicrosoftGraphMailSender.decision (Tests/PlainpostAccountsTests/GraphSendVectorTests.swift).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "status-202",
+      "doc": "202 Accepted, Graph's documented answer: sent.",
+      "input": {
+        "answer": {
+          "status": 202
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 202,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "sent",
+        "app": "sent"
+      }
+    },
+    {
+      "id": "status-200",
+      "doc": "Any 2xx is sent.",
+      "input": {
+        "answer": {
+          "status": 200
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 200,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "sent",
+        "app": "sent"
+      }
+    },
+    {
+      "id": "status-401",
+      "doc": "401: the token was refused, nothing was sent; both drop the token and try once more with a fresh one.",
+      "input": {
+        "answer": {
+          "status": 401
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 401,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "unauthorized",
+        "app": "refreshAndRetry"
+      }
+    },
+    {
+      "id": "status-400",
+      "doc": "400: Graph can't read the message; nothing was sent, SMTP may send it.",
+      "input": {
+        "answer": {
+          "status": 400
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 400,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "forbidden",
+        "app": "smtpFallback"
+      }
+    },
+    {
+      "id": "status-403",
+      "doc": "403: no Mail.Send or a tenant that blocks Graph; SMTP may send it.",
+      "input": {
+        "answer": {
+          "status": 403
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 403,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "forbidden",
+        "app": "smtpFallback"
+      }
+    },
+    {
+      "id": "status-404",
+      "doc": "404: no Exchange mailbox behind Graph; SMTP may send it.",
+      "input": {
+        "answer": {
+          "status": 404
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 404,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "forbidden",
+        "app": "smtpFallback"
+      }
+    },
+    {
+      "id": "status-413",
+      "doc": "413: over Graph's request cap; nothing was sent, SMTP may send it.",
+      "input": {
+        "answer": {
+          "status": 413
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 413,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "tooLarge",
+        "app": "smtpFallback"
+      }
+    },
+    {
+      "id": "status-429-retry-after",
+      "doc": "429 with Retry-After: throttled, nothing was sent, a later retry is safe; the core reports the Retry-After seconds.",
+      "input": {
+        "answer": {
+          "status": 429,
+          "retryAfter": "120"
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 429,
+          "requestWritten": true,
+          "retryAfterSeconds": 120
+        },
+        "node": "notSent",
+        "app": "unreachableBeforeData"
+      }
+    },
+    {
+      "id": "status-408",
+      "doc": "408: the request was sent and no definitive answer came; never resent anywhere.",
+      "input": {
+        "answer": {
+          "status": 408
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 408,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "uncertain",
+        "app": "deliveryUncertain"
+      }
+    },
+    {
+      "id": "status-500",
+      "doc": "500: may have been sent; never resent.",
+      "input": {
+        "answer": {
+          "status": 500
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 500,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "uncertain",
+        "app": "deliveryUncertain"
+      }
+    },
+    {
+      "id": "status-503-retry-after",
+      "doc": "503 with Retry-After: still uncertain; the Retry-After is reported.",
+      "input": {
+        "answer": {
+          "status": 503,
+          "retryAfter": "30"
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 503,
+          "requestWritten": true,
+          "retryAfterSeconds": 30
+        },
+        "node": "uncertain",
+        "app": "deliveryUncertain"
+      }
+    },
+    {
+      "id": "status-402",
+      "doc": "402: the recorded difference (plan, Behaviour decisions): the Node reads another 4xx as a definite refusal, the apps keep today's uncertain until they read these facts in the core.",
+      "input": {
+        "answer": {
+          "status": 402
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 402,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "rejected",
+        "app": "deliveryUncertain"
+      }
+    },
+    {
+      "id": "status-409",
+      "doc": "409: as 402.",
+      "input": {
+        "answer": {
+          "status": 409
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 409,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "rejected",
+        "app": "deliveryUncertain"
+      }
+    },
+    {
+      "id": "status-302",
+      "doc": "A redirect is never followed: the Node a refusal, the apps uncertain (as 402).",
+      "input": {
+        "answer": {
+          "status": 302
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 302,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "rejected",
+        "app": "deliveryUncertain"
+      }
+    },
+    {
+      "id": "refused-connection-is-not-written",
+      "doc": "No connection: the request never left, so nothing was sent; a retry is safe.",
+      "input": {
+        "transport": "refused"
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "requestWritten": false
+        },
+        "node": "notSent",
+        "app": "unreachableBeforeData"
+      }
+    },
+    {
+      "id": "drop-after-request-is-uncertain",
+      "doc": "The request was written and the connection dropped with no answer: it may have been sent; never resent.",
+      "input": {
+        "transport": "dropAfterRequest"
+      },
+      "expect": {
+        "failure": {
+          "kind": "uncertain",
+          "requestWritten": true
+        },
+        "node": "uncertain",
+        "app": "deliveryUncertain"
+      }
+    },
+    {
+      "id": "over-graph-cap-is-never-posted",
+      "doc": "A message whose base64 is over 3,900,000 bytes is never posted (tooLarge, nothing written); the callers send it over SMTP.",
+      "input": {
+        "messageBytes": 2925001
+      },
+      "expect": {
+        "failure": {
+          "kind": "tooLarge",
+          "requestWritten": false
+        },
+        "app": "smtpFallback"
+      }
+    },
+    {
+      "id": "at-graph-cap-is-posted",
+      "doc": "A message whose base64 is exactly 3,900,000 bytes is posted.",
+      "input": {
+        "messageBytes": 2925000,
+        "answer": {
+          "status": 202
+        }
+      },
+      "expect": {
+        "result": {
+          "status": 202,
+          "requestWritten": true,
+          "retryAfterSeconds": 0
+        },
+        "node": "sent",
+        "app": "sent"
+      }
+    }
+  ]
+}

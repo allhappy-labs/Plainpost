@@ -2,6 +2,7 @@ import Foundation
 import PlainpostAI
 import PlainpostCore
 import PlainpostDB
+import PlainpostProtocolTypes
 
 public enum MailTimestampFormatter {
     public static func inboxLabel(
@@ -23,6 +24,28 @@ public enum MailTimestampFormatter {
         return formattedDate(date, includingYear: !calendar.isDate(date, equalTo: now, toGranularity: .year), calendar: calendar, locale: locale)
     }
 
+    /// The time alone ("18:44"): a list row's date under a header that already names its day.
+    /// A date-grouped list asks this for every row under Today and Yesterday each time it lays
+    /// out, so the formatter is made once per locale and time zone.
+    public static func timeLabel(for date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let key = "\(locale.identifier)|\(calendar.identifier)|\(calendar.timeZone.identifier)"
+        timeFormatterLock.lock()
+        defer { timeFormatterLock.unlock() }
+        if let formatter = timeFormatters[key] { return formatter.string(from: date) }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = locale
+        formatter.timeZone = calendar.timeZone
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        if timeFormatters.count > 8 { timeFormatters.removeAll() }
+        timeFormatters[key] = formatter
+        return formatter.string(from: date)
+    }
+
+    private static let timeFormatterLock = NSLock()
+    private nonisolated(unsafe) static var timeFormatters: [String: DateFormatter] = [:]
+
     public static func readerLabel(
         for date: Date?,
         now: Date = Date(),
@@ -43,14 +66,115 @@ public enum MailTimestampFormatter {
         return "\(formattedDate(date, includingYear: !calendar.isDate(date, equalTo: now, toGranularity: .year), calendar: calendar, locale: locale)) at \(time)"
     }
 
-    private static func formattedTime(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+    /// A short date: "00:52" today, "Yesterday 19:52", "Mon 19:52" within the week, then
+    /// "4 Nov" ("4 Nov 2025" in another year). The reader's card and thread labels build on it.
+    public static func compactLabel(
+        for date: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        guard let date else { return "" }
+        let time = timeLabel(for: date, calendar: calendar, locale: locale)
+        switch dayDistance(from: date, to: now, calendar: calendar) {
+        case 0: return time
+        case 1: return "Yesterday \(time)"
+        case let days? where days > 1 && days < 7:
+            return "\(cachedFormatter(template: "EEE", calendar: calendar, locale: locale).string(from: date)) \(time)"
+        default:
+            let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
+            return cachedFormatter(template: sameYear ? "dMMM" : "dMMMy", calendar: calendar, locale: locale)
+                .string(from: date)
+        }
+    }
+
+    /// An open message card's date: the short form with its day always named ("Today 00:52",
+    /// "Yesterday 19:52", "Mon 19:52", "4 Nov 19:52"). The long form is `fullLabel`, on hover.
+    public static func cardLabel(
+        for date: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        guard let date else { return "" }
+        let time = timeLabel(for: date, calendar: calendar, locale: locale)
+        switch dayDistance(from: date, to: now, calendar: calendar) {
+        case 0: return "Today \(time)"
+        case let days? where days > 0 && days < 7:
+            return compactLabel(for: date, now: now, calendar: calendar, locale: locale)
+        default:
+            return "\(compactLabel(for: date, now: now, calendar: calendar, locale: locale)) \(time)"
+        }
+    }
+
+    /// A conversation's one date format, for every message in it, folded or open, on the Mac and
+    /// the iPhone: the day always named, then the time ("Today 14:24", "Yesterday 19:52",
+    /// "Mon 09:24", "4 Nov 19:52"). The r5 panel saw "09:24" folded over "Today 14:24" open in one
+    /// thread; one rule keeps them alike.
+    public static func threadLabel(
+        for date: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        cardLabel(for: date, now: now, calendar: calendar, locale: locale)
+    }
+
+    /// The whole date and time, for a tooltip: "Thursday, 5 November 2026 at 00:52".
+    public static func fullLabel(for date: Date?, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        guard let date else { return "" }
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.locale = locale
         formatter.timeZone = calendar.timeZone
+        formatter.dateStyle = .full
         formatter.timeStyle = .short
-        formatter.dateStyle = .none
         return formatter.string(from: date)
+    }
+
+    /// Whole calendar days from `date` to `now` (0 the same day, 1 yesterday); nil when
+    /// `date` is on a later day than `now`.
+    private static func dayDistance(from date: Date, to now: Date, calendar: Calendar) -> Int? {
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)
+        ).day
+        return days.flatMap { $0 >= 0 ? $0 : nil }
+    }
+
+    /// A formatter for one date template, made once per locale and time zone: the reader's
+    /// headers ask on every layout.
+    private static func cachedFormatter(template: String, calendar: Calendar, locale: Locale) -> DateFormatter {
+        let key = "\(template)|\(locale.identifier)|\(calendar.identifier)|\(calendar.timeZone.identifier)"
+        timeFormatterLock.lock()
+        defer { timeFormatterLock.unlock() }
+        if let formatter = templateFormatters[key] { return formatter }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.locale = locale
+        formatter.timeZone = calendar.timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        if templateFormatters.count > 16 { templateFormatters.removeAll() }
+        templateFormatters[key] = formatter
+        return formatter
+    }
+
+    private nonisolated(unsafe) static var templateFormatters: [String: DateFormatter] = [:]
+
+    /// The date in a reply's "On … wrote:" line and a forward's "Date:" line. Always the full
+    /// date: the recipient reads it later, so "Today" would mean nothing.
+    public static func quoteLabel(
+        for date: Date?,
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> String {
+        guard let date else {
+            return ""
+        }
+        return "\(formattedDate(date, includingYear: true, calendar: calendar, locale: locale)) at \(formattedTime(date, calendar: calendar, locale: locale))"
+    }
+
+    private static func formattedTime(_ date: Date, calendar: Calendar, locale: Locale) -> String {
+        formatter(.time, calendar: calendar, locale: locale).string(from: date)
     }
 
     private static func formattedDate(
@@ -59,12 +183,45 @@ public enum MailTimestampFormatter {
         calendar: Calendar,
         locale: Locale
     ) -> String {
+        formatter(includingYear ? .dateWithYear : .date, calendar: calendar, locale: locale).string(from: date)
+    }
+
+    private enum Style: Hashable { case time, date, dateWithYear }
+
+    private struct FormatterKey: Hashable {
+        let style: Style
+        let calendar: Calendar.Identifier
+        let timeZone: String
+        let locale: String
+    }
+
+    /// Formatters by style, calendar, time zone and locale. Every row's date label is made on
+    /// each mailbox read, and a new `DateFormatter` per label was a large part of a read's cost.
+    /// A configured formatter only formats, which is safe from any thread.
+    nonisolated(unsafe) private static var formatters: [FormatterKey: DateFormatter] = [:]
+    private static let formattersLock = NSLock()
+
+    private static func formatter(_ style: Style, calendar: Calendar, locale: Locale) -> DateFormatter {
+        let key = FormatterKey(style: style, calendar: calendar.identifier, timeZone: calendar.timeZone.identifier,
+                               locale: locale.identifier)
+        formattersLock.lock()
+        defer { formattersLock.unlock() }
+        if let formatter = formatters[key] { return formatter }
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.locale = locale
         formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate(includingYear ? "dMMMy" : "dMMM")
-        return formatter.string(from: date)
+        switch style {
+        case .time:
+            formatter.timeStyle = .short
+            formatter.dateStyle = .none
+        case .date:
+            formatter.setLocalizedDateFormatFromTemplate("dMMM")
+        case .dateWithYear:
+            formatter.setLocalizedDateFormatFromTemplate("dMMMy")
+        }
+        formatters[key] = formatter
+        return formatter
     }
 }
 
@@ -95,26 +252,29 @@ public struct InboxViewModel: Equatable, Sendable {
 
     public let chrome: InboxChromeModel
     public let sidebarItems: [SidebarItemModel]
-    public let smartCards: [SmartInboxCardModel]
     public let classicRows: [MessageRowModel]
     public let sentRows: [MessageRowModel]
     public let selectedThread: ThreadDetailModel
     public let aiIndexStatus: AIIndexStatusModel
     public let setupState: SetupState
-    /// Compatibility projections for callers that only need one facet of the
-    /// source-aware setup state.
+    /// One facet of the source-aware setup state, for callers that need only that.
     public var requiresAccountSetup: Bool { setupState.requiresAccountSetup }
     /// Identifies which setup flow owns the mailbox. A Node-backed mailbox is
     /// already account/session-authorized even when the local SQLite account
     /// projection is empty; it must never open the legacy credential form.
     public var setupSource: SetupSource { setupState.source }
-    public var shouldPresentLegacyAccountSetup: Bool {
+    public var needsFirstAccount: Bool {
         setupSource == .localAccount && requiresAccountSetup
     }
     public let accountIdentity: MailboxAccountIdentity?
     public let totalRowCount: Int
     public let hasMoreRows: Bool
     public let hasMoreSentRows: Bool
+    /// The Inbox's and Sent's older mail (scroll past the window): set on a list read to its last page whose
+    /// windowed account-folders have older mail on the server. Builders that keep the same list carry them
+    /// (`carryingOlderMail`).
+    var olderMail: ListOlderMail?
+    var sentOlderMail: ListOlderMail?
     public let mailboxLoadFailure: String?
     public let mailboxRevision: UInt64
     /// Advances whenever the row content presented by the mailbox changes.
@@ -125,7 +285,6 @@ public struct InboxViewModel: Equatable, Sendable {
     public init(
         chrome: InboxChromeModel,
         sidebarItems: [SidebarItemModel],
-        smartCards: [SmartInboxCardModel],
         classicRows: [MessageRowModel],
         sentRows: [MessageRowModel] = [],
         selectedThread: ThreadDetailModel,
@@ -142,7 +301,6 @@ public struct InboxViewModel: Equatable, Sendable {
     ) {
         self.chrome = chrome
         self.sidebarItems = sidebarItems
-        self.smartCards = smartCards
         self.classicRows = classicRows
         self.sentRows = sentRows
         self.selectedThread = selectedThread
@@ -163,6 +321,21 @@ public struct InboxViewModel: Equatable, Sendable {
         lhs.contentRevision == rhs.contentRevision
             && lhs.selectedThread == rhs.selectedThread
             && lhs.mailboxLoadFailure == rhs.mailboxLoadFailure
+            && lhs.olderMail == rhs.olderMail
+            && lhs.sentOlderMail == rhs.sentOlderMail
+    }
+
+    /// The list's older mail for `destination`: Sent's, or the Inbox's.
+    func olderMail(for destination: PlainpostDestination) -> ListOlderMail? {
+        destination == .sent ? sentOlderMail : olderMail
+    }
+
+    /// This model with `base`'s older mail: a builder that keeps the same lists (an overlay, a load failure).
+    func carryingOlderMail(from base: InboxViewModel) -> InboxViewModel {
+        var copy = self
+        copy.olderMail = base.olderMail
+        copy.sentOlderMail = base.sentOlderMail
+        return copy
     }
 
     public func withMailboxLoadFailure(
@@ -171,7 +344,6 @@ public struct InboxViewModel: Equatable, Sendable {
         InboxViewModel(
             chrome: chrome,
             sidebarItems: sidebarItems,
-            smartCards: smartCards,
             classicRows: classicRows,
             sentRows: sentRows,
             selectedThread: selectedThread ?? self.selectedThread,
@@ -185,7 +357,7 @@ public struct InboxViewModel: Equatable, Sendable {
             mailboxLoadFailure: message,
             mailboxRevision: mailboxRevision,
             contentRevision: contentRevision
-        )
+        ).carryingOlderMail(from: self)
     }
 
     public static func loading(requiresAccountSetup: Bool, setupSource: SetupSource = .localAccount) -> InboxViewModel {
@@ -206,7 +378,6 @@ public struct InboxViewModel: Equatable, Sendable {
                 pendingApprovalCount: 0,
                 aiIndexWarningCount: nil
             ),
-            smartCards: [],
             classicRows: [],
             selectedThread: ThreadDetailModel(
                 subject: "No conversation selected",
@@ -221,6 +392,17 @@ public struct InboxViewModel: Equatable, Sendable {
         )
     }
 
+    /// The model a root or session shows when its builder passes none: the stage-0 preview in Debug (previews and
+    /// tests), an empty mailbox in Release, which has no preview store (`InMemoryMailStore` is Debug only).
+    public static func placeholder() -> InboxViewModel {
+        #if DEBUG
+        preview()
+        #else
+        loading(requiresAccountSetup: false)
+        #endif
+    }
+
+    #if DEBUG
     public static func preview(
         store: InMemoryMailStore = .seededForStage0(),
         pendingApprovalCount: Int = 1,
@@ -245,7 +427,6 @@ public struct InboxViewModel: Equatable, Sendable {
                 pendingApprovalCount: pendingApprovalCount,
                 aiIndexWarningCount: aiIndex.needsAttention ? 1 : nil
             ),
-            smartCards: SmartInboxCardModel.cards(from: rows),
             classicRows: rows,
             selectedThread: ThreadDetailModel(
                 subject: store.threads.first?.subjectNormalized.capitalized ?? messages.first?.subject ?? "No Thread",
@@ -261,13 +442,15 @@ public struct InboxViewModel: Equatable, Sendable {
                         replyTo: message.replyTo?.rawValue,
                         body: message.bodyHTML.map(EmailBodyInput.html) ?? .plainText(message.body)
                     )
-                }
+                },
+                categoryLabel: ThreadDetailModel.categoryLabel(selected: nil, messages: messages)
             ),
             aiIndexStatus: aiIndex,
             requiresAccountSetup: false,
             accountIdentity: MailboxAccountIdentity(displayName: "Personal", email: "me@example.com")
         )
     }
+    #endif
 
     public static func designPreview() -> InboxViewModel {
         let fixtureDate: (String) -> Date = { value in
@@ -438,7 +621,6 @@ public struct InboxViewModel: Equatable, Sendable {
                 pendingApprovalCount: 12,
                 aiIndexWarningCount: nil
             ),
-            smartCards: SmartInboxCardModel.cards(from: rows),
             classicRows: rows,
             selectedThread: ThreadDetailModel(
                 subject: "Intro Emily <> Max",
@@ -512,7 +694,6 @@ public struct InboxViewModel: Equatable, Sendable {
                 pendingApprovalCount: 12,
                 aiIndexWarningCount: nil
             ),
-            smartCards: SmartInboxCardModel.cards(from: rows),
             classicRows: rows,
             selectedThread: preview.selectedThread,
             aiIndexStatus: preview.aiIndexStatus,
@@ -530,15 +711,9 @@ public struct InboxViewModel: Equatable, Sendable {
         #endif
         case .smartInbox, .allInboxes:
             classicRows
-        case .personal:
-            classicRows.filter { $0.category == .personal }
-        case .notifications:
-            classicRows.filter { $0.category == .notification }
-        case .newsletters:
-            classicRows.filter { $0.category == .newsletter }
         case .sent:
             sentRows
-        case .drafts, .archive, .trash, .approvalQueue, .labels, .aiIndexStatus, .settings:
+        case .drafts, .scheduled, .reminders, .archive, .trash, .approvalQueue, .aiIndexStatus, .settings:
             []
         }
     }
@@ -559,13 +734,8 @@ public struct InboxViewModel: Equatable, Sendable {
         }
     }
 
-    public func smartCards(matching query: String) -> [SmartInboxCardModel] {
-        let rows = rows(for: .smartInbox, matching: query)
-        return SmartInboxCardModel.cards(from: rows).filter { !$0.messages.isEmpty }
-    }
-
     public func thread(for destination: PlainpostDestination) -> ThreadDetailModel {
-        if destination == .smartInbox || destination == .allInboxes || destination == .personal
+        if destination == .smartInbox || destination == .allInboxes
             || destination == .sent || destination == .archive {
             return selectedThread
         }
@@ -593,6 +763,7 @@ public struct InboxViewModel: Equatable, Sendable {
                     sender: row.sender,
                     senderDisplayName: row.senderDisplayName,
                     dateLabel: row.readerDateLabel,
+                    sentAt: row.sentAt,
                     body: row.bodyHTML.map(EmailBodyInput.html) ?? .plainText(row.body)
                 )
             ],
@@ -649,23 +820,17 @@ public struct InboxChromeModel: Equatable, Sendable {
     public let title: String
     public let subtitle: String
     public let searchPrompt: String
-    public let modes: [InboxModeModel]
-    public let selectedModeID: String
     public let toolbarActions: [InboxToolbarActionModel]
 
     public init(
         title: String,
         subtitle: String,
         searchPrompt: String,
-        modes: [InboxModeModel],
-        selectedModeID: String,
         toolbarActions: [InboxToolbarActionModel]
     ) {
         self.title = title
         self.subtitle = subtitle
         self.searchPrompt = searchPrompt
-        self.modes = modes
-        self.selectedModeID = selectedModeID
         self.toolbarActions = toolbarActions
     }
 
@@ -673,100 +838,13 @@ public struct InboxChromeModel: Equatable, Sendable {
         title: "Plainpost",
         subtitle: "Unified local inbox",
         searchPrompt: "Search mail, people, labels, or commands",
-        modes: [
-            InboxModeModel(id: InboxDisplayMode.focusedList.rawValue, title: InboxDisplayMode.focusedList.title),
-            InboxModeModel(id: InboxDisplayMode.unreadCards.rawValue, title: InboxDisplayMode.unreadCards.title),
-            InboxModeModel(id: InboxDisplayMode.simpleList.rawValue, title: InboxDisplayMode.simpleList.title)
-        ],
-        selectedModeID: InboxDisplayMode.focusedList.rawValue,
         toolbarActions: [
             InboxToolbarActionModel(id: "sync", title: "Sync", systemImage: "arrow.triangle.2.circlepath"),
             InboxToolbarActionModel(id: "compose", title: "Compose", systemImage: "square.and.pencil"),
-            InboxToolbarActionModel(id: "approvals", title: "Approvals", systemImage: "checkmark.seal"),
+            InboxToolbarActionModel(id: "approvals", title: ApprovalsCopy.title, systemImage: ApprovalsCopy.systemImage),
             InboxToolbarActionModel(id: "command_center", title: "Command Center", systemImage: "command")
         ]
     )
-}
-
-public enum InboxDisplayMode: String, CaseIterable, Sendable {
-    case focusedList = "focused_list"
-    case unreadCards = "unread_cards"
-    case simpleList = "simple_list"
-
-    public static let segmentedDisplayOrder: [Self] = [
-        .focusedList,
-        .simpleList,
-        .unreadCards,
-    ]
-
-    public var title: String {
-        switch self {
-        case .focusedList:
-            "Smart Bundles"
-        case .unreadCards:
-            "Unread Cards"
-        case .simpleList:
-            "Simple List"
-        }
-    }
-
-    public var segmentedTitle: String {
-        switch self {
-        case .focusedList:
-            "Focused"
-        case .unreadCards:
-            "Unread"
-        case .simpleList:
-            "Simple"
-        }
-    }
-
-    public var segmentedSystemImage: String {
-        switch self {
-        case .focusedList:
-            "rectangle.3.group"
-        case .unreadCards:
-            "envelope.badge"
-        case .simpleList:
-            "list.bullet"
-        }
-    }
-
-    public var segmentedAccessibilityLabel: String {
-        segmentedTitle
-    }
-
-    public var systemImage: String {
-        segmentedSystemImage
-    }
-
-    public func visibleRows(
-        from rows: [MessageRowModel],
-        destination: PlainpostDestination = .smartInbox
-    ) -> [MessageRowModel] {
-        switch self {
-        case .focusedList:
-            return rows
-        case .unreadCards:
-            return rows.filter(\.isUnread)
-        case .simpleList:
-            return rows
-        }
-    }
-
-    public var usesSmartSections: Bool {
-        self == .focusedList || self == .unreadCards
-    }
-}
-
-public struct InboxModeModel: Equatable, Sendable, Identifiable {
-    public let id: String
-    public let title: String
-
-    public init(id: String, title: String) {
-        self.id = id
-        self.title = title
-    }
 }
 
 public struct InboxToolbarActionModel: Equatable, Sendable, Identifiable {
@@ -800,9 +878,6 @@ public struct SidebarItemModel: Equatable, Sendable, Identifiable {
         [
             SidebarItemModel(title: "Smart Inbox", badge: unreadCounts.total),
             SidebarItemModel(title: "All Inboxes", badge: unreadCounts.total),
-            SidebarItemModel(title: "Personal", badge: unreadCounts.personal),
-            SidebarItemModel(title: "Notifications", badge: unreadCounts.notifications),
-            SidebarItemModel(title: "Newsletters", badge: unreadCounts.newsletters),
             SidebarItemModel(title: "Drafts"),
             SidebarItemModel(title: "Sent"),
             SidebarItemModel(title: "Archive"),
@@ -815,60 +890,58 @@ public struct SidebarItemModel: Equatable, Sendable, Identifiable {
     }
 }
 
+extension InboxViewModel {
+    /// A sidebar item's badge, by its destination's title, as the sidebar shows it.
+    func sidebarBadge(for destination: PlainpostDestination) -> Int? {
+        sidebarItems.first { $0.title == destination.title }?.badge
+    }
+
+    /// The unread counts the sidebar items carry, for the Mac drawer.
+    var sidebarUnreadCounts: SidebarUnreadCounts {
+        SidebarUnreadCounts(total: sidebarBadge(for: .allInboxes) ?? 0)
+    }
+}
+
+/// The Inbox's unread conversations, as the sidebar and the drawer badge them.
 public struct SidebarUnreadCounts: Equatable, Sendable {
     public let total: Int
-    public let personal: Int
-    public let notifications: Int
-    public let newsletters: Int
 
     public init(messages: [MessageSummary]) {
-        self.init(unreadCategories: messages.lazy.filter { !$0.isSeen }.map(\.smartCategory))
+        total = messages.lazy.filter { !$0.isSeen }.count
     }
 
     public init(rows: [MessageRowModel]) {
-        self.init(unreadCategories: rows.lazy.filter(\.isUnread).map(\.category))
+        total = rows.lazy.filter(\.isUnread).count
     }
 
     init(mailboxCounts: MailboxUnreadConversationCounts) {
         total = mailboxCounts.total
-        personal = mailboxCounts.personal
-        notifications = mailboxCounts.notifications
-        newsletters = mailboxCounts.newsletters
     }
 
-    init(total: Int, personal: Int, notifications: Int, newsletters: Int) {
+    init(total: Int) {
         self.total = total
-        self.personal = personal
-        self.notifications = notifications
-        self.newsletters = newsletters
     }
 
-    func adjustingUnread(by delta: Int, category: SmartCategory) -> Self {
-        Self(
-            total: max(0, total + delta),
-            personal: max(0, personal + (category == .personal ? delta : 0)),
-            notifications: max(0, notifications + (category == .notification ? delta : 0)),
-            newsletters: max(0, newsletters + (category == .newsletter ? delta : 0))
-        )
-    }
-
-    private init<S: Sequence>(unreadCategories: S) where S.Element == SmartCategory {
-        let categories = Array(unreadCategories)
-        total = categories.count
-        personal = categories.count(where: { $0 == .personal })
-        notifications = categories.count(where: { $0 == .notification })
-        newsletters = categories.count(where: { $0 == .newsletter })
+    func adjustingUnread(by delta: Int) -> Self {
+        Self(total: max(0, total + delta))
     }
 }
 
 public struct AIIndexStatusModel: Equatable, Sendable {
+    /// "152,834 messages indexed": grouped in the English the copy is written in, whatever the region, as the
+    /// Sync Node's storage line is.
+    static func indexedDetail(_ count: Int) -> String {
+        let number = count.formatted(.number.grouping(.automatic).locale(Locale(identifier: "en_US")))
+        return "\(number) \(count == 1 ? "message" : "messages") indexed"
+    }
+
     public let title: String
     public let detail: String
     public let needsAttention: Bool
 
     public init(snapshot: AIIndexStatusSnapshot) {
         self.needsAttention = snapshot.isStale || snapshot.state != .ready
-        self.detail = "\(snapshot.indexedMessageCount) \(snapshot.indexedMessageCount == 1 ? "message" : "messages") indexed"
+        self.detail = Self.indexedDetail(snapshot.indexedMessageCount)
         switch snapshot.state {
         case .notBuilt:
             self.title = "AI index not built"
@@ -881,98 +954,6 @@ public struct AIIndexStatusModel: Equatable, Sendable {
         case .failed:
             self.title = "AI index failed"
         }
-    }
-}
-
-public struct SmartInboxCardModel: Equatable, Sendable, Identifiable {
-    public let id: String
-    public let title: String
-    public let systemImage: String
-    public let summary: String
-    public let messages: [MessageRowModel]
-    public let quickActionTitle: String
-    public let quickActionSystemImage: String
-    public let isCollapsedByDefault: Bool
-
-    public init(
-        title: String,
-        systemImage: String,
-        summary: String,
-        messages: [MessageRowModel],
-        quickActionTitle: String,
-        quickActionSystemImage: String,
-        isCollapsedByDefault: Bool = false
-    ) {
-        self.id = title
-        self.title = title
-        self.systemImage = systemImage
-        self.summary = summary
-        self.messages = messages
-        self.quickActionTitle = quickActionTitle
-        self.quickActionSystemImage = quickActionSystemImage
-        self.isCollapsedByDefault = isCollapsedByDefault
-    }
-
-    public static func cards(from rows: [MessageRowModel], includeRead: Bool = true) -> [SmartInboxCardModel] {
-        let activeRows = includeRead ? rows : rows.filter(\.isUnread)
-        return [
-            SmartInboxCardModel(
-                title: "People",
-                systemImage: "person.crop.circle",
-                summary: "Conversations and messages from people.",
-                messages: activeRows.filter { $0.category == .personal && !$0.isPinned },
-                quickActionTitle: "Archive read",
-                quickActionSystemImage: "archivebox"
-            ),
-            SmartInboxCardModel(
-                title: "Notifications",
-                systemImage: "bell.badge",
-                summary: "Alerts, security messages, and service notifications.",
-                messages: activeRows.filter { [.notification, .system, .security].contains($0.category) && !$0.isPinned },
-                quickActionTitle: "Mark read",
-                quickActionSystemImage: "checkmark.circle"
-            ),
-            SmartInboxCardModel(
-                title: "Newsletters",
-                systemImage: "newspaper",
-                summary: "Subscriptions, publications, and recurring reading.",
-                messages: activeRows.filter { $0.category == .newsletter && !$0.isPinned },
-                quickActionTitle: "Archive",
-                quickActionSystemImage: "archivebox"
-            ),
-            SmartInboxCardModel(
-                title: "Invitations",
-                systemImage: "calendar.badge.plus",
-                summary: "Invitations that may need a response.",
-                messages: activeRows.filter { $0.category == .invitation && !$0.isPinned },
-                quickActionTitle: "Mark read",
-                quickActionSystemImage: "checkmark.circle"
-            ),
-            SmartInboxCardModel(
-                title: "Invitation responses",
-                systemImage: "calendar.badge.checkmark",
-                summary: "Accepted, declined, and tentative responses.",
-                messages: activeRows.filter { $0.category == .invitationResponse && !$0.isPinned },
-                quickActionTitle: "Archive",
-                quickActionSystemImage: "archivebox"
-            ),
-            SmartInboxCardModel(
-                title: "Updates",
-                systemImage: "rectangle.3.group",
-                summary: "Receipts, finance, travel, support, and other updates.",
-                messages: activeRows.filter { [.receipt, .finance, .travel, .support, .social, .unknown].contains($0.category) && !$0.isPinned },
-                quickActionTitle: "Mark read",
-                quickActionSystemImage: "checkmark.circle"
-            ),
-            SmartInboxCardModel(
-                title: "Pinned",
-                systemImage: "pin",
-                summary: "Messages you pinned for quick access.",
-                messages: activeRows.filter(\.isPinned),
-                quickActionTitle: "Unpin",
-                quickActionSystemImage: "pin.slash"
-            )
-        ]
     }
 }
 
@@ -990,7 +971,9 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
     public let isUnread: Bool
     public let isPinned: Bool
     public let hasEffectiveLabels: Bool
-    public let dateLabel: String
+    /// The trailing date. A date-grouped list sets it to the time under Today and Yesterday
+    /// (`MailListDateGrouping`).
+    public internal(set) var dateLabel: String
     public let sentAt: Date?
     public let actions: [MessageRowActionModel]
     public let threadMessageCount: Int
@@ -1001,8 +984,16 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
     public private(set) var isWaitingForNode = false
     /// Some copy of the message carries \\Flagged.
     public private(set) var isFlagged = false
+    /// When a reminder on this conversation came back, while it's unseen: the "Reminder" chip,
+    /// and the order on top of Important.
+    public private(set) var returnedReminderAt: Date?
+    public var isReturnedReminder: Bool { returnedReminderAt != nil }
+    /// The labels a row shows: the thread's, once each, without Pinned (a state, not a label).
+    public private(set) var labelTitles: [String] = []
     /// The account whose mailbox holds the message, when the list knows it.
     public let accountID: AccountID?
+    /// The message's thread, which an unsent reply's draft names.
+    public internal(set) var threadID: String?
 
     public init(
         id: String,
@@ -1052,6 +1043,13 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
         return copy
     }
 
+    /// The row with these labels, as `shownLabels` would show them (previews and tests).
+    func replacing(labelTitles: [String]) -> MessageRowModel {
+        var copy = self
+        copy.labelTitles = Self.shownLabels(labelTitles)
+        return copy
+    }
+
     public func replacing(isFlagged: Bool) -> MessageRowModel {
         var copy = self
         copy.isFlagged = isFlagged
@@ -1085,6 +1083,40 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
             accountID: message.accountID
         )
         isFlagged = message.isFlagged
+        returnedReminderAt = message.returnedReminderAt
+        labelTitles = Self.shownLabels(message.labels)
+        threadID = message.threadID?.rawValue
+    }
+
+    /// A conversation row as the core answers it (`MailboxRows`, client-runtime B3): the row
+    /// `threadedRows` would build, its labels already as `shownLabels` shows them.
+    init(row: CoreAPIV1.ConversationRow) {
+        let category = SmartCategory(rawValue: row.category) ?? .unknown
+        let sentAt = row.sentAt.map { Date(timeIntervalSince1970: $0) }
+        self.init(
+            id: row.id,
+            sender: row.sender,
+            senderDisplayName: row.senderDisplayName,
+            subject: row.subject,
+            preview: row.preview,
+            category: category,
+            categoryLabel: category.displayName,
+            smartPriority: SmartPriority(rawValue: row.smartPriority) ?? .normal,
+            requiresAction: row.requiresAction,
+            smartConfidence: row.smartConfidence,
+            isUnread: row.isUnread,
+            isPinned: row.isPinned,
+            hasEffectiveLabels: row.hasEffectiveLabels,
+            dateLabel: MailTimestampFormatter.inboxLabel(for: sentAt),
+            sentAt: sentAt,
+            actions: MessageRowActionModel.defaultActions(isUnread: row.isUnread),
+            threadMessageCount: row.threadMessageCount,
+            accountID: row.accountID.map { AccountID($0) }
+        )
+        isFlagged = row.isFlagged
+        returnedReminderAt = row.returnedReminderAt.map { Date(timeIntervalSince1970: $0) }
+        labelTitles = row.labelTitles
+        threadID = row.threadID
     }
 
     public init(message: MessageSummary) {
@@ -1110,6 +1142,7 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
             actions: MessageRowActionModel.defaultActions(isUnread: isUnread)
         )
         isFlagged = message.isFlagged
+        threadID = message.threadID?.rawValue
     }
 
     public static func threadedRows(from messages: [MessageSummary]) -> [MessageRowModel] {
@@ -1121,7 +1154,7 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
                 return lhsDate == rhsDate ? lhs.id.rawValue < rhs.id.rawValue : lhsDate < rhsDate
             }) else { return nil }
             let newestRow = MessageRowModel(message: newest)
-            return MessageRowModel(
+            var threaded = MessageRowModel(
                 id: newestRow.id,
                 sender: newestRow.sender,
                 senderDisplayName: newestRow.senderDisplayName,
@@ -1142,6 +1175,10 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
                 actions: MessageRowActionModel.defaultActions(isUnread: group.contains { !$0.isSeen }),
                 threadMessageCount: group.count
             )
+            threaded.isFlagged = newestRow.isFlagged
+            threaded.labelTitles = shownLabels(group.flatMap(\.labels))
+            threaded.threadID = newestRow.threadID
+            return threaded
         }
         .sorted { lhs, rhs in
             let lhsDate = lhs.sentAt ?? .distantPast
@@ -1150,7 +1187,7 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
         }
     }
 
-    public static func threadedRows(from messages: [MailboxListMessage]) -> [MessageRowModel] {
+    public static func threadedRows(pinningReturnedReminders: Bool = false, from messages: [MailboxListMessage]) -> [MessageRowModel] {
         let groups = Dictionary(grouping: messages) { message -> String in
             guard let threadID = message.threadID?.rawValue else {
                 return "message_\(message.id.rawValue)"
@@ -1167,7 +1204,7 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
             }) else { return nil }
             let row = MessageRowModel(message: newest)
             let isUnread = group.contains { !$0.isSeen }
-            return MessageRowModel(
+            var threaded = MessageRowModel(
                 id: row.id,
                 sender: row.sender,
                 senderDisplayName: row.senderDisplayName,
@@ -1189,7 +1226,15 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
                 threadMessageCount: group.count,
                 accountID: row.accountID
             )
+            threaded.isFlagged = row.isFlagged
+            threaded.returnedReminderAt = group.compactMap(\.returnedReminderAt).max()
+            threaded.labelTitles = shownLabels(group.flatMap(\.labels))
+            threaded.threadID = row.threadID
+            return threaded
         }.sorted { lhs, rhs in
+            if pinningReturnedReminders, lhs.returnedReminderAt != rhs.returnedReminderAt {
+                return (lhs.returnedReminderAt ?? .distantPast) > (rhs.returnedReminderAt ?? .distantPast)
+            }
             let lhsDate = lhs.sentAt ?? .distantPast
             let rhsDate = rhs.sentAt ?? .distantPast
             return lhsDate == rhsDate ? lhs.id < rhs.id : lhsDate > rhsDate
@@ -1197,7 +1242,7 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
     }
 
     public static func threadGroupingKey(for message: MessageSummary) -> String {
-        MailThreading.conversationKey(for: message)
+        MailThreading.listGroupKey(for: message)
     }
 
     public func replacing(isUnread: Bool) -> MessageRowModel {
@@ -1222,8 +1267,28 @@ public struct MessageRowModel: Equatable, Sendable, Identifiable {
             accountID: accountID
         )
         copy.isFlagged = isFlagged
+        copy.returnedReminderAt = returnedReminderAt
+        copy.labelTitles = labelTitles
         copy.isWaitingForNode = isWaitingForNode
+        copy.threadID = threadID
         return copy
+    }
+
+    static func shownLabels(_ labels: [String]) -> [String] {
+        var seen = Set<String>()
+        return labels.filter {
+            $0.caseInsensitiveCompare("Pinned") != .orderedSame && seen.insert($0.lowercased()).inserted
+        }
+    }
+
+    /// Whether `keys` (`ReplyDraftMarkers.keys`) name this row's conversation.
+    func showsReplyDraft(in keys: Set<String>) -> Bool {
+        keys.contains(threadID ?? id)
+    }
+
+    /// "Auto Draft" shows when nothing the user wrote does: their own "Draft" wins.
+    func showsAutoDraft(in keys: Set<String>, replyDraftKeys: Set<String>) -> Bool {
+        !showsReplyDraft(in: replyDraftKeys) && keys.contains(threadID ?? id)
     }
 
     public var readerDateLabel: String {
@@ -1249,7 +1314,7 @@ public struct MessageRowActionModel: Equatable, Sendable, Identifiable {
             isUnread
                 ? MessageRowActionModel(id: "mark_read", title: "Mark read", systemImage: "envelope.open", action: .markRead)
                 : MessageRowActionModel(id: "mark_unread", title: "Mark unread", systemImage: "envelope.badge", action: .markUnread),
-            MessageRowActionModel(id: "archive", title: "Archive", systemImage: "archivebox", action: .archive),
+            MessageRowActionModel(id: "archive", title: "Done", systemImage: "checkmark", action: .archive),
             MessageRowActionModel(id: "delete", title: "Delete", systemImage: "trash", action: .delete)
         ]
     }
@@ -1261,8 +1326,11 @@ public struct ThreadDetailModel: Equatable, Sendable {
     public let summaryStatus: String
     public let actionItems: [String]
     public let availableActions: [String]
-    public let messages: [ThreadMessageModel]
+    public internal(set) var messages: [ThreadMessageModel]
     public let categoryLabel: String
+    /// The conversation's drafts on the server (a reply saved to Drafts, here or by another device or app),
+    /// oldest first. They are never among `messages`: the reply offers them (`ComposeCoordinator.draftOffer`).
+    public let drafts: [ThreadDraftModel]
 
     public init(
         subject: String,
@@ -1271,7 +1339,8 @@ public struct ThreadDetailModel: Equatable, Sendable {
         actionItems: [String],
         availableActions: [String],
         messages: [ThreadMessageModel] = [],
-        categoryLabel: String = "Personal"
+        categoryLabel: String = "",
+        drafts: [ThreadDraftModel] = []
     ) {
         self.subject = subject
         self.participants = participants
@@ -1280,6 +1349,54 @@ public struct ThreadDetailModel: Equatable, Sendable {
         self.availableActions = availableActions
         self.messages = messages
         self.categoryLabel = categoryLabel
+        self.drafts = drafts
+    }
+}
+
+/// A draft the server holds for a conversation, as the reply continues it: who it's to, its subject and text, what
+/// it answers, and the server copy the continuing reply takes over (and so replaces, then erases on send).
+public struct ThreadDraftModel: Equatable, Sendable, Identifiable {
+    /// The draft's message ID.
+    public let id: String
+    public let accountID: AccountID
+    public let to: [String]
+    public let cc: [String]
+    public let bcc: [String]
+    public let subject: String
+    public let bodyText: String
+    public let inReplyTo: String?
+    public let sentAt: Date?
+    public let serverCopy: ServerDraftCopy
+    /// This device's draft whose server copy it is; nil for another device's or app's draft.
+    public let localDraftID: String?
+
+    public init(
+        id: String, accountID: AccountID, to: [String], cc: [String] = [], bcc: [String] = [], subject: String,
+        bodyText: String, inReplyTo: String? = nil, sentAt: Date? = nil, serverCopy: ServerDraftCopy,
+        localDraftID: String? = nil
+    ) {
+        self.id = id
+        self.accountID = accountID
+        self.to = to
+        self.cc = cc
+        self.bcc = bcc
+        self.subject = subject
+        self.bodyText = bodyText
+        self.inReplyTo = inReplyTo
+        self.sentAt = sentAt
+        self.serverCopy = serverCopy
+        self.localDraftID = localDraftID
+    }
+
+    init(_ draft: ThreadServerDraft) {
+        let message = draft.message
+        self.init(
+            id: message.id.rawValue, accountID: draft.accountID, to: message.to.map(\.rawValue),
+            cc: message.cc.map(\.rawValue), bcc: message.bcc.map(\.rawValue), subject: message.subject,
+            bodyText: message.body, inReplyTo: message.inReplyTo, sentAt: message.sentAt,
+            serverCopy: ServerDraftCopy(mailboxPath: draft.mailboxPath, uid: draft.uid),
+            localDraftID: draft.draftID?.rawValue
+        )
     }
 }
 
@@ -1289,6 +1406,9 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
     public let senderDisplayName: String?
     public let replyTo: String?
     public let dateLabel: String
+    /// When it was sent, for the reader's short dates (`MailTimestampFormatter.compactLabel`);
+    /// nil where only `dateLabel` is known.
+    public let sentAt: Date?
     public let bodyKind: EmailBodyKind
     public let safeBodyText: String
     public let safeHTML: String?
@@ -1301,7 +1421,15 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
     public let attachments: [MailAttachment]
     public let to: [String]
     public let cc: [String]
+    /// Unseen when the conversation was read in: the Mac reader lands on the first such message.
+    public var isUnread = false
     let deferredBody: EmailBodyInput?
+    /// The large body parts the open didn't read, because the reader doesn't land on the message (client-runtime
+    /// C3, P4): it shows its preview until the reader scrolls to it, then reads them
+    /// (`InboxProjectionRepository.messageWithBody`).
+    var unreadBodyParts: [CoreAPIV1.BodyPart] = []
+    /// The message waits for its large body: `withBodies` gives the whole message.
+    var awaitsBody: Bool { !unreadBodyParts.isEmpty }
 
     public init(
         id: String,
@@ -1309,6 +1437,7 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
         senderDisplayName: String? = nil,
         replyTo: String? = nil,
         dateLabel: String = "",
+        sentAt: Date? = nil,
         body: EmailBodyInput,
         sourceThreadID: ThreadID? = nil,
         rfcMessageID: String? = nil,
@@ -1325,6 +1454,7 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
             senderDisplayName: senderDisplayName,
             replyTo: replyTo,
             dateLabel: dateLabel,
+            sentAt: sentAt,
             renderedBody: rendered,
             translationSourceFingerprint: MailTranslationFingerprint.source(
                 messageID: MessageID(id),
@@ -1346,6 +1476,7 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
         senderDisplayName: String? = nil,
         replyTo: String? = nil,
         dateLabel: String = "",
+        sentAt: Date? = nil,
         renderedBody: RenderedEmailBody,
         translationSourceFingerprint: String? = nil,
         sourceThreadID: ThreadID? = nil,
@@ -1361,6 +1492,7 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
         self.senderDisplayName = senderDisplayName
         self.replyTo = replyTo
         self.dateLabel = dateLabel
+        self.sentAt = sentAt
         self.bodyKind = renderedBody.kind
         self.safeBodyText = renderedBody.safeText
         self.safeHTML = renderedBody.safeHTML
@@ -1386,6 +1518,7 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
         senderDisplayName: String? = nil,
         replyTo: String? = nil,
         dateLabel: String = "",
+        sentAt: Date? = nil,
         deferredBody: EmailBodyInput,
         fallbackText: String,
         blockedRemoteImageURLs: [String],
@@ -1396,13 +1529,16 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
         references: [String] = [],
         attachments: [MailAttachment] = [],
         to: [String] = [],
-        cc: [String] = []
+        cc: [String] = [],
+        isUnread: Bool = false
     ) {
         self.id = id
         self.sender = sender
         self.senderDisplayName = senderDisplayName
         self.replyTo = replyTo
         self.dateLabel = dateLabel
+        self.sentAt = sentAt
+        self.isUnread = isUnread
         self.bodyKind = switch deferredBody {
         case .html: .html
         case .plainText: .plainText
@@ -1423,6 +1559,33 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
         self.to = to
         self.cc = cc
         self.deferredBody = deferredBody
+    }
+
+    /// The message with the bodies its open left unread (`unreadBodyParts`); a part not left unread keeps what it
+    /// holds. Nil bodies read as a message without them (deleted since the open).
+    func withBodies(plain loadedPlain: String?, html loadedHTML: String?) -> ThreadMessageModel {
+        guard awaitsBody else { return self }
+        let plain = unreadBodyParts.contains(.plain) ? loadedPlain ?? "" : safeBodyText
+        let html: String?
+        if unreadBodyParts.contains(.html) {
+            html = loadedHTML
+        } else if case .html(let held)? = deferredBody {
+            html = held
+        } else {
+            html = nil
+        }
+        var whole = ThreadMessageModel(
+            id: id, sender: sender, senderDisplayName: senderDisplayName, replyTo: replyTo, dateLabel: dateLabel,
+            sentAt: sentAt, deferredBody: html.map(EmailBodyInput.html) ?? .plainText(plain), fallbackText: plain,
+            blockedRemoteImageURLs: html.map(EmailBodyRenderer.remoteImageURLs(inHTML:)) ?? [],
+            translationSourceFingerprint: MailTranslationFingerprint.source(
+                messageID: MessageID(id), plainBody: plain, htmlBody: html
+            ),
+            sourceThreadID: sourceThreadID, rfcMessageID: rfcMessageID, inReplyTo: inReplyTo, references: references,
+            attachments: attachments, to: to, cc: cc, isUnread: isUnread
+        )
+        whole.unreadBodyParts = []
+        return whole
     }
 
     var renderedBodySnapshot: RenderedEmailBody {
@@ -1450,11 +1613,26 @@ public struct ThreadMessageModel: Equatable, Sendable, Identifiable {
     }
 }
 
+extension ThreadMessageModel {
+    /// The message's date wherever a conversation shows it, on every message's header
+    /// (Mac and iPhone): `MailTimestampFormatter.threadLabel`, or the stored label when the send
+    /// time isn't known.
+    func threadDateLabel(now: Date = Date()) -> String {
+        sentAt.map { MailTimestampFormatter.threadLabel(for: $0, now: now) } ?? dateLabel
+    }
+
+    /// The long form for the date's tooltip.
+    var fullDateLabel: String {
+        sentAt.map { MailTimestampFormatter.fullLabel(for: $0) } ?? dateLabel
+    }
+}
+
 extension SmartCategory {
     var displayName: String {
         switch self {
         case .personal:
-            "Personal"
+            // Not "Personal": that is a common account name, and the badge sat beside it.
+            "People"
         case .notification:
             "Notifications"
         case .newsletter:
@@ -1497,7 +1675,6 @@ extension InboxViewModel {
         return InboxViewModel(
             chrome: chrome,
             sidebarItems: sidebarItems,
-            smartCards: SmartInboxCardModel.cards(from: rows),
             classicRows: rows,
             selectedThread: selectedThread,
             aiIndexStatus: aiIndexStatus,
@@ -1509,6 +1686,37 @@ extension InboxViewModel {
             mailboxLoadFailure: mailboxLoadFailure,
             mailboxRevision: mailboxRevision,
             contentRevision: revision
+        )
+    }
+}
+
+extension ThreadDetailModel {
+    /// The reader's category badge, one rule for every builder: the selected message's
+    /// category, else the newest message's. Empty (no badge) for an unknown category.
+    static func categoryLabel(selected: MessageSummary?, messages: [MessageSummary]) -> String {
+        let newest = messages.max { ($0.sentAt ?? .distantPast) < ($1.sentAt ?? .distantPast) }
+        return categoryLabel((selected ?? newest)?.smartCategory)
+    }
+
+    static func categoryLabel(_ category: SmartCategory?) -> String {
+        guard let category, category != .unknown else { return "" }
+        return category.displayName
+    }
+
+    /// A conversation shown at once from what a list row already knows (sender, subject, date
+    /// and preview) until the conversation itself loads.
+    static func provisional(_ row: MessageRowModel) -> ThreadDetailModel {
+        ThreadDetailModel(
+            subject: row.subject,
+            participants: [row.sender],
+            summaryStatus: "Not summarized",
+            actionItems: [],
+            availableActions: [],
+            messages: [
+                ThreadMessageModel(id: row.id, sender: row.sender, senderDisplayName: row.senderDisplayName,
+                                   dateLabel: row.readerDateLabel, body: .plainText(row.body))
+            ],
+            categoryLabel: categoryLabel(row.category)
         )
     }
 }

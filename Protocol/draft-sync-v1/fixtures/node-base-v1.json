@@ -1,0 +1,224 @@
+{
+  "kind": "draft-sync-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A Node draft save's expected revision (conversation-state design §3.5, #37, #77): the draft's stored base (the Node revision its last applied save here left, or Keep my version's; 0: none) and, when there is none, what the Node holds (its draft-state revision, null for 404), and whether the save redoes a first save whose answer was lost (a create from 0), to the expectedRevision the save is signed with, or a conflict before anything is sent. A draft made here creates (0); one the Node already holds is never saved over its current revision without a base. Expects follow the design's rules, written by hand. Go reader: core/policy/draftsync TestVectorNodeSaveBase; the router's fake-Node tests (core/nodeclient/router draft_revision_test.go) drive the same rules end to end. Swift reads the outcome through core-api-v1.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "fresh-device-draft-creates",
+      "doc": "A draft made on this device that the Node doesn't have (it answers 404): its first save creates it, expecting revision 0.",
+      "input": {
+        "base": 0,
+        "nodeRevision": null,
+        "redoesLostCreate": false
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 0,
+        "current": 0,
+        "readsNode": true
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "node-draft-without-a-read-revision-conflicts",
+      "doc": "A draft the Node holds that this device has no revision for (opened from the Node, from before revisions, after a route change, or a first save whose answer was lost): the save never guesses the Node's current revision, which would overwrite an edit made elsewhere since. It is a conflict naming the Node's revision; Keep my version rebases onto it.",
+      "input": {
+        "base": 0,
+        "nodeRevision": 6,
+        "redoesLostCreate": false
+      },
+      "expect": {
+        "action": "conflict",
+        "expectedRevision": 0,
+        "current": 6,
+        "readsNode": true
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "node-draft-pending-without-a-read-revision-conflicts",
+      "doc": "A draft the Node is still saving (its revision odd, mid-save) with no revision here is a conflict as well.",
+      "input": {
+        "base": 0,
+        "nodeRevision": 1,
+        "redoesLostCreate": false
+      },
+      "expect": {
+        "action": "conflict",
+        "expectedRevision": 0,
+        "current": 1,
+        "readsNode": true
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "known-base-expects-it",
+      "doc": "A draft whose last applied save here left the Node at 2: its next save expects 2, without reading the Node.",
+      "input": {
+        "base": 2,
+        "nodeRevision": 2,
+        "redoesLostCreate": false
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 2,
+        "current": 0,
+        "readsNode": false
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "reopened-draft-edited-elsewhere-expects-its-base",
+      "doc": "A draft re-opened after a successful save (base 4) that another device saved since (the Node at 6): the save still expects 4, so the Node refuses it as conflicted instead of overwriting.",
+      "input": {
+        "base": 4,
+        "nodeRevision": 6,
+        "redoesLostCreate": false
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 4,
+        "current": 0,
+        "readsNode": false
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "keep-mine-expects-the-conflicts-revision",
+      "doc": "After Keep my version on a conflict at 6 (the base is now 6): the save expects 6 and replaces exactly that version.",
+      "input": {
+        "base": 6,
+        "nodeRevision": 6,
+        "redoesLostCreate": false
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 6,
+        "current": 0,
+        "readsNode": false
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "known-base-node-forgot-the-draft",
+      "doc": "A base whose draft the Node no longer has (sent or discarded elsewhere): the save expects the base, and the Node refuses it; the base is never dropped to recreate the draft.",
+      "input": {
+        "base": 4,
+        "nodeRevision": null,
+        "redoesLostCreate": false
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 4,
+        "current": 0,
+        "readsNode": false
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "redo-of-a-lost-create-the-node-applied",
+      "doc": "A first save whose answer was lost, redone after a restart (no base yet, so that save was a create from 0): the Node at 2 is exactly what the create leaves, so the redo expects 2. No other writer makes a draft under this device's draft ID.",
+      "input": {
+        "base": 0,
+        "nodeRevision": 2,
+        "redoesLostCreate": true
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 2,
+        "current": 0,
+        "readsNode": true
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "redo-of-a-lost-create-saved-over-since",
+      "doc": "A lost first save redone after the draft moved past what the create left (the Node at 4): a conflict naming 4, never a save over it.",
+      "input": {
+        "base": 0,
+        "nodeRevision": 4,
+        "redoesLostCreate": true
+      },
+      "expect": {
+        "action": "conflict",
+        "expectedRevision": 0,
+        "current": 4,
+        "readsNode": true
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "redo-of-a-lost-create-still-pending",
+      "doc": "A lost first save redone while the Node is still applying a save (revision 1): a conflict, as a second create would be refused.",
+      "input": {
+        "base": 0,
+        "nodeRevision": 1,
+        "redoesLostCreate": true
+      },
+      "expect": {
+        "action": "conflict",
+        "expectedRevision": 0,
+        "current": 1,
+        "readsNode": true
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "redo-of-a-lost-create-that-never-landed",
+      "doc": "A lost first save that never reached the Node (it answers 404): the redo creates the draft.",
+      "input": {
+        "base": 0,
+        "nodeRevision": null,
+        "redoesLostCreate": true
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 0,
+        "current": 0,
+        "readsNode": true
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    },
+    {
+      "id": "redo-with-a-base-expects-the-base",
+      "doc": "A redone save of a draft with a base expects the base, whatever the Node holds.",
+      "input": {
+        "base": 2,
+        "nodeRevision": 4,
+        "redoesLostCreate": true
+      },
+      "expect": {
+        "action": "save",
+        "expectedRevision": 2,
+        "current": 0,
+        "readsNode": false
+      },
+      "pending": {
+        "swift": "Go only: the core's router picks a Node save's expected revision; the apps read a conflict through core-api-v1 (draft_conflict with draftConflict {location node, current})"
+      }
+    }
+  ]
+}

@@ -17,6 +17,18 @@ private final class TrackingScrollView: NSScrollView {
 @testable import PlainpostUI
 
 final class HTMLMessageViewTests: XCTestCase {
+    /// An HTML email reads at the Mac reader's one body size, the plain-text body's 15/1.5.
+    func testMacHTMLBodyUsesTheReaderBodyTypeScale() {
+        let document = HTMLMessageDocument.document(html: "<p>Hello</p>", allowsRemoteContent: false)
+        #if os(macOS)
+        XCTAssertTrue(document.contains("font-size: 15px;"))
+        XCTAssertTrue(document.contains("line-height: 1.5;"))
+        #else
+        XCTAssertTrue(document.contains("font-size: 16px;"))
+        XCTAssertTrue(document.contains("line-height: 1.62;"))
+        #endif
+    }
+
     @MainActor
     func testCoordinatorCoalescesTwentyChangesToOneActiveAndLatestPending() async throws {
         let preparation = GatedHTMLPreparation()
@@ -55,7 +67,7 @@ final class HTMLMessageViewTests: XCTestCase {
         coordinator.load(html: preparation.inputs.last!.html, allowsRemoteContent: true, colorScheme: .dark, in: webView)
         await coordinator.preparationTask?.value
         XCTAssertEqual(preparation.inputs.count, 3)
-        XCTAssertTrue(webView.documents.last!.contains("<img src=\"https://example.com/image.png\""))
+        XCTAssertTrue(webView.documents.last!.contains("<img src=\"plainpost-image:https://example.com/image.png\""))
         Self.dismantle(webView, coordinator: coordinator)
     }
 
@@ -97,6 +109,10 @@ final class HTMLMessageViewTests: XCTestCase {
             XCTAssertNil(references.coordinator)
             return owner
         }
+        #if os(iOS)
+        // UIKit lets the web view go on the next turn of the run loop.
+        for _ in 0..<20 where references.webView != nil { try await Task.sleep(for: .milliseconds(50)) }
+        #endif
         XCTAssertNil(references.webView)
         preparation.releaseFirst()
         await owner.value
@@ -128,16 +144,23 @@ final class HTMLMessageViewTests: XCTestCase {
         print("TASK10_NEWSLETTER_PREPARATION " + String(decoding: data, as: UTF8.self))
     }
 
+    /// Waits on the coordinator's own load signal, not a wall-clock budget (#94): the page's height observer runs
+    /// at document end, so the coordinator's first height report says the document is parsed and rendered, however
+    /// long a loaded machine (a suspended web content process) takes to get there. A budget failed this test in
+    /// whole shared runs and passed alone in about 15 s.
     @MainActor
     func testLargeSyntheticNewsletterLoadsThroughCoordinatorInWebKit() async throws {
-        let coordinator = HTMLMessageView.Coordinator(contentHeight: .constant(180))
+        let measured = FirstHeightReport()
+        let coordinator = HTMLMessageView.Coordinator(contentHeight: measured.binding)
         let webView = HTMLMessageView.makeWebView(coordinator: coordinator)
         defer { Self.dismantle(webView, coordinator: coordinator) }
         let html = Self.largeNewsletter
         let start = ContinuousClock.now
         coordinator.load(html: html, allowsRemoteContent: false, colorScheme: .dark, in: webView)
-        try await waitForText("Newsletter finish", in: webView)
-        let remoteSource = try await webView.evaluateJavaScript("document.querySelector('img').getAttribute('src')")
+        await measured.firstReport()
+        let text = try await webView.evaluate("document.body.lastElementChild?.textContent || ''") as? String
+        XCTAssertEqual(text, "Newsletter finish")
+        let remoteSource = try await webView.evaluate("document.querySelector('img').getAttribute('src')")
         XCTAssertTrue(remoteSource is NSNull)
         let elapsed = start.duration(to: .now)
 #if os(macOS)
@@ -260,27 +283,92 @@ final class HTMLMessageViewTests: XCTestCase {
         print("FINAL_HTML_LOOPBACK quoted_css_srcset_blocked=true data_image_loaded=true load_once_requests=1")
     }
 
+    @MainActor
+    func testShownRemoteImageLoadsWhenItsSiteKeepsItToItsOwnPages() async throws {
+        let receiver = try HTMLLoopbackReceiver()
+        defer { receiver.stop() }
+        await fulfillment(of: [receiver.ready], timeout: 5)
+        let port = try XCTUnwrap(receiver.port, receiver.failureDescription)
+        // Shown https images are routed this way; the loopback receiver speaks only http.
+        let html = """
+        <img src="plainpost-image:http://127.0.0.1:\(port)/same-origin-quoted" width="20" height="20">
+        <img src=plainpost-image:http://127.0.0.1:\(port)/same-origin-unquoted width="20" height="20">
+        """
+
+        let page = try await completedPage(document: HTMLMessageDocument.document(html: html, allowsRemoteContent: true))
+
+        XCTAssertEqual(page.loadedImages, 2, "WebKit drew its broken-image glyph in place of the images")
+        XCTAssertEqual(receiver.requests(for: "/same-origin-quoted"), 1)
+        XCTAssertEqual(receiver.requests(for: "/same-origin-unquoted"), 1)
+    }
+
+    /// App Transport Security keeps the app's own requests off cleartext http, so the handler
+    /// could never fetch an http image; WebKit loads those, as its web content may.
+    func testShownHTTPImageStaysWithWebKit() {
+        let document = HTMLMessageDocument.document(
+            html: "<img src=\"http://example.com/banner.png\"><img src=https://example.com/icon.png>",
+            allowsRemoteContent: true
+        )
+
+        XCTAssertTrue(document.contains("<img src=\"http://example.com/banner.png\""))
+        XCTAssertTrue(document.contains("<img src=plainpost-image:https://example.com/icon.png"))
+    }
+
+    @MainActor
+    func testAnImageThatFailsToLoadIsHiddenRatherThanDrawnBroken() async throws {
+        let receiver = try HTMLLoopbackReceiver()
+        defer { receiver.stop() }
+        await fulfillment(of: [receiver.ready], timeout: 5)
+        let port = try XCTUnwrap(receiver.port, receiver.failureDescription)
+        // Kaffeemacher's review request names its home page as its logo.
+        let html = """
+        <img src="http://127.0.0.1:\(port)/web-page" width="160">
+        <img src="http://127.0.0.1:\(port)/image.gif" width="20" height="20">
+        """
+
+        let page = try await completedPage(html: html, allowsRemoteContent: true)
+
+        XCTAssertEqual(page.loadedImages, 1)
+        XCTAssertEqual(page.shownImages, 1, "WebKit drew its broken-image glyph for the web page")
+    }
+
     private struct CompletedHTMLPage {
         let loadedImages: Int
+        let shownImages: Int
     }
 
     @MainActor
     private func completedPage(html: String, allowsRemoteContent: Bool) async throws -> CompletedHTMLPage {
         let safeHTML = try XCTUnwrap(EmailBodyRenderer.render(.html(html)).safeHTML)
+        return try await completedPage { coordinator, webView in
+            coordinator.load(html: safeHTML, allowsRemoteContent: allowsRemoteContent, in: webView)
+        }
+    }
+
+    @MainActor
+    private func completedPage(document: String) async throws -> CompletedHTMLPage {
+        try await completedPage { _, webView in webView.loadHTMLString(document, baseURL: nil) }
+    }
+
+    @MainActor
+    private func completedPage(
+        loading load: (HTMLMessageView.Coordinator, WKWebView) -> Void
+    ) async throws -> CompletedHTMLPage {
         let coordinator = HTMLMessageView.Coordinator(contentHeight: .constant(180))
         let webView = HTMLMessageView.makeWebView(coordinator: coordinator)
         let completion = HTMLPageCompletion()
         webView.navigationDelegate = completion
         defer { Self.dismantle(webView, coordinator: coordinator) }
-        coordinator.load(html: safeHTML, allowsRemoteContent: allowsRemoteContent, in: webView)
+        load(coordinator, webView)
         await fulfillment(of: [completion.finished], timeout: 15)
         if let error = completion.error { throw error }
-        let ready = try await webView.evaluateJavaScript("document.readyState") as? String
-        let allImagesComplete = try await webView.evaluateJavaScript("Array.from(document.images).every(image => image.complete)") as? Bool
+        let ready = try await webView.evaluate("document.readyState") as? String
+        let allImagesComplete = try await webView.evaluate("Array.from(document.images).every(image => image.complete)") as? Bool
         XCTAssertEqual(ready, "complete", "Navigation must acknowledge finished page loading")
         XCTAssertEqual(allImagesComplete, true, "Every image must acknowledge load or error before checking requests")
-        let count = try await webView.evaluateJavaScript("Array.from(document.images).filter(image => image.naturalWidth > 0).length") as? Int
-        return CompletedHTMLPage(loadedImages: try XCTUnwrap(count))
+        let count = try await webView.evaluate("Array.from(document.images).filter(image => image.naturalWidth > 0).length") as? Int
+        let shown = try await webView.evaluate("Array.from(document.images).filter(image => getComputedStyle(image).display !== 'none').length") as? Int
+        return CompletedHTMLPage(loadedImages: try XCTUnwrap(count), shownImages: try XCTUnwrap(shown))
     }
 
     func testDefaultBlockedDocumentKeepsRemoteImageSourceInert() {
@@ -300,7 +388,7 @@ final class HTMLMessageViewTests: XCTestCase {
 
         XCTAssertTrue(document.contains("img-src http: https: data: cid:"))
         XCTAssertTrue(document.contains("script-src 'none'"))
-        XCTAssertTrue(document.contains("<img src=\"https://example.com/receipt.png\""))
+        XCTAssertTrue(document.contains("<img src=\"plainpost-image:https://example.com/receipt.png\""))
     }
 
     func testBlockedDocumentMakesRemoteResourcesInertUntilRequested() {
@@ -387,7 +475,7 @@ final class HTMLMessageViewTests: XCTestCase {
             in: webView
         )
         try await waitForText("Property alert", in: webView)
-        let imageComplete = try await webView.evaluateJavaScript("document.querySelector('img').complete && document.querySelector('img').naturalWidth > 0") as? Bool
+        let imageComplete = try await webView.evaluate("document.querySelector('img').complete && document.querySelector('img').naturalWidth > 0") as? Bool
         XCTAssertEqual(imageComplete, true)
         XCTAssertEqual(receiver.requests(for: "/coordinator-policy-change"), 1)
     }
@@ -411,13 +499,13 @@ final class HTMLMessageViewTests: XCTestCase {
         )
         try await waitForText("Reader body", in: webView)
 
-        let background = try await webView.evaluateJavaScript(
+        let background = try await webView.evaluate(
             "getComputedStyle(document.body).backgroundColor"
         ) as? String
-        let foreground = try await webView.evaluateJavaScript(
+        let foreground = try await webView.evaluate(
             "getComputedStyle(document.body).color"
         ) as? String
-        let headingFont = try await webView.evaluateJavaScript(
+        let headingFont = try await webView.evaluate(
             "getComputedStyle(document.querySelector('h1')).fontFamily"
         ) as? String
 
@@ -447,8 +535,8 @@ final class HTMLMessageViewTests: XCTestCase {
         )
         try await waitForText("Hello Oleh", in: webView)
         try await Task.sleep(for: .milliseconds(200))
-        let box = try await webView.evaluateJavaScript("getComputedStyle(document.querySelector('.box')).backgroundColor") as? String
-        let text = try await webView.evaluateJavaScript("getComputedStyle(document.querySelector('.greeting')).color") as? String
+        let box = try await webView.evaluate("getComputedStyle(document.querySelector('.box')).backgroundColor") as? String
+        let text = try await webView.evaluate("getComputedStyle(document.querySelector('.greeting')).color") as? String
         let boxBrightness = try Self.brightness(XCTUnwrap(box))
         XCTAssertLessThan(boxBrightness, 60, "the white box goes dark")
         XCTAssertGreaterThan(try Self.brightness(XCTUnwrap(text)) - boxBrightness, 65, "its text stays readable on it")
@@ -473,14 +561,195 @@ final class HTMLMessageViewTests: XCTestCase {
         )
         try await waitForText("Wide newsletter", in: webView)
         try await Task.sleep(for: .milliseconds(300))
-        let zoom = try await webView.evaluateJavaScript("parseFloat(document.body.style.zoom) || 1") as? Double
-        let fitted = try await webView.evaluateJavaScript(
+        // Drawn at a fraction of the width it is laid out at.
+        let scale = try await webView.evaluate(
+            "document.querySelector('table').getBoundingClientRect().width / document.querySelector('table').offsetWidth"
+        ) as? Double
+        let fitted = try await webView.evaluate(
             "document.querySelector('table').getBoundingClientRect().right <= window.innerWidth + 1"
         ) as? Bool
-        XCTAssertLessThan(try XCTUnwrap(zoom), 1)
+        XCTAssertLessThan(try XCTUnwrap(scale), 1)
         XCTAssertEqual(fitted, true)
         XCTAssertLessThan(contentHeight, 600, "the reported height is the scaled email's")
         Self.dismantle(webView, coordinator: coordinator)
+    }
+
+    /// WebKit can lay a page out at a passing width (980 px before the view has its size, or a
+    /// moment's zoom) and be back at the reader's width without a resize event. A fit taken
+    /// then (as an image loads) took the scaling off, and the email stayed cut off on the right
+    /// until it was opened again. Here the page reads 980 px wide for the length of one fit.
+    @MainActor
+    func testAFitTakenAtAPassingWidthIsFittedAgainToTheReader() async throws {
+        var contentHeight: CGFloat = 120
+        let coordinator = HTMLMessageView.Coordinator(
+            contentHeight: Binding(get: { contentHeight }, set: { contentHeight = $0 })
+        )
+        let webView = HTMLMessageView.makeWebView(coordinator: coordinator)
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 120)
+        coordinator.load(
+            html: "<table style=\"min-width:760px\"><tr><td style=\"height:600px\">Your consignment has arrived</td></tr></table>",
+            allowsRemoteContent: false,
+            colorScheme: .light,
+            in: webView
+        )
+        try await waitForText("Your consignment has arrived", in: webView)
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try await webView.evaluate(Self.fitAtAPassingWidth)
+        try await Task.sleep(for: .milliseconds(500))
+        let detail = try await webView.evaluate(
+            "JSON.stringify({width: document.documentElement.clientWidth, fit: document.body.style.transform, right: document.querySelector('table').getBoundingClientRect().right})"
+        ) as? String
+        let fitted = try await webView.evaluate(
+            "document.querySelector('table').getBoundingClientRect().right <= document.documentElement.clientWidth + 1"
+        ) as? Bool
+        XCTAssertEqual(fitted, true, detail ?? "")
+        XCTAssertLessThan(contentHeight, 600, "the reported height is the fitted email's")
+        Self.dismantle(webView, coordinator: coordinator)
+    }
+
+    /// The page reads 980 px wide while an image's load fits it, then its own width again,
+    /// with no resize event in between.
+    static let fitAtAPassingWidth = """
+        (() => {
+          const root = document.documentElement;
+          for (const [target, name] of [[window, 'innerWidth'], [root, 'clientWidth']]) {
+            Object.defineProperty(target, name, { get: () => 980, configurable: true });
+          }
+          window.dispatchEvent(new Event('load'));
+          delete window.innerWidth;
+          delete root.clientWidth;
+          return document.body.style.transform === '';
+        })()
+        """
+
+    /// A sender's own viewport (ABOUT YOU's `width=750`) doesn't replace the reader's: iOS laid
+    /// the email out 750 px wide and zoomed it to the phone's width, while the reader took the
+    /// unzoomed height, leaving the bottom half of the message blank.
+    @MainActor
+    func testASendersViewportDoesNotReplaceTheReaders() async throws {
+        let html = """
+        <!-- Preheader Start -->
+        <!DOCTYPE html><html><head><meta name="viewport" content="width=750" /><META content='width=750' NAME=Viewport><meta name="format-detection" content="name=viewport"></head>
+        <body><table width="600"><tr><td style="height:600px">Fixed-width newsletter</td></tr></table></body></html>
+        """
+        let document = HTMLMessageDocument.document(html: html, allowsRemoteContent: false)
+        XCTAssertFalse(document.contains("width=750"), "the sender's viewport is dropped")
+        XCTAssertTrue(document.contains(#"<meta name="viewport" content="width=device-width, initial-scale=1.0">"#))
+        XCTAssertTrue(document.contains(#"<meta name="format-detection" content="name=viewport">"#), "other tags stay")
+
+        var contentHeight: CGFloat = 120
+        let coordinator = HTMLMessageView.Coordinator(
+            contentHeight: Binding(get: { contentHeight }, set: { contentHeight = $0 })
+        )
+        let webView = HTMLMessageView.makeWebView(coordinator: coordinator)
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 120)
+        coordinator.load(html: html, allowsRemoteContent: false, colorScheme: .light, in: webView)
+        try await waitForText("Fixed-width newsletter", in: webView)
+        try await Task.sleep(for: .milliseconds(300))
+        let layoutWidth = try await webView.evaluate("window.innerWidth") as? Double
+        XCTAssertEqual(layoutWidth, 390, "laid out at the reader's width")
+        XCTAssertLessThan(contentHeight, 600, "the reported height is the fitted email's")
+        Self.dismantle(webView, coordinator: coordinator)
+    }
+
+    /// A page that renders nothing reports height 0, so the reader says "This message has no
+    /// text." instead of drawing an empty card: Superhuman's reminder mail, whose only content is
+    /// a button its own stylesheet hides under 480 px, and a hidden preheader with a tracking
+    /// pixel. The same reminder in a wider reader, text, and a blocked remote image keep the card.
+    @MainActor
+    func testAPageThatRendersNothingReportsHeightZero() async throws {
+        let reminder = """
+        <head><style media="only screen and (max-width: 480px)" type="text/css">
+        @media only screen and (max-width: 480px) { .mobile-invisible { display: none; } }
+        </style></head>
+        <body><div style="padding:1em 0;"><a class="btn mobile-invisible" href="https://example.com/go">Go to Superhuman ↗</a></div>
+        <img src="https://example.com/open" alt="" width="1" height="1" border="0" style="height:1px !important;width:1px !important;"/></body>
+        """
+        let cases: [(name: String, html: String, width: CGFloat, blank: Bool)] = [
+            ("the reminder on an iPhone", reminder, 390, true),
+            ("the reminder in a wide reader", reminder, 800, false),
+            ("a hidden preheader and a pixel", #"<div style="display:none">Preheader</div><img src="https://example.com/o.gif" width="1" height="1">"#, 390, true),
+            ("text", "<p>Hello</p>", 390, false),
+            ("a blocked remote image", #"<img src="https://example.com/banner.png">"#, 390, false),
+        ]
+        for testCase in cases {
+            var contentHeight: CGFloat = 120
+            let coordinator = HTMLMessageView.Coordinator(
+                contentHeight: Binding(get: { contentHeight }, set: { contentHeight = $0 })
+            )
+            let webView = HTMLMessageView.makeWebView(coordinator: coordinator)
+            webView.frame = CGRect(x: 0, y: 0, width: testCase.width, height: 120)
+            coordinator.load(html: testCase.html, allowsRemoteContent: false, colorScheme: .light, in: webView)
+            for _ in 0..<150 where contentHeight == 120 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try await Task.sleep(for: .milliseconds(300))
+            if testCase.blank {
+                XCTAssertEqual(contentHeight, 0, testCase.name)
+            } else {
+                XCTAssertGreaterThan(contentHeight, 0, testCase.name)
+            }
+            Self.dismantle(webView, coordinator: coordinator)
+        }
+    }
+
+    /// Blank lines an email opens or closes with are hidden, so a short message fills its card:
+    /// Roborock's verification code, `<br>`s inside a wrapper, and `&nbsp;` paragraphs. Blank
+    /// lines between paragraphs stay, and so does space the sender laid out: a spacer with its
+    /// own height and a padded band.
+    @MainActor
+    func testBlankLinesAtTheEmailsEdgesAreHidden() async throws {
+        let cases: [(name: String, html: String, top: ClosedRange<Double>, bottom: ClosedRange<Double>)] = [
+            (
+                "br lines in a wrapper",
+                #"<div style="font-size:14px"><br><br><br><span id="first">Dear user,</span><br><br><br><span id="middle">Your code is 910957.</span><br><br><br><span id="last">Roborock.</span><br><br><br><br></div>"#,
+                0...5, 0...5
+            ),
+            (
+                "nbsp paragraphs",
+                #"<p>&nbsp;</p><p><br></p><p id="first">Hello</p><p id="last">Bye</p><p>&nbsp;</p><div>&nbsp;<br></div>"#,
+                0...5, 0...5
+            ),
+            (
+                "a spacer with its own height",
+                #"<div style="height:80px"></div><p id="first">Hello</p><p id="last">Bye</p><table><tr><td height="60">&nbsp;</td></tr></table><br>"#,
+                79...82, 75...90
+            ),
+            (
+                "a padded band",
+                #"<div style="padding:40px 0;background:#eee"><br><p id="first">Hello</p><p id="last">Bye</p><br></div>"#,
+                39...42, 39...42
+            ),
+        ]
+        for testCase in cases {
+            let coordinator = HTMLMessageView.Coordinator(contentHeight: .constant(120))
+            let webView = HTMLMessageView.makeWebView(coordinator: coordinator)
+            webView.frame = CGRect(x: 0, y: 0, width: 390, height: 120)
+            coordinator.load(html: testCase.html, allowsRemoteContent: false, colorScheme: .light, in: webView)
+            try await waitForText(testCase.html.contains("Hello") ? "Hello" : "Dear user", in: webView)
+            let gapsAnswer = try await webView.evaluate("""
+                (() => {
+                  const body = document.body.getBoundingClientRect();
+                  const style = getComputedStyle(document.body);
+                  const first = document.getElementById('first').getBoundingClientRect();
+                  const last = document.getElementById('last').getBoundingClientRect();
+                  return [first.top - body.top - parseFloat(style.paddingTop),
+                    body.bottom - last.bottom - parseFloat(style.paddingBottom)];
+                })()
+                """)
+            let gaps = try XCTUnwrap(gapsAnswer as? [Double], testCase.name)
+            XCTAssertTrue(testCase.top.contains(gaps[0]), "\(testCase.name): top gap \(gaps[0])")
+            XCTAssertTrue(testCase.bottom.contains(gaps[1]), "\(testCase.name): bottom gap \(gaps[1])")
+            if testCase.name == "br lines in a wrapper" {
+                let middleAnswer = try await webView.evaluate("""
+                    document.getElementById('middle').getBoundingClientRect().top
+                      - document.getElementById('first').getBoundingClientRect().bottom
+                    """)
+                let middleGap = try XCTUnwrap(middleAnswer as? Double)
+                XCTAssertGreaterThan(middleGap, 30, "blank lines between paragraphs stay")
+            }
+            Self.dismantle(webView, coordinator: coordinator)
+        }
     }
 
     /// Perceived brightness (0–255) of a computed `rgb(...)`/`rgba(...)` colour.
@@ -506,8 +775,25 @@ final class HTMLMessageViewTests: XCTestCase {
         coordinator.load(html: "<p>Newest selection</p>", allowsRemoteContent: false, in: webView)
 
         try await waitForText("Newest selection", in: webView)
-        let bodyText = try await webView.evaluateJavaScript("document.body.innerText") as? String
+        let bodyText = try await webView.evaluate("document.body.innerText") as? String
         XCTAssertEqual(bodyText?.trimmingCharacters(in: .whitespacesAndNewlines), "Newest selection")
+    }
+
+    /// iOS ends a suspended app's web content process; back in the app, the open message
+    /// must load again rather than leave an empty reader.
+    @MainActor
+    func testMessageReloadsAfterItsWebContentProcessEnds() async throws {
+        let coordinator = HTMLMessageView.Coordinator(contentHeight: .constant(180))
+        let webView = HTMLMessageView.makeWebView(coordinator: coordinator)
+        defer { Self.dismantle(webView, coordinator: coordinator) }
+        coordinator.load(html: "<p>Still here</p>", allowsRemoteContent: false, in: webView)
+        try await waitForText("Still here", in: webView)
+        let pid = try XCTUnwrap(webView.value(forKey: "_webProcessIdentifier") as? pid_t)
+        XCTAssertGreaterThan(pid, 0)
+        kill(pid, SIGKILL)
+        // A script sent before WebKit reports the ended process never answers.
+        try await Task.sleep(for: .milliseconds(500))
+        try await waitForText("Still here", in: webView)
     }
 
     @MainActor
@@ -558,7 +844,7 @@ final class HTMLMessageViewTests: XCTestCase {
     @MainActor
     private func waitForText(_ expected: String, in webView: WKWebView) async throws {
         for _ in 0..<100 {
-            let bodyText = try? await webView.evaluateJavaScript("document.body?.innerText || ''") as? String
+            let bodyText = try await Self.polled(webView, "document.body?.innerText || ''") as? String
             if bodyText?.contains(expected) == true {
                 return
             }
@@ -574,8 +860,8 @@ final class HTMLMessageViewTests: XCTestCase {
         in webView: WKWebView
     ) async throws {
         for _ in 0..<100 {
-            let value = try? await webView.evaluateJavaScript(
-                "document.querySelector('img')?.getAttribute('\(attribute)') || ''"
+            let value = try await Self.polled(
+                webView, "document.querySelector('img')?.getAttribute('\(attribute)') || ''"
             ) as? String
             if value?.contains(expected) == true {
                 return
@@ -583,6 +869,40 @@ final class HTMLMessageViewTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTFail("Timed out waiting for \(attribute) containing: \(expected)")
+    }
+
+    /// One poll's answer: nil when the script failed (the page isn't there yet), thrown when the web view stopped
+    /// answering, so a dead web content process fails the poll at once instead of costing each try its limit.
+    @MainActor
+    private static func polled(_ webView: WKWebView, _ script: String) async throws -> Any? {
+        do {
+            return try await webView.evaluate(script)
+        } catch let timedOut as JavaScriptTimedOut {
+            throw timedOut
+        } catch {
+            return nil
+        }
+    }
+}
+
+/// The coordinator's content-height binding, as a signal: the first height the page reports resumes `firstReport()`.
+private final class FirstHeightReport: @unchecked Sendable {
+    private let stream = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let lock = NSLock()
+    private var height: CGFloat = 0
+
+    var binding: Binding<CGFloat> {
+        Binding(
+            get: { self.lock.withLock { self.height } },
+            set: { newValue in
+                self.lock.withLock { self.height = newValue }
+                self.stream.continuation.yield()
+            }
+        )
+    }
+
+    func firstReport() async {
+        for await _ in stream.stream { return }
     }
 }
 
@@ -749,11 +1069,74 @@ private final class HTMLLoopbackRequest: @unchecked Sendable {
             }
             let parts = header.split(separator: " ", maxSplits: 2)
             guard parts.count > 1, parts[0] == "GET" else { connection.cancel(); return }
-            receiver?.record(path: String(parts[1]))
-            let image = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
-            var response = Data("HTTP/1.1 200 OK\r\nContent-Type: image/gif\r\nContent-Length: \(image.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".utf8)
+            let path = String(parts[1])
+            receiver?.record(path: path)
+            // A `/web-page` is a page, not an image, as a sender's misnamed logo can be.
+            let isWebPage = path == "/web-page"
+            let image = isWebPage
+                ? Data("<!doctype html><title>Shop</title>".utf8)
+                : Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
+            let contentType = isWebPage ? "text/html; charset=utf-8" : "image/gif"
+            // A `/same-origin` image is guarded as claude.ai guards its email images.
+            let policy = path.hasPrefix("/same-origin") ? "Cross-Origin-Resource-Policy: same-origin\r\n" : ""
+            var response = Data("HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(image.count)\r\n\(policy)Cache-Control: no-store\r\nConnection: close\r\n\r\n".utf8)
             response.append(image)
             connection.send(content: response, completion: .contentProcessed { [connection] _ in connection.cancel() })
         }
+    }
+}
+
+private extension WKWebView {
+    /// `evaluateJavaScript`, failing after `limit` instead of waiting on: a web content process that died or stopped
+    /// answering (a busy simulator, late in a whole shared run) never answers, and a test awaiting it hung the run.
+    /// The limit is generous: on a busy simulator the large newsletter's test took up to 42 s, and a 15 s one failed it.
+    @MainActor
+    func evaluate(_ script: String, within limit: Duration = .seconds(120)) async throws -> Any {
+        let once = JavaScriptAnswerOnce()
+        let answer = try await withCheckedThrowingContinuation { continuation in
+            once.set(continuation)
+            // The limit's task ends with the answer, so a poll's many answers leave no waiting tasks behind.
+            let limitTask = Task { @MainActor in
+                guard (try? await Task.sleep(for: limit)) != nil else { return }
+                once.resume(.failure(JavaScriptTimedOut(script: script, limit: limit)))
+            }
+            evaluateJavaScript(script) { value, error in
+                limitTask.cancel()
+                if let error {
+                    once.resume(.failure(error))
+                } else {
+                    once.resume(.success(JavaScriptAnswer(value: value ?? NSNull())))
+                }
+            }
+        }
+        return answer.value
+    }
+}
+
+private struct JavaScriptAnswer: @unchecked Sendable {
+    let value: Any
+}
+
+private struct JavaScriptTimedOut: Error, CustomStringConvertible {
+    let script: String
+    let limit: Duration
+    var description: String { "the web view didn't answer \(script) within \(limit)" }
+}
+
+/// The first of the answer and the time limit resumes the wait; the other is dropped.
+private final class JavaScriptAnswerOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<JavaScriptAnswer, any Error>?
+
+    func set(_ continuation: CheckedContinuation<JavaScriptAnswer, any Error>) {
+        lock.withLock { self.continuation = continuation }
+    }
+
+    func resume(_ result: Result<JavaScriptAnswer, any Error>) {
+        let continuation = lock.withLock { () -> CheckedContinuation<JavaScriptAnswer, any Error>? in
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume(with: result)
     }
 }

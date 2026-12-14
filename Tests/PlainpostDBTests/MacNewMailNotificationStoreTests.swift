@@ -1,12 +1,13 @@
 import XCTest
 import PlainpostAccountProtocol
+import PlainpostTestSupport
 @testable import PlainpostCore
 @testable import PlainpostDB
 
 final class MacNewMailNotificationStoreTests: XCTestCase {
     func testFreshIncrementalInboxCommitCreatesOneAwaitingRulesEventWithoutProducerConfiguration() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         XCTAssertNil(try store.nextMacNewMailDeliveryWakeDate(now: Date()))
         let providerArrivalAt = Date().addingTimeInterval(-5)
         let message = testMessage(id: "msg-fresh")
@@ -41,7 +42,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testIneligibleBaselineAndNonInboxCommitsDoNotCreateEvents() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let arrival = Date().addingTimeInterval(-5)
 
         try commit(testMessage(id: "msg-ineligible"), disposition: .ineligible,
@@ -57,7 +58,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testMissingStaleAndFutureProviderArrivalsDoNotCreateEvents() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         try commit(testMessage(id: "msg-no-arrival"),
                    disposition: .candidate(providerArrivalAt: nil),
@@ -74,7 +75,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testDuplicateAndExistingCanonicalMessageCopiedToInboxDoNotCreateEvents() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let arrival = Date().addingTimeInterval(-5)
         let duplicate = testMessage(id: "msg-duplicate")
         let copied = testMessage(id: "msg-copied")
@@ -93,7 +94,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testRuleResolutionMakesAllowedEventReadyAndSuppressedEventTerminalIdempotently() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let arrival = Date().addingTimeInterval(-5)
         let allowed = testMessage(id: "msg-allowed")
         let suppressed = testMessage(id: "msg-suppressed")
@@ -130,7 +131,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testExpiredAndFailedRuleResolutionFailClosed() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let arrival = Date().addingTimeInterval(-(15 * 60 - 1))
         let expired = testMessage(id: "msg-expired")
         let failed = testMessage(id: "msg-failed")
@@ -159,7 +160,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testAwaitingRuleRecoveryIsBoundedAndExcludesExpiredEvents() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let arrival = Date().addingTimeInterval(-5)
         for index in 0..<3 {
             try commit(testMessage(id: "msg-recovery-\(index)"),
@@ -178,9 +179,12 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
         XCTAssertEqual(batches[0].messageIDs.count, 2)
     }
 
-    func testDeliveryFormationWaitsTwoSecondsThenCreatesStableIndividualDeliveries() throws {
+    func testDeliveryFormationWaitsOneSecondThenCreatesStableIndividualDeliveries() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        // A single new message alerts about a second after it is ready; events
+        // ready within that second still group (five or fewer individually).
+        XCTAssertEqual(SQLiteMailStore.macNewMailGroupingWindow, 1)
         let readyAt = Date()
         let messageIDs = try createReadyEvents(
             count: 3,
@@ -193,16 +197,16 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
         XCTAssertEqual(
             try XCTUnwrap(store.nextMacNewMailDeliveryWakeDate(now: readyAt))
                 .timeIntervalSince1970,
-            readyAt.addingTimeInterval(2).timeIntervalSince1970,
+            readyAt.addingTimeInterval(1).timeIntervalSince1970,
             accuracy: 0.001
         )
 
         XCTAssertEqual(
-            try store.formMacNewMailDeliveries(now: readyAt.addingTimeInterval(1.999)),
+            try store.formMacNewMailDeliveries(now: readyAt.addingTimeInterval(0.999)),
             0
         )
         XCTAssertEqual(
-            try store.formMacNewMailDeliveries(now: readyAt.addingTimeInterval(2)),
+            try store.formMacNewMailDeliveries(now: readyAt.addingTimeInterval(1)),
             3
         )
         let first = try store.macNewMailDeliveries(accountID: accountID)
@@ -221,7 +225,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testSixReadyEventsCreateOneAccountScopedSummaryAndLateEventWaitsForNextWindow() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let readyAt = Date()
         let firstWindowIDs = try createReadyEvents(
             count: 6,
@@ -261,7 +265,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testSummaryLinksAtMostFiveHundredEventsAndSuppressesOverflow() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let readyAt = Date()
         _ = try createReadyEvents(
             count: 501,
@@ -285,7 +289,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testDeliveryFormationKeepsAccountsInSeparateBatches() throws {
         let (store, url, firstAccountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let secondAccountID = AccountID("acc-mac-new-mail-second")
         try store.cacheAccounts([
             Account(
@@ -315,7 +319,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testOnlyOneStoreClaimsDeliveryAndSubmissionTransitionsRequireItsLease() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let readyAt = Date()
         let messageID = try createReadyEvents(
             count: 1,
@@ -361,7 +365,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testRecoveryRetriesPreIntentLeaseButNeverRetriesAmbiguousSubmittingDelivery() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let readyAt = Date()
         _ = try createReadyEvents(
             count: 1,
@@ -416,7 +420,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
 
     func testPermanentSubmissionFailureIsTerminalAndAccountDeletionCascadesState() throws {
         let (store, url, accountID) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let readyAt = Date()
         _ = try createReadyEvents(
             count: 1,
@@ -449,8 +453,7 @@ final class MacNewMailNotificationStoreTests: XCTestCase {
     }
 
     private func makeStore(testName: String) throws -> (SQLiteMailStore, URL, AccountID) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mac-new-mail-\(testName)-\(UUID().uuidString).sqlite")
+        let url = SQLiteTestFiles.databaseURL("plainpost-mac-new-mail-\(testName)")
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let accountID = AccountID("acc-mac-new-mail")

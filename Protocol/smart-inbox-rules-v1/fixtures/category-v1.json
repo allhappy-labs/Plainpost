@@ -1,0 +1,478 @@
+{
+  "kind": "smart-inbox-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "SmartCategoryClassifier: the local category rules (sender, subject, headers, preview), the non-AI part of Smart Inbox triage. Captured from Swift; read by Tests/PlainpostCoreTests/SmartInboxRulesVectorTests.swift and by its Go twin notifyfilter.Classify (Services/PlainpostGo/core/policy/notifyfilter/vector_test.go).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "category-person",
+      "doc": "A plain lowercase local part of 3–32 letters looks like a person.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-person-with-dot",
+      "doc": "A dot, dash or underscore in the local part looks like a person.",
+      "input": {
+        "from": "anna.smith@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-dash-beats-automated-word",
+      "doc": "A dash makes a person even with an automated word in it.",
+      "input": {
+        "from": "billing-team@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-automated-word",
+      "doc": "An automated word in the local part isn't a person.",
+      "input": {
+        "from": "support@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-newsletter-word",
+      "doc": "newsletter@ alone is no person and no newsletter: unknown.",
+      "input": {
+        "from": "newsletter@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-short-local-part",
+      "doc": "Two letters are too short for a person.",
+      "input": {
+        "from": "ab@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-digit-local-part",
+      "doc": "A digit stops a person.",
+      "input": {
+        "from": "anna2@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-long-local-part",
+      "doc": "33 letters are too long for a person.",
+      "input": {
+        "from": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-non-ascii-person",
+      "doc": "Non-ASCII letters are letters.",
+      "input": {
+        "from": "jörg@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-empty-sender",
+      "doc": "An empty sender is unknown.",
+      "input": {
+        "from": "",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-display-name-form",
+      "doc": "A 'Name <address>' sender isn't unwrapped: the space stops a person.",
+      "input": {
+        "from": "Anna <anna@example.test>",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-no-reply",
+      "doc": "no-reply senders are notifications.",
+      "input": {
+        "from": "no-reply@shop.example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-noreply-in-domain",
+      "doc": "noreply anywhere in the address counts.",
+      "input": {
+        "from": "billing@noreply.example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-notifications-local-part",
+      "doc": "notifications@ is a notification sender.",
+      "input": {
+        "from": "notifications@github.com",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-alert-local-part",
+      "doc": "alert@ and alerts@ are notification senders.",
+      "input": {
+        "from": "Alerts@bank.example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-notify-local-part",
+      "doc": "notify@ is a notification sender.",
+      "input": {
+        "from": "notify@example.test",
+        "subject": "Hello",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-list-unsubscribe",
+      "doc": "List-Unsubscribe makes a newsletter.",
+      "input": {
+        "from": "weekly@digest.example.test",
+        "subject": "Hello",
+        "headers": {
+          "List-Unsubscribe": "<mailto:unsub@digest.example.test>"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "newsletter"
+      }
+    },
+    {
+      "id": "category-header-names-fold-case",
+      "doc": "Header names compare case-insensitively.",
+      "input": {
+        "from": "weekly@digest.example.test",
+        "subject": "Hello",
+        "headers": {
+          "list-UNSUBSCRIBE": "<https://digest.example.test/u>"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "newsletter"
+      }
+    },
+    {
+      "id": "category-list-unsubscribe-empty-value",
+      "doc": "An empty List-Unsubscribe still counts: only presence matters.",
+      "input": {
+        "from": "weekly@digest.example.test",
+        "subject": "Hello",
+        "headers": {
+          "List-Unsubscribe": ""
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "newsletter"
+      }
+    },
+    {
+      "id": "category-list-id-alone",
+      "doc": "List-Id alone isn't read: this sender looks like a person.",
+      "input": {
+        "from": "weekly@digest.example.test",
+        "subject": "Hello",
+        "headers": {
+          "List-Id": "<weekly.digest.example.test>"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-precedence-bulk",
+      "doc": "Precedence: bulk makes a newsletter.",
+      "input": {
+        "from": "deals@shop.example.test",
+        "subject": "Hello",
+        "headers": {
+          "Precedence": "BULK"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "newsletter"
+      }
+    },
+    {
+      "id": "category-precedence-list",
+      "doc": "Precedence: list isn't bulk.",
+      "input": {
+        "from": "deals@shop.example.test",
+        "subject": "Hello",
+        "headers": {
+          "Precedence": "list"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-precedence-junk",
+      "doc": "Precedence: junk isn't bulk either: digits stop a person, so unknown.",
+      "input": {
+        "from": "deals2@shop.example.test",
+        "subject": "Hello",
+        "headers": {
+          "Precedence": "junk"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "unknown"
+      }
+    },
+    {
+      "id": "category-auto-submitted",
+      "doc": "Auto-Submitted other than no is a notification.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hello",
+        "headers": {
+          "Auto-Submitted": "auto-generated"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-auto-replied",
+      "doc": "auto-replied counts too.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hello",
+        "headers": {
+          "Auto-Submitted": "auto-replied"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-auto-submitted-no",
+      "doc": "Auto-Submitted: no is a person's mail.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hello",
+        "headers": {
+          "Auto-Submitted": " No "
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-auto-submitted-empty",
+      "doc": "An empty Auto-Submitted is ignored.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hello",
+        "headers": {
+          "Auto-Submitted": " "
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-auto-submitted-zero-width-space",
+      "doc": "Apple's CharacterSet.whitespaces holds U+200B ZERO WIDTH SPACE (though it is Cf, not Zs), so an Auto-Submitted of only U+200B trims to empty and is ignored.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hello",
+        "headers": {
+          "Auto-Submitted": "​"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "personal"
+      }
+    },
+    {
+      "id": "category-notification-beats-newsletter",
+      "doc": "An automated sender wins over List-Unsubscribe.",
+      "input": {
+        "from": "no-reply@shop.example.test",
+        "subject": "Hello",
+        "headers": {
+          "List-Unsubscribe": "<mailto:u@shop.example.test>"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    },
+    {
+      "id": "category-receipt-subject",
+      "doc": "receipt in the subject is a receipt.",
+      "input": {
+        "from": "orders@shop.example.test",
+        "subject": "Your Receipt #123",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "receipt"
+      }
+    },
+    {
+      "id": "category-invoice-subject",
+      "doc": "invoice in the subject is a receipt.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Invoice for October",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "receipt"
+      }
+    },
+    {
+      "id": "category-order-confirmation-preview",
+      "doc": "order confirmation in the preview is a receipt.",
+      "input": {
+        "from": "orders@shop.example.test",
+        "subject": "Thanks",
+        "headers": {},
+        "bodyPreview": "Order Confirmation: 2 items"
+      },
+      "expect": {
+        "category": "receipt"
+      }
+    },
+    {
+      "id": "category-receipt-beats-newsletter",
+      "doc": "A receipt wins over List-Unsubscribe.",
+      "input": {
+        "from": "orders@shop.example.test",
+        "subject": "Receipt",
+        "headers": {
+          "List-Unsubscribe": "<mailto:u@shop.example.test>"
+        },
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "receipt"
+      }
+    },
+    {
+      "id": "category-notification-beats-receipt",
+      "doc": "An automated sender wins over receipt wording.",
+      "input": {
+        "from": "noreply@shop.example.test",
+        "subject": "Receipt",
+        "headers": {},
+        "bodyPreview": ""
+      },
+      "expect": {
+        "category": "notification"
+      }
+    }
+  ]
+}

@@ -86,14 +86,7 @@ clock=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   -output "$fixture_root/artifacts" -fixtures "$root/Protocol/account-v1/fixtures" -clock "$clock")
 cp -- "$fixture_root/artifacts/account-root-public.txt" "$fixture_root/public/account-offline-root.pub"
 cp -- "$fixture_root/artifacts/account-manifest.json" "$fixture_root/public/account-manifest.json"
-cp -- "$fixture_root/artifacts/session-root-public.txt" "$fixture_root/public/session-offline-root.pub"
-cp -- "$fixture_root/artifacts/session-manifest.json" "$fixture_root/public/session-manifest.json"
-cp -- "$fixture_root/artifacts/account-bootstrap-ring.json" "$fixture_root/secrets/account-online-keys.json"
 cp -- "$fixture_root/artifacts/account-pagination-ring.json" "$fixture_root/secrets/account-pagination-keys.json"
-cp -- "$fixture_root/artifacts/account-recovery-ring.json" "$fixture_root/secrets/account-recovery-keys.json"
-cp -- "$fixture_root/artifacts/session-access-ring.json" "$fixture_root/secrets/session-access-keys.json"
-cp -- "$fixture_root/artifacts/session-offline-ring.json" "$fixture_root/secrets/session-offline-keys.json"
-cp -- "$fixture_root/artifacts/node-enrollment-replay-ring.json" "$fixture_root/secrets/node-enrollment-replay-keys.json"
 cp -- "$fixture_root/artifacts/identity-pepper" "$fixture_root/secrets/account-identity-pepper"
 "$notification_fixture_helper" prepare "$fixture_root"
 
@@ -102,9 +95,6 @@ cp -- "$fixture_root/artifacts/identity-pepper" "$fixture_root/secrets/account-i
 # that the immutable Central image can start with notification validation on.
 export PLAINPOST_NOTIFICATION_APNS_TEAM_ID=PLAINPOSTTEST
 export PLAINPOST_NOTIFICATION_APNS_KEY_ID=TESTKEY001
-export PLAINPOST_NOTIFICATION_APP_ATTEST_APP_ID=PLAINPOSTTEST.com.marynavdovenko.Plainpost.iOS
-export PLAINPOST_NOTIFICATION_APP_ATTEST_BUNDLE_VERSION=1
-export PLAINPOST_NOTIFICATION_APP_ATTEST_VALIDATION_CATEGORY=1
 
 openssl rand -hex 24 >"$fixture_root/secrets/postgres-superuser-password"
 openssl rand -hex 24 >"$fixture_root/secrets/central-db-password"
@@ -147,15 +137,13 @@ printf 'postgres://postgres:%s@postgres:5432/postgres?sslmode=verify-full&sslroo
   "$(<"$fixture_root/secrets/postgres-superuser-password")" >"$fixture_root/secrets/postgres-superuser-database-url"
 printf 'postgres://plainpost_central:%s@postgres:5432/plainpost_central?sslmode=verify-full&sslrootcert=/run/plainpost-public/postgres-ca.pem&search_path=account\n' \
   "$(<"$fixture_root/secrets/central-db-password")" >"$fixture_root/secrets/central-database-url"
-printf 'postgres://plainpost_central:%s@postgres:5432/plainpost_central?sslmode=verify-full&sslrootcert=/run/plainpost-public/postgres-ca.pem&search_path=deletion_journal\n' \
-  "$(<"$fixture_root/secrets/central-db-password")" >"$fixture_root/secrets/central-deletion-journal-database-url"
 printf 'postgres://plainpost_sync_node:%s@postgres:5432/plainpost_sync_node?sslmode=verify-full&sslrootcert=/run/plainpost-public/postgres-ca.pem\n' \
   "$(<"$fixture_root/secrets/node-db-password")" >"$fixture_root/secrets/node-database-url"
 printf 'postgres://plainpost_restore_admin:%s@postgres:5432/postgres?sslmode=verify-full&sslrootcert=/run/plainpost-public/postgres-ca.pem\n' \
   "$(<"$fixture_root/secrets/restore-admin-db-password")" >"$fixture_root/secrets/node-restore-admin-database-url"
 printf 'postgres://plainpost_restore_stage:%s@postgres:5432/plainpost_sync_node?sslmode=verify-full&sslrootcert=/run/plainpost-public/postgres-ca.pem\n' \
   "$(<"$fixture_root/secrets/restore-stage-db-password")" >"$fixture_root/secrets/node-restore-stage-database-url"
-for secret_file in central-database-url central-deletion-journal-database-url node-database-url \
+for secret_file in central-database-url node-database-url \
   node-restore-admin-database-url node-restore-stage-database-url; do chmod 0600 "$fixture_root/secrets/$secret_file"; done
 
 bash "$secret_ownership_helper" "$fixture_root" "$postgres_ownership_image" native-release "$secret_ownership_validation_mode"

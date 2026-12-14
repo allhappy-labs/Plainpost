@@ -42,11 +42,11 @@ public struct SmartInboxActivityPresentation: Equatable, Identifiable {
 
         switch job.state {
         case .queued:
-            title = total == nil ? "Preparing Smart Inbox..." : "Waiting to organize"
+            title = total == nil ? "Preparing Smart Inbox…" : "Waiting to organize"
             control = .pause
             errorDetail = nil
         case .running where job.pauseRequested || job.progress?.phase == "pausing":
-            title = "Pausing Smart Inbox..."
+            title = "Pausing Smart Inbox…"
             control = .pausing
             errorDetail = nil
         case .running:
@@ -174,6 +174,10 @@ public struct SmartInboxActivityPresentation: Equatable, Identifiable {
             return "Paused for message classification"
         case "interactive-ai":
             return "Paused for interactive AI work"
+        case "writing-style":
+            return "Paused while learning your writing style"
+        case "auto-draft":
+            return "Paused for an Auto Draft"
         case "mail-sync":
             return "Waiting for mail sync"
         case "mail-sync-failed":

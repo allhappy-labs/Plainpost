@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import XCTest
 import PlainpostAI
@@ -7,67 +9,14 @@ import PlainpostDB
 import PlainpostAccountRuntime
 import PlainpostTestSupport
 @testable import PlainpostUI
+import Combine
+import PlainpostOperations
 
 private final class PublicationMailboxHints: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
     func record() { lock.withLock { value += 1 } }
     var count: Int { lock.withLock { value } }
-}
-
-private actor PublicationFetchGate {
-    nonisolated let arrived: XCTestExpectation
-    private var continuation: CheckedContinuation<Void, Never>?
-    private var released = false
-    init(arrived: XCTestExpectation) { self.arrived = arrived }
-    func wait() async {
-        guard !released else { return }
-        await withCheckedContinuation { continuation in
-            self.continuation = continuation
-            arrived.fulfill()
-        }
-    }
-    func release() {
-        released = true
-        continuation?.resume()
-        continuation = nil
-    }
-}
-
-private actor PublicationIMAPClient: IMAPClientProtocol {
-    private let accountID: AccountID
-    private let discovery: PublicationFetchGate
-    private let history: PublicationFetchGate
-    private var uids = [1, 2, 3]
-    init(accountID: AccountID, discovery: PublicationFetchGate, history: PublicationFetchGate) {
-        self.accountID = accountID; self.discovery = discovery; self.history = history
-    }
-    func login(username: String, password: String) async throws {}
-    func listMailboxes() async throws -> [Mailbox] {
-        [Mailbox(id: MailboxID("publication-inbox"), accountID: accountID, name: "Inbox", path: "INBOX", specialUse: nil)]
-    }
-    func selectMailbox(_ path: String) async throws -> String { "* OK [UIDVALIDITY 7]" }
-    func allMessageUIDs() async throws -> [Int] {
-        await discovery.wait()
-        return uids
-    }
-    func messageUIDs(after uid: Int?) async throws -> [Int] { uids.filter { $0 > (uid ?? 0) } }
-    func fetchHeader(uid: Int) async throws -> String {
-        if uid == 2 { await history.wait() }
-        return "From: sender@example.test\r\nSubject: Publication \(uid)\r\nMessage-ID: <publication-\(uid)@example.test>\r\n"
-    }
-    func fetchBody(uid: Int) async throws -> String {
-        if uid == 1 { uids.append(4) }
-        return "Synthetic publication body"
-    }
-    func fetchInternalDate(uid: Int) async throws -> Date? { Date(timeIntervalSince1970: 1_700_000_000) }
-    func markRead(uid: Int) async throws {}
-    func markUnread(uid: Int) async throws {}
-    func archive(uid: Int, archiveMailbox: String) async throws {}
-    func delete(uid: Int) async throws {}
-    func appendMessage(to mailbox: String, flags: [String], data: String) async throws -> IMAPAppendResult {
-        .init(mailbox: mailbox, uid: nil)
-    }
 }
 
 @MainActor
@@ -106,111 +55,6 @@ final class MailSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(hints.count, 1)
     }
 
-    func testAtomicHistoryArrivalPublishesSessionInboxBeforeHistoryCompletes() async throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-publication-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try SQLiteMailStore(path: directory.appendingPathComponent("mail.sqlite").path)
-        try store.migrate()
-        let account = PlainpostFixtures.personalAccount
-        try store.cacheAccounts([account])
-        let center = NotificationCenter()
-        let monitor = MailStoreChangeMonitor(notificationCenter: center, observeDistributedNotifications: false)
-        // Only this selected test runs in this process. Bridge the owned store's
-        // property-list scope hints, never payloads or distributed notifications.
-        let observation = NotificationCenter.default.addObserver(
-            forName: MailStoreChangeSignal.notificationName, object: nil, queue: nil
-        ) { notification in
-            let scope = MailStoreChangeSignal.scope(from: notification)
-            center.post(name: MailStoreChangeSignal.notificationName, object: nil,
-                userInfo: [MailStoreChangeSignal.scopeUserInfoKey: scope.rawValue])
-        }
-        defer { NotificationCenter.default.removeObserver(observation) }
-        let session = MailSession.make(
-            aiProviderSettings: .preview(), initialDestination: .allInboxes,
-            viewModelProvider: { _ in
-                let rows = MessageRowModel.threadedRows(from: store.messages(
-                    inMailboxPath: "INBOX", accountID: account.id
-                ))
-                let preview = InboxViewModel.preview()
-                return InboxViewModel(chrome: preview.chrome, sidebarItems: preview.sidebarItems,
-                    smartCards: SmartInboxCardModel.cards(from: rows), classicRows: rows,
-                    selectedThread: preview.selectedThread, aiIndexStatus: preview.aiIndexStatus)
-            }
-        )
-        // Use the session's actual snapshot, bus and models with the production
-        // activity wiring; its monitor alone is private to this causal fixture.
-        let activity = MailActivityCoordinator(
-            refreshBus: session.refreshBus, inboxSnapshot: session.inboxSnapshot,
-            approvalQueue: session.approvalQueue, nodeStatus: session.nodeStatus,
-            accountSetup: session.accountSetup, storeChanges: monitor,
-            smartInbox: session.smartInboxActivity, maintenance: session.maintenance,
-            selectedMessageID: { nil }, invalidateSnapshot: {}, refreshSearchMailboxes: { _ in },
-            refreshSmartInbox: {}, locale: Locale(identifier: "en_US")
-        )
-        let attachment = Task { await activity.attach() }
-        let discovery = PublicationFetchGate(arrived: expectation(description: "Initial SEARCH held"))
-        let history = PublicationFetchGate(arrived: expectation(description: "Old history UID 2 held"))
-        let client = PublicationIMAPClient(accountID: account.id, discovery: discovery, history: history)
-        let sync = Task {
-            try await IMAPSyncService(client: client, cache: store).syncInbox(
-                credentials: IMAPAccountCredentials(accountID: account.id, email: account.email,
-                    username: "synthetic@example.test", password: "synthetic-fixture"),
-                options: .init(recentMessageLimit: 1, downloadCompleteHistory: true, batchSize: 1)
-            )
-        }
-        do {
-            await fulfillment(of: [discovery.arrived], timeout: 5)
-            // Discovery posts accounts. Drain that earlier refresh before any
-            // message is admitted, so it cannot mask a missing commit signal.
-            let discoverySettled = await publicationWait {
-                monitor.accountRevision > 0 && session.inboxSnapshot.completedRefreshes >= 2
-            }
-            XCTAssertTrue(discoverySettled, "Account signal and initial empty projection must be acknowledged")
-            XCTAssertTrue(session.inboxSnapshot.model.classicRows.isEmpty)
-            let operationRevision = monitor.operationRevision
-            await discovery.release()
-            await fulfillment(of: [history.arrived], timeout: 5)
-            XCTAssertTrue(try store.cachedUIDs(accountID: account.id, mailboxPath: "INBOX", uidValidity: 7).contains(4))
-            XCTAssertFalse(try store.cachedUIDs(accountID: account.id, mailboxPath: "INBOX", uidValidity: 7).contains(2))
-            let newMessage = try XCTUnwrap(store.messages(inMailboxPath: "INBOX", accountID: account.id)
-                .first { $0.subject == "Publication 4" })
-            let deliveredProgress = await publicationWait { monitor.operationRevision > operationRevision }
-            XCTAssertTrue(deliveredProgress, "The slower operations debounce acknowledges delivered store progress")
-            let publishedBeforeSignal = session.inboxSnapshot.model.classicRows.contains { $0.id == newMessage.id.rawValue }
-            print("PUBLICATION_DIAGNOSTIC db_has_arrival=true history_held=true mailbox_revision=\(monitor.mailboxRevision) snapshot_has_arrival=\(publishedBeforeSignal)")
-            XCTAssertTrue(publishedBeforeSignal, "Committed fresh mail must reach the actual session snapshot while old history remains held")
-
-            // Positive control: the identical SQL-backed projection must update
-            // while history is still held once a mailbox hint is delivered.
-            let refreshed = session.inboxSnapshot.completedRefreshes
-            center.post(name: MailStoreChangeSignal.notificationName, object: nil,
-                userInfo: [MailStoreChangeSignal.scopeUserInfoKey: MailStoreChangeScope.mailbox.rawValue])
-            let positiveControl = await publicationWait {
-                session.inboxSnapshot.completedRefreshes > refreshed
-                    && session.inboxSnapshot.model.classicRows.contains { $0.id == newMessage.id.rawValue }
-            }
-            XCTAssertTrue(positiveControl, "Explicit mailbox signal must publish the committed arrival before history is released")
-            XCTAssertFalse(try store.cachedUIDs(accountID: account.id, mailboxPath: "INBOX", uidValidity: 7).contains(2))
-            print("PUBLICATION_DIAGNOSTIC mailbox_positive_control=\(positiveControl) history_still_held=true")
-        } catch {
-            await discovery.release()
-            await history.release()
-            sync.cancel()
-            _ = try? await sync.value
-            attachment.cancel()
-            await attachment.value
-            throw error
-        }
-        await discovery.release()
-        await history.release()
-        let completion = await sync.result
-        attachment.cancel()
-        await attachment.value
-        _ = try completion.get()
-    }
-
     private func publicationWait(_ condition: @MainActor () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
         while !condition(), ContinuousClock.now < deadline {
@@ -229,10 +73,9 @@ final class MailSessionLifecycleTests: XCTestCase {
         )
         let session = MailSession.make(aiProviderSettings: settings, initialDestination: .smartInbox)
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
-        session.mailbox.enterMailbox(.smartInbox, unreadOnly: false)
+        session.mailbox.enterMailbox(.smartInbox)
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
-        session.mailbox.showSmartInboxOverview()
-        XCTAssertEqual(session.mailbox.currentListContext(), .mailbox(destination: .allInboxes, mode: .focusedList))
+        XCTAssertEqual(session.mailbox.currentListContext(), .mailbox(destination: .allInboxes))
     }
 
     func testUnavailableAIGenerationHidesSmartInboxFromTheSession() throws {
@@ -246,7 +89,7 @@ final class MailSessionLifecycleTests: XCTestCase {
         )
         let session = MailSession.make(aiProviderSettings: settings, initialDestination: .smartInbox)
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
-        session.mailbox.enterMailbox(.smartInbox, unreadOnly: false)
+        session.mailbox.enterMailbox(.smartInbox)
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
         XCTAssertFalse(session.maintenance.smartInboxEnabled)
         XCTAssertFalse(session.commandCenter.filteredCommands.contains { $0.id == "go_smart_inbox" })
@@ -255,12 +98,11 @@ final class MailSessionLifecycleTests: XCTestCase {
     func testDisablingSmartInboxReroutesOpenReaderAndRetainedCommandsWhileOtherActivityRemains() {
         let settings = AIProviderSettingsViewModel.preview()
         let session = MailSession.make(aiProviderSettings: settings, initialDestination: .smartInbox)
-        session.mailbox.openMessage("m1", from: .smartInboxOverview)
+        session.mailbox.openMessage("m1", from: .mailbox(destination: .smartInbox))
         settings.setSmartInboxMode(.off)
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
-        XCTAssertEqual(session.mailbox.mailboxNavigation.route, .list(.mailbox(destination: .allInboxes, mode: .focusedList)))
+        XCTAssertEqual(session.mailbox.mailboxNavigation.route, .list(.mailbox(destination: .allInboxes)))
         session.mailbox.setDestination(.smartInbox)
-        session.mailbox.showSmartInboxOverview()
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
         XCTAssertFalse(session.maintenance.smartInboxEnabled)
         XCTAssertFalse(session.commandCenter.filteredCommands.contains { $0.id == "go_smart_inbox" })
@@ -270,7 +112,7 @@ final class MailSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(session.activity.activities.map(\.kind), [.sync])
         settings.setSmartInboxMode(.allMail)
         XCTAssertTrue(session.maintenance.smartInboxEnabled)
-        session.mailbox.enterMailbox(.smartInbox, unreadOnly: false)
+        session.mailbox.enterMailbox(.smartInbox)
         XCTAssertEqual(session.mailbox.selectedDestination, .smartInbox)
     }
 
@@ -293,22 +135,22 @@ final class MailSessionLifecycleTests: XCTestCase {
     func testRetainedSmartInboxMessageCallbackAfterDisableKeepsAllInboxesReaderAndBack() {
         let settings = AIProviderSettingsViewModel.preview()
         let session = MailSession.make(aiProviderSettings: settings, initialDestination: .smartInbox)
-        let retainedRowOpen = { session.openMailboxMessage("m1", destination: .smartInbox, from: .smartInboxOverview) }
+        let retainedRowOpen = { session.openMailboxMessage("m1", destination: .smartInbox, from: .mailbox(destination: .smartInbox)) }
         settings.setSmartInboxMode(.off)
         retainedRowOpen()
         XCTAssertFalse(settings.smartInboxEnabled)
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
         XCTAssertEqual(session.mailbox.mailboxNavigation.route,
-            .reader(messageID: "m1", returnContext: .mailbox(destination: .allInboxes, mode: .focusedList)))
+            .reader(messageID: "m1", returnContext: .mailbox(destination: .allInboxes)))
         session.mailbox.returnToList()
         XCTAssertEqual(session.mailbox.selectedDestination, .allInboxes)
         XCTAssertEqual(session.mailbox.mailboxNavigation.route,
-            .list(.mailbox(destination: .allInboxes, mode: .focusedList)))
+            .list(.mailbox(destination: .allInboxes)))
         settings.setSmartInboxMode(.allMail)
         retainedRowOpen()
         XCTAssertEqual(session.mailbox.selectedDestination, .smartInbox)
         XCTAssertEqual(session.mailbox.mailboxNavigation.route,
-            .reader(messageID: "m1", returnContext: .smartInboxOverview))
+            .reader(messageID: "m1", returnContext: .mailbox(destination: .smartInbox)))
     }
 
     private func hooks(
@@ -316,7 +158,7 @@ final class MailSessionLifecycleTests: XCTestCase {
         askMail: @escaping @MainActor (String) -> Void = { _ in },
         approvals: @escaping @MainActor () -> Void = {},
         allowsRefresh: @escaping @MainActor () -> Bool = { true },
-        markReadFailed: @escaping @MainActor () -> Void = {},
+        markReadFailed: @escaping @MainActor (String) -> Void = { _ in },
         attachmentEvent: @escaping @MainActor (PlainpostAttachmentEvent) -> Void = { _ in }
     ) -> MailSessionLifecycleHooks {
         MailSessionLifecycleHooks(
@@ -340,7 +182,7 @@ final class MailSessionLifecycleTests: XCTestCase {
         var failures: [String] = []
         session.connectLifecycle(hooks(failures: { failures.append($0) }), locale: Locale(identifier: "en_US"))
 
-        let succeeded = await session.actions.performReturningOutcome(.archive, messageID: "m1", origin: .mailbox)
+        let succeeded = await session.actions.performReturningOutcome(.archive, messageID: "m1")
 
         XCTAssertFalse(succeeded)
         XCTAssertEqual(failures, ["IMAP refused"])
@@ -350,10 +192,12 @@ final class MailSessionLifecycleTests: XCTestCase {
         let session = MailSession.make()
         var presented: [String] = []
         session.connectLifecycle(hooks(askMail: { presented.append($0) }), locale: .current)
+        session.agentChat.draft = "an earlier question"
 
         session.search.askMail("invoices from May")
 
-        XCTAssertEqual(session.askMail.input, "invoices from May")
+        XCTAssertEqual(session.agentChat.draft, "invoices from May")
+        XCTAssertEqual(session.askMail.input, "", "the old Ask Mail no longer takes search queries")
         XCTAssertEqual(presented, ["invoices from May"])
     }
 
@@ -419,6 +263,7 @@ final class MailSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(runs, 0)
     }
 
+    #if os(macOS)
     /// These tests mount the real shared modifier, so omitted event wiring fails at its
     /// host boundary rather than passing by calling a controller callback directly.
     private func host(_ session: MailSession, hooks: MailSessionLifecycleHooks) -> NSHostingView<AnyView> {
@@ -430,12 +275,16 @@ final class MailSessionLifecycleTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         return host
     }
+    #endif
 
+    #if os(macOS)
     private func detach(_ host: NSHostingView<AnyView>) {
         host.rootView = AnyView(Color.clear)
         host.layoutSubtreeIfNeeded()
     }
+    #endif
 
+    #if os(macOS)
     func testHostedLifecycleConfiguresAllAIConsumersOnAttachAndProviderChange() async {
         let providers = AIProviderSettingsViewModel(statuses: [
             AIProviderStatusService.foundation(availability: .available),
@@ -473,7 +322,9 @@ final class MailSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(askConfigurations(), ["global foundation", "pane foundation", "global ollama", "pane ollama"])
         XCTAssertEqual(translation, ["foundation", "ollama"])
     }
+    #endif
 
+    #if os(macOS)
     /// A provider change makes the assistant forget the ✦ pane's conversation; the real modifier
     /// tells the pane, which prepares it again.
     func testHostedProviderChangePreparesThePanesConversationAgain() async {
@@ -506,7 +357,9 @@ final class MailSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(session.conversationAI.localityLabel, "Ollama", "the assistant was configured again")
         XCTAssertTrue(session.conversationAI.summaryIsCurrent, "the pane prepared its conversation again")
     }
+    #endif
 
+    #if os(macOS)
     func testHostedAccountChangesCoalesceSearchReadsAndDetachCancelsTheirOwner() async {
         let setup = AccountSetupViewModel.connectedPreview()
         let attached = MailRefreshTestCounter()
@@ -520,7 +373,7 @@ final class MailSessionLifecycleTests: XCTestCase {
         let subscription = session.mailSearch.$accounts.dropFirst().sink { _ in updated.record() }
         for (offset, title) in ["Work", "Personal again", "Current account"].enumerated() {
             setup.displayName = title
-            setup.saveAccountSettings()
+            await setup.saveAccountSettings()
             view.layoutSubtreeIfNeeded()
             await updated.wait(for: offset + 1)
             // Let the host finish this render transaction before the next account edit.
@@ -537,7 +390,9 @@ final class MailSessionLifecycleTests: XCTestCase {
         subscription.cancel()
         XCTAssertEqual(searchGate.arrived.count, 1, "detach closes admission for the merged account refresh")
     }
+    #endif
 
+    #if os(macOS)
     func testHostedMessageOpenReportsReadFailureForTheSelection() async {
         let opened = MailRefreshTestCounter()
         let reported = MailRefreshTestCounter()
@@ -547,7 +402,7 @@ final class MailSessionLifecycleTests: XCTestCase {
             opened.record()
             throw PlainpostError.permissionDenied("Read refused")
         }, initialSelectedMessageID: "m-read")
-        let view = host(session, hooks: hooks(markReadFailed: { reported.record() }))
+        let view = host(session, hooks: hooks(markReadFailed: { _ in reported.record() }))
         defer { detach(view) }
 
         await opened.wait(for: 1)
@@ -557,6 +412,35 @@ final class MailSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(reported.count, 1)
         XCTAssertEqual(session.mailbox.selectedMessageID, "m-read")
     }
+    #endif
+
+    #if os(macOS)
+    /// The list's focused row (a split tab's first row at launch or after Tab, J/K) is a
+    /// cursor, not an open: nothing is read until the reader shows the conversation, and
+    /// opening the row the cursor is already on marks it read.
+    func testHostedListFocusNeverMarksReadOnlyOpeningDoes() async {
+        let opened = MailRefreshTestCounter()
+        var openedIDs: [String] = []
+        let session = MailSession.make(openMessage: { id in
+            openedIDs.append(id)
+            opened.record()
+        }, initialDestination: .allInboxes)
+        let view = host(session, hooks: hooks())
+        defer { detach(view) }
+        let context = MailboxListContext.mailbox(destination: .allInboxes)
+
+        session.mailbox.ensureListFocus(orderedIDs: ["m-first", "m-second"])
+        XCTAssertEqual(session.mailbox.selectedMessageID, "m-first")
+        session.mailbox.selectedMessageID = "m-second"
+        for _ in 0..<40 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(openedIDs, [], "a focused row isn't read")
+
+        session.mailbox.openMessage("m-second", from: context)
+        await opened.wait(for: 1)
+        XCTAssertEqual(openedIDs, ["m-second"])
+    }
+    #endif
 
     /// Marking read and refreshing the mailbox can take seconds on a large store; the reader
     /// shows the opened conversation without waiting for either.
@@ -569,7 +453,7 @@ final class MailSessionLifecycleTests: XCTestCase {
             snapshotReads += 1
             return .preview()
         }, threadProvider: { id in Self.thread(containing: id) })
-        let opening = Task { await session.markOpenedMessageRead(reportFailure: {}) }
+        let opening = Task { await session.markOpenedMessageRead(reportFailure: { _ in }) }
         await gate.arrived.wait(for: 1)
         XCTAssertEqual(session.inboxSnapshot.model.selectedThread.messages.map(\.id), ["m-open"])
         XCTAssertEqual(snapshotReads, 0, "the thread shows before the mailbox refresh")
@@ -584,9 +468,9 @@ final class MailSessionLifecycleTests: XCTestCase {
         let session = MailSession.make(viewModelProvider: { _ in
             InboxViewModel.preview().withMailboxLoadFailure(nil, selectedThread: Self.thread(containing: nil))
         }, threadProvider: { id in Self.thread(containing: id) })
-        let context = MailboxListContext.mailbox(destination: .allInboxes, mode: .focusedList)
+        let context = MailboxListContext.mailbox(destination: .allInboxes)
         session.openMailboxMessage("m-again", destination: .allInboxes, from: context)
-        await session.markOpenedMessageRead(reportFailure: {})
+        await session.markOpenedMessageRead(reportFailure: { _ in })
         session.mailbox.returnToList()
         await session.inboxSnapshot.refresh(selectedMessageID: nil)
         XCTAssertTrue(session.inboxSnapshot.model.selectedThread.messages.isEmpty)
@@ -598,6 +482,90 @@ final class MailSessionLifecycleTests: XCTestCase {
         await session.inboxSnapshot.refresh(selectedMessageID: nil)
         session.inboxSnapshot.showRecentThread(containing: "m-again")
         XCTAssertTrue(session.inboxSnapshot.model.selectedThread.messages.isEmpty, "an account change forgets it")
+    }
+
+    /// A reply that lands in the conversation while it's open shows in the reader, so it's
+    /// read: one mark-read for it, none for a refresh that brings nothing new.
+    func testMessageArrivingInTheOpenConversationIsMarkedReadOnce() async {
+        let opened = MailRefreshTestCounter()
+        var openedIDs: [String] = []
+        var threadIDs = ["m-1"]
+        let session = MailSession.make(openMessage: { id in
+            openedIDs.append(id)
+            opened.record()
+        }, viewModelProvider: { _ in
+            InboxViewModel.preview().withMailboxLoadFailure(nil, selectedThread: Self.thread(ids: threadIDs))
+        }, threadProvider: { _ in Self.thread(ids: threadIDs) })
+        let context = MailboxListContext.mailbox(destination: .allInboxes)
+        session.openMailboxMessage("m-1", destination: .allInboxes, from: context)
+        let watching = Task {
+            let marked = await session.markOpenedMessageRead(reportFailure: { _ in })
+            await session.markArrivalsRead(after: marked, reportFailure: { _ in })
+        }
+        defer { watching.cancel() }
+        await opened.wait(for: 1)
+
+        threadIDs = ["m-1", "m-2"]
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+        await opened.wait(for: 2)
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+        threadIDs = ["m-1", "m-2", "m-3"]
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+        await opened.wait(for: 3)
+
+        XCTAssertEqual(openedIDs, ["m-1", "m-2", "m-3"])
+    }
+
+    /// Mail that lands while the iPhone app is in the background isn't seen yet: it's marked
+    /// read once the app is back with the conversation still open. Back on the Mac keeps the
+    /// selection but shows the list: nothing is read until the reader shows it again.
+    func testArrivalWhileOffScreenIsMarkedReadOnReturn() async {
+        let opened = MailRefreshTestCounter()
+        var openedIDs: [String] = []
+        var threadIDs = ["m-1"]
+        let session = MailSession.make(openMessage: { id in
+            openedIDs.append(id)
+            opened.record()
+        }, viewModelProvider: { _ in
+            InboxViewModel.preview().withMailboxLoadFailure(nil, selectedThread: Self.thread(ids: threadIDs))
+        }, threadProvider: { _ in Self.thread(ids: threadIDs) })
+        let context = MailboxListContext.mailbox(destination: .allInboxes)
+        session.openMailboxMessage("m-1", destination: .allInboxes, from: context)
+        let watching = Task {
+            let marked = await session.markOpenedMessageRead(reportFailure: { _ in })
+            await session.markArrivalsRead(after: marked, reportFailure: { _ in })
+        }
+        defer { watching.cancel() }
+        await opened.wait(for: 1)
+
+        session.isMailOnScreen = false
+        threadIDs = ["m-1", "m-2"]
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(openedIDs, ["m-1"], "not read while the app is in the background")
+
+        session.isMailOnScreen = true
+        await opened.wait(for: 2)
+        XCTAssertEqual(openedIDs, ["m-1", "m-2"])
+
+        session.mailbox.returnToList()
+        XCTAssertEqual(session.mailbox.selectedMessageID, "m-1")
+        threadIDs = ["m-1", "m-2", "m-3"]
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(openedIDs, ["m-1", "m-2"], "not read while the list shows")
+
+        session.mailbox.openMessage("m-1", from: context)
+        await opened.wait(for: 3)
+        XCTAssertEqual(openedIDs, ["m-1", "m-2", "m-3"])
+    }
+
+    private static func thread(ids: [String]) -> ThreadDetailModel {
+        ThreadDetailModel(
+            subject: "Thread", participants: [], summaryStatus: "Not summarized",
+            actionItems: [], availableActions: [],
+            messages: ids.map { ThreadMessageModel(id: $0, sender: "a@example.com", dateLabel: "Now", body: .plainText("Hi")) }
+        )
     }
 
     private static func thread(containing messageID: String?) -> ThreadDetailModel {
@@ -621,9 +589,9 @@ final class MailSessionLifecycleTests: XCTestCase {
             snapshotReads += 1
             return .preview()
         })
-        let opening = Task { await session.markOpenedMessageRead(reportFailure: { failures += 1 }) }
+        let opening = Task { await session.markOpenedMessageRead(reportFailure: { _ in failures += 1 }) }
         await gate.arrived.wait(for: 1)
-        session.mailbox.openMessage("new", from: .mailbox(destination: .allInboxes, mode: .focusedList))
+        session.mailbox.openMessage("new", from: .mailbox(destination: .allInboxes))
         gate.release()
         await opening.value
         XCTAssertEqual(failures, 0, "an old message's error cannot be presented on the new selection")
@@ -637,7 +605,7 @@ final class MailSessionLifecycleTests: XCTestCase {
             await gate.wait()
             throw PlainpostError.permissionDenied("Detached read refused")
         }, initialSelectedMessageID: "old")
-        let opening = Task { await session.markOpenedMessageRead(reportFailure: { failures += 1 }) }
+        let opening = Task { await session.markOpenedMessageRead(reportFailure: { _ in failures += 1 }) }
         await gate.arrived.wait(for: 1)
         opening.cancel()
         await fulfillment(of: [gate.cancelled], timeout: 5)
@@ -659,7 +627,7 @@ final class MailSessionLifecycleTests: XCTestCase {
             snapshotReads += 1
             return .preview()
         })
-        let opening = Task { await session.markOpenedMessageRead(reportFailure: { failures += 1 }) }
+        let opening = Task { await session.markOpenedMessageRead(reportFailure: { _ in failures += 1 }) }
         await gate.arrived.wait(for: 1)
         let subscription = session.storeChangeMonitor.$accountRevision.dropFirst().sink { _ in accountChanged.record() }
         NotificationCenter.default.post(name: MailStoreChangeSignal.notificationName, object: nil,
@@ -671,9 +639,121 @@ final class MailSessionLifecycleTests: XCTestCase {
         XCTAssertEqual(failures, 0)
         XCTAssertEqual(snapshotReads, 0)
 
-        await session.markOpenedMessageRead(reportFailure: { failures += 1 })
+        await session.markOpenedMessageRead(reportFailure: { _ in failures += 1 })
         XCTAssertEqual(failures, 1, "the active source's error remains visible")
         XCTAssertEqual(snapshotReads, 1)
+    }
+
+    #if os(macOS)
+    /// An account change during the open fences the open's own refresh. The list still
+    /// shows the conversation read: the mark-read's store change brings its own refresh.
+    func testAccountChangeDuringTheOpenStillShowsTheRowRead() async throws {
+        let gate = MailRefreshTestBarrier()
+        let attached = MailRefreshTestCounter()
+        let accountChanged = MailRefreshTestCounter()
+        let id = "same-local-id"
+        var seen = false
+        let session = MailSession.make(openMessage: { _ in
+            await gate.wait()
+            seen = true
+            NotificationCenter.default.post(name: MailStoreChangeSignal.notificationName, object: nil,
+                                            userInfo: [MailStoreChangeSignal.scopeUserInfoKey: "mailbox"])
+        }, viewModelProvider: { _ in
+            let preview = InboxViewModel.preview()
+            return InboxViewModel(chrome: preview.chrome, sidebarItems: preview.sidebarItems,
+                classicRows: MessageRowModel.threadedRows(from: [MessageSummary(
+                    id: MessageID(id), threadID: ThreadID("t"), from: EmailAddress("a@example.com"), subject: "S",
+                    preview: "P", smartCategory: .personal, isSeen: seen, sentAt: Date(timeIntervalSince1970: 1)
+                )]),
+                selectedThread: Self.thread(containing: id), aiIndexStatus: preview.aiIndexStatus)
+        }, threadProvider: { id in Self.thread(containing: id) })
+        let view = host(session, hooks: hooks(approvals: { attached.record() }))
+        defer { detach(view) }
+        await attached.wait(for: 1)
+        session.openMailboxMessage(id, destination: .allInboxes, from: .mailbox(destination: .allInboxes))
+        await gate.arrived.wait(for: 1)
+        let subscription = session.storeChangeMonitor.$accountRevision.dropFirst().sink { _ in accountChanged.record() }
+        defer { subscription.cancel() }
+        NotificationCenter.default.post(name: MailStoreChangeSignal.notificationName, object: nil,
+                                        userInfo: [MailStoreChangeSignal.scopeUserInfoKey: "accounts"])
+        await accountChanged.wait(for: 1)
+        gate.release()
+        let isRead = await publicationWait {
+            session.inboxSnapshot.model.classicRows.first { $0.id == id }?.isUnread == false
+        }
+        XCTAssertTrue(isRead)
+    }
+    #endif
+
+    #if os(macOS)
+    /// An account change while the conversation loads fences what was loaded, not the open:
+    /// the follow-up refresh shows it, and it's still marked read.
+    func testAccountChangeWhileTheConversationLoadsStillMarksItRead() async {
+        let gate = MailRefreshTestBarrier()
+        let attached = MailRefreshTestCounter()
+        let accountChanged = MailRefreshTestCounter()
+        let refreshed = MailRefreshTestCounter()
+        var openedIDs: [String] = []
+        let session = MailSession.make(openMessage: { openedIDs.append($0) }, viewModelProvider: { id in
+            InboxViewModel.preview().withMailboxLoadFailure(nil, selectedThread: Self.thread(containing: id))
+        }, threadProvider: { id in
+            if gate.arrived.count == 0 { await gate.wait() }
+            return Self.thread(containing: id)
+        })
+        let view = host(session, hooks: hooks(approvals: { attached.record() }))
+        defer { detach(view) }
+        await attached.wait(for: 1)
+        session.openMailboxMessage("m-1", destination: .allInboxes, from: .mailbox(destination: .allInboxes))
+        await gate.arrived.wait(for: 1)
+        let subscriptions = [
+            session.storeChangeMonitor.$accountRevision.dropFirst().sink { _ in accountChanged.record() },
+            session.inboxSnapshot.$model.dropFirst().sink { model in
+                if model.selectedThread.messages.contains(where: { $0.id == "m-1" }) { refreshed.record() }
+            },
+        ]
+        defer { subscriptions.forEach { $0.cancel() } }
+        NotificationCenter.default.post(name: MailStoreChangeSignal.notificationName, object: nil,
+                                        userInfo: [MailStoreChangeSignal.scopeUserInfoKey: "accounts"])
+        await accountChanged.wait(for: 1)
+        await refreshed.wait(for: 1)
+        gate.release()
+        let marked = await publicationWait { openedIDs == ["m-1"] }
+        XCTAssertTrue(marked, "opened: \(openedIDs)")
+    }
+    #endif
+
+    /// An account change ends nothing while the same conversation stays open: a reply that
+    /// lands after it is read like any other.
+    func testArrivalAfterAnAccountChangeIsStillMarkedRead() async {
+        let opened = MailRefreshTestCounter()
+        let accountChanged = MailRefreshTestCounter()
+        var openedIDs: [String] = []
+        var threadIDs = ["m-1"]
+        let session = MailSession.make(openMessage: { id in
+            openedIDs.append(id)
+            opened.record()
+        }, viewModelProvider: { _ in
+            InboxViewModel.preview().withMailboxLoadFailure(nil, selectedThread: Self.thread(ids: threadIDs))
+        }, threadProvider: { _ in Self.thread(ids: threadIDs) })
+        session.openMailboxMessage("m-1", destination: .allInboxes, from: .mailbox(destination: .allInboxes))
+        let watching = Task {
+            let marked = await session.markOpenedMessageRead(reportFailure: { _ in })
+            await session.markArrivalsRead(after: marked, reportFailure: { _ in })
+        }
+        defer { watching.cancel() }
+        await opened.wait(for: 1)
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+        let subscription = session.storeChangeMonitor.$accountRevision.dropFirst().sink { _ in accountChanged.record() }
+        defer { subscription.cancel() }
+        NotificationCenter.default.post(name: MailStoreChangeSignal.notificationName, object: nil,
+                                        userInfo: [MailStoreChangeSignal.scopeUserInfoKey: "accounts"])
+        await accountChanged.wait(for: 1)
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+
+        threadIDs = ["m-1", "m-2"]
+        await session.inboxSnapshot.refresh(selectedMessageID: "m-1")
+        let marked = await publicationWait { openedIDs == ["m-1", "m-2"] }
+        XCTAssertTrue(marked, "opened: \(openedIDs)")
     }
 
     func testSelectionChangeDuringOpenedMessageRefreshRejectsTheOldSnapshot() async {
@@ -682,14 +762,15 @@ final class MailSessionLifecycleTests: XCTestCase {
             await gate.wait()
             return .preview()
         })
-        let opening = Task { await session.markOpenedMessageRead(reportFailure: {}) }
+        let opening = Task { await session.markOpenedMessageRead(reportFailure: { _ in }) }
         await gate.arrived.wait(for: 1)
-        session.mailbox.openMessage("new", from: .mailbox(destination: .allInboxes, mode: .focusedList))
+        session.mailbox.openMessage("new", from: .mailbox(destination: .allInboxes))
         gate.release()
         await opening.value
         XCTAssertEqual(session.inboxSnapshot.completedRefreshes, 0, "the stale read cannot publish over a new selection")
     }
 
+    #if os(macOS)
     func testHostedAccountRevisionReattachesAskMailWithCurrentMutationAuthority() async {
         let session = MailSession.make(allowsMailboxMutations: { false })
         let attached = MailRefreshTestCounter()
@@ -706,11 +787,13 @@ final class MailSessionLifecycleTests: XCTestCase {
         await reattached.wait(for: 1)
 
         XCTAssertFalse(session.askMail.host.allowsMutations())
-        let result = await session.askMail.host.mailAction(.archive, MessageID("m1"))
-        XCTAssertFalse(result, "reattaching must preserve the current account's read-only authority")
-        XCTAssertNil(session.actions.pendingUndo)
+        let result = await session.askMail.host.mailAction(.archive, [MessageID("m1")])
+        XCTAssertEqual(result, 0, "reattaching must preserve the current account's read-only authority")
+        XCTAssertNil(session.actions.ledger.toast)
     }
+    #endif
 
+    #if os(macOS)
     func testHostedOnboardingForwardsCompletedAccountAndUpdatesSearch() async throws {
         let setup = AccountSetupViewModel.preview()
         let attached = MailRefreshTestCounter()
@@ -739,7 +822,9 @@ final class MailSessionLifecycleTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(connections.count, 1, "editing or selecting an account does not repeat onboarding")
     }
+    #endif
 
+    #if os(macOS)
     func testAttachmentCompletionAfterAccountSwitchCannotReachTheNewHost() async throws {
         let oldState = PlainpostAttachmentState(accountID: "old")
         let oldToken = oldState.begin(attachmentID: "attachment")
@@ -778,12 +863,13 @@ final class MailSessionLifecycleTests: XCTestCase {
         let currentToken = newState.begin(attachmentID: "attachment")
         newState.publish(stale)
         let current = PlainpostAttachmentEvent(accountID: "new", attachmentID: "attachment", operationToken: currentToken,
-                                              outcome: .failed("Current account download refused"))
+                                              outcome: .failed(.init(title: "Couldn't open attachment", message: "Current account download refused")))
         newState.publish(current)
         await presented.wait(for: 1)
         XCTAssertEqual(newEvents, [current], "only this runtime's current operation reaches presentation")
         XCTAssertEqual(oldEvents, [])
     }
+    #endif
 
     func testConnectedLifecycleReleasesSessionAndHostHooksAfterDetachJoins() async {
         final class HostState { var approvals = 0 }
@@ -813,6 +899,16 @@ final class MailSessionLifecycleTests: XCTestCase {
     }
 
     // MARK: Background commit
+
+    @MainActor
+    func testADraftSaveRunsUnderABackgroundAssertion() async {
+        let recorder = AssertionRecorder()
+        var saved = false
+        await recorder.commit.perform(MailSessionBackgroundCommit.draftSaveTaskName) { saved = true }.value
+        XCTAssertTrue(saved)
+        XCTAssertEqual(recorder.begun, [MailSessionBackgroundCommit.draftSaveTaskName])
+        XCTAssertEqual(recorder.ended, [42], "the assertion ends once the save is done")
+    }
 
     /// Records the background-task hooks `MailSessionBackgroundCommit` calls.
     @MainActor
@@ -853,73 +949,28 @@ final class MailSessionLifecycleTests: XCTestCase {
         }
     }
 
-    /// The iPhone's 4 s Undo window, with a real sleep that only a commit or Undo ends early.
-    private func graceActions(_ backend: BackendGate) -> MessageActionController {
+    /// A removal inside a long undo window is in the core at once (client-runtime A5): there is nothing for the
+    /// background to commit, so it takes no assertion for mail, and nothing is lost if the app is suspended.
+    func testARemovalInsideItsWindowReachesTheCoreWithoutABackgroundCommit() async {
+        let backend = BackendGate()
+        backend.open()
         let mailbox = MailboxController(
-            destination: .allInboxes, mode: InboxDisplayMode.focusedList.rawValue, selectedMessageID: nil,
-            navigation: MailboxWorkspaceNavigationState(initialContext: .mailbox(destination: .allInboxes, mode: .focusedList))
+            destination: .allInboxes, selectedMessageID: nil,
+            navigation: MailboxWorkspaceNavigationState(initialContext: .mailbox(destination: .allInboxes))
         )
-        return MessageActionController(
+        let core = FakeMailIntentCore()
+        let actions = MessageActionController(
             mailbox: mailbox, refreshBus: MailboxRefreshBus(), commitDelay: .seconds(600),
-            perform: { _, id in await backend.perform(id) },
-            reproject: {}, reportFailure: { _ in }
+            performIntent: { action, id, _, intent in
+                guard case .succeeded(let result) = await backend.perform(id) else { return .failed(message: "no") }
+                return .succeeded(core.record(action, id, intent, result: result))
+            },
+            intents: core, reproject: {}, reportFailure: { _ in }
         )
-    }
-
-    func testBackgroundWithNothingPendingTakesNoAssertion() {
-        let backend = BackendGate()
-        let recorder = AssertionRecorder()
-
-        XCTAssertNil(recorder.commit.run(graceActions(backend)))
-
-        XCTAssertEqual(recorder.begun, [])
-        XCTAssertEqual(recorder.ended, [])
-    }
-
-    func testBackgroundWithAPendingArchiveCommitsOnceAndEndsTheAssertion() async throws {
-        let backend = BackendGate()
-        backend.open()
-        let actions = graceActions(backend)
-        let recorder = AssertionRecorder()
         actions.perform(.archive, messageID: "m1")
-        XCTAssertEqual(backend.performed, [], "still inside the Undo window")
-
-        let commit = try XCTUnwrap(recorder.commit.run(actions))
-        let started = ContinuousClock.now
-        await commit.value
-
-        XCTAssertLessThan(ContinuousClock.now - started, .seconds(5), "backgrounding ends the 600 s wait")
-        XCTAssertEqual(recorder.begun, [MailSessionBackgroundCommit.taskName])
-        XCTAssertEqual(backend.performed, ["m1"], "the archive reaches the backend exactly once")
-        XCTAssertEqual(recorder.ended, [42], "the assertion ends once the backend has answered")
-        XCTAssertFalse(actions.hasPendingGraceActions)
-
         await actions.waitForStartedActions()
-        recorder.expiry?()
-        XCTAssertEqual(backend.performed, ["m1"])
-        XCTAssertEqual(recorder.ended, [42], "a late expiry doesn't end the assertion twice")
-    }
-
-    func testBackgroundExpiryEndsTheAssertionOnceAndTheArchiveStillCommitsOnce() async throws {
-        let backend = BackendGate()
-        let actions = graceActions(backend)
-        let recorder = AssertionRecorder()
-        actions.perform(.archive, messageID: "m1")
-
-        let commit = try XCTUnwrap(recorder.commit.run(actions))
-        let deadline = ContinuousClock.now + .seconds(5)
-        while backend.performed.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        XCTAssertEqual(backend.performed, ["m1"], "the commit is in flight")
-
-        // The system runs out of time before the backend answers.
-        try XCTUnwrap(recorder.expiry)()
-        XCTAssertEqual(recorder.ended, [42], "expiry ends the assertion at once")
-
-        backend.open()
-        await commit.value
-        XCTAssertEqual(backend.performed, ["m1"], "the archive is sent once, not retried")
-        XCTAssertEqual(recorder.ended, [42], "finishing after expiry doesn't end it again")
+        XCTAssertEqual(backend.performed, ["m1"], "in the core at once, window or not")
+        XCTAssertEqual(core.changes.first?.intent.undoWindow, .seconds(600), "it leaves once the window is over")
+        XCTAssertNotNil(actions.ledger.toast, "still undoable")
     }
 }

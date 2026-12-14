@@ -28,16 +28,16 @@ final class MailActionPermanentCodingTests: XCTestCase {
     }
 
     func testSourceMailboxIsAdditiveAndValidated() throws {
-        let shown = PlainpostMailActionPayload(messageID: "m", sourceMailbox: "[Gmail]/Sent Mail", sourceUID: 3)
+        let shown = PlainpostMailActionPayload(messageID: "m", permanent: true, sourceMailbox: "[Gmail]/Sent Mail", sourceUID: 3)
         let decoded = try JSONDecoder().decode(PlainpostMailActionPayload.self, from: JSONEncoder().encode(shown))
         XCTAssertEqual(decoded, shown)
         XCTAssertNoThrow(try PlainpostForegroundOperation.delete(shown).validate())
-        XCTAssertNoThrow(try PlainpostForegroundOperation.archive(shown).validate())
         XCTAssertThrowsError(
-            try PlainpostForegroundOperation.delete(PlainpostMailActionPayload(messageID: "m", sourceUID: 3)).validate(),
+            try PlainpostForegroundOperation.delete(PlainpostMailActionPayload(messageID: "m", permanent: true, sourceUID: 3)).validate(),
             "a UID needs its mailbox"
         )
-        XCTAssertThrowsError(try PlainpostForegroundOperation.markRead(shown).validate())
+        // Only an erase is a service delete (agent-actions slice 8): a move to Trash is `mail.trash` on the core channel.
+        XCTAssertThrowsError(try PlainpostForegroundOperation.delete(PlainpostMailActionPayload(messageID: "m")).validate())
         let plain = try JSONEncoder().encode(PlainpostMailActionPayload(messageID: "m"))
         XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("source"))
     }

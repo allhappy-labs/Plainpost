@@ -1,0 +1,257 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The approval queue's requests (agent-actions #71; README, \"The approval queue\"): ActionApprovals and AnswerActionApproval through pp_core_call / pp_core_submit, the answers a fresh core gives and the refusals before any record is read. A hold is perform-action-unattended-tainted-waits (calls-actions.json); the hold, list, approve, deny, expiry, restart and revoked-grant round trips are core/ffi submit_approvals_test.go. Readers: core/ffi TestVectorCoreAPICalls and CoreAPICallVectorTests.",
+  "source": "go",
+  "cases": [
+    {
+      "id": "action-approvals-empty",
+      "doc": "A fresh core holds nothing: the queue is empty.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActionApprovals"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionApprovalsResult",
+          "approvals": []
+        }
+      }
+    },
+    {
+      "id": "action-approvals-by-state-and-id",
+      "doc": "The list's filters: by approval ID and by state (none held here).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActionApprovals",
+            "approvalIDs": [
+              "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04"
+            ],
+            "states": [
+              "waiting",
+              "expired"
+            ],
+            "limit": 10
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionApprovalsResult",
+          "approvals": []
+        }
+      }
+    },
+    {
+      "id": "action-approvals-limit-bounds",
+      "doc": "limit is 1…500.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActionApprovals",
+            "limit": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "action-approvals-ids-once",
+      "doc": "approvalIDs names each approval once.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActionApprovals",
+            "approvalIDs": [
+              "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04",
+              "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "answer-action-approval-call-unsupported",
+      "doc": "An approval may run a change that reaches the network: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AnswerActionApproval",
+            "approvalID": "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04",
+            "answer": "approve",
+            "answeredBy": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "answer-action-approval-reader-forbidden",
+      "doc": "Only the writer answers.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AnswerActionApproval",
+            "approvalID": "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04",
+            "answer": "deny",
+            "answeredBy": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "answer-action-approval-unknown",
+      "doc": "No record has the ID: not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AnswerActionApproval",
+            "approvalID": "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04",
+            "answer": "deny",
+            "answeredBy": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "answer-action-approval-only-a-person",
+      "doc": "Nothing held runs without a person: an agent's answer is forbidden, before any record is read.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AnswerActionApproval",
+            "approvalID": "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04",
+            "answer": "approve",
+            "answeredBy": {
+              "origin": "agent",
+              "surface": "agent_chat",
+              "runID": "run-1"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "answer-action-approval-deny-keeps-no-selection",
+      "doc": "A denial names no targets.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AnswerActionApproval",
+            "approvalID": "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04",
+            "answer": "deny",
+            "answeredBy": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "selection": [
+              "m1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "answer-action-approval-id-canonical",
+      "doc": "The approval ID is a canonical lowercase UUID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AnswerActionApproval",
+            "approvalID": "EA3ADDEB-4A68-59E2-8C85-3E8AD44BDD04",
+            "answer": "deny",
+            "answeredBy": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

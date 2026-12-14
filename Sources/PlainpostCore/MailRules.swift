@@ -18,12 +18,15 @@ public enum MailRuleConditionField: String, Codable, CaseIterable, Sendable {
     case from
     case recipients
     case subject
+    /// One conversation, by its root's Message-ID. Only Mute makes it.
+    case thread
 }
 
 public enum MailRuleConditionOperator: String, Codable, CaseIterable, Sendable {
     case emailIs
     case domainIs
     case contains
+    case threadIs
 }
 
 public struct MailRuleCondition: Equatable, Codable, Identifiable, Sendable {
@@ -49,6 +52,52 @@ public enum MailRuleAction: String, Codable, CaseIterable, Hashable, Sendable {
     case skipInbox
     case markAsRead
     case suppressNotification
+    case moveToJunk
+}
+
+/// What a rule runs over (core-account-registry design §3, CR-9; Protocol/mail-rules-v1 routing-v1): the core's
+/// sync pass over new Inbox mail, or Apply to Existing and Block's existing mail.
+public enum MailRulePass: String, Sendable {
+    case newMail
+    case existingMail
+}
+
+/// Where an account's mail rules run, as the core decides it (`MailRuleRoutes`). The shells read it and never
+/// branch on the account's mode for rules.
+public enum MailRuleRoute: Equatable, Sendable {
+    /// This device runs them: a Direct account.
+    case device
+    /// The account's Sync Node runs them, in fallback too (spec D8); `nodeID` is the Node the account names.
+    case node(nodeID: String?)
+    /// Neither runs them here now. `reason` is the core's: `connecting` (the Node's capabilities not read yet),
+    /// `nodeLacksFeature` (an older Node), `checkFailed`.
+    case none(reason: String)
+
+    /// The account's rules are its Node's.
+    public var isNode: Bool {
+        switch self {
+        case .device, .none: false
+        default: true
+        }
+    }
+
+    /// The Node the account names, for a node route.
+    public var nodeID: String? {
+        switch self {
+        case .node(let nodeID): nodeID
+        default: nil
+        }
+    }
+}
+
+/// Where a scope's rules run, as one answer (`MailRuleRoutesResult.location`, mail-rules-v1 `location-v1`, #82): the
+/// core takes its accounts' routes together. `none` names the most definite reason one of them has
+/// (`nodeLacksFeature` before `checkFailed` before `connecting`), so a Node not read yet is never told to update.
+public enum MailRuleLocation: Equatable, Sendable {
+    case device
+    case node
+    case nodeAndDevice
+    case none(reason: String)
 }
 
 public enum MailRuleValidationError: Error, Equatable, Sendable {
@@ -62,10 +111,12 @@ public enum MailRuleValidationError: Error, Equatable, Sendable {
 public struct MailRuleActionCounts: Equatable, Sendable {
     public let archiveCount: Int
     public let markReadCount: Int
+    public let junkCount: Int
 
-    public init(archiveCount: Int = 0, markReadCount: Int = 0) {
+    public init(archiveCount: Int = 0, markReadCount: Int = 0, junkCount: Int = 0) {
         self.archiveCount = archiveCount
         self.markReadCount = markReadCount
+        self.junkCount = junkCount
     }
 }
 
@@ -99,15 +150,20 @@ public struct MailRuleExistingPreview: Equatable, Sendable {
     public let ruleID: String
     public let matches: [MailRuleExistingMatch]
     public let countsByAccount: [AccountID: MailRuleActionCounts]
+    /// Sync Node accounts whose matches are their Node's to move (spec D8). Their matches
+    /// go to the Node; every other match runs on this device.
+    public let nodeAccountIDs: Set<AccountID>
 
     public init(
         ruleID: String,
         matches: [MailRuleExistingMatch],
-        countsByAccount: [AccountID: MailRuleActionCounts]
+        countsByAccount: [AccountID: MailRuleActionCounts],
+        nodeAccountIDs: Set<AccountID> = []
     ) {
         self.ruleID = ruleID
         self.matches = matches
         self.countsByAccount = countsByAccount
+        self.nodeAccountIDs = nodeAccountIDs
     }
 
     public var archiveCount: Int {
@@ -116,6 +172,10 @@ public struct MailRuleExistingPreview: Equatable, Sendable {
 
     public var markReadCount: Int {
         matches.filter { $0.actions.contains(.markAsRead) }.count
+    }
+
+    public var junkCount: Int {
+        matches.filter { $0.actions.contains(.moveToJunk) }.count
     }
 }
 
@@ -186,7 +246,9 @@ public struct MailRule: Equatable, Codable, Identifiable, Sendable {
         guard !conditions.isEmpty else {
             throw MailRuleValidationError.missingConditions
         }
-        guard conditions.allSatisfy({ !$0.value.isEmpty }) else {
+        // Checked after normalizing: a domain of only "@" signs is empty.
+        let normalizedConditions = conditions.map(Self.normalized)
+        guard normalizedConditions.allSatisfy({ !$0.value.isEmpty }) else {
             throw MailRuleValidationError.emptyConditionValue
         }
         guard conditions.allSatisfy(Self.hasValidOperator) else {
@@ -200,7 +262,7 @@ public struct MailRule: Equatable, Codable, Identifiable, Sendable {
             name: trimmedName,
             isEnabled: isEnabled,
             scope: scope,
-            conditions: conditions.map(Self.normalized),
+            conditions: normalizedConditions,
             actions: actions,
             labelIDs: Array(Set(labelIDs)).sorted(),
             createdAt: createdAt,
@@ -208,11 +270,41 @@ public struct MailRule: Equatable, Codable, Identifiable, Sendable {
         )
     }
 
+    /// A domain as rules store it: lowercased, without any leading "@" or the spaces around
+    /// them, so normalizing it again changes nothing ("@ @X.com" and "@@x.com" are "x.com").
+    /// The Node's `validate` does the same.
+    public static func normalizedDomain(_ value: String) -> String {
+        var domain = value.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        while domain.hasPrefix("@") {
+            domain = String(domain.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return domain
+    }
+
+    /// A Message-ID as thread rules compare it: trimmed, without its angle brackets (every
+    /// enclosing pair), lowercased ("<Root@X.com>" and "<<root@x.com>>" are "root@x.com").
+    /// Normalizing it again changes nothing, so a record's value reads the same after a round
+    /// trip. The brackets are scalars, not Characters, so a mark after "<" stays with the ID
+    /// ("<\u{301}a>" is "\u{301}a"). The Node's `validate` and evaluator do the same
+    /// (rules-v1 thread vectors).
+    public static func normalizedMessageID(_ value: String) -> String {
+        var id = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        while true {
+            let scalars = id.unicodeScalars
+            guard scalars.first == "<", scalars.last == ">",
+                  scalars.index(after: scalars.startIndex) < scalars.endIndex else { break }
+            id = String(String.UnicodeScalarView(scalars.dropFirst().dropLast()))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return id.lowercased()
+    }
+
     private static func hasValidOperator(_ condition: MailRuleCondition) -> Bool {
         switch (condition.field, condition.operator) {
         case (.from, .emailIs), (.from, .domainIs),
              (.recipients, .emailIs), (.recipients, .domainIs),
-             (.subject, .contains):
+             (.subject, .contains),
+             (.thread, .threadIs):
             true
         default:
             false
@@ -225,10 +317,11 @@ public struct MailRule: Equatable, Codable, Identifiable, Sendable {
         case .emailIs:
             value = condition.value.lowercased()
         case .domainIs:
-            let lowercased = condition.value.lowercased()
-            value = lowercased.hasPrefix("@") ? String(lowercased.dropFirst()) : lowercased
+            value = normalizedDomain(condition.value)
         case .contains:
             value = condition.value
+        case .threadIs:
+            value = normalizedMessageID(condition.value)
         }
         return MailRuleCondition(
             id: condition.id,
@@ -236,61 +329,5 @@ public struct MailRule: Equatable, Codable, Identifiable, Sendable {
             operator: condition.operator,
             value: value
         )
-    }
-}
-
-public enum MailRuleEvaluator {
-    public static func matches(
-        message: MessageSummary,
-        accountID: AccountID,
-        rule: MailRule
-    ) -> Bool {
-        rule.isEnabled
-            && rule.scope.includes(accountID)
-            && rule.conditions.allSatisfy { matches($0, message: message) }
-    }
-
-    public static func actions(
-        for message: MessageSummary,
-        accountID: AccountID,
-        rules: [MailRule]
-    ) -> Set<MailRuleAction> {
-        rules.reduce(into: Set<MailRuleAction>()) { result, rule in
-            guard matches(message: message, accountID: accountID, rule: rule) else {
-                return
-            }
-            result.formUnion(rule.actions)
-        }
-    }
-
-    private static func matches(_ condition: MailRuleCondition, message: MessageSummary) -> Bool {
-        switch condition.field {
-        case .from:
-            matches(condition, address: message.from)
-        case .recipients:
-            (message.to + message.cc).contains { matches(condition, address: $0) }
-        case .subject:
-            condition.operator == .contains
-                && message.subject.localizedCaseInsensitiveContains(condition.value)
-        }
-    }
-
-    private static func matches(_ condition: MailRuleCondition, address: EmailAddress) -> Bool {
-        let candidate = address.rawValue.lowercased()
-        switch condition.operator {
-        case .emailIs:
-            return candidate == condition.value
-        case .domainIs:
-            guard let domain = domain(in: candidate) else { return false }
-            return domain == condition.value || domain.hasSuffix("." + condition.value)
-        case .contains:
-            return false
-        }
-    }
-
-    private static func domain(in address: String) -> String? {
-        guard let separator = address.lastIndex(of: "@") else { return nil }
-        let value = address[address.index(after: separator)...]
-        return value.isEmpty ? nil : String(value)
     }
 }

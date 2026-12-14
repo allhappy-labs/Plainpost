@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/model-gateway-v1/vectors.schema.json",
+  "title": "model-gateway-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"].",
+  "$defs": {
+    "vendor": { "enum": ["anthropic", "openai", "openrouter"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "tokenUsage": {
+      "$comment": "inputTokens is the prompt neither read from nor written to the cache; the three input fields add up to the whole prompt. outputTokens includes thinking.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"],
+      "properties": {
+        "inputTokens": { "$ref": "#/$defs/count" },
+        "outputTokens": { "$ref": "#/$defs/count" },
+        "cacheReadTokens": { "$ref": "#/$defs/count" },
+        "cacheWriteTokens": { "$ref": "#/$defs/count" }
+      }
+    },
+    "usage.input": {
+      "$comment": "A whole (non-streamed) response body, or a streamed reply's lines as the client reads them (SSE: data:, event:, comments, blank separators).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["vendor", "response"],
+          "properties": { "vendor": { "$ref": "#/$defs/vendor" }, "response": { "type": "object" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["vendor", "stream"],
+          "properties": {
+            "vendor": { "$ref": "#/$defs/vendor" },
+            "stream": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+          }
+        }
+      ]
+    },
+    "usage.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["usage"],
+      "properties": {
+        "usage": { "oneOf": [{ "$ref": "#/$defs/tokenUsage" }, { "type": "null" }] },
+        "webSearchRequests": {
+          "$comment": "The searches the vendor's web search server tool ran, billed per search apart from tokens; absent is 0. The Central proxy meters it; the apps' reader doesn't yet (those cases are pending for Swift).",
+          "$ref": "#/$defs/count"
+        }
+      }
+    },
+    "providerList": {
+      "$comment": "null (or absent) means no limit.",
+      "oneOf": [{ "type": "array", "items": { "type": "string", "minLength": 1 } }, { "type": "null" }]
+    },
+    "provider-policy.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "call", "provider"],
+      "properties": {
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["plainpostOnly"],
+          "properties": {
+            "allowedProviders": { "$ref": "#/$defs/providerList" },
+            "mailContentProviders": { "$ref": "#/$defs/providerList" },
+            "plainpostOnly": { "type": "boolean" }
+          }
+        },
+        "call": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["feature", "dataClass", "actor", "priority"],
+          "properties": {
+            "feature": {
+              "enum": ["askMail", "smartInbox", "summary", "translate", "autoDraft", "writingStyle", "embed", "draftReply", "writingHelp", "generate", "structured", "connectionCheck"]
+            },
+            "dataClass": { "enum": ["mailContent", "userText", "none"] },
+            "actor": { "enum": ["person", "agent", "system"] },
+            "priority": { "enum": ["interactive", "direct", "bulk"] }
+          }
+        },
+        "provider": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "runsLocally"],
+          "properties": { "id": { "type": "string", "minLength": 1 }, "runsLocally": { "type": "boolean" } }
+        }
+      }
+    },
+    "provider-policy.expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["verdict"],
+          "properties": { "verdict": { "const": "allow" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["verdict", "reason"],
+          "properties": {
+            "verdict": { "const": "deny" },
+            "reason": { "enum": ["providerNotAllowed", "mailContentNotAllowed", "plainpostOnly"] }
+          }
+        }
+      ]
+    }
+  }
+}

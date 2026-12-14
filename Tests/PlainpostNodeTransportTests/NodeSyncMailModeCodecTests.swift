@@ -15,6 +15,117 @@ final class NodeSyncMailModeCodecTests: XCTestCase {
         XCTAssertFalse(String(reflecting: request).contains("refresh-secret"))
     }
 
+    func testGoogleAuthorizeRequestIsCanonicalAndRedacted() throws {
+        let logical = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
+        let verifier = "verifier-secret-" + String(repeating: "v", count: 30)
+        let request = try NodeSyncGoogleAuthorizeRequest(
+            authorizationCode: "4/code-secret", codeVerifier: verifier, expectedProviderIdentity: "ada@example.test",
+            logicalMailboxID: logical, redirectURI: "http://127.0.0.1:49152/oauth/mail/google")
+        let wire = try NodeSyncMailModeCodec.encodeGoogleAuthorizeRequest(request)
+        XCTAssertEqual(String(decoding: wire, as: UTF8.self),
+            #"{"authorizationCode":"4/code-secret","codeVerifier":"verifier-secret-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvv","expectedProviderIdentity":"ada@example.test","kind":"node-sync.google-authorize-request.v1","logicalMailboxID":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","redirectURI":"http://127.0.0.1:49152/oauth/mail/google"}"#)
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeGoogleAuthorizeRequest(wire), request)
+        for text in [String(describing: request), String(reflecting: request), "\(request)", String(describing: Mirror(reflecting: request).children.map(\.value))] {
+            for secret in ["code-secret", "verifier-secret", "ada@example.test", "49152"] {
+                XCTAssertFalse(text.contains(secret), text)
+            }
+        }
+        XCTAssertTrue(Mirror(reflecting: request).children.isEmpty)
+    }
+
+    func testGoogleAuthorizeRequestAcceptsOnlyLoopbackRedirectsAndPKCEVerifiers() throws {
+        let logical = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
+        let verifier = String(repeating: "v", count: 43)
+        func request(code: String = "4/code", verifier: String = verifier, redirect: String) throws -> NodeSyncGoogleAuthorizeRequest {
+            try NodeSyncGoogleAuthorizeRequest(authorizationCode: code, codeVerifier: verifier, expectedProviderIdentity: "ada@example.test", logicalMailboxID: logical, redirectURI: redirect)
+        }
+        for redirect in ["http://127.0.0.1:1024/", "http://[::1]:65535/oauth/mail/google", "http://127.0.0.1:8080/a/b-c_d.e~f", GmailOAuthAuthorizerRedirect.example] {
+            XCTAssertNoThrow(try request(redirect: redirect), redirect)
+        }
+        for redirect in ["https://127.0.0.1:8080/", "http://localhost:8080/", "http://127.0.0.1:1023/", "http://127.0.0.1:65536/", "http://127.0.0.1:08080/",
+                         "http://127.0.0.1:8080", "http://127.0.0.1:8080/?x=1", "http://127.0.0.1:8080/#x", "http://user@127.0.0.1:8080/",
+                         "http://127.0.0.1:8080/a%2Fb", "http://[::2]:8080/", "com.plainpost.app:/oauth", "http://127.0.0.1:8080/" + String(repeating: "x", count: 2027)] {
+            XCTAssertThrowsError(try request(redirect: redirect), redirect)
+        }
+        XCTAssertNoThrow(try request(redirect: "http://127.0.0.1:8080/" + String(repeating: "x", count: 2026)))
+        for bad in [String(repeating: "v", count: 42), String(repeating: "v", count: 129), String(repeating: "v", count: 42) + "+"] {
+            XCTAssertThrowsError(try request(verifier: bad, redirect: "http://127.0.0.1:8080/"), bad)
+        }
+        XCTAssertNoThrow(try request(verifier: "-._~" + String(repeating: "v", count: 124), redirect: "http://127.0.0.1:8080/"))
+        for code in ["", "a\rb", "a\nb", "a\u{0}b", String(repeating: "x", count: 4097)] {
+            XCTAssertThrowsError(try request(code: code, redirect: "http://127.0.0.1:8080/"))
+        }
+        XCTAssertNoThrow(try request(code: String(repeating: "x", count: 4096), redirect: "http://127.0.0.1:8080/"))
+    }
+
+    func testGoogleProviderCapabilitiesIsItsOwnClosedFamily() throws {
+        for value in [true, false] {
+            let capabilities = NodeSyncGoogleProviderCapabilities(googleAuthorize: value)
+            let wire = try NodeSyncMailModeCodec.encodeGoogleProviderCapabilities(capabilities)
+            XCTAssertEqual(String(decoding: wire, as: UTF8.self), #"{"googleAuthorize":\#(value),"kind":"node-sync.google-provider-capabilities.v1"}"#)
+            XCTAssertEqual(try NodeSyncMailModeCodec.decodeGoogleProviderCapabilities(wire), capabilities)
+        }
+        XCTAssertEqual(NodeSyncGoogleProviderCapabilities.unavailable, NodeSyncGoogleProviderCapabilities(googleAuthorize: false))
+        // The client ID is published only by the calendar Google availability: a member of
+        // that name here is one this reader doesn't know, and is set aside.
+        XCTAssertEqual(
+            try NodeSyncMailModeCodec.decodeGoogleProviderCapabilities(Data(#"{"clientID":"desktop","googleAuthorize":true,"kind":"node-sync.google-provider-capabilities.v1"}"#.utf8)),
+            NodeSyncGoogleProviderCapabilities(googleAuthorize: true)
+        )
+        // The flag doesn't live in node-sync.mail-capabilities.v1: there it is set aside too.
+        let extended = Data(#"{"googleAuthorize":true,"googleImport":true,"imapImport":true,"kind":"node-sync.mail-capabilities.v1","mirrorCoordinates":true,"multiAccount":true,"version":"1"}"#.utf8)
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeMailCapabilities(extended), NodeSyncMailCapabilities(googleImport: true, imapImport: true, mirrorCoordinates: true, multiAccount: true))
+    }
+
+    func testGoogleAuthorizeIsSingleDispatchAndOldNodesLackTheCapability() async throws {
+        let logical = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
+        let url = try XCTUnwrap(URL(string: "https://node.example.ts.net/v1/mail"))
+        let unavailable = NodeHTTPResponse(statusCode: 503, url: url, headers: [:], body: Data())
+        let imported = try NodeSyncMailModeCodec.encodeProviderImportResult(NodeSyncProviderImportResult(assignments: [], logicalMailboxID: logical, providerIdentity: "ada@example.test", state: .created))
+        let request = try NodeSyncGoogleAuthorizeRequest(
+            authorizationCode: "4/code-secret", codeVerifier: String(repeating: "v", count: 43), expectedProviderIdentity: "ada@example.test",
+            logicalMailboxID: logical, redirectURI: "http://127.0.0.1:49152/oauth/mail/google")
+
+        let failing = RecordingNodeSessionSender(responses: [unavailable, NodeHTTPResponse(statusCode: 200, url: url, headers: [:], body: imported)])
+        do {
+            _ = try await NodeSyncClient(sender: failing).authorizeGoogleProvider(request)
+            XCTFail("unavailable authorization succeeded")
+        } catch {
+            XCTAssertEqual(error as? NodeSyncClientError, .problem(.unavailable))
+        }
+        let failingRequests = await failing.requests()
+        XCTAssertEqual(failingRequests.map(\.path), ["/v1/mail/providers/google/authorize"])
+        XCTAssertEqual(failingRequests.map(\.method), ["POST"])
+
+        let succeeding = RecordingNodeSessionSender(responses: [NodeHTTPResponse(statusCode: 200, url: url, headers: [:], body: imported)])
+        let result = try await NodeSyncClient(sender: succeeding).authorizeGoogleProvider(request)
+        XCTAssertEqual(result.state, .created)
+        let sent = await succeeding.requests()
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeGoogleAuthorizeRequest(try XCTUnwrap(sent.first).body), request)
+
+        let problem = Data(#"{"category":"unauthorized","kind":"node-sync.problem.v1"}"#.utf8)
+        let refused = RecordingNodeSessionSender(responses: [NodeHTTPResponse(statusCode: 403, url: url, headers: [:], body: problem)])
+        do {
+            _ = try await NodeSyncClient(sender: refused).authorizeGoogleProvider(request)
+            XCTFail("refused authorization succeeded")
+        } catch {
+            XCTAssertEqual(error as? NodeSyncClientError, .problem(.unauthorized))
+        }
+
+        let capabilities = try NodeSyncMailModeCodec.encodeGoogleProviderCapabilities(NodeSyncGoogleProviderCapabilities(googleAuthorize: true))
+        let reads = RecordingNodeSessionSender(responses: [unavailable, NodeHTTPResponse(statusCode: 200, url: url, headers: [:], body: capabilities)])
+        let decoded = try await NodeSyncClient(sender: reads).googleProviderCapabilities()
+        XCTAssertTrue(decoded.googleAuthorize)
+        let readRequests = await reads.requests()
+        XCTAssertEqual(readRequests.map(\.path), ["/v1/mail/providers/google/capabilities", "/v1/mail/providers/google/capabilities"])
+        XCTAssertEqual(readRequests.map(\.method), ["GET", "GET"])
+
+        // A Node that predates the route answers 404: Google authorization is unavailable.
+        let old = RecordingNodeSessionSender(responses: [NodeHTTPResponse(statusCode: 404, url: url, headers: [:], body: Data())])
+        let oldCapabilities = try await NodeSyncClient(sender: old).googleProviderCapabilities()
+        XCTAssertEqual(oldCapabilities, .unavailable)
+    }
+
     func testAccountSnapshotUsesAccountRouteAndExistingPageFamily() async throws {
         let logical = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
         let page = try NodeSyncCodec.encodeSnapshotPage(NodeSyncSnapshotPage(messages: [], nextCursor: "", revision: "3"))
@@ -80,6 +191,19 @@ final class NodeSyncMailModeCodecTests: XCTestCase {
         XCTAssertEqual(try NodeSyncMailModeCodec.decodeMailCapabilities(wire), capabilities)
         let future = Data(String(decoding: wire, as: UTF8.self).replacingOccurrences(of: #""version":"1""#, with: #""version":"2""#).utf8)
         XCTAssertThrowsError(try NodeSyncMailModeCodec.decodeMailCapabilities(future))
+    }
+
+    func testMailCapabilitiesCarryTheMailboxLimit() throws {
+        let capped = NodeSyncMailCapabilities(googleImport: false, imapImport: true, mirrorCoordinates: true, multiAccount: true, mailboxLimit: 10)
+        let wire = try NodeSyncMailModeCodec.encodeMailCapabilities(capped)
+        XCTAssertEqual(String(decoding: wire, as: UTF8.self), #"{"googleImport":false,"imapImport":true,"kind":"node-sync.mail-capabilities.v1","mailboxLimit":10,"mirrorCoordinates":true,"multiAccount":true,"version":"1"}"#)
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeMailCapabilities(wire), capped)
+        XCTAssertNil(try NodeSyncMailModeCodec.decodeMailCapabilities(NodeSyncMailModeCodec.encodeMailCapabilities(
+            NodeSyncMailCapabilities(googleImport: false, imapImport: true, mirrorCoordinates: true, multiAccount: true))).mailboxLimit)
+        for bad in ["0", "201", "-1", "\"10\""] {
+            let text = String(decoding: wire, as: UTF8.self).replacingOccurrences(of: #""mailboxLimit":10"#, with: #""mailboxLimit":"# + bad)
+            XCTAssertThrowsError(try NodeSyncMailModeCodec.decodeMailCapabilities(Data(text.utf8)), bad)
+        }
     }
 
     func testMailAccountsRequireExactlyOnePrimaryAndOwnAssignments() throws {
@@ -198,6 +322,69 @@ final class NodeSyncMailModeCodecTests: XCTestCase {
         XCTAssertEqual(try NodeSyncCodec.decodeDeltaRequest(readRequests[7].body), try NodeSyncDeltaRequest(after: "cursor", limit: 25))
     }
 
+    func testGmailPasswordImportRequestMatchesFixture() throws {
+        let logical = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
+        let request = try NodeSyncGmailPasswordImportRequest(
+            expectedProviderIdentity: "me@gmail.com", logicalMailboxID: logical, password: "abcdabcdabcdabcd",
+            roles: NodeSyncMailboxRolePaths(archive: nil, drafts: "[Gmail]/Drafts", inbox: "INBOX", sent: "[Gmail]/Sent Mail", trash: "[Gmail]/Trash"))
+        let wire = try NodeSyncMailModeCodec.encodeGmailPasswordImportRequest(request)
+        // The shared fixture's seed: the Go codec decodes and re-encodes these same bytes.
+        let fixture = try MailModeContractFixture.load()
+        let seed = try XCTUnwrap(fixture.vectors.first { $0.name == "gmailPasswordImportRequest.seed" })
+        XCTAssertEqual(seed.expect, "accept")
+        XCTAssertEqual(wire, try XCTUnwrap(mailModeVectorBase64URL(seed.wire)))
+        XCTAssertEqual(String(decoding: wire, as: UTF8.self),
+            #"{"expectedProviderIdentity":"me@gmail.com","kind":"node-sync.gmail-password-import-request.v1","logicalMailboxID":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","password":"abcdabcdabcdabcd","roles":{"drafts":"[Gmail]/Drafts","inbox":"INBOX","sent":"[Gmail]/Sent Mail","trash":"[Gmail]/Trash"}}"#)
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeGmailPasswordImportRequest(wire), request)
+        for text in [String(describing: request), String(reflecting: request), "\(request)", String(describing: Mirror(reflecting: request).children.map(\.value))] {
+            XCTAssertFalse(text.contains("abcdabcd"), text)
+            XCTAssertFalse(text.contains("gmail.com"), text)
+        }
+        XCTAssertTrue(Mirror(reflecting: request).children.isEmpty)
+        // Google shows the password in groups of four; the Node strips the spaces.
+        XCTAssertNoThrow(try NodeSyncGmailPasswordImportRequest(expectedProviderIdentity: "me@gmail.com", logicalMailboxID: logical, password: "abcd abcd abcd abcd", roles: request.roles))
+        for password in ["", "abcdabcdabcdabc", "abcdabcdabcdabcda", "ABCDABCDABCDABCD", "abcd-abcd-abcd-abcd", "abcd\tabcdabcdabcd"] {
+            XCTAssertThrowsError(try NodeSyncGmailPasswordImportRequest(expectedProviderIdentity: "me@gmail.com", logicalMailboxID: logical, password: password, roles: request.roles), password)
+        }
+    }
+
+    func testGmailPasswordImportIsSingleDispatch() async throws {
+        let logical = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
+        let url = try XCTUnwrap(URL(string: "https://node.example.ts.net/v1/mail"))
+        let unavailable = NodeHTTPResponse(statusCode: 503, url: url, headers: [:], body: Data())
+        let request = try NodeSyncGmailPasswordImportRequest(
+            expectedProviderIdentity: "me@gmail.com", logicalMailboxID: logical, password: "abcd abcd abcd abcd",
+            roles: NodeSyncMailboxRolePaths(archive: nil, drafts: "[Gmail]/Drafts", inbox: "INBOX", sent: "[Gmail]/Sent Mail", trash: "[Gmail]/Trash"))
+        let failing = RecordingNodeSessionSender(responses: [unavailable, unavailable])
+        do {
+            _ = try await NodeSyncClient(sender: failing).importGmailAppPassword(request)
+            XCTFail("unavailable Gmail password import succeeded")
+        } catch {
+            XCTAssertEqual(error as? NodeSyncClientError, .problem(.unavailable))
+        }
+        let failingRequests = await failing.requests()
+        XCTAssertEqual(failingRequests.map(\.path), ["/v1/mail/providers/gmail/password-import"])
+
+        // The Gmail account is already on the Node with Google sign-in: the app can tell.
+        let mismatchBody = Data(#"{"category":"conflict","kind":"node-sync.problem.v1","reason":"provider_sign_in_mismatch"}"#.utf8)
+        let mismatch = RecordingNodeSessionSender(responses: [NodeHTTPResponse(statusCode: 409, url: url, headers: ["Content-Type": "application/problem+json"], body: mismatchBody)])
+        do {
+            _ = try await NodeSyncClient(sender: mismatch).importGmailAppPassword(request)
+            XCTFail("a sign-in mismatch imported")
+        } catch {
+            XCTAssertEqual(error as? NodeSyncClientError, .problem(.conflict, reason: .providerSignInMismatch))
+        }
+
+        let imported = try NodeSyncMailModeCodec.encodeProviderImportResult(NodeSyncProviderImportResult(assignments: [], logicalMailboxID: logical, providerIdentity: "me@gmail.com", state: .created))
+        let sender = RecordingNodeSessionSender(responses: [NodeHTTPResponse(statusCode: 200, url: url, headers: [:], body: imported)])
+        let result = try await NodeSyncClient(sender: sender).importGmailAppPassword(request)
+        XCTAssertEqual(result.state, .created)
+        let requests = await sender.requests()
+        XCTAssertEqual(requests.map(\.path), ["/v1/mail/providers/gmail/password-import"])
+        XCTAssertEqual(requests.map(\.method), ["POST"])
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeGmailPasswordImportRequest(try XCTUnwrap(requests.first).body), request)
+    }
+
     func testMailDeltaPageReportsWaitingAccountsWithoutTheirChanges() throws {
         let ada = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
         let grace = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 8, count: 32)))
@@ -211,15 +398,57 @@ final class NodeSyncMailModeCodecTests: XCTestCase {
         XCTAssertThrowsError(try NodeSyncCodec.decodeDeltaPage(wire))
     }
 
+    func testMailDeltaPageCarriesHasCalendarPartOnlyOnItsUpserts() throws {
+        let ada = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
+        let invitation = try NodeSyncChange(kind: "upsert", logicalMailboxID: ada, messageID: "m1", threadID: "t1", hasCalendarPart: true)
+        let page = try NodeSyncMailDeltaPage(changes: [invitation], nextCursor: "tail", revision: "5", waitingAccounts: [])
+        let wire = try NodeSyncMailModeCodec.encodeMailDeltaPage(page)
+        XCTAssertEqual(String(decoding: wire, as: UTF8.self), #"{"changes":[{"hasCalendarPart":true,"kind":"upsert","logicalMailboxID":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc","messageID":"m1","threadID":"t1"}],"kind":"node-sync.mail-delta-page.v1","nextCursor":"tail","revision":"5","waitingAccounts":[]}"#)
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeMailDeltaPage(wire).changes.map(\.hasCalendarPart), [true])
+        // The legacy page never carries it, and no other kind does.
+        XCTAssertThrowsError(try NodeSyncDeltaPage(changes: [invitation], nextCursor: "tail", revision: "5"))
+        XCTAssertThrowsError(try NodeSyncChange(kind: "tombstoned", logicalMailboxID: ada, messageID: "m1", threadID: nil, hasCalendarPart: true))
+    }
+
+    /// A change of a kind this app does not know is left out, and the rest of the page is what the
+    /// Node sent: the cursor moves past it (issue #22).
+    func testADeltaPageLeavesOutChangesOfAnUnknownKind() throws {
+        let mailbox = Data(repeating: 7, count: 32).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let known = #"{"kind":"upsert","logicalMailboxID":"\#(mailbox)","messageID":"m1","threadID":"t1"}"#
+        func page(_ changes: String) -> Data {
+            Data(#"{"changes":[\#(changes)],"kind":"node-sync.mail-delta-page.v1","nextCursor":"cursor-2","revision":"9","waitingAccounts":[]}"#.utf8)
+        }
+        let read = try NodeSyncMailModeCodec.decodeMailDeltaPage(page(#"{"a":1,"kind":"assignment_changed"},\#(known),{"kind":"comment_added"}"#))
+        XCTAssertEqual(read.changes.map(\.kind), ["upsert"])
+        XCTAssertEqual(read.nextCursor, "cursor-2")
+        XCTAssertEqual(read.revision, "9")
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeMailDeltaPage(page(known)).changes.count, 1)
+        XCTAssertEqual(try NodeSyncMailModeCodec.decodeMailDeltaPage(page(#"{"kind":"comment_added"}"#)).changes.count, 0)
+        // An unknown kind does not excuse a known one out of shape.
+        XCTAssertThrowsError(try NodeSyncMailModeCodec.decodeMailDeltaPage(page(#"{"kind":"assignment_changed"},{"kind":"upsert"}"#)))
+    }
+
     func testSharedContractVectors() throws {
         let fixture = try MailModeContractFixture.load()
         XCTAssertEqual(fixture.kind, "node-sync-v1.mail-mode-vectors")
         XCTAssertEqual(fixture.schemaVersion, 1)
         XCTAssertFalse(fixture.vectors.isEmpty)
         var families = Set<String>()
+        var readerAccepted = 0
         for vector in fixture.vectors {
             let wire = try XCTUnwrap(mailModeVectorBase64URL(vector.wire), vector.name)
             families.insert(vector.family)
+            // The app reads the Node's read-only answers forward-compatibly: where the
+            // fixture gives the reader's own answer, that is the one this codec gives.
+            if vector.reader == "accept" {
+                XCTAssertEqual(vector.expect, "reject", vector.name)
+                readerAccepted += 1
+                XCTAssertNoThrow(try decodeMailModeFamily(vector.family, wire), "\(vector.name): the reader rejected it")
+                XCTAssertNotEqual(try? roundTripMailModeFamily(vector.family, wire), wire, "\(vector.name): the strict codec accepted it")
+                continue
+            }
+            XCTAssertNil(vector.reader, "\(vector.name): unknown reader expectation")
             let result = Result { try roundTripMailModeFamily(vector.family, wire) }
             switch vector.expect {
             case "accept":
@@ -234,13 +463,18 @@ final class NodeSyncMailModeCodecTests: XCTestCase {
             }
         }
         XCTAssertEqual(families, Set(MailModeFamily.allCases.map(\.rawValue)))
+        XCTAssertGreaterThan(readerAccepted, 0)
     }
 }
+
+/// The redirect the app's Gmail sign-in sends (GmailOAuthAuthorizer.redirectURI).
+private enum GmailOAuthAuthorizerRedirect { static let example = "http://127.0.0.1:53682/oauth/mail/google" }
 
 private enum MailModeFamily: String, CaseIterable {
     case mailCapabilities, mailAccountsResult, googleTokenImportRequest, imapProviderImportRequest, providerImportResult
     case providerRemoveRequest, providerRemoveResult, accountSnapshotRequest, mirrorCoordinatesRequest, mirrorCoordinatesResult
-    case mailDeltaPage
+    case mailDeltaPage, googleProviderCapabilities, googleAuthorizeRequest, gmailPasswordImportRequest
+    case microsoftProviderCapabilities, microsoftAuthorizeRequest
 }
 
 private enum MailModeVectorError: Error { case unknownFamily(String) }
@@ -259,11 +493,28 @@ private func roundTripMailModeFamily(_ family: String, _ wire: Data) throws -> D
     case .mirrorCoordinatesRequest: return try NodeSyncMailModeCodec.encodeMirrorCoordinatesRequest(NodeSyncMailModeCodec.decodeMirrorCoordinatesRequest(wire))
     case .mirrorCoordinatesResult: return try NodeSyncMailModeCodec.encodeMirrorCoordinatesResult(NodeSyncMailModeCodec.decodeMirrorCoordinatesResult(wire))
     case .mailDeltaPage: return try NodeSyncMailModeCodec.encodeMailDeltaPage(NodeSyncMailModeCodec.decodeMailDeltaPage(wire))
+    case .googleProviderCapabilities: return try NodeSyncMailModeCodec.encodeGoogleProviderCapabilities(NodeSyncMailModeCodec.decodeGoogleProviderCapabilities(wire))
+    case .googleAuthorizeRequest: return try NodeSyncMailModeCodec.encodeGoogleAuthorizeRequest(NodeSyncMailModeCodec.decodeGoogleAuthorizeRequest(wire))
+    case .gmailPasswordImportRequest: return try NodeSyncMailModeCodec.encodeGmailPasswordImportRequest(NodeSyncMailModeCodec.decodeGmailPasswordImportRequest(wire))
+    case .microsoftProviderCapabilities: return try NodeSyncMailModeCodec.encodeMicrosoftProviderCapabilities(NodeSyncMailModeCodec.decodeMicrosoftProviderCapabilities(wire))
+    case .microsoftAuthorizeRequest: return try NodeSyncMailModeCodec.encodeMicrosoftAuthorizeRequest(NodeSyncMailModeCodec.decodeMicrosoftAuthorizeRequest(wire))
+    }
+}
+
+/// Decodes only: a reader-accepted vector may hold a value the codec never writes.
+private func decodeMailModeFamily(_ family: String, _ wire: Data) throws {
+    guard let family = MailModeFamily(rawValue: family) else { throw MailModeVectorError.unknownFamily(family) }
+    switch family {
+    case .mailCapabilities: _ = try NodeSyncMailModeCodec.decodeMailCapabilities(wire)
+    case .mailAccountsResult: _ = try NodeSyncMailModeCodec.decodeMailAccountsResult(wire)
+    case .providerImportResult: _ = try NodeSyncMailModeCodec.decodeProviderImportResult(wire)
+    case .googleProviderCapabilities: _ = try NodeSyncMailModeCodec.decodeGoogleProviderCapabilities(wire)
+    default: _ = try roundTripMailModeFamily(family.rawValue, wire)
     }
 }
 
 private struct MailModeContractFixture: Decodable {
-    struct Vector: Decodable { let name, family, wire, expect: String }
+    struct Vector: Decodable { let name, family, wire, expect: String; let reader: String? }
     let kind: String
     let schemaVersion: Int
     let vectors: [Vector]

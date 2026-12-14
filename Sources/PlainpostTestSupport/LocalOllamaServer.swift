@@ -16,7 +16,7 @@ public struct LocalOllamaHTTPRequest: Equatable, Sendable {
 public final class LocalOllamaServer: @unchecked Sendable {
     private let stateQueue = DispatchQueue(label: "LocalOllamaServer.state")
     private var listenerFileDescriptor: Int32 = -1
-    private var serverTask: Task<Void, Never>?
+    private var listener: Listener?
     private var requests: [LocalOllamaHTTPRequest] = []
 
     public var generateResponseText = "Local Ollama summary."
@@ -68,20 +68,24 @@ public final class LocalOllamaServer: @unchecked Sendable {
 
         listenerFileDescriptor = fd
         port = Int(UInt16(bigEndian: boundAddress.sin_port))
-        serverTask = Task.detached { [weak self] in
-            self?.acceptConnections(fileDescriptor: fd)
+        // Its own thread, not a task: `accept` and the reads block, and a blocked task holds one of the few Swift
+        // concurrency threads the tests' async code runs on (issue #115).
+        let listener = Listener(server: self)
+        self.listener = listener
+        Thread.detachNewThread {
+            Self.acceptConnections(fileDescriptor: fd, listener: listener)
         }
     }
 
     public func stop() {
-        serverTask?.cancel()
-        serverTask = nil
-
-        if listenerFileDescriptor >= 0 {
-            Darwin.shutdown(listenerFileDescriptor, SHUT_RDWR)
-            Darwin.close(listenerFileDescriptor)
-            listenerFileDescriptor = -1
-        }
+        guard listenerFileDescriptor >= 0 else { return }
+        // The accept loop polls, so it sees the stop within 100 ms; the descriptor closes only after it has left,
+        // so it never calls `accept` on a number a later socket reuses.
+        listener?.requestStop()
+        _ = listener?.exited.wait(timeout: .now() + 5)
+        listener = nil
+        Darwin.close(listenerFileDescriptor)
+        listenerFileDescriptor = -1
     }
 
     public func request(at index: Int) async throws -> LocalOllamaHTTPRequest {
@@ -95,15 +99,40 @@ public final class LocalOllamaServer: @unchecked Sendable {
         throw LocalOllamaServerError.requestNotReceived
     }
 
-    private func acceptConnections(fileDescriptor: Int32) {
-        while !Task.isCancelled {
+    private final class Listener: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopping = false
+        let exited = DispatchSemaphore(value: 0)
+        /// Weak, so the loop doesn't keep the server (and its `deinit`'s stop) alive.
+        weak var server: LocalOllamaServer?
+
+        init(server: LocalOllamaServer) { self.server = server }
+
+        var isStopping: Bool { lock.withLock { stopping } }
+        func requestStop() { lock.withLock { stopping = true } }
+    }
+
+    private static func acceptConnections(fileDescriptor: Int32, listener: Listener) {
+        defer { listener.exited.signal() }
+        while !listener.isStopping {
+            var descriptor = pollfd(fd: fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&descriptor, 1, 100)
+            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+            guard ready > 0 else { return }
             let client = accept(fileDescriptor, nil, nil)
             if client < 0 {
-                break
+                if errno == EINTR || errno == ECONNABORTED || errno == EAGAIN { continue }
+                return
             }
+            var noSigPipe: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            // A client that connects and never sends can't hold its thread for good.
+            var readLimit = timeval(tv_sec: 10, tv_usec: 0)
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &readLimit, socklen_t(MemoryLayout<timeval>.size))
 
-            Task.detached { [weak self] in
-                self?.handleConnection(fileDescriptor: client)
+            Thread.detachNewThread {
+                guard let server = listener.server else { Darwin.close(client); return }
+                server.handleConnection(fileDescriptor: client)
             }
         }
     }

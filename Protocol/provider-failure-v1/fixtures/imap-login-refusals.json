@@ -1,0 +1,140 @@
+{
+  "kind": "provider-failure-v1.vectors",
+  "schemaVersion": 1,
+  "description": "How a refused IMAP password LOGIN (tagged NO) is classified (spec A phase 4, P4-c follow-up). Input: the tagged answer after the tag. Expect: the core's error (Go imap/wire loginFailure: authentication asks for the password again, unavailable is retried) and the Swift error the deleted Swift IMAP client threw (kept as a record; the Swift reader went with that client in P4-g). A NO blames the credential unless its RFC 5530 code says the server can't serve the sign-in now (LIMIT, INUSE, UNAVAILABLE, SERVERBUG, OVERQUOTA); free text is never read. Go reads it in Services/PlainpostGo/core/provider/imap/wire/login_vector_test.go (through a local peer).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "authenticationfailed-is-a-credential-refusal",
+      "doc": "RFC 5530 AUTHENTICATIONFAILED: the password is wrong.",
+      "input": {
+        "response": "NO [AUTHENTICATIONFAILED] Invalid credentials"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "IMAPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "bare-no-is-a-credential-refusal",
+      "doc": "A NO with no response code and no text blames the credential.",
+      "input": {
+        "response": "NO"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "IMAPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "no-with-text-only-is-a-credential-refusal",
+      "doc": "A NO with free text and no code blames the credential; the text is never read for hints.",
+      "input": {
+        "response": "NO Login failed."
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "IMAPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "authorizationfailed-is-a-credential-refusal",
+      "doc": "RFC 5530 AUTHORIZATIONFAILED.",
+      "input": {
+        "response": "NO [AUTHORIZATIONFAILED] Not authorized"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "IMAPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "expired-is-a-credential-refusal",
+      "doc": "RFC 5530 EXPIRED: the password has expired.",
+      "input": {
+        "response": "NO [EXPIRED] Password expired"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "IMAPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "alert-free-text-is-a-credential-refusal",
+      "doc": "[ALERT] carries no meaning for a sign-in; free text such as 'too many connections' is not read (Swift dropped text heuristics in 2a81aea4d).",
+      "input": {
+        "response": "NO [ALERT] Too many simultaneous connections. (Failure)"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "IMAPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "unavailable-is-temporary",
+      "doc": "RFC 5530 UNAVAILABLE: a subsystem is down; retry, never ask for the password.",
+      "input": {
+        "response": "NO [UNAVAILABLE] Authentication backend unavailable"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.throttled"
+      }
+    },
+    {
+      "id": "unavailable-code-is-case-insensitive",
+      "doc": "The response code is read without regard to case.",
+      "input": {
+        "response": "NO [unavailable] try later"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.throttled"
+      }
+    },
+    {
+      "id": "serverbug-is-temporary",
+      "doc": "RFC 5530 SERVERBUG: the server failed, not the credential.",
+      "input": {
+        "response": "NO [SERVERBUG] Internal error"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.throttled"
+      }
+    },
+    {
+      "id": "overquota-is-temporary",
+      "doc": "RFC 5530 OVERQUOTA is not a credential refusal.",
+      "input": {
+        "response": "NO [OVERQUOTA] Quota exceeded"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.throttled"
+      }
+    },
+    {
+      "id": "limit-is-a-connection-limit",
+      "doc": "RFC 5530 LIMIT: too many connections, as for XOAUTH2.",
+      "input": {
+        "response": "NO [LIMIT] Too many connections"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.connectionLimit"
+      }
+    },
+    {
+      "id": "inuse-is-a-connection-limit",
+      "doc": "RFC 5530 INUSE: the account is in use elsewhere.",
+      "input": {
+        "response": "NO [INUSE] Mailbox in use"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.connectionLimit"
+      }
+    }
+  ]
+}

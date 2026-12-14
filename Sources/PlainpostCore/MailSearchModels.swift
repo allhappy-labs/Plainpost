@@ -5,6 +5,15 @@ public enum MailSearchMode: String, Codable, CaseIterable, Sendable {
     case messages
 }
 
+/// The search grammar's size bounds, the core's (`core/policy/searchquery`: `MaxQueryCharacters`,
+/// `MaxQueryUTF8Bytes`): a host refuses a query far past them before it crosses the ABI, and the MCP tool advertises
+/// them. `CoreMailSearchServiceTests` pins them to the core's refusal.
+public enum MailSearchQueryBounds {
+    /// Grapheme clusters.
+    public static let maximumQueryCharacters = 2_048
+    public static let maximumQueryUTF8Bytes = maximumQueryCharacters * 4
+}
+
 public enum MailSearchScopeContract {
     public static let maximumAccountCount = 64
     public static let maximumMailboxCount = 256
@@ -444,6 +453,18 @@ public struct MailSearchTextRange: Codable, Equatable, Sendable {
     }
 }
 
+/// The range a suggestion replaces under a selection, and the field it sits in: the core grammar's answer
+/// (`ParseSearchQuery` with a selection, `MailSearchQueryParsing.suggestionContext`).
+public struct MailSearchSuggestionContext: Equatable, Sendable {
+    public let replacementRange: MailSearchTextRange
+    public let canonicalField: String?
+
+    public init(replacementRange: MailSearchTextRange, canonicalField: String?) {
+        self.replacementRange = replacementRange
+        self.canonicalField = canonicalField
+    }
+}
+
 public enum MailSearchPresentationTokenKind: String, Codable, Sendable {
     case text
     case phrase
@@ -529,11 +550,13 @@ public struct MailConversationSearchHit: Codable, Equatable, Sendable {
         case snippet
         case matchingMessageCount
         case totalMessageCount
+        case receivedMessageCount
         case unreadMessageCount
         case hasAttachments
         case hasDocuments
         case bestMatchSender
         case bestMatchSenderDisplayName
+        case subjectSnippet
     }
 
     public let stableID: String
@@ -546,6 +569,9 @@ public struct MailConversationSearchHit: Codable, Equatable, Sendable {
     public let snippet: MailSearchSnippet
     public let matchingMessageCount: Int
     public let totalMessageCount: Int
+    /// The conversation's messages outside Sent: what the mail list's count chip counts for
+    /// the same thread in Inbox (your own replies live in Sent). Nil from sources that don't say.
+    public let receivedMessageCount: Int?
     public let unreadMessageCount: Int
     public let hasAttachments: Bool
     public let hasDocuments: Bool
@@ -553,6 +579,9 @@ public struct MailConversationSearchHit: Codable, Equatable, Sendable {
     /// sorted and mixes in recipients. Nil from sources that predate these fields.
     public let bestMatchSender: EmailAddress?
     public let bestMatchSenderDisplayName: String?
+    /// The subject with its matches marked, when the subject matched; `snippet` is then the
+    /// body's context. Nil when the subject didn't match or the source doesn't say.
+    public let subjectSnippet: MailSearchSnippet?
 
     public init(
         stableID: String,
@@ -565,11 +594,13 @@ public struct MailConversationSearchHit: Codable, Equatable, Sendable {
         snippet: MailSearchSnippet,
         matchingMessageCount: Int,
         totalMessageCount: Int,
+        receivedMessageCount: Int? = nil,
         unreadMessageCount: Int,
         hasAttachments: Bool,
         hasDocuments: Bool,
         bestMatchSender: EmailAddress? = nil,
-        bestMatchSenderDisplayName: String? = nil
+        bestMatchSenderDisplayName: String? = nil,
+        subjectSnippet: MailSearchSnippet? = nil
     ) {
         self.stableID = stableID
         self.threadID = threadID
@@ -581,11 +612,13 @@ public struct MailConversationSearchHit: Codable, Equatable, Sendable {
         self.snippet = snippet
         self.matchingMessageCount = matchingMessageCount
         self.totalMessageCount = totalMessageCount
+        self.receivedMessageCount = receivedMessageCount
         self.unreadMessageCount = unreadMessageCount
         self.hasAttachments = hasAttachments
         self.hasDocuments = hasDocuments
         self.bestMatchSender = bestMatchSender
         self.bestMatchSenderDisplayName = bestMatchSenderDisplayName
+        self.subjectSnippet = subjectSnippet
     }
 }
 
@@ -607,6 +640,7 @@ public struct MailMessageSearchHit: Codable, Equatable, Sendable {
         case mailboxIDs
         case hasAttachments
         case hasDocuments
+        case subjectSnippet
     }
 
     public let stableID: String
@@ -625,6 +659,8 @@ public struct MailMessageSearchHit: Codable, Equatable, Sendable {
     public let mailboxIDs: [MailboxID]
     public let hasAttachments: Bool
     public let hasDocuments: Bool
+    /// The subject with its matches marked, when the subject matched (see the conversation hit's).
+    public let subjectSnippet: MailSearchSnippet?
 
     public init(
         stableID: String,
@@ -642,7 +678,8 @@ public struct MailMessageSearchHit: Codable, Equatable, Sendable {
         isDelegated: Bool,
         mailboxIDs: [MailboxID],
         hasAttachments: Bool,
-        hasDocuments: Bool
+        hasDocuments: Bool,
+        subjectSnippet: MailSearchSnippet? = nil
     ) {
         self.stableID = stableID
         self.messageID = messageID
@@ -660,6 +697,7 @@ public struct MailMessageSearchHit: Codable, Equatable, Sendable {
         self.mailboxIDs = mailboxIDs
         self.hasAttachments = hasAttachments
         self.hasDocuments = hasDocuments
+        self.subjectSnippet = subjectSnippet
     }
 }
 
@@ -713,6 +751,61 @@ public enum MailSearchHit: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// What search v2 said about one page (`node-sync.search-page.v2`). Nil on every other page:
+/// the device's own index, a Direct account.
+public struct MailSearchBodySearch: Codable, Equatable, Sendable {
+    public let bodySearched: Bool
+    /// The first page of a v2 chain, also after a `stale_cursor` restart.
+    public let startsChain: Bool
+    /// The accounts the page searched.
+    public let accountIDs: [AccountID]
+    /// The Node lists `hosted.v1`: its server index holds headers only, so bodies were searched
+    /// at the mail provider (spec §7.3).
+    public let atProvider: Bool
+    /// Accounts in scope that only have partial history downloaded on this device and whose
+    /// remote server search could not run or was incomplete (offline, timeout, error, unsupported filter).
+    /// Non-empty shows a notice with a link to Sync Settings.
+    public let partialHistoryAccountIDs: [AccountID]
+    /// Windowed Direct accounts whose remote server search succeeded, but hit the per-search cap so
+    /// older matches may still exist on the server.
+    public let truncatedAccountIDs: [AccountID]
+    /// Windowed Direct accounts whose remote server search completed cleanly.
+    public let directSearchedAccountIDs: [AccountID]
+
+    public init(
+        bodySearched: Bool,
+        startsChain: Bool,
+        accountIDs: [AccountID],
+        atProvider: Bool,
+        partialHistoryAccountIDs: [AccountID] = [],
+        truncatedAccountIDs: [AccountID] = [],
+        directSearchedAccountIDs: [AccountID] = []
+    ) {
+        self.bodySearched = bodySearched
+        self.startsChain = startsChain
+        self.accountIDs = accountIDs
+        self.atProvider = atProvider
+        self.partialHistoryAccountIDs = partialHistoryAccountIDs
+        self.truncatedAccountIDs = truncatedAccountIDs
+        self.directSearchedAccountIDs = directSearchedAccountIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case bodySearched, startsChain, accountIDs, atProvider, partialHistoryAccountIDs, truncatedAccountIDs, directSearchedAccountIDs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        bodySearched = try container.decode(Bool.self, forKey: .bodySearched)
+        startsChain = try container.decode(Bool.self, forKey: .startsChain)
+        accountIDs = try container.decode([AccountID].self, forKey: .accountIDs)
+        atProvider = try container.decode(Bool.self, forKey: .atProvider)
+        partialHistoryAccountIDs = try container.decodeIfPresent([AccountID].self, forKey: .partialHistoryAccountIDs) ?? []
+        truncatedAccountIDs = try container.decodeIfPresent([AccountID].self, forKey: .truncatedAccountIDs) ?? []
+        directSearchedAccountIDs = try container.decodeIfPresent([AccountID].self, forKey: .directSearchedAccountIDs) ?? []
+    }
+}
+
 public struct MailSearchResponse: Codable, Equatable, Sendable {
     public let parsedQuery: MailSearchParsedQuery
     public let mode: MailSearchMode
@@ -720,6 +813,8 @@ public struct MailSearchResponse: Codable, Equatable, Sendable {
     public let hits: [MailSearchHit]
     public let nextCursor: MailSearchCursor?
     public let indexRevision: String
+    /// Set only on a search v2 page; optional, so older encodings still decode.
+    public let bodySearch: MailSearchBodySearch?
 
     public init(
         parsedQuery: MailSearchParsedQuery,
@@ -727,7 +822,8 @@ public struct MailSearchResponse: Codable, Equatable, Sendable {
         scope: MailSearchSelectionScope,
         hits: [MailSearchHit],
         nextCursor: MailSearchCursor?,
-        indexRevision: String
+        indexRevision: String,
+        bodySearch: MailSearchBodySearch? = nil
     ) {
         self.parsedQuery = parsedQuery
         self.mode = mode
@@ -735,6 +831,7 @@ public struct MailSearchResponse: Codable, Equatable, Sendable {
         self.hits = hits
         self.nextCursor = nextCursor
         self.indexRevision = indexRevision
+        self.bodySearch = bodySearch
     }
 }
 

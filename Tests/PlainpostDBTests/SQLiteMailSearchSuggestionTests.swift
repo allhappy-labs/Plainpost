@@ -4,6 +4,8 @@ import XCTest
 import PlainpostCore
 @testable import PlainpostDB
 
+/// The search field's suggestions through the core (`SearchSuggestions`; these ran against the Swift service until
+/// P5-S2b).
 final class SQLiteMailSearchSuggestionTests: XCTestCase {
     func testSuggestionsUseRecentPeopleFieldsFiltersPrecedenceAndGlobalBound() async throws {
         let fixture = try Task5SearchFixture()
@@ -38,14 +40,6 @@ final class SQLiteMailSearchSuggestionTests: XCTestCase {
             .init(id: "mallory", accountID: "a2", senderEmail: "mallory@example.com", senderDisplayName: "Mallory"),
             .init(id: "body-only", accountID: "a1", senderEmail: "nobody@example.com", body: "alice"),
         ])
-        let recorder = Task5SQLRecorder()
-        try await fixture.store.databasePool.read { database in
-            database.trace(options: .statement) { event in
-                guard case .statement(let statement) = event else { return }
-                recorder.append(statement.sql)
-            }
-        }
-
         let sections = try await fixture.service.suggestions(.init(
             query: "a",
             scope: .init(accountIDs: [AccountID("a1")]),
@@ -55,9 +49,9 @@ final class SQLiteMailSearchSuggestionTests: XCTestCase {
         let people = sections.first { $0.kind == .people }?.items ?? []
 
         XCTAssertEqual(Set(people.map(\.title)), ["Adam", "Alice"])
-        let peopleSQL = try XCTUnwrap(recorder.statements.first { $0.contains("mail_search_documents") })
-        XCTAssertFalse(peopleSQL.contains("body_text"))
-        XCTAssertTrue(peopleSQL.localizedCaseInsensitiveContains("limit 10"))
+        // The body-only match never surfaces as a person (the core's people query reads senders and recipients, not
+        // bodies; its SQL is pinned in Go, search_suggest.go).
+        XCTAssertFalse(people.map(\.title).contains("nobody@example.com"))
         XCTAssertLessThanOrEqual(sections.flatMap(\.items).count, 30)
     }
 
@@ -164,7 +158,7 @@ final class SQLiteMailSearchSuggestionTests: XCTestCase {
                 selectionLocation = query.utf16.count
             }
             let context = try XCTUnwrap(
-                MailSearchQueryParser.suggestionContext(
+                fixture.service.suggestionContext(
                     in: query,
                     selection: .init(location: selectionLocation, length: 0)
                 ),
@@ -325,14 +319,11 @@ final class SQLiteMailSearchSuggestionTests: XCTestCase {
 
 private extension Task5SearchFixture {
     func insertMailboxes(_ names: [String]) throws {
+        try store.seedRegistryAccount(Account(
+            id: AccountID("a1"), displayName: "Account", email: EmailAddress("owner@example.com"), username: "owner",
+            sentMailbox: "Sent", imapHost: "imap.example.com", imapPort: 993, smtpHost: "smtp.example.com", smtpPort: 587
+        ))
         try store.databasePool.write { database in
-            try database.execute(sql: """
-                INSERT OR IGNORE INTO accounts(
-                    id, display_name, email, username, sent_mailbox,
-                    imap_host, imap_port, smtp_host, smtp_port
-                ) VALUES ('a1', 'Account', 'owner@example.com', 'owner', 'Sent',
-                          'imap.example.com', 993, 'smtp.example.com', 587)
-                """)
             for (index, name) in names.enumerated() {
                 try database.execute(
                     sql: "INSERT INTO mailboxes(id, account_id, name, path, special_use) VALUES (?, 'a1', ?, ?, NULL)",

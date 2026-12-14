@@ -23,18 +23,31 @@ public protocol LocalAPIRoute: Sendable {
 public struct LocalAPIRouteError: Error, Sendable {
     public let code: LocalAPIErrorCode
     public let safeMessage: String
+    /// Why a request was refused, for the native host (`LocalAPIRefusalReason`); nil for every other error.
+    public let reason: LocalAPIRefusalReason?
 
-    public init(code: LocalAPIErrorCode, safeMessage: String) {
+    public init(code: LocalAPIErrorCode, safeMessage: String, reason: LocalAPIRefusalReason? = nil) {
         self.code = code
         self.safeMessage = safeMessage
+        self.reason = reason
     }
+}
+
+/// What the router asks before a route runs (agent-actions design, section 16: the Local API grant): whether the
+/// request may run, and the bytes the route reads (the frame as checked). Throws `LocalAPIRouteError` to refuse it.
+public protocol LocalAPIRequestAuthorizing: Sendable {
+    func authorize(_ request: Data, method: LocalAPIMethod) async throws -> Data
 }
 
 public actor LocalAPIRouter {
     private let routes: [LocalAPIMethod: any LocalAPIRoute]
+    private let authorizer: (any LocalAPIRequestAuthorizing)?
 
-    public init(routes: [any LocalAPIRoute]) {
+    /// `authorizer` checks every request before its route (the app's `LocalAPIGrantGate`); nil runs every request the
+    /// caller may send (tests of the routes alone).
+    public init(routes: [any LocalAPIRoute], authorizer: (any LocalAPIRequestAuthorizing)? = nil) {
         self.routes = Dictionary(uniqueKeysWithValues: routes.map { ($0.method, $0) })
+        self.authorizer = authorizer
     }
 
     public func handle(_ data: Data, caller: LocalAPICaller) async -> Data {
@@ -57,20 +70,23 @@ public actor LocalAPIRouter {
             return failure(requestID: header.requestID, code: .invalidRequest, message: "The requested method is unavailable.")
         }
         do {
-            return try await route.handle(requestData: data, requestID: header.requestID)
+            let checked = try await authorizer?.authorize(data, method: header.method) ?? data
+            return try await route.handle(requestData: checked, requestID: header.requestID)
         } catch let error as LocalAPIRouteError {
-            return failure(requestID: header.requestID, code: error.code, message: error.safeMessage)
+            return failure(requestID: header.requestID, code: error.code, message: error.safeMessage, reason: error.reason)
         } catch {
             return failure(requestID: header.requestID, code: .operationFailed, message: "The local operation failed.")
         }
     }
 
-    private func failure(requestID: String?, code: LocalAPIErrorCode, message: String) -> Data {
+    private func failure(
+        requestID: String?, code: LocalAPIErrorCode, message: String, reason: LocalAPIRefusalReason? = nil
+    ) -> Data {
         let response = LocalAPIFailure(
             apiVersion: LocalAPIProtocol.version,
             requestID: requestID,
             ok: false,
-            error: .init(code: code, message: message)
+            error: .init(code: code, message: message, reason: reason)
         )
         return (try? JSONEncoder().encode(response)) ?? Data()
     }

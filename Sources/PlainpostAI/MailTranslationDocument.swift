@@ -84,6 +84,26 @@ public struct PreparedMailTranslation: Sendable {
 
         return MailTranslationDocument.renderTranslatedBody(body, kind: bodyKind)
     }
+
+    /// The body with the segments translated so far put in place and every other segment
+    /// left as its source text. `translations` is keyed by segment ID; unknown IDs are ignored.
+    public func reconstruct(partial translations: [String: String]) -> RenderedEmailBody {
+        let body = tokens.map { token in
+            switch token {
+            case let .immutable(value):
+                return value
+            case let .replaceable(source, segmentID):
+                guard let translation = translations[segmentID] else {
+                    return source
+                }
+                return bodyKind == .html
+                    ? translation.escapingTranslationMarkup()
+                    : translation
+            }
+        }.joined()
+
+        return MailTranslationDocument.renderTranslatedBody(body, kind: bodyKind)
+    }
 }
 
 public enum MailTranslationDocument {
@@ -96,7 +116,8 @@ public enum MailTranslationDocument {
         }
     }
 
-    static func renderTranslatedBody(
+    /// A stored translated body as the reader shows it.
+    public static func renderTranslatedBody(
         _ translatedBody: String,
         kind: EmailBodyKind
     ) -> RenderedEmailBody {
@@ -731,10 +752,17 @@ private struct Tokenizer {
 }
 
 private extension String {
+    /// Escaped for HTML, except character entities: a segment reaches the model with the
+    /// source's entities (`&nbsp;`, `&amp;`), and one it hands back stays an entity instead
+    /// of showing as its letters. An entity can't open a tag, so this adds no markup.
     func escapingTranslationMarkup() -> String {
         replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingTranslationMatches(
+                pattern: #"&amp;(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"#,
+                with: "&$1;"
+            )
     }
 
     func translationSafeTextFromHTML() -> String {

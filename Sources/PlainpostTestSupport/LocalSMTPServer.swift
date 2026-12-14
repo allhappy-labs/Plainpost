@@ -30,15 +30,19 @@ public final class LocalSMTPServer: @unchecked Sendable {
     private var listenerFileDescriptor: Int32 = -1
     private var serverTask: Task<Void, Never>?
     private var messages: [AcceptedSMTPMessage] = []
+    #if os(macOS)
     private var implicitTLSProxy: LocalImplicitTLSProxy?
+    #endif
 
     public private(set) var port: Int = 0
 
+    #if os(macOS)
     public func startImplicitTLS(certificateName: String = "localhost") throws -> LocalImplicitTLSProxy {
         let proxy = try LocalImplicitTLSProxy(forwardingTo: port, certificateName: certificateName)
         implicitTLSProxy = proxy
         return proxy
     }
+    #endif
 
     public init(
         username: String,
@@ -120,8 +124,10 @@ public final class LocalSMTPServer: @unchecked Sendable {
     }
 
     public func stop() {
+        #if os(macOS)
         implicitTLSProxy?.stop()
         implicitTLSProxy = nil
+        #endif
         serverTask?.cancel()
         serverTask = nil
 
@@ -148,6 +154,9 @@ public final class LocalSMTPServer: @unchecked Sendable {
             if client < 0 {
                 break
             }
+            // A client that disconnects must fail a later write, not kill XCTest.
+            var noSigPipe: Int32 = 1
+            setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
             Task.detached { [weak self] in
                 self?.handleConnection(fileDescriptor: client)

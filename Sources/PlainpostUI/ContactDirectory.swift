@@ -1,5 +1,8 @@
+import Combine
 import Contacts
 import Foundation
+import PlainpostCore
+import PlainpostNotificationAvatar
 import SwiftUI
 
 #if canImport(AppKit)
@@ -38,17 +41,28 @@ struct MailContact: Identifiable, Equatable, Sendable {
     let displayName: String
     let emailAddress: String
     let thumbnailImageData: Data?
+    /// The card's company, job title and phone numbers, as Contacts gives them (blank ones are
+    /// left out). Every address of a card carries the same.
+    let organization: String?
+    let jobTitle: String?
+    let phoneNumbers: [String]
 
     init(
         contactID: String,
         displayName: String,
         emailAddress: String,
-        thumbnailImageData: Data? = nil
+        thumbnailImageData: Data? = nil,
+        organization: String? = nil,
+        jobTitle: String? = nil,
+        phoneNumbers: [String] = []
     ) {
         self.contactID = contactID
         self.displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.emailAddress = emailAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         self.thumbnailImageData = thumbnailImageData
+        self.organization = Self.nonBlank(organization)
+        self.jobTitle = Self.nonBlank(jobTitle)
+        self.phoneNumbers = phoneNumbers.compactMap(Self.nonBlank)
         self.id = "\(contactID):\(Self.normalizedEmail(emailAddress))"
     }
 
@@ -61,14 +75,12 @@ struct MailContact: Identifiable, Equatable, Sendable {
     }
 
     static func normalizedEmail(_ value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let start = trimmed.lastIndex(of: "<"),
-           let end = trimmed[trimmed.index(after: start)...].firstIndex(of: ">") {
-            return String(trimmed[trimmed.index(after: start)..<end])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-        }
-        return trimmed.lowercased()
+        EmailAddress.normalized(value)
+    }
+
+    private static func nonBlank(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
     }
 
     static func isPlausibleEmailAddress(_ value: String) -> Bool {
@@ -95,6 +107,7 @@ struct ContactDirectorySnapshot: Equatable, Sendable {
     let isLoading: Bool
     let errorMessage: String?
     private let contactsByEmail: [String: MailContact]
+    private let contactsByID: [String: [MailContact]]
 
     init(
         authorization: ContactDirectoryAuthorization,
@@ -111,6 +124,7 @@ struct ContactDirectorySnapshot: Equatable, Sendable {
                 (MailContact.normalizedEmail($0.emailAddress), $0)
             }
         )
+        self.contactsByID = Dictionary(grouping: self.contacts, by: \.contactID)
     }
 
     var contactCount: Int {
@@ -119,6 +133,24 @@ struct ContactDirectorySnapshot: Equatable, Sendable {
 
     func contact(for emailAddress: String) -> MailContact? {
         contactsByEmail[MailContact.normalizedEmail(emailAddress)]
+    }
+
+    /// The Contacts card `address` is on: its name, every address on it (`address` first),
+    /// company, job title and phones. Nil when no card has the address.
+    func card(for address: String) -> MailContactCard? {
+        guard let contact = contact(for: address) else { return nil }
+        let selected = MailContact.normalizedEmail(address)
+        let others = (contactsByID[contact.contactID] ?? [])
+            .map { MailContact.normalizedEmail($0.emailAddress) }
+            .filter { $0 != selected }
+            .sorted()
+        return MailContactCard(
+            name: contact.displayName,
+            addresses: [selected] + others,
+            organization: contact.organization,
+            jobTitle: contact.jobTitle,
+            phoneNumbers: contact.phoneNumbers
+        )
     }
 
     func suggestions(
@@ -218,33 +250,6 @@ struct ContactDirectorySnapshot: Equatable, Sendable {
     }
 }
 
-enum ComposerRecipientInput {
-    private static let delimiters: Set<Character> = [",", ";", "\n"]
-
-    static func activeFragment(in value: String) -> String {
-        String(value.split(omittingEmptySubsequences: false, whereSeparator: { delimiters.contains($0) }).last ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    static func completedAddresses(in value: String) -> Set<String> {
-        let pieces = value.split(omittingEmptySubsequences: false, whereSeparator: { delimiters.contains($0) })
-        return Set(pieces.dropLast().compactMap { piece in
-            let normalized = MailContact.normalizedEmail(String(piece))
-            return normalized.isEmpty ? nil : normalized
-        })
-    }
-
-    static func replacingActiveFragment(in value: String, with emailAddress: String) -> String {
-        let email = emailAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !email.isEmpty else { return value }
-        guard let delimiterIndex = value.lastIndex(where: { delimiters.contains($0) }) else {
-            return "\(email), "
-        }
-        let prefix = value[...delimiterIndex]
-        return "\(prefix) \(email), "
-    }
-}
-
 protocol ContactDirectoryClient: Sendable {
     func authorizationStatus() async -> ContactDirectoryAuthorization
     func requestAccess() async throws -> Bool
@@ -302,6 +307,8 @@ actor SystemContactDirectoryClient: ContactDirectoryClient {
             CNContactIdentifierKey as any CNKeyDescriptor,
             CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
             CNContactOrganizationNameKey as any CNKeyDescriptor,
+            CNContactJobTitleKey as any CNKeyDescriptor,
+            CNContactPhoneNumbersKey as any CNKeyDescriptor,
             CNContactEmailAddressesKey as any CNKeyDescriptor,
             CNContactThumbnailImageDataKey as any CNKeyDescriptor
         ]
@@ -313,6 +320,7 @@ actor SystemContactDirectoryClient: ContactDirectoryClient {
             let formattedName = CNContactFormatter.string(from: contact, style: .fullName)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let organizationName = contact.organizationName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let phoneNumbers = contact.phoneNumbers.map(\.value.stringValue)
 
             for labeledEmail in contact.emailAddresses {
                 let email = (labeledEmail.value as String).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -329,7 +337,10 @@ actor SystemContactDirectoryClient: ContactDirectoryClient {
                         contactID: contact.identifier,
                         displayName: displayName,
                         emailAddress: email,
-                        thumbnailImageData: contact.thumbnailImageData
+                        thumbnailImageData: contact.thumbnailImageData,
+                        organization: organizationName,
+                        jobTitle: contact.jobTitle,
+                        phoneNumbers: phoneNumbers
                     )
                 )
             }
@@ -346,17 +357,24 @@ public final class ContactDirectoryModel: ObservableObject {
     private var isPrepared = false
     private var hasLoadedContacts = false
     private var changeTask: Task<Void, Never>?
+    /// Where new-mail notifications find contact photos (`NotificationAvatarCache`): kept to
+    /// what Contacts has after each load, emptied when access is gone. Nil outside the apps.
+    private let avatarCache: NotificationAvatarCache?
+    private var publishedPhotos: [NotificationAvatarCache.ContactPhoto]?
+    private var avatarSync: Task<Void, Never>?
 
     init(
         client: any ContactDirectoryClient,
-        initialSnapshot: ContactDirectorySnapshot = ContactDirectorySnapshot(authorization: .notDetermined)
+        initialSnapshot: ContactDirectorySnapshot = ContactDirectorySnapshot(authorization: .notDetermined),
+        avatarCache: NotificationAvatarCache? = nil
     ) {
         self.client = client
         self.snapshot = initialSnapshot
+        self.avatarCache = avatarCache
     }
 
     public static func system() -> ContactDirectoryModel {
-        ContactDirectoryModel(client: SystemContactDirectoryClient())
+        ContactDirectoryModel(client: SystemContactDirectoryClient(), avatarCache: .app())
     }
 
     public static func designPreview() -> ContactDirectoryModel {
@@ -390,6 +408,7 @@ public final class ContactDirectoryModel: ObservableObject {
         guard authorization.permitsReading else {
             hasLoadedContacts = false
             snapshot = ContactDirectorySnapshot(authorization: authorization)
+            publishContactPhotos()
             return
         }
         snapshot = snapshot.updating(authorization: authorization, errorMessage: .some(nil))
@@ -445,6 +464,7 @@ public final class ContactDirectoryModel: ObservableObject {
         let authorization = await client.authorizationStatus()
         guard authorization.permitsReading else {
             snapshot = ContactDirectorySnapshot(authorization: authorization)
+            publishContactPhotos()
             return
         }
         snapshot = snapshot.updating(
@@ -460,6 +480,7 @@ public final class ContactDirectoryModel: ObservableObject {
                 isLoading: false
             )
             hasLoadedContacts = true
+            publishContactPhotos()
         } catch {
             snapshot = snapshot.updating(
                 authorization: authorization,
@@ -467,6 +488,28 @@ public final class ContactDirectoryModel: ObservableObject {
                 errorMessage: .some("Contacts could not be refreshed. Try again.")
             )
         }
+    }
+
+    /// Gives the notification avatar cache the loaded contacts' photos (none without access),
+    /// off the main actor, one sync after another; unchanged photos aren't synced again.
+    private func publishContactPhotos() {
+        guard let avatarCache else { return }
+        let photos: [NotificationAvatarCache.ContactPhoto] = snapshot.authorization.permitsReading
+            ? snapshot.contacts.compactMap { contact in
+                contact.thumbnailImageData.map { .init(address: contact.emailAddress, imageData: $0) }
+            }
+            : []
+        guard photos != publishedPhotos else { return }
+        publishedPhotos = photos
+        let previous = avatarSync
+        avatarSync = Task.detached(priority: .utility) {
+            await previous?.value
+            avatarCache.syncContactPhotos(photos)
+        }
+    }
+
+    func waitForAvatarSyncForTesting() async {
+        await avatarSync?.value
     }
 
     private func startObservingContactChanges() {
@@ -537,13 +580,13 @@ struct MailContactPhoto: View {
             } else {
                 Circle()
                     .fill(LinearGradient(
-                        colors: [MailDesign.accentBlue, MailDesign.accentTeal],
+                        colors: [PlainpostTokens.Palette.accent, PlainpostTokens.Palette.accent],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ))
                     .overlay {
                         Text(contact.monogram)
-                            .font(.system(size: max(9, size * 0.32), weight: .bold))
+                            .font(PlainpostTokens.Typography.glyph(max(9, size * 0.32), weight: .bold))
                             .foregroundStyle(.white)
                     }
             }

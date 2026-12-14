@@ -1,0 +1,1113 @@
+{
+  "kind": "calendar-time-v1.vectors",
+  "schemaVersion": 1,
+  "description": "An event's start and end CalendarTimes in a view zone → startInstant/endInstant (Unix ms) and, for an all-day event, startDay/endDay (end exclusive), or which end is refused. Captured from Swift's CalendarWeekLayout.date (cases in Scripts/contract-vectors/calendar_time.py); since P7-t1 read through the core's ResolveCalendarTimes by Tests/PlainpostCoreBridgeTests/CalendarTimeVectorTests.swift. Go reads it in core/calendar (ResolveTimes, TestVectorCalendarTime).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "offset-berlin",
+      "doc": "An offset date_time is its instant.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773133200000,
+        "startInstant": 1773129600000
+      }
+    },
+    {
+      "id": "offset-other-view",
+      "doc": "The view zone doesn't move an instant.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "America/New_York"
+      },
+      "expect": {
+        "endInstant": 1773133200000,
+        "startInstant": 1773129600000
+      }
+    },
+    {
+      "id": "offset-utc-z",
+      "doc": "Z in UTC.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T08:00:00Z",
+          "timezone": "UTC"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00Z",
+          "timezone": "UTC"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773133200000,
+        "startInstant": 1773129600000
+      }
+    },
+    {
+      "id": "offset-fraction",
+      "doc": "Fractional seconds are kept to the millisecond.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00.250+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00.750+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773133200750,
+        "startInstant": 1773129600250
+      }
+    },
+    {
+      "id": "offset-fold-first",
+      "doc": "The first 02:30 of the autumn fold.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-10-25T02:30:00+02:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-10-25T03:30:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1792895400000,
+        "startInstant": 1792888200000
+      }
+    },
+    {
+      "id": "offset-fold-second",
+      "doc": "The second 02:30, named by its offset.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-10-25T02:30:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-10-25T03:30:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1792895400000,
+        "startInstant": 1792891800000
+      }
+    },
+    {
+      "id": "offset-etc-gmt-plus-5",
+      "doc": "Etc/GMT+5 is UTC-05:00.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00-05:00",
+          "timezone": "Etc/GMT+5"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00-05:00",
+          "timezone": "Etc/GMT+5"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773154800000,
+        "startInstant": 1773151200000
+      }
+    },
+    {
+      "id": "offset-chatham",
+      "doc": "Chatham's +13:45 in its summer.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-01-10T09:00:00+13:45",
+          "timezone": "Pacific/Chatham"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-01-10T10:00:00+13:45",
+          "timezone": "Pacific/Chatham"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1767989700000,
+        "startInstant": 1767986100000
+      }
+    },
+    {
+      "id": "offset-multi-day",
+      "doc": "A timed event over two nights.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T22:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-12T02:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773277200000,
+        "startInstant": 1773176400000
+      }
+    },
+    {
+      "id": "offset-zero-length",
+      "doc": "A zero-length event resolves; ordering is the layout's business.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773129600000,
+        "startInstant": 1773129600000
+      }
+    },
+    {
+      "id": "offset-wrong-for-zone",
+      "doc": "An offset the zone doesn't have at that instant is refused.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+02:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "offset-wrong-in-summer",
+      "doc": "Berlin is +02:00 in July, not +01:00.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-07-10T09:00:00+02:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-07-10T10:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "end"
+      }
+    },
+    {
+      "id": "offset-without-colon",
+      "doc": "RFC 3339 offsets have a colon.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+0100",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "offset-lowercase-t",
+      "doc": "The date and time are separated by T.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10t09:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00+01:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "offset-leap-second",
+      "doc": "Second 60 is no time.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-06-30T23:59:60Z",
+          "timezone": "UTC"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-07-01T01:00:00Z",
+          "timezone": "UTC"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "wall-berlin",
+      "doc": "A wall time is read in its zone.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "America/New_York"
+      },
+      "expect": {
+        "endInstant": 1773133200000,
+        "startInstant": 1773129600000
+      }
+    },
+    {
+      "id": "wall-etc-gmt-plus-5",
+      "doc": "Etc/GMT+5's wall clock is five hours behind UTC.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "Etc/GMT+5"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Etc/GMT+5"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773154800000,
+        "startInstant": 1773151200000
+      }
+    },
+    {
+      "id": "wall-utc",
+      "doc": "UTC is a zone.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "UTC"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "UTC"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773136800000,
+        "startInstant": 1773133200000
+      }
+    },
+    {
+      "id": "wall-kolkata",
+      "doc": "A half-hour zone.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "Asia/Kolkata"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Asia/Kolkata"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773117000000,
+        "startInstant": 1773113400000
+      }
+    },
+    {
+      "id": "wall-kathmandu",
+      "doc": "A quarter-hour zone.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "Asia/Kathmandu"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Asia/Kathmandu"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773116100000,
+        "startInstant": 1773112500000
+      }
+    },
+    {
+      "id": "wall-dst-gap",
+      "doc": "02:30 doesn't exist on the spring-change day in Berlin.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-29T02:30:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-29T04:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "wall-dst-fold-berlin",
+      "doc": "A wall time in the autumn fold is its first occurrence (RFC 5545).",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-10-25T02:30:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-10-25T04:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1792897200000,
+        "startInstant": 1792888200000
+      }
+    },
+    {
+      "id": "wall-dst-fold-new-york",
+      "doc": "The same west of UTC.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-11-01T01:30:00",
+          "timezone": "America/New_York"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-11-01T03:00:00",
+          "timezone": "America/New_York"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1793520000000,
+        "startInstant": 1793511000000
+      }
+    },
+    {
+      "id": "wall-lord-howe-gap",
+      "doc": "Lord Howe's half-hour spring gap (02:00 → 02:30).",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-10-04T02:15:00",
+          "timezone": "Australia/Lord_Howe"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-10-04T03:00:00",
+          "timezone": "Australia/Lord_Howe"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "wall-lord-howe-fold",
+      "doc": "Lord Howe's half-hour autumn fold: the first 01:45.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-04-05T01:45:00",
+          "timezone": "Australia/Lord_Howe"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-04-05T03:00:00",
+          "timezone": "Australia/Lord_Howe"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1775320200000,
+        "startInstant": 1775313900000
+      }
+    },
+    {
+      "id": "wall-minutes-only",
+      "doc": "A wall time has seconds.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "wall-fraction",
+      "doc": "A wall time has no fraction.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00.500",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "wall-hour-24",
+      "doc": "24:00 is no wall time.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T24:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-11T01:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "wall-end-refused",
+      "doc": "A bad end alone is named.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T25:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "end"
+      }
+    },
+    {
+      "id": "floating-berlin-view",
+      "doc": "A floating time is the view's wall clock.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": ""
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": ""
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endInstant": 1773133200000,
+        "startInstant": 1773129600000
+      }
+    },
+    {
+      "id": "floating-new-york-view",
+      "doc": "The same wall clock in another view is another instant.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": ""
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": ""
+        },
+        "viewTimeZone": "America/New_York"
+      },
+      "expect": {
+        "endInstant": 1773151200000,
+        "startInstant": 1773147600000
+      }
+    },
+    {
+      "id": "floating-tokyo-view",
+      "doc": "And in Tokyo.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": ""
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": ""
+        },
+        "viewTimeZone": "Asia/Tokyo"
+      },
+      "expect": {
+        "endInstant": 1773104400000,
+        "startInstant": 1773100800000
+      }
+    },
+    {
+      "id": "floating-with-offset",
+      "doc": "A floating time carries no offset.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+01:00",
+          "timezone": ""
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": ""
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "zone-local",
+      "doc": "Local is refused.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "Local"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Local"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "zone-utc-plus-one",
+      "doc": "UTC+1 is refused (Foundation reads it as GMT+0100).",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "UTC+1"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "UTC+1"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "zone-utc-plus-one-with-offset",
+      "doc": "An offset value doesn't excuse its zone.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00+01:00",
+          "timezone": "UTC+1"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00+01:00",
+          "timezone": "UTC+1"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "zone-lowercase",
+      "doc": "Zone names are exact.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "europe/berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "europe/berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "zone-unknown",
+      "doc": "An unknown zone.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10T09:00:00",
+          "timezone": "Mars/Olympus"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-10T10:00:00",
+          "timezone": "Mars/Olympus"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "all-day-one-day",
+      "doc": "An all-day event is its days in the view zone, the end exclusive.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endDay": "2026-03-11",
+        "endInstant": 1773183600000,
+        "startDay": "2026-03-10",
+        "startInstant": 1773097200000
+      }
+    },
+    {
+      "id": "all-day-view-new-york",
+      "doc": "The same days start at New York's midnight in a New York view, whatever the event's zone.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "America/New_York"
+      },
+      "expect": {
+        "endDay": "2026-03-11",
+        "endInstant": 1773201600000,
+        "startDay": "2026-03-10",
+        "startInstant": 1773115200000
+      }
+    },
+    {
+      "id": "all-day-view-tokyo",
+      "doc": "And at Tokyo's in a Tokyo view.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Asia/Tokyo"
+      },
+      "expect": {
+        "endDay": "2026-03-11",
+        "endInstant": 1773154800000,
+        "startDay": "2026-03-10",
+        "startInstant": 1773068400000
+      }
+    },
+    {
+      "id": "all-day-multi-day",
+      "doc": "A three-day event.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-13",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endDay": "2026-03-13",
+        "endInstant": 1773356400000,
+        "startDay": "2026-03-10",
+        "startInstant": 1773097200000
+      }
+    },
+    {
+      "id": "all-day-across-dst",
+      "doc": "Days across the spring change start at each day's own midnight.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-28",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-30",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endDay": "2026-03-30",
+        "endInstant": 1774821600000,
+        "startDay": "2026-03-28",
+        "startInstant": 1774652400000
+      }
+    },
+    {
+      "id": "all-day-across-new-year",
+      "doc": "Across a year end.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-12-31",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2027-01-02",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endDay": "2027-01-02",
+        "endInstant": 1798844400000,
+        "startDay": "2026-12-31",
+        "startInstant": 1798671600000
+      }
+    },
+    {
+      "id": "all-day-leap-day",
+      "doc": "29 February 2028.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2028-02-29",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2028-03-01",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "endDay": "2028-03-01",
+        "endInstant": 1835478000000,
+        "startDay": "2028-02-29",
+        "startInstant": 1835391600000
+      }
+    },
+    {
+      "id": "all-day-midnight-gap",
+      "doc": "A day whose midnight is skipped starts at its first instant, 01:00 (Go's time.Date gives 23:00 the day before).",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2018-11-04",
+          "timezone": "America/Sao_Paulo"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2018-11-05",
+          "timezone": "America/Sao_Paulo"
+        },
+        "viewTimeZone": "America/Sao_Paulo"
+      },
+      "expect": {
+        "endDay": "2018-11-05",
+        "endInstant": 1541383200000,
+        "startDay": "2018-11-04",
+        "startInstant": 1541300400000
+      }
+    },
+    {
+      "id": "all-day-impossible-date",
+      "doc": "30 February is no day.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-02-30",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-01",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "all-day-not-zero-padded",
+      "doc": "Dates are zero-padded.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-3-10",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "all-day-with-a-time",
+      "doc": "A date has no time.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10T00:00:00",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "all-day-zone-utc-plus-one",
+      "doc": "A date's zone must still be a zone the wire takes.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10",
+          "timezone": "UTC+1"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": "UTC+1"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "all-day-zone-local",
+      "doc": "Local is refused for a date too.",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10",
+          "timezone": "Local"
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": "Local"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "all-day-zone-empty",
+      "doc": "A date names its zone (only a date_time floats).",
+      "input": {
+        "start": {
+          "kind": "date",
+          "value": "2026-03-10",
+          "timezone": ""
+        },
+        "end": {
+          "kind": "date",
+          "value": "2026-03-11",
+          "timezone": ""
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    },
+    {
+      "id": "date-time-with-a-date",
+      "doc": "A date_time needs a time.",
+      "input": {
+        "start": {
+          "kind": "date_time",
+          "value": "2026-03-10",
+          "timezone": "Europe/Berlin"
+        },
+        "end": {
+          "kind": "date_time",
+          "value": "2026-03-11",
+          "timezone": "Europe/Berlin"
+        },
+        "viewTimeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "refused": "start"
+      }
+    }
+  ]
+}

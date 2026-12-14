@@ -1,0 +1,299 @@
+{
+  "kind": "draft-render-v1.vectors",
+  "schemaVersion": 1,
+  "description": "MailboxHeaderFormat for one mailbox: cleanedName (of name, when given), quotedIfNeeded (of the cleaned name), displayForm (the composer's text) and headerMailbox (the header's form, RFC 2047 for non-ASCII names). Captured from Swift; readers: Tests/PlainpostCoreTests/DraftRenderVectorTests.swift, Services/PlainpostGo/core/mail/compose/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "no-name",
+      "doc": "No name: the bare address.",
+      "input": {
+        "address": "anna@example.test"
+      },
+      "expect": {
+        "displayForm": "anna@example.test",
+        "headerMailbox": "anna@example.test"
+      }
+    },
+    {
+      "id": "atom-name",
+      "doc": "Atoms and spaces need no quotes.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Anna Berg"
+      },
+      "expect": {
+        "cleanedName": "Anna Berg",
+        "displayForm": "Anna Berg <anna@example.test>",
+        "headerMailbox": "Anna Berg <anna@example.test>",
+        "quotedIfNeeded": "Anna Berg"
+      }
+    },
+    {
+      "id": "comma-name",
+      "doc": "A comma needs quotes.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Berg, Anna"
+      },
+      "expect": {
+        "cleanedName": "Berg, Anna",
+        "displayForm": "\"Berg, Anna\" <anna@example.test>",
+        "headerMailbox": "\"Berg, Anna\" <anna@example.test>",
+        "quotedIfNeeded": "\"Berg, Anna\""
+      }
+    },
+    {
+      "id": "dot-name",
+      "doc": "A dot: quoted in headers and in the composer.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "A. Berg"
+      },
+      "expect": {
+        "cleanedName": "A. Berg",
+        "displayForm": "\"A. Berg\" <anna@example.test>",
+        "headerMailbox": "\"A. Berg\" <anna@example.test>",
+        "quotedIfNeeded": "\"A. Berg\""
+      }
+    },
+    {
+      "id": "paren-name",
+      "doc": "Parentheses.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Anna (work)"
+      },
+      "expect": {
+        "cleanedName": "Anna (work)",
+        "displayForm": "\"Anna (work)\" <anna@example.test>",
+        "headerMailbox": "\"Anna (work)\" <anna@example.test>",
+        "quotedIfNeeded": "\"Anna (work)\""
+      }
+    },
+    {
+      "id": "quote-backslash",
+      "doc": "Escapes.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "a \"b\" \\ c"
+      },
+      "expect": {
+        "cleanedName": "a \"b\" \\ c",
+        "displayForm": "\"a \\\"b\\\" \\\\ c\" <anna@example.test>",
+        "headerMailbox": "\"a \\\"b\\\" \\\\ c\" <anna@example.test>",
+        "quotedIfNeeded": "\"a \\\"b\\\" \\\\ c\""
+      }
+    },
+    {
+      "id": "apostrophe-name",
+      "doc": "An apostrophe is atext.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "O'Brien"
+      },
+      "expect": {
+        "cleanedName": "O'Brien",
+        "displayForm": "O'Brien <anna@example.test>",
+        "headerMailbox": "O'Brien <anna@example.test>",
+        "quotedIfNeeded": "O'Brien"
+      }
+    },
+    {
+      "id": "unicode-name",
+      "doc": "Non-ASCII: encoded words in headers, as is in the composer.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Jürgen Müller"
+      },
+      "expect": {
+        "cleanedName": "Jürgen Müller",
+        "displayForm": "Jürgen Müller <anna@example.test>",
+        "headerMailbox": "=?UTF-8?B?SsO8cmdlbiBNw7xsbGVy?= <anna@example.test>",
+        "quotedIfNeeded": "\"Jürgen Müller\""
+      }
+    },
+    {
+      "id": "unicode-specials",
+      "doc": "Non-ASCII with a comma: encoded, not quoted, in headers.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Müller, Jürgen"
+      },
+      "expect": {
+        "cleanedName": "Müller, Jürgen",
+        "displayForm": "\"Müller, Jürgen\" <anna@example.test>",
+        "headerMailbox": "=?UTF-8?B?TcO8bGxlciwgSsO8cmdlbg==?= <anna@example.test>",
+        "quotedIfNeeded": "\"Müller, Jürgen\""
+      }
+    },
+    {
+      "id": "long-unicode",
+      "doc": "A long non-ASCII name: several words.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ"
+      },
+      "expect": {
+        "cleanedName": "ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ",
+        "displayForm": "ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ <anna@example.test>",
+        "headerMailbox": "=?UTF-8?B?w4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4Q=?= =?UTF-8?B?w4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOE?= <anna@example.test>",
+        "quotedIfNeeded": "\"ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ\""
+      }
+    },
+    {
+      "id": "empty-name",
+      "doc": "An empty name is no name.",
+      "input": {
+        "address": "anna@example.test",
+        "name": ""
+      },
+      "expect": {
+        "cleanedName": "",
+        "displayForm": "anna@example.test",
+        "headerMailbox": "anna@example.test",
+        "quotedIfNeeded": "\"\""
+      }
+    },
+    {
+      "id": "whitespace-name",
+      "doc": "Whitespace only is no name.",
+      "input": {
+        "address": "anna@example.test",
+        "name": " \t "
+      },
+      "expect": {
+        "cleanedName": "",
+        "displayForm": "anna@example.test",
+        "headerMailbox": "anna@example.test",
+        "quotedIfNeeded": "\"\""
+      }
+    },
+    {
+      "id": "name-is-address",
+      "doc": "A name equal to the address (any case) is no name.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Anna@Example.TEST"
+      },
+      "expect": {
+        "cleanedName": "Anna@Example.TEST",
+        "displayForm": "anna@example.test",
+        "headerMailbox": "anna@example.test",
+        "quotedIfNeeded": "\"Anna@Example.TEST\""
+      }
+    },
+    {
+      "id": "control-chars",
+      "doc": "Control characters become spaces; runs collapse.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Anna\u0000\u0007 Berg\n\n"
+      },
+      "expect": {
+        "cleanedName": "Anna Berg",
+        "displayForm": "Anna Berg <anna@example.test>",
+        "headerMailbox": "Anna Berg <anna@example.test>",
+        "quotedIfNeeded": "Anna Berg"
+      }
+    },
+    {
+      "id": "format-chars",
+      "doc": "Format characters (Cf) become spaces.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "An‍na­Berg"
+      },
+      "expect": {
+        "cleanedName": "An na Berg",
+        "displayForm": "An na Berg <anna@example.test>",
+        "headerMailbox": "An na Berg <anna@example.test>",
+        "quotedIfNeeded": "An na Berg"
+      }
+    },
+    {
+      "id": "nbsp-name",
+      "doc": "A no-break space is whitespace when collapsing.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Anna  Berg"
+      },
+      "expect": {
+        "cleanedName": "Anna Berg",
+        "displayForm": "Anna Berg <anna@example.test>",
+        "headerMailbox": "Anna Berg <anna@example.test>",
+        "quotedIfNeeded": "Anna Berg"
+      }
+    },
+    {
+      "id": "tab-and-ideographic-space",
+      "doc": "Tabs and U+3000 collapse to one space.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "\tAnna　Berg "
+      },
+      "expect": {
+        "cleanedName": "Anna Berg",
+        "displayForm": "Anna Berg <anna@example.test>",
+        "headerMailbox": "Anna Berg <anna@example.test>",
+        "quotedIfNeeded": "Anna Berg"
+      }
+    },
+    {
+      "id": "at-sign-name",
+      "doc": "An @ in the name.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "anna@home"
+      },
+      "expect": {
+        "cleanedName": "anna@home",
+        "displayForm": "\"anna@home\" <anna@example.test>",
+        "headerMailbox": "\"anna@home\" <anna@example.test>",
+        "quotedIfNeeded": "\"anna@home\""
+      }
+    },
+    {
+      "id": "brackets-name",
+      "doc": "Square brackets.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "[team] Anna"
+      },
+      "expect": {
+        "cleanedName": "[team] Anna",
+        "displayForm": "\"[team] Anna\" <anna@example.test>",
+        "headerMailbox": "\"[team] Anna\" <anna@example.test>",
+        "quotedIfNeeded": "\"[team] Anna\""
+      }
+    },
+    {
+      "id": "colon-semicolon",
+      "doc": "Colon and semicolon.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "Re: Anna; Ben"
+      },
+      "expect": {
+        "cleanedName": "Re: Anna; Ben",
+        "displayForm": "\"Re: Anna; Ben\" <anna@example.test>",
+        "headerMailbox": "\"Re: Anna; Ben\" <anna@example.test>",
+        "quotedIfNeeded": "\"Re: Anna; Ben\""
+      }
+    },
+    {
+      "id": "ascii-symbols-atext",
+      "doc": "atext symbols need no quotes in headers.",
+      "input": {
+        "address": "anna@example.test",
+        "name": "a+b=c ~ {x} | ^_^"
+      },
+      "expect": {
+        "cleanedName": "a+b=c ~ {x} | ^_^",
+        "displayForm": "a+b=c ~ {x} | ^_^ <anna@example.test>",
+        "headerMailbox": "a+b=c ~ {x} | ^_^ <anna@example.test>",
+        "quotedIfNeeded": "a+b=c ~ {x} | ^_^"
+      }
+    }
+  ]
+}

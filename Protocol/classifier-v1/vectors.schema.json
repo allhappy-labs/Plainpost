@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/classifier-v1/vectors.schema.json",
+  "title": "classifier-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/classifier.py, expects captured from Swift).",
+  "$defs": {
+    "category": {
+      "enum": [
+        "personal", "notification", "newsletter", "receipt", "security", "finance", "travel", "support", "social", "system",
+        "invitation", "invitation_response", "unknown"
+      ]
+    },
+    "import-category-v1.input": {
+      "$comment": "from is a bare address and subject plain text, as the parser returns them; headers holds extra raw header lines, each ending CRLF (folded lines allowed); body is the UTF-8 text/plain body.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "subject", "headers", "body"],
+      "properties": {
+        "from": { "type": "string", "pattern": "^[^\\s<>@]+@[^\\s<>@]+$" },
+        "subject": { "type": "string", "pattern": "^[^\\r\\n]*$" },
+        "headers": { "type": "string" },
+        "body": { "type": "string" }
+      }
+    },
+    "import-category-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "preview"],
+      "properties": { "category": { "$ref": "#/$defs/category" }, "preview": { "type": "string" } }
+    },
+    "verification-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["header", "body", "accountEmail"],
+      "properties": {
+        "header": { "type": "string" },
+        "body": { "type": "string" },
+        "accountEmail": { "type": "string", "minLength": 1 }
+      }
+    },
+    "verification-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recognized"],
+      "properties": { "recognized": { "type": "boolean" } }
+    }
+  }
+}

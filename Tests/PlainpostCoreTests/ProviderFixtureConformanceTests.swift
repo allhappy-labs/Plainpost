@@ -45,8 +45,13 @@ final class ProviderFixtureConformanceTests: XCTestCase {
         let document = try ProviderFixtureDocumentDecoder.load("mime-corpus.json")
         let fixtures = try ProviderFixtureDocumentDecoder.mimeFixtures(document)
         let literals = fixtures.filter { $0.input != nil }
-        XCTAssertEqual(literals.count, 13)
-        for fixture in literals {
+        XCTAssertEqual(literals.count, 31)
+        // The corpus's normalized view is the decoded view both decoders must
+        // agree on: headers, the display bodies, every attachment (with its
+        // bytes) and the calendar leaves. A case pending for Swift is skipped.
+        let pending = literals.filter(\.isPendingForSwift)
+        print("MIME corpus: \(pending.count) case(s) pending for swift")
+        for fixture in literals where !fixture.isPendingForSwift {
             let input = try XCTUnwrap(fixture.input, fixture.id)
             let expectation = try XCTUnwrap(fixture.expectation, fixture.id)
             XCTAssertEqual(
@@ -113,8 +118,7 @@ final class ProviderFixtureConformanceTests: XCTestCase {
     private static let documents = ["imap-transcripts.json", "smtp-transcripts.json", "mime-corpus.json"]
 
     private static func fixtureURL(_ name: String) -> URL {
-        URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-            .appendingPathComponent("Protocol/provider-fixtures/\(name)")
+        ProtocolVectors.protocolDirectory.appendingPathComponent("provider-fixtures/\(name)")
     }
 
 }

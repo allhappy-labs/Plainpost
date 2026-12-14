@@ -74,10 +74,40 @@ public enum LocalAPIErrorCode: String, Codable, Sendable {
     case operationFailed = "OPERATION_FAILED"
 }
 
+/// Why the app's Local API refused a request before its route ran (agent-actions design, section 16), carried in a
+/// failure's `error.reason` beside `PERMISSION_DENIED`, for the native host: it shows its pairing code for the first
+/// two, makes a new key when the approval ended, and signs a request again once for a repeat or a stale clock. The
+/// extension reads only the code and the message.
+public enum LocalAPIRefusalReason: String, Codable, Sendable, Equatable {
+    /// No signature: the native host has no key yet, or couldn't sign.
+    case unsigned = "unsigned"
+    /// No grant has the request's grant ID: the person hasn't approved this key.
+    case notApproved = "not_approved"
+    /// The grant was revoked or expired.
+    case approvalEnded = "approval_ended"
+    case notYetValid = "not_yet_valid"
+    /// The grant doesn't hold the class the method needs.
+    case classNotGranted = "class_not_granted"
+    /// The grant is limited to some accounts, which the Local API can't hold its reads to.
+    case limitedAccounts = "limited_accounts"
+    case badSignature = "bad_signature"
+    case replayed = "replayed"
+    case clockSkew = "clock_skew"
+    /// The grants couldn't be read.
+    case approvalUnavailable = "approval_unavailable"
+}
+
 public struct LocalAPIFailure: Codable, Sendable {
     public struct Payload: Codable, Sendable {
         public let code: LocalAPIErrorCode
         public let message: String
+        public let reason: LocalAPIRefusalReason?
+
+        public init(code: LocalAPIErrorCode, message: String, reason: LocalAPIRefusalReason? = nil) {
+            self.code = code
+            self.message = message
+            self.reason = reason
+        }
     }
     public let apiVersion: Int
     public let requestID: String?

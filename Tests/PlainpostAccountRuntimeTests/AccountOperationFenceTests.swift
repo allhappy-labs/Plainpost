@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostAccountProtocol
 @testable import PlainpostAccountRuntime
 
@@ -57,7 +58,7 @@ final class AccountOperationFenceTests: XCTestCase {
     }
 
     func testChildProcessCannotEnterUntilSwiftFenceReleasesKernelLock() throws {
-        let python = URL(fileURLWithPath: "/opt/homebrew/bin/python3")
+        let python = URL(fileURLWithPath: "/usr/bin/python3")
         guard FileManager.default.isExecutableFile(atPath: python.path) else {
             throw XCTSkip("python3 is unavailable for the child-process fcntl interoperability check")
         }
@@ -87,7 +88,7 @@ final class AccountOperationFenceTests: XCTestCase {
             XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path))
             XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
         }
-        child.waitUntilExit()
+        try child.waitForExit()
         XCTAssertEqual(child.terminationStatus, 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
     }

@@ -1,0 +1,437 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A search's Node phase (Spec A phase 6, P6-n; phase 6 plan, decision 11): NodeSearchAccounts (a local read: the accounts the phase covers) and NodeSearch (one page of search v2 on the writer core's Node lane, hits mirrored on demand; answers NodeSearchResult). These pin what a fresh core answers: the role, submit only, the bounds and the last page with no account. A page against a Node, the mirroring, a failure as a last page and cancellation need a host's custody and a Node: core/ffi's submit_node_search_test.go and core/nodeclient/search. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "node-search-reader-forbidden",
+      "doc": "The Node phase runs on the writer core's lane: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-search-call-unsupported",
+      "doc": "A Node page waits on the host and the network: NodeSearch is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "node-search-no-account-is-a-last-page",
+      "doc": "No Node-backed account in node mode in scope: a last page that starts the chain, not searched, with no host call and no request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSearchResult",
+          "hits": [],
+          "indexRevision": "0",
+          "bodySearch": {
+            "bodySearched": false,
+            "startsChain": true,
+            "accountIDs": [],
+            "atProvider": false
+          }
+        }
+      }
+    },
+    {
+      "id": "node-search-no-account-later-page",
+      "doc": "A later page (cursor) with no account: a last page that doesn't start a chain.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "cursor": "c1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSearchResult",
+          "hits": [],
+          "indexRevision": "0",
+          "bodySearch": {
+            "bodySearched": false,
+            "startsChain": false,
+            "accountIDs": [],
+            "atProvider": false
+          }
+        }
+      }
+    },
+    {
+      "id": "node-search-every-node-no-account",
+      "doc": "#76: without nodeAccountID (what both apps send) each account's own Node is searched and the pages merge (the schema's NodeSearch comment: order, limit, cursor). No account in scope: the same last page, nothing asked.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSearchResult",
+          "hits": [],
+          "indexRevision": "0",
+          "bodySearch": {
+            "bodySearched": false,
+            "startsChain": true,
+            "accountIDs": [],
+            "atProvider": false
+          }
+        }
+      }
+    },
+    {
+      "id": "node-search-every-node-no-account-later-page",
+      "doc": "#76: a later merged page with no account in scope: a last page that doesn't start a chain.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "cursor": "m1.eyJuIjpbXX0"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSearchResult",
+          "hits": [],
+          "indexRevision": "0",
+          "bodySearch": {
+            "bodySearched": false,
+            "startsChain": false,
+            "accountIDs": [],
+            "atProvider": false
+          }
+        }
+      }
+    },
+    {
+      "id": "node-search-every-node-limit-over",
+      "doc": "#76: limit bounds every merged page as the local Search's (1…100): a merged page never holds more than limit rows.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 101
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-search-mailbox-scope-has-no-phase",
+      "doc": "A scope naming mailboxes has no Node phase (the Node searches whole accounts).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": [
+                "mb-1"
+              ]
+            },
+            "mode": "messages",
+            "limit": 50
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSearchResult",
+          "hits": [],
+          "indexRevision": "0",
+          "bodySearch": {
+            "bodySearched": false,
+            "startsChain": true,
+            "accountIDs": [],
+            "atProvider": false
+          }
+        }
+      }
+    },
+    {
+      "id": "node-search-limit-zero",
+      "doc": "limit is 1…100, as the local Search.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-search-limit-over",
+      "doc": "limit is 1…100, as the local Search.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 101
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-search-empty-node-account",
+      "doc": "nodeAccountID names the custody record the lane signs with; it is required.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-search-unknown-mode",
+      "doc": "mode is conversations or messages.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearch",
+            "nodeAccountID": "node-account-1",
+            "query": "lighthouse",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "threads",
+            "limit": 50
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-search-accounts-none",
+      "doc": "NodeSearchAccounts is a local read: a fresh store has no Node account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeSearchAccounts",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSearchAccountsResult",
+          "accountIDs": []
+        }
+      }
+    },
+    {
+      "id": "node-search-accounts-submit",
+      "doc": "NodeSearchAccounts may be submitted too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSearchAccounts",
+            "scope": {
+              "accountIDs": [
+                "acc-1"
+              ],
+              "mailboxIDs": []
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSearchAccountsResult",
+          "accountIDs": []
+        }
+      }
+    }
+  ]
+}

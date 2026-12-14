@@ -1,0 +1,1236 @@
+{
+  "kind": "node-sync-v1.vectors",
+  "schemaVersion": 1,
+  "description": "POST /v1/mail/mailbox-page (mail_mailbox_pages.v1): one provider mailbox's mail, newest received first, below a device's edge or after a continuation, with the account snapshot's exclusions and cursor rules (mail-mode.md; design docs/plans/2026-12-02-scroll-past-window-design.md). input.messages are committed to the Node (each mailbox name is one membership; tombstoned is a provider-confirmed removal), then input.steps run in order: a request (afterStep names the step whose nextCursor it continues; logicalMailbox foreign names one the account does not have), uidValidityChange (the mailbox's new epoch lists only messages) or deliver (one more message). expect.steps answers each: the page's message IDs and whether it has a cursor, or the problem and HTTP status; {} for an action. Reader: internal/node/clientapi TestVectorLiveMailboxPage (live Postgres, through the HTTP route). The request codec's own vectors are mailbox-page-request-v1.json.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "newest-first-each-once",
+      "doc": "Archive's mail newest received first, two at a time: a message the provider lists twice is served once, a provider-confirmed tombstone and the Inbox-only message are left out, a2 (in both folders) is served.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive"
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive",
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive",
+              "afterStep": 1
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a1",
+              "a2"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "a3",
+              "a4"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "a5"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "each-folder-its-own",
+      "doc": "The Inbox's page holds only the Inbox's mail.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 10,
+              "mailboxPath": "INBOX"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "i1",
+              "a2"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "inbox-in-any-case",
+      "doc": "INBOX is case-insensitive (RFC 3501 §5.1): a provider that spells it Inbox is paged by INBOX, continued under that spelling; any other folder's name matches exactly.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "Inbox"
+            ]
+          },
+          {
+            "id": "i2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Inbox",
+              "Archive"
+            ]
+          },
+          {
+            "id": "i3",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Inbox"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "INBOX"
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "INBOX",
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "inbox",
+              "before": {
+                "messageID": "i1",
+                "receivedAt": "2026-09-14T12:00:00Z"
+              }
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "archive"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "i1",
+              "i2"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "i3"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "i2",
+              "i3"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "before-is-strictly-older",
+      "doc": "A device's edge at a2: the page starts strictly below it.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 10,
+              "mailboxPath": "Archive",
+              "before": {
+                "messageID": "a2",
+                "receivedAt": "2026-09-14T10:00:00Z"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a3",
+              "a4",
+              "a5"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "before-is-a-position",
+      "doc": "An edge naming a message the folder doesn't hold (the device's horizon may come from another folder) works by its position.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 10,
+              "mailboxPath": "Archive",
+              "before": {
+                "messageID": "zz",
+                "receivedAt": "2026-09-14T09:30:00Z"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a3",
+              "a4",
+              "a5"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "before-same-second-by-message-id",
+      "doc": "Within one second the order is by message ID: below s-b come s-c and the older mail, not s-a.",
+      "input": {
+        "messages": [
+          {
+            "id": "s-c",
+            "receivedAt": "2026-09-14T06:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "s-a",
+            "receivedAt": "2026-09-14T06:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "s-b",
+            "receivedAt": "2026-09-14T06:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "o1",
+            "receivedAt": "2026-09-14T05:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 10,
+              "mailboxPath": "Archive"
+            }
+          },
+          {
+            "request": {
+              "limit": 10,
+              "mailboxPath": "Archive",
+              "before": {
+                "messageID": "s-b",
+                "receivedAt": "2026-09-14T06:00:00Z"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "s-a",
+              "s-b",
+              "s-c",
+              "o1"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "s-c",
+              "o1"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "before-then-continue",
+      "doc": "A page started below an edge continues with its cursor.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 1,
+              "mailboxPath": "Archive",
+              "before": {
+                "messageID": "a1",
+                "receivedAt": "2026-09-14T11:00:00Z"
+              }
+            }
+          },
+          {
+            "request": {
+              "limit": 1,
+              "mailboxPath": "Archive",
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "limit": 5,
+              "mailboxPath": "Archive",
+              "afterStep": 1
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a2"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "a3"
+            ],
+            "next": true
+          },
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          }
+        ]
+      }
+    },
+    {
+      "id": "limit-pages-exactly",
+      "doc": "A page holds at most limit messages and has a cursor only while more remain: 1, exactly the folder's 5, and 200.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 1,
+              "mailboxPath": "Archive"
+            }
+          },
+          {
+            "request": {
+              "limit": 5,
+              "mailboxPath": "Archive"
+            }
+          },
+          {
+            "request": {
+              "limit": 200,
+              "mailboxPath": "Archive"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a1"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "a1",
+              "a2",
+              "a3",
+              "a4",
+              "a5"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "a1",
+              "a2",
+              "a3",
+              "a4",
+              "a5"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "cursor-is-the-folders-own",
+      "doc": "A cursor continues only its own folder at its own limit; elsewhere it is stale_cursor.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive"
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "INBOX",
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "limit": 3,
+              "mailboxPath": "Archive",
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive",
+              "afterStep": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a1",
+              "a2"
+            ],
+            "next": true
+          },
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "messageIDs": [
+              "a3",
+              "a4"
+            ],
+            "next": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "foreign-logical-mailbox",
+      "doc": "A logical mailbox the principal's account does not have is refused, as on the account snapshot.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive",
+              "logicalMailbox": "foreign"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "problem": "unauthorized",
+            "status": 403
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown-folder-is-empty",
+      "doc": "A folder the account does not have is an empty page without a cursor.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 10,
+              "mailboxPath": "Nowhere"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "uidvalidity-change-stales-the-cursor",
+      "doc": "A UIDVALIDITY change gives Archive a new epoch: the old cursor is stale_cursor and a new first page serves what the new epoch lists.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive"
+            }
+          },
+          {
+            "uidValidityChange": {
+              "mailbox": "Archive",
+              "messages": [
+                "a1",
+                "a3"
+              ]
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive",
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "limit": 10,
+              "mailboxPath": "Archive"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a1",
+              "a2"
+            ],
+            "next": true
+          },
+          {},
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "messageIDs": [
+              "a1",
+              "a3"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "new-mail-keeps-the-cursor",
+      "doc": "Mail committed after a page doesn't stale its cursor: the order below it does not move, and the device gets new mail from its deltas.",
+      "input": {
+        "messages": [
+          {
+            "id": "i1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "mailboxes": [
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a1",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a2",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "INBOX"
+            ]
+          },
+          {
+            "id": "a3",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "mailboxes": [
+              "Archive",
+              "Archive"
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "mailboxes": [
+              "Archive"
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "a4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          },
+          {
+            "id": "a5",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "mailboxes": [
+              "Archive"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive"
+            }
+          },
+          {
+            "deliver": {
+              "id": "n1",
+              "receivedAt": "2026-09-14T13:00:00Z",
+              "mailboxes": [
+                "Archive"
+              ]
+            }
+          },
+          {
+            "request": {
+              "limit": 2,
+              "mailboxPath": "Archive",
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "limit": 1,
+              "mailboxPath": "Archive"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "a1",
+              "a2"
+            ],
+            "next": true
+          },
+          {},
+          {
+            "messageIDs": [
+              "a3",
+              "a4"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "n1"
+            ],
+            "next": true
+          }
+        ]
+      }
+    }
+  ]
+}

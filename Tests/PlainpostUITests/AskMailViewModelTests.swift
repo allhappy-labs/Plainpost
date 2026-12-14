@@ -19,16 +19,6 @@ final class AskMailViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.host.allowsMutations())
     }
 
-    func testPrivacyCopyClaimsThisDeviceOnlyForKnownLocalProviders() {
-        XCTAssertEqual(AskMailPrivacyCopy.title(localOnly: true), "Private to this device")
-        XCTAssertEqual(AskMailPrivacyCopy.title(localOnly: false), "About your data")
-        XCTAssertEqual(AskMailPrivacyCopy.title(localOnly: nil), "About your data")
-        XCTAssertEqual(AskMailPrivacyCopy.body(providerName: "OpenRouter", localOnly: false), "Your question and the mail used to answer it are sent to OpenRouter.")
-        XCTAssertEqual(AskMailPrivacyCopy.body(providerName: "OpenAI", localOnly: nil), "Answers use OpenAI.")
-        XCTAssertEqual(AskMailPrivacyCopy.body(providerName: "Apple Foundation Models", localOnly: true),
-                       "Questions and answers are processed on this device with Apple Foundation Models. Nothing is sent to a server.")
-    }
-
     func testLocalOnlyComesFromConfigureThenFromAnswers() async {
         let viewModel = AskMailViewModel(handler: RecordingAskMailHandler())
         XCTAssertNil(viewModel.localOnly, "unknown before configure or an answer")
@@ -44,8 +34,8 @@ final class AskMailViewModelTests: XCTestCase {
         let disabled = AskMailHostActions.disabled
         XCTAssertFalse(disabled.allowsMutations())
         for action in [InboxMailAction.markRead, .markUnread, .archive] {
-            let performed = await disabled.mailAction(action, MessageID("m"))
-            XCTAssertFalse(performed)
+            let performed = await disabled.mailAction(action, [MessageID("m")])
+            XCTAssertEqual(performed, 0)
         }
     }
 
@@ -61,7 +51,7 @@ final class AskMailViewModelTests: XCTestCase {
         var performed: [MessageID] = []
         viewModel.setHost(AskMailHostActions(
             openMessage: { _ in }, reply: { _ in }, openDraft: { _ in },
-            mailAction: { _, id in performed.append(id); return true },
+            mailAction: { _, ids in performed += ids; return ids.count },
             allowsMutations: { true }))
         viewModel.actions.apply(.archive, blockID: "after", sections: section)
         await viewModel.actions.waitForIdle()

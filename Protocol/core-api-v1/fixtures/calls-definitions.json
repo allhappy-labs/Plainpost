@@ -1,0 +1,837 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The definition requests (phase 6 plan, decision 14; P6-u2): DefinitionWrite, Definitions and ImportUserRecords, and the triage requests over stored definitions (a triageContext that leaves splits, overrides or returns out), on a fresh core: answers, roles and refusals. core/store/sqlite's userrecord_defs_test.go and query_split_test.go pin the CRUD, the import of an app-DB export and the split SQL over stored definitions; core/ffi's reads_definitions_test.go and reads_triage_test.go the same through the ABI. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "definition-write-call",
+      "doc": "P6-u2: DefinitionWrite runs its ops in one transaction and answers one changed flag per op; the write logs one definitionsChanged entry (seq). An op that finds nothing to change (a delete of a missing split, a policy set twice) is false.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DefinitionWrite",
+            "ops": [
+              {
+                "kind": "PutMailRule",
+                "rule": {
+                  "kind": "mail_rule.v1",
+                  "id": "rule_1",
+                  "name": "Block spam",
+                  "isEnabled": true,
+                  "scope": {
+                    "type": "allAccounts"
+                  },
+                  "conditions": [
+                    {
+                      "id": "c1",
+                      "field": "from",
+                      "operator": "domainIs",
+                      "value": "spam.example"
+                    }
+                  ],
+                  "actions": [
+                    "moveToJunk"
+                  ],
+                  "labelIDs": [],
+                  "createdAt": "2026-10-01T09:00:00Z",
+                  "updatedAt": "2026-10-01T09:00:00Z"
+                }
+              },
+              {
+                "kind": "PutMailRuleStatus",
+                "ruleID": "rule_1",
+                "revision": 3,
+                "payloadJSON": "{\"applied\":2}"
+              },
+              {
+                "kind": "PutInboxSplit",
+                "split": {
+                  "id": "news",
+                  "title": "News",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                },
+                "updatedAt": 1794304800
+              },
+              {
+                "kind": "MoveInboxSplit",
+                "splitID": "news",
+                "toIndex": 0,
+                "now": 1794304801
+              },
+              {
+                "kind": "SetSenderSplitOverride",
+                "address": "Ann <Ann@Example.test>",
+                "target": "news",
+                "updatedAt": 1794304800
+              },
+              {
+                "kind": "PutReminderReturn",
+                "jobID": "job-1",
+                "accountID": "acc",
+                "rfcMessageIDs": [
+                  "<a@x.test>"
+                ],
+                "subject": "Plans",
+                "sender": "Ada",
+                "returnedAt": 1794304800
+              },
+              {
+                "kind": "MarkReminderReturnSeen",
+                "jobID": "job-1",
+                "seenAt": 1794304900
+              },
+              {
+                "kind": "SettleReminderAlerts",
+                "jobIDs": [
+                  "job-1"
+                ]
+              },
+              {
+                "kind": "SetNotificationPolicy",
+                "accountID": "acc",
+                "policy": "none"
+              },
+              {
+                "kind": "SetNotificationPolicy",
+                "accountID": "acc",
+                "policy": "none"
+              },
+              {
+                "kind": "DeleteInboxSplit",
+                "splitID": "missing"
+              },
+              {
+                "kind": "ClearSenderSplitOverride",
+                "address": "ann@example.test"
+              },
+              {
+                "kind": "DeleteMailRule",
+                "ruleID": "rule_1"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DefinitionWriteResult",
+          "changed": [
+            true,
+            true,
+            true,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true,
+            false,
+            false,
+            true,
+            true
+          ],
+          "seq": 1
+        }
+      }
+    },
+    {
+      "id": "definition-write-submit",
+      "doc": "A submitted DefinitionWrite answers the same, in a CallResult event.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DefinitionWrite",
+            "ops": [
+              {
+                "kind": "SetNotificationPolicy",
+                "accountID": "acc",
+                "policy": "all"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DefinitionWriteResult",
+          "changed": [
+            true
+          ],
+          "seq": 1
+        }
+      }
+    },
+    {
+      "id": "definition-write-reader",
+      "doc": "A reader core can't write definitions.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DefinitionWrite",
+            "ops": [
+              {
+                "kind": "DeleteMailRule",
+                "ruleID": "rule_1"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "definition-write-unreadable-rule",
+      "doc": "A rule the core can't read (rules.DecodeRecord) is invalid_request, and nothing is written.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DefinitionWrite",
+            "ops": [
+              {
+                "kind": "SetNotificationPolicy",
+                "accountID": "acc",
+                "policy": "all"
+              },
+              {
+                "kind": "PutMailRule",
+                "rule": {
+                  "kind": "mail_rule.v1",
+                  "id": "rule_1",
+                  "name": "Block spam",
+                  "isEnabled": true,
+                  "scope": {
+                    "type": "allAccounts"
+                  },
+                  "conditions": [
+                    {
+                      "id": "c1",
+                      "field": "from",
+                      "operator": "domainIs",
+                      "value": "spam.example"
+                    }
+                  ],
+                  "actions": [
+                    "forward"
+                  ],
+                  "labelIDs": [],
+                  "createdAt": "2026-10-01T09:00:00Z",
+                  "updatedAt": "2026-10-01T09:00:00Z"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "definition-write-important-split",
+      "doc": "Important has no stored split.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DefinitionWrite",
+            "ops": [
+              {
+                "kind": "PutInboxSplit",
+                "split": {
+                  "id": "important",
+                  "title": "News",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                },
+                "updatedAt": 1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "definition-write-implausible-override",
+      "doc": "An address the sender criterion refuses can't be pinned.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DefinitionWrite",
+            "ops": [
+              {
+                "kind": "SetSenderSplitOverride",
+                "address": "not an address",
+                "target": "important",
+                "updatedAt": 1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "definition-write-no-ops",
+      "doc": "At least one op (schema minItems).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DefinitionWrite",
+            "ops": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "definitions-fresh",
+      "doc": "Definitions on a fresh writer: every part asked for, empty; no importedAt before ImportUserRecords marks it.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Definitions",
+            "parts": [
+              "mailRules",
+              "mailRuleStatuses",
+              "inboxSplits",
+              "senderSplitOverrides",
+              "reminderReturns",
+              "notificationPolicies"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DefinitionsResult",
+          "mailRules": [],
+          "mailRuleStatuses": [],
+          "inboxSplits": [],
+          "senderSplitOverrides": [],
+          "reminderReturns": [],
+          "notificationPolicies": []
+        }
+      }
+    },
+    {
+      "id": "definitions-one-part",
+      "doc": "Only the parts asked for are answered.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Definitions",
+            "parts": [
+              "inboxSplits"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DefinitionsResult",
+          "inboxSplits": []
+        }
+      }
+    },
+    {
+      "id": "definitions-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Definitions",
+            "parts": [
+              "mailRules"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "definitions-unknown-part",
+      "doc": "A part this core doesn't know is refused by the schema.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Definitions",
+            "parts": [
+              "snippets"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "import-user-records",
+      "doc": "ImportUserRecords copies an app-DB export's definitions: one outcome per record (seen records apply after every return, so job-1's seen record lands; job-2 has no accountID and no account here has its mailbox; job-9's return isn't there), the policies, and the marker at now.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecords",
+            "records": [
+              {
+                "recordKind": "reminder_seen.v1",
+                "recordID": "job-1",
+                "payloadJSON": "{\"jobID\":\"job-1\",\"kind\":\"reminder_seen.v1\",\"seenAt\":\"2026-10-30T16:00:00Z\"}"
+              },
+              {
+                "recordKind": "mail_rule.v1",
+                "recordID": "rule_1",
+                "payloadJSON": "{\"actions\":[\"moveToJunk\"],\"conditions\":[{\"field\":\"from\",\"id\":\"c1\",\"operator\":\"domainIs\",\"value\":\"spam.example\"}],\"createdAt\":\"2026-10-01T09:00:00Z\",\"id\":\"rule_1\",\"isEnabled\":true,\"kind\":\"mail_rule.v1\",\"labelIDs\":[],\"name\":\"Block spam\",\"scope\":{\"type\":\"allAccounts\"},\"updatedAt\":\"2026-10-01T09:00:00Z\"}"
+              },
+              {
+                "recordKind": "inbox_split.v1",
+                "recordID": "newsletters",
+                "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"newsletters\",\"kind\":\"inbox_split.v1\",\"position\":2,\"source\":{\"categories\":[\"finance\",\"newsletter\"],\"type\":\"category\"},\"title\":\"Newsletters\",\"updatedAt\":\"2027-01-15T08:00:00Z\"}"
+              },
+              {
+                "recordKind": "sender_split.v1",
+                "recordID": "s_4d48014862873f4bedbe7a2110543007e54d2fac0d452b8be525b4268b3b1bf1",
+                "payloadJSON": "{\"address\":\"anna@x.com\",\"kind\":\"sender_split.v1\",\"target\":{\"type\":\"important\"},\"updatedAt\":\"2027-01-15T08:00:00Z\"}"
+              },
+              {
+                "recordKind": "reminder_return.v1",
+                "recordID": "job-1",
+                "accountID": "acc",
+                "payloadJSON": "{\"jobID\":\"job-1\",\"kind\":\"reminder_return.v1\",\"mailboxID\":\"mbx\",\"returnedAt\":\"2026-10-30T15:00:00Z\",\"rfcMessageIDs\":[\"<a@x.test>\",\"<b/c@x.test>\"],\"sender\":\"Ada\",\"subject\":\"Plans\",\"threadID\":\"t1\"}"
+              },
+              {
+                "recordKind": "reminder_return.v1",
+                "recordID": "job-2",
+                "payloadJSON": "{\"jobID\":\"job-2\",\"kind\":\"reminder_return.v1\",\"mailboxID\":\"elsewhere\",\"returnedAt\":\"2026-10-30T15:00:00Z\",\"rfcMessageIDs\":[\"<d@x.test>\"],\"sender\":\"Bea\",\"subject\":\"Later\",\"threadID\":\"t2\"}"
+              },
+              {
+                "recordKind": "reminder_seen.v1",
+                "recordID": "job-9",
+                "payloadJSON": "{\"jobID\":\"job-9\",\"kind\":\"reminder_seen.v1\",\"seenAt\":\"2026-10-30T16:00:00Z\"}"
+              },
+              {
+                "recordKind": "inbox_split.v1",
+                "recordID": "important",
+                "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"important\",\"kind\":\"inbox_split.v1\",\"position\":1,\"source\":{\"labelID\":\"a\",\"type\":\"label\"},\"title\":\"X\",\"updatedAt\":\"2027-01-15T08:00:00Z\"}"
+              },
+              {
+                "recordKind": "snippet.v1",
+                "recordID": "s1",
+                "payloadJSON": "{}"
+              }
+            ],
+            "notificationPolicies": [
+              {
+                "accountID": "acc",
+                "policy": "all"
+              }
+            ],
+            "markImported": true,
+            "now": 1794304800
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ImportUserRecordsResult",
+          "outcomes": [
+            "imported",
+            "imported",
+            "imported",
+            "imported",
+            "imported",
+            "unknownAccount",
+            "missingReturn",
+            "invalid",
+            "unsupportedKind"
+          ],
+          "seq": 1,
+          "importedAt": 1794304800
+        }
+      }
+    },
+    {
+      "id": "import-user-records-nothing",
+      "doc": "An empty import changes nothing and, unmarked, has no importedAt.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecords",
+            "records": []
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ImportUserRecordsResult",
+          "outcomes": [],
+          "seq": 0
+        }
+      }
+    },
+    {
+      "id": "import-user-records-pending-changes",
+      "doc": "P6-u3: the app DB's waiting changes of the core kinds go into the core's outbox under their own operation IDs (a delete has no payload); a Node-authored kind is unsupportedKind; one outcome per change.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecords",
+            "records": [],
+            "pendingChanges": [
+              {
+                "recordKind": "mail_rule.v1",
+                "recordID": "rule_1",
+                "operationID": "4f7c1a2e-0b5d-4c8e-9a51-1d2e3f405060",
+                "payloadJSON": "{\"id\":\"rule_1\"}"
+              },
+              {
+                "recordKind": "inbox_split.v1",
+                "recordID": "receipts",
+                "operationID": "op-split-delete"
+              },
+              {
+                "recordKind": "reminder_return.v1",
+                "recordID": "job-1",
+                "operationID": "op-return",
+                "payloadJSON": "{}"
+              }
+            ],
+            "markImported": true,
+            "now": 1800000000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ImportUserRecordsResult",
+          "outcomes": [],
+          "seq": 0,
+          "importedAt": 1800000000,
+          "pendingOutcomes": [
+            "queued",
+            "queued",
+            "unsupportedKind"
+          ]
+        }
+      }
+    },
+    {
+      "id": "import-user-records-pending-bad-operation",
+      "doc": "A pending change's operation ID must be 1 to 128 characters (schema).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecords",
+            "records": [],
+            "pendingChanges": [
+              {
+                "recordKind": "mail_rule.v1",
+                "recordID": "rule_1",
+                "operationID": ""
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "import-user-records-reader",
+      "doc": "A reader core can't import.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecords",
+            "records": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "import-user-records-empty-kind",
+      "doc": "A record without its kind (schema minLength).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecords",
+            "records": [
+              {
+                "recordKind": "",
+                "recordID": "x",
+                "payloadJSON": "{}"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "split-counts-stored-definitions",
+      "doc": "P6-u2: a context that leaves out splits, overrides and returns reads the stored ones; a fresh store has none, so only Important.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SplitCounts",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "triage": {
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SplitCountsResult",
+          "counts": [
+            {
+              "splitID": "important",
+              "unread": 0
+            },
+            {
+              "splitID": "all",
+              "unread": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "split-counts-stored-reader-before-the-writer",
+      "doc": "The same on a reader whose file doesn't exist yet: store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SplitCounts",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "triage": {
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "notification-filter-record-stored",
+      "doc": "NotificationFilterRecord without policies, splits or overrides reads the stored ones: each context account at its stored policy (important without one), no splits or pins on a fresh store.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NotificationFilterRecord",
+            "triage": {
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NotificationFilterRecordResult",
+          "accounts": [
+            {
+              "address": "me@example.test",
+              "policy": "important",
+              "claimingCategories": [],
+              "pinnedImportant": [],
+              "pinnedElsewhere": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "notification-filter-record-stored-reader-before-the-writer",
+      "doc": "Reading stored definitions needs the file: a reader before its writer answers store_unavailable (an all-inline request stays pure).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NotificationFilterRecord",
+            "triage": {
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    }
+  ]
+}

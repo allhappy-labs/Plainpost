@@ -1,6 +1,7 @@
 import SwiftUI
 import PlainpostAI
 import PlainpostCore
+import os
 
 #if os(macOS)
 import AppKit
@@ -10,573 +11,22 @@ struct PlainpostNowProviderKey: EnvironmentKey {
     static let defaultValue: @Sendable () -> Date = { Date() }
 }
 
-struct PlainpostInitialSmartInboxBundleKey: EnvironmentKey {
-    static let defaultValue: SmartInboxDisplayBundle? = nil
-}
-
 extension EnvironmentValues {
     var plainpostNow: @Sendable () -> Date {
         get { self[PlainpostNowProviderKey.self] }
         set { self[PlainpostNowProviderKey.self] = newValue }
     }
-
-    var plainpostInitialSmartInboxBundle: SmartInboxDisplayBundle? {
-        get { self[PlainpostInitialSmartInboxBundleKey.self] }
-        set { self[PlainpostInitialSmartInboxBundleKey.self] = newValue }
-    }
 }
 
-struct AppRail: View {
-    @Binding var selectedDestination: PlainpostDestination
-    let pendingApprovalCount: Int
-    let openCommandCenter: () -> Void
-    let openComposer: () -> Void
-    let canCompose: Bool
-
-    init(
-        selectedDestination: Binding<PlainpostDestination>,
-        pendingApprovalCount: Int = 0,
-        openCommandCenter: @escaping () -> Void,
-        openComposer: @escaping () -> Void = {},
-        canCompose: Bool = true
-    ) {
-        self._selectedDestination = selectedDestination
-        self.pendingApprovalCount = pendingApprovalCount
-        self.openCommandCenter = openCommandCenter
-        self.openComposer = openComposer
-        self.canCompose = canCompose
-    }
-
-    static func approvalBadge(
-        for destination: PlainpostDestination,
-        pendingApprovalCount: Int
-    ) -> Int? {
-        destination == .approvalQueue && pendingApprovalCount > 0 ? pendingApprovalCount : nil
-    }
-
-    static func composeIsAvailable(
-        isAccountSetupRequired: Bool,
-        destination: PlainpostDestination
-    ) -> Bool {
-        !isAccountSetupRequired && destination.workAreaKind == .mailbox
-    }
-
-    var body: some View {
-        VStack(spacing: canCompose ? 10 : 12) {
-            Spacer().frame(height: canCompose ? 30 : 42)
-
-            if canCompose {
-                Button(action: openComposer) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(MailDesign.accentBlue, in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-                        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.control).stroke(Color.white.opacity(0.22)))
-                }
-                .buttonStyle(.plain)
-                .help("Compose")
-                .accessibilityLabel(Text("Compose"))
-            }
-
-            ForEach(PlainpostDestination.mailboxDestinations) { destination in
-                railButton(destination)
-            }
-
-            Spacer()
-
-            Button {
-                openCommandCenter()
-            } label: {
-                Image(systemName: "command")
-            }
-            .railIcon(selected: false, badge: nil, help: "Command Center")
-
-            ForEach(PlainpostDestination.utilityDestinations) { destination in
-                railButton(destination)
-            }
-        }
-        .padding(.vertical, 12)
-        .frame(width: 68)
-        .background(.ultraThinMaterial)
-        .background(MailDesign.rail.opacity(0.82))
-    }
-
-    private func railButton(_ destination: PlainpostDestination) -> some View {
-        Button {
-            selectedDestination = destination
-        } label: {
-            Image(systemName: destination.systemImage)
-        }
-        .railIcon(
-            selected: selectedDestination == destination,
-            badge: Self.approvalBadge(for: destination, pendingApprovalCount: pendingApprovalCount),
-            help: destination.title
-        )
-    }
-}
-
-struct MailboxColumn: View {
-    static let inboxDestinations: [PlainpostDestination] = [
-        .smartInbox,
-        .allInboxes,
-        .personal,
-        .notifications,
-        .newsletters
-    ]
-
-    let viewModel: InboxViewModel
-    @Binding var selectedDestination: PlainpostDestination
-    @Binding var selectedInboxMode: String
-    @Binding var searchQuery: String
-    @Binding var selectedMessageID: String?
-    @ObservedObject var mailActions: InboxMailActionViewModel
-    @FocusState private var isSearchFocused: Bool
-    @State private var activeSmartInboxBundle: SmartInboxDisplayBundle?
-
-    init(
-        viewModel: InboxViewModel,
-        selectedDestination: Binding<PlainpostDestination>,
-        selectedInboxMode: Binding<String>,
-        searchQuery: Binding<String>,
-        selectedMessageID: Binding<String?>,
-        mailActions: InboxMailActionViewModel
-    ) {
-        self.viewModel = viewModel
-        self._selectedDestination = selectedDestination
-        self._selectedInboxMode = selectedInboxMode
-        self._searchQuery = searchQuery
-        self._selectedMessageID = selectedMessageID
-        self.mailActions = mailActions
-    }
-
-    private var inboxDisplayMode: InboxDisplayMode {
-        InboxDisplayMode(rawValue: selectedInboxMode) ?? .focusedList
-    }
-
-    static func smartInboxPresentation(
-        mode: InboxDisplayMode,
-        searchQuery: String
-    ) -> MailMessageListColumn.ContentPresentation {
-        MailMessageListColumn.presentation(
-            destination: .smartInbox,
-            mode: mode,
-            searchQuery: searchQuery
-        )
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 13) {
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(MailDesign.tertiaryText)
-                    TextField("Search mail (⌘F)", text: $searchQuery)
-                        .textFieldStyle(.plain)
-                        .focused($isSearchFocused)
-                    if !searchQuery.isEmpty {
-                        Button {
-                            searchQuery = ""
-                            isSearchFocused = true
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(MailDesign.tertiaryText)
-                        .frame(width: 24, height: 24)
-                        .help("Clear search")
-                        .accessibilityLabel(Text("Clear search"))
-                    }
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .mailControlBackground()
-
-                HStack {
-                    Menu {
-                        ForEach(Self.inboxDestinations) { destination in
-                            Button {
-                                selectInboxDestination(destination)
-                            } label: {
-                                Label(
-                                    destination.title,
-                                    systemImage: destination == selectedDestination ? "checkmark" : destination.systemImage
-                                )
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(selectedDestination.title)
-                                .font(.system(size: 17, weight: .semibold))
-                            Image(systemName: "chevron.down")
-                                .font(.caption.weight(.semibold))
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .foregroundStyle(MailDesign.primaryText)
-                    .help("Choose mailbox")
-                    .accessibilityLabel(Text("Choose mailbox"))
-
-                    Spacer()
-
-                    Menu {
-                        ForEach(InboxDisplayMode.allCases, id: \.rawValue) { mode in
-                            Button {
-                                selectedInboxMode = mode.rawValue
-                            } label: {
-                                Label(mode.title, systemImage: mode == inboxDisplayMode ? "checkmark" : "rectangle.3.group")
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(inboxDisplayMode.title)
-                            Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(MailDesign.secondaryText)
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(MailDesign.control, in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .help("Choose inbox view")
-                    .accessibilityLabel(Text("Choose inbox view"))
-                }
-
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-
-            mailboxContent
-        }
-        .frame(width: 352)
-        .background(.thinMaterial)
-        .background(MailDesign.column.opacity(0.86))
-        .onReceive(NotificationCenter.default.publisher(for: .plainpostAppCommand)) { notification in
-            if notification.plainpostAppCommand == .focusSearch {
-                isSearchFocused = true
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var mailboxContent: some View {
-        if selectedDestination.usesSmartGrouping {
-            smartInboxContent
-        } else {
-            flatMailboxContent
-        }
-    }
-
-    @ViewBuilder
-    private var smartInboxContent: some View {
-        let allRows = viewModel.rows(for: .smartInbox, matching: searchQuery)
-        let rows = inboxDisplayMode.visibleRows(from: allRows, destination: .smartInbox)
-
-        switch Self.smartInboxPresentation(mode: inboxDisplayMode, searchQuery: searchQuery) {
-        case .triage:
-            SmartInboxTriageView(
-                rows: viewModel.rows(for: .smartInbox),
-                contentRevision: viewModel.contentRevision,
-                selectedMessageID: $selectedMessageID,
-                widthClass: .narrow,
-                activeBundle: activeSmartInboxBundle,
-                mailActions: mailActions,
-                performMessageAction: { action, messageID in
-                    Task {
-                        _ = await mailActions.perform(action, messageID: messageID)
-                    }
-                },
-                paginationPresentation: SmartInboxTriagePaginationPresentation(
-                    footer: InboxPaginationFooterPresentation.make(
-                        hasMoreRows: viewModel.hasMoreRows,
-                        isLoadingMore: false
-                    )
-                ),
-                loadMore: {},
-                openBundle: { activeSmartInboxBundle = $0 },
-                closeBundle: { activeSmartInboxBundle = nil },
-                openMessage: { messageID, _ in
-                    selectedMessageID = messageID
-                }
-            )
-        case .unreadCards:
-            let cards = SmartInboxCardModel.cards(
-                from: rows,
-                includeRead: false
-            ).filter { !$0.messages.isEmpty }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if cards.isEmpty {
-                        EmptyState(
-                            title: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "Smart Inbox is empty"
-                                : "No matching messages",
-                            detail: searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "Messages appear here after local AI classification."
-                                : "Try a sender, subject, or phrase from the message preview."
-                        )
-                        .frame(minHeight: 280)
-                    } else {
-                        ForEach(cards) { card in
-                            SmartInboxSection(
-                                card: card,
-                                selectedMessageID: selectedMessageID,
-                                selectMessage: { selectedMessageID = $0 },
-                                mailActions: mailActions
-                            )
-                        }
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 24)
-            }
-        case .flatList:
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    MailSectionHeader(
-                        title: inboxDisplayMode == .simpleList ? "ALL MAIL" : "FOCUSED",
-                        count: rows.count
-                    )
-                    ForEach(rows) { row in
-                        MessageListRow(
-                            row: row,
-                            selected: row.id == selectedMessageID,
-                            onSelect: { selectedMessageID = row.id },
-                            mailActions: mailActions
-                        )
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 24)
-            }
-        }
-    }
-
-    private var flatMailboxContent: some View {
-        let rows = selectedDestination.showsThreadReader
-            ? viewModel.rows(for: selectedDestination, matching: searchQuery)
-            : []
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                MailSectionHeader(title: selectedDestination.title.uppercased(), count: rows.count)
-                if !selectedDestination.showsThreadReader {
-                    MailboxUtilityList(destination: selectedDestination)
-                } else if rows.isEmpty {
-                    EmptyState(
-                        title: "No messages",
-                        detail: "\(selectedDestination.title) messages will appear here after sync."
-                    )
-                    .frame(minHeight: 280)
-                } else {
-                    ForEach(rows) { row in
-                        MessageListRow(
-                            row: row,
-                            selected: row.id == selectedMessageID,
-                            onSelect: { selectedMessageID = row.id },
-                            mailActions: mailActions
-                        )
-                    }
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 24)
-        }
-    }
-
-    private func selectInboxDestination(_ destination: PlainpostDestination) {
-        selectedDestination = destination
-        selectedMessageID = nil
-        if destination != .smartInbox {
-            selectedInboxMode = InboxDisplayMode.simpleList.rawValue
-        }
-    }
-}
-
-struct DenseMailboxList: View {
-    let title: String
-    let rows: [MessageRowModel]
-    let selectMessage: (String) -> Void
-
-    private var sections: [(title: String, rows: [MessageRowModel])] {
-        let calendar = Calendar.current
-        let now = Date()
-        let today = rows.filter { $0.sentAt.map { calendar.isDate($0, inSameDayAs: now) } ?? false }
-        let yesterday = rows.filter { row in
-            guard let date = row.sentAt,
-                  let previousDay = calendar.date(byAdding: .day, value: -1, to: now) else { return false }
-            return calendar.isDate(date, inSameDayAs: previousDay)
-        }
-        let earlier = rows.filter { row in
-            !today.contains(where: { $0.id == row.id }) && !yesterday.contains(where: { $0.id == row.id })
-        }
-        return [("Today", today), ("Yesterday", yesterday), ("Earlier", earlier)].filter { !$0.rows.isEmpty }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 20, weight: .semibold))
-                Spacer()
-                Text("\(rows.count) conversations")
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-            }
-            .padding(.horizontal, 28)
-            .frame(height: 62)
-            .overlay(alignment: .bottom) { Rectangle().fill(MailDesign.stroke).frame(height: 1) }
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
-                    ForEach(sections, id: \.title) { section in
-                        Section {
-                            ForEach(section.rows) { row in
-                                DenseMessageRow(row: row, select: { selectMessage(row.id) })
-                            }
-                        } header: {
-                            Text(section.title)
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(MailDesign.secondaryText)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 28)
-                                .padding(.vertical, 14)
-                                .background(MailDesign.workArea)
-                        }
-                    }
-                }
-                .padding(.bottom, 24)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(MailDesign.workArea)
-    }
-}
-
-/// Marks a message whose change waits for the Sync Node to confirm it
-/// (an `admitted` or `uncertain` intent).
 struct WaitingForSyncNodeBadge: View {
-    static let title = "Waiting for Sync Node"
-    static let accessibilityText = "Waiting for Sync Node to confirm this change"
+    static var title: String { "Waiting for \(NodeWording.current.productName)" }
+    static var accessibilityText: String { "Waiting for \(NodeWording.current.productName) to confirm this change" }
     let selected: Bool
 
     var body: some View {
-        Label(Self.title, systemImage: "clock.arrow.circlepath")
-            .labelStyle(.titleAndIcon)
-            .font(.caption2.weight(.medium))
-            .lineLimit(1)
-            .foregroundStyle(selected ? Color.white.opacity(0.85) : MailDesign.secondaryText)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background((selected ? Color.white : MailDesign.secondaryText).opacity(0.12), in: Capsule())
+        PlainpostChip(text: Self.title, tint: selected ? Color.white.opacity(0.85) : nil, systemImage: "clock.arrow.circlepath")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(Self.accessibilityText))
-    }
-}
-
-private struct DenseMessageRow: View {
-    let row: MessageRowModel
-    let select: () -> Void
-
-    var body: some View {
-        Button(action: select) {
-            HStack(spacing: 12) {
-                Circle()
-                    .fill(row.isUnread ? MailDesign.unread : Color.clear)
-                    .frame(width: 8, height: 8)
-
-                MailSenderAvatar(sender: row.sender, displayName: row.senderDisplayName, size: 32)
-
-                Text(MailSenderIdentity(sender: row.sender, displayName: row.senderDisplayName).displayName)
-                    .font(.system(size: 15, weight: row.isUnread ? .semibold : .regular))
-                    .lineLimit(1)
-                    .frame(width: 220, alignment: .leading)
-
-                Text(row.subject)
-                    .font(.system(size: 15, weight: row.isUnread ? .medium : .regular))
-                    .lineLimit(1)
-                    .frame(maxWidth: 430, alignment: .leading)
-
-                Text(row.preview)
-                    .font(.system(size: 15))
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if row.threadMessageCount > 1 {
-                    Text("\(row.threadMessageCount)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(MailDesign.accentBlue)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(MailDesign.accentBlue.opacity(0.12), in: Capsule())
-                }
-
-                if row.isWaitingForNode {
-                    WaitingForSyncNodeBadge(selected: false)
-                }
-
-                Text(row.dateLabel)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .frame(width: 58, alignment: .trailing)
-            }
-            .padding(.horizontal, 28)
-            .frame(height: 56)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(MailDesign.primaryText)
-        .overlay(alignment: .bottom) { Rectangle().fill(MailDesign.stroke.opacity(0.42)).frame(height: 1) }
-        .accessibilityLabel("\(MailSenderIdentity(sender: row.sender, displayName: row.senderDisplayName).displayName), \(row.subject)")
-        .accessibilityValue(row.isWaitingForNode ? WaitingForSyncNodeBadge.accessibilityText : "")
-    }
-}
-
-struct MailboxUtilityList: View {
-    let destination: PlainpostDestination
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: destination.utilityState.symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(destination.overviewTint)
-                .frame(width: 30, height: 30)
-                .background(destination.overviewTint.opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(destination.overviewTint.opacity(0.22)))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(destination.title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(MailDesign.primaryText)
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .background(MailDesign.panel.opacity(0.58), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(MailDesign.stroke))
-        .padding(.horizontal, 8)
-        .padding(.top, 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(destination.title))
-        .accessibilityValue(Text(caption))
-    }
-
-    /// Drafts lists the saved drafts beside this card, so it never claims there are none.
-    private var caption: String {
-        destination == .drafts ? "Drafts saved in Plainpost" : destination.utilityState.title
     }
 }
 
@@ -585,86 +35,16 @@ struct MailboxDestinationWorkspace: View {
     let openComposer: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
-            Label(destination.utilityState.title, systemImage: destination.utilityState.symbol)
-        } description: {
-            Text(destination.utilityState.detail)
-        } actions: {
+        EmptyState(destination.utilityState.title, systemImage: destination.utilityState.symbol,
+                       message: destination.utilityState.detail) {
             if let actionTitle = destination.utilityState.actionTitle {
                 Button(actionTitle, systemImage: "square.and.pencil", action: openComposer)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plainpost(.primary))
             }
         }
         .navigationTitle(destination.title)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(MailDesign.background)
-    }
-}
-
-struct MailboxWorkspaceHeader: View {
-    let destination: PlainpostDestination
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: destination.systemImage)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(destination.overviewTint)
-                .frame(width: 42, height: 42)
-                .background(destination.overviewTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(destination.overviewTint.opacity(0.24)))
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(destination.title)
-                    .font(.system(size: 25, weight: .semibold))
-                Text(destination.utilityState.summary)
-                    .font(.callout)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-struct MailboxUtilityStateView: View {
-    let state: MailboxUtilityState
-    let tint: Color
-    let openComposer: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: state.symbol)
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 44, height: 44)
-                .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 11))
-
-            Text(state.title)
-                .font(.title3.weight(.semibold))
-
-            Text(state.detail)
-                .font(.callout)
-                .foregroundStyle(MailDesign.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let actionTitle = state.actionTitle {
-                Button {
-                    openComposer()
-                } label: {
-                    Label(actionTitle, systemImage: "square.and.pencil")
-                }
-                .buttonStyle(.plain)
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(MailDesign.primaryText)
-                .padding(.horizontal, 14)
-                .frame(height: 36)
-                .mailControlBackground()
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, minHeight: 260, alignment: .topLeading)
-        .mailPanel(cornerRadius: 16)
+        .background(PlainpostTokens.Palette.windowBackground)
     }
 }
 
@@ -696,6 +76,15 @@ extension PlainpostDestination {
                 actionTitle: nil
             )
         case .archive:
+            #if os(macOS)
+            MailboxUtilityState(
+                summary: "Review conversations you marked Done.",
+                title: "Nothing marked Done yet",
+                detail: "Conversations you mark Done appear here.",
+                symbol: "checkmark.circle",
+                actionTitle: nil
+            )
+            #else
             MailboxUtilityState(
                 summary: "Review conversations removed from active inboxes.",
                 title: "No archived messages to show",
@@ -703,20 +92,13 @@ extension PlainpostDestination {
                 symbol: "archivebox",
                 actionTitle: nil
             )
+            #endif
         case .trash:
             MailboxUtilityState(
                 summary: "Review messages marked for deletion.",
                 title: "No deleted messages to show",
                 detail: "No deleted-message data is available in this view.",
                 symbol: "trash",
-                actionTitle: nil
-            )
-        case .labels:
-            MailboxUtilityState(
-                summary: "Organize conversations with labels.",
-                title: "No labels to show",
-                detail: "No label data is available in this view.",
-                symbol: "tag",
                 actionTitle: nil
             )
         default:
@@ -728,179 +110,6 @@ extension PlainpostDestination {
                 actionTitle: nil
             )
         }
-    }
-
-    var overviewTint: Color {
-        switch self {
-        case .trash:
-            Color(hex: 0xFF6B6B)
-        case .sent:
-            MailDesign.accentTeal
-        case .archive:
-            Color(hex: 0xB197FC)
-        case .labels:
-            Color(hex: 0xFFD166)
-        default:
-            MailDesign.accentBlue
-        }
-    }
-}
-
-struct SmartInboxSection: View {
-    let card: SmartInboxCardModel
-    let selectedMessageID: String?
-    let selectMessage: (String) -> Void
-    @ObservedObject var mailActions: InboxMailActionViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            MailSectionHeader(title: card.title.uppercased(), count: card.messages.count)
-
-            if card.messages.isEmpty {
-                Text("No messages")
-                    .font(.callout)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-            } else {
-                ForEach(card.messages) { row in
-                    MessageListRow(
-                        row: row,
-                        selected: row.id == selectedMessageID,
-                        onSelect: { selectMessage(row.id) },
-                        mailActions: mailActions
-                    )
-                }
-            }
-        }
-        .padding(.bottom, 8)
-    }
-}
-
-struct MailSectionHeader: View {
-    let title: String
-    let count: Int
-
-    var body: some View {
-        HStack {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(MailDesign.secondaryText)
-            Spacer()
-            Text("\(count)")
-                .font(.caption)
-                .foregroundStyle(MailDesign.secondaryText)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 12)
-        .padding(.bottom, 6)
-    }
-}
-
-struct MessageListRow: View {
-    let row: MessageRowModel
-    let selected: Bool
-    let onSelect: () -> Void
-    @ObservedObject var mailActions: InboxMailActionViewModel
-
-    static func accessibilityLabel(for row: MessageRowModel) -> String {
-        "\(MailSenderIdentity(sender: row.sender, displayName: row.senderDisplayName).displayName), \(row.subject)"
-    }
-
-    static func accessibilityValue(for row: MessageRowModel, selected: Bool) -> String {
-        let signalLabels = SmartInboxSignalSet(
-            priority: row.smartPriority,
-            requiresAction: row.requiresAction
-        ).items.map(\.accessibilityLabel)
-        return [
-            row.isUnread ? "Unread" : "Read",
-            row.isWaitingForNode ? WaitingForSyncNodeBadge.accessibilityText : nil,
-            selected ? "Selected" : nil,
-            row.categoryLabel,
-            row.dateLabel,
-            row.preview,
-            signalLabels.isEmpty ? nil : signalLabels.joined(separator: ", ")
-        ]
-        .compactMap { $0 }
-        .joined(separator: ", ")
-    }
-
-    var body: some View {
-        Button(action: onSelect) {
-            HStack(alignment: .top, spacing: 10) {
-                Circle()
-                    .fill(row.isUnread ? MailDesign.unread : Color.clear)
-                    .frame(width: 7, height: 7)
-                    // Center the unread indicator on the 34pt sender avatar,
-                    // rather than offsetting it relative to the whole row.
-                    .padding(.top, 13.5)
-
-                MailSenderAvatar(sender: row.sender, displayName: row.senderDisplayName, size: 34)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(MailSenderIdentity(sender: row.sender, displayName: row.senderDisplayName).displayName)
-                            .font(.system(size: 13, weight: row.isUnread ? .semibold : .medium))
-                            .lineLimit(1)
-                        if row.threadMessageCount > 1 {
-                            Text("\(row.threadMessageCount)")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(selected ? Color.white : MailDesign.accentBlue)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background((selected ? Color.white : MailDesign.accentBlue).opacity(selected ? 0.16 : 0.12), in: Capsule())
-                        }
-                        Spacer()
-                        SmartInboxSignalIcons(
-                            signals: SmartInboxSignalSet(
-                                priority: row.smartPriority,
-                                requiresAction: row.requiresAction
-                            ),
-                            selected: selected
-                        )
-                        Text(row.dateLabel)
-                            .font(.caption)
-                            .foregroundStyle(selected ? .white.opacity(0.72) : MailDesign.secondaryText)
-                        if row.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                        }
-                        Image(systemName: "paperclip")
-                            .font(.caption2)
-                            .opacity(row.actions.isEmpty ? 0 : 0.8)
-                    }
-
-                    HStack(spacing: 4) {
-                        Image(systemName: row.category.rowSymbol)
-                            .font(.caption2)
-                        Text(row.subject)
-                            .font(.system(size: 13, weight: row.isUnread ? .semibold : .medium))
-                            .lineLimit(1)
-                        if row.isWaitingForNode {
-                            Spacer(minLength: 4)
-                            WaitingForSyncNodeBadge(selected: selected)
-                        }
-                    }
-
-                    Text(row.preview)
-                        .font(.system(size: 12))
-                        .foregroundStyle(selected ? .white.opacity(0.72) : MailDesign.secondaryText)
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(selected ? Color.white : MailDesign.primaryText)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(selected ? MailDesign.selectionSoft : Color.clear, in: RoundedRectangle(cornerRadius: MailDesign.Radius.row))
-            .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.row).stroke(selected ? MailDesign.strokeStrong : Color.clear))
-            .contentShape(RoundedRectangle(cornerRadius: MailDesign.Radius.row))
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 4)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(Self.accessibilityLabel(for: row)))
-        .accessibilityValue(Text(Self.accessibilityValue(for: row, selected: selected)))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -937,8 +146,23 @@ struct UnconfiguredThreadTranslationHandler: ThreadTranslationHandling {
     }
 }
 
+/// The Mac's inline reply in the reader: shown under the message it answers, or a Continue
+/// Draft row there for a reply set aside when the thread was left.
+struct InlineComposerSlot {
+    let anchorMessageID: String
+    let content: AnyView
+
+    static let scrollID = "compose.inline"
+}
+
 struct ThreadReaderWorkspace: View {
     let thread: ThreadDetailModel
+    /// The inline reply (or its Continue Draft row), when this thread has one.
+    var inlineComposer: InlineComposerSlot? = nil
+    /// False where the caller draws the subject in its own header (the Mac's `ConversationHeader`).
+    var showsSubjectHeader = true
+    /// The Mac's "Reply to …" pill that ends the thread while no reply is open in it.
+    var replyPill: ReplyPillSlot? = nil
     @ObservedObject var translation: ThreadTranslationViewModel
     let translationLanguage: TranslationLanguageOption
     let translationProviderID: String
@@ -952,12 +176,20 @@ struct ThreadReaderWorkspace: View {
     let invitations: ThreadInvitationViewModel?
     let showInCalendar: ((CalendarEventSelection, String) -> Void)?
     let invitationScrollMessageID: String?
+    /// Each message's "…" menu; no menu shows without one.
+    let messageMenu: MessageMenuProvider?
+    /// The user's addresses: recipients among them read "Me" in each header.
+    let ownAddresses: Set<String>
+    /// N and P on the Mac: each new step scrolls to the next or previous message.
+    let messageStep: ReaderMessageStep?
     @AppStorage(PlainpostPrivacyPreference.blockRemoteImagesKey)
     private var blockRemoteImages = true
     @State private var allowsRemoteContent = false
     @State private var isRemoteContentBannerDismissed = false
     /// The language of the original bodies, for the translation pill.
     @State private var translationSourceLanguageName: String?
+    /// The message N and P last stepped to; nil until they're used in this conversation.
+    @State private var steppedMessageID: String?
 
     init(
         thread: ThreadDetailModel,
@@ -976,9 +208,18 @@ struct ThreadReaderWorkspace: View {
         performMessageAction: @escaping (InboxMailAction, String) -> Void = { _, _ in },
         invitations: ThreadInvitationViewModel? = nil,
         showInCalendar: ((CalendarEventSelection, String) -> Void)? = nil,
-        invitationScrollMessageID: String? = nil
+        invitationScrollMessageID: String? = nil,
+        messageMenu: MessageMenuProvider? = nil,
+        ownAddresses: Set<String> = [],
+        messageStep: ReaderMessageStep? = nil,
+        inlineComposer: InlineComposerSlot? = nil,
+        showsSubjectHeader: Bool = true,
+        replyPill: ReplyPillSlot? = nil
     ) {
         self.thread = thread
+        self.inlineComposer = inlineComposer
+        self.showsSubjectHeader = showsSubjectHeader
+        self.replyPill = replyPill
         self.translation = translation
             ?? ThreadTranslationViewModel(
                 handler: UnconfiguredThreadTranslationHandler()
@@ -995,21 +236,27 @@ struct ThreadReaderWorkspace: View {
         self.invitations = invitations
         self.showInCalendar = showInCalendar
         self.invitationScrollMessageID = invitationScrollMessageID
+        self.messageMenu = messageMenu
+        self.ownAddresses = ownAddresses
+        self.messageStep = messageStep
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { scrollProxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: readerStackSpacing) {
                         if thread.messages.isEmpty {
                             EmptyState(
-                                title: "No conversation selected",
-                                detail: "Choose a message from the inbox to read the thread and use AI assistance."
+                                "No conversation selected", systemImage: "tray",
+                                message: "Choose a message from the inbox to read the thread and use AI assistance.",
+                                tint: MailEmptyStateTint.neutral, size: .compact
                             )
                             .frame(minHeight: 420)
                         } else {
-                            subjectHeader
+                            if showsSubjectHeader {
+                                subjectHeader
+                            }
 
                             if let code = thread.verificationCode {
                                 VerificationCodeBanner(code: code)
@@ -1026,35 +273,28 @@ struct ThreadReaderWorkspace: View {
                                 )
                             }
 
-                            if translation.isTranslating || translation.displayMode == .translated {
-                                ConversationTranslationPill(
-                                    sourceLanguageName: translationSourceLanguageName,
-                                    progressText: translation.progressText,
-                                    showOriginal: { translation.showOriginal() }
-                                )
+                            // With the conversation header (the Mac), the translation's line sits
+                            // under the subject with the summary's; without it, here.
+                            if showsSubjectHeader {
+                                TranslationStatusLine(translation: translation, sourceLanguageName: translationSourceLanguageName)
                             }
 
-                            // A reader slot is stable across message selections, so
-                            // SwiftUI updates the existing WKWebView instead of
-                            // destroying it and cold-starting a new WebKit reader.
-                            ForEach(Array(thread.messages.enumerated()), id: \.offset) { _, message in
-                                ConversationMessageDisclosure(
-                                    message: message,
-                                    displayedBody: translation.displayedBody(for: message),
-                                    isSelected: message.id == selectedMessageID,
-                                    isOnlyMessage: thread.messages.count == 1,
-                                    allowsRemoteContent: allowsRemoteContent || !blockRemoteImages,
-                                    allowsReply: message.id == selectedMessageID && allowsReply,
-                                    openComposer: openComposer,
-                                    openAttachment: openAttachment,
-                                    invitationCards: invitationCards(for: message, scrollProxy: scrollProxy)
-                                )
+                            #if os(macOS)
+                            readerCardStack(scrollProxy: scrollProxy)
+                            #else
+                            // Lazy, so a long thread builds (and reads the bodies of) only
+                            // the messages scrolled to.
+                            LazyVStack(alignment: .leading, spacing: readerStackSpacing) {
+                                ForEach(stackSections) { section in
+                                    stackSection(section, scrollProxy: scrollProxy).id(section.id)
+                                }
                             }
+                            #endif
 
                             if allowsReply && showsAutomatedReplyAdvisory {
-                                AutomatedReplyAdvisory()
+                                ReplyAreaNoticeView(notice: .automatedSender)
                             } else if !allowsReply {
-                                ReplyUnavailableNotice()
+                                ReplyAreaNoticeView(notice: .replyUnavailable)
                             }
                         }
                     }
@@ -1062,23 +302,61 @@ struct ThreadReaderWorkspace: View {
                     #if os(iOS)
                     .padding(.top, 12)
                     #else
-                    .padding(.top, 20)
+                    // Under the Mac's `ConversationHeader` (14 pt below its last line) the first
+                    // card starts 20 pt after the tag.
+                    .padding(.top, showsSubjectHeader ? 20 : 6)
                     #endif
                     .padding(.bottom, 120)
                     .frame(
                         maxWidth: MailboxCanvasLayout.readerContentMaximumWidth,
                         alignment: .leading
                     )
+                    #if os(macOS)
+                    // A centred reading column, as Superhuman's.
+                    .frame(maxWidth: .infinity)
+                    #endif
                 }
                 #if os(iOS)
                 .safeAreaPadding(.top, 12)
                 #endif
+                // An inline reply opening (or its thread shown again) scrolls into view.
+                .onChange(of: inlineComposer?.anchorMessageID, initial: true) { _, anchor in
+                    guard anchor != nil else { return }
+                    DispatchQueue.main.async {
+                        withAnimation(.snappy) { scrollProxy.scrollTo(InlineComposerSlot.scrollID, anchor: .bottom) }
+                    }
+                }
+                .onChange(of: messageStep) { _, step in
+                    guard let step else { return }
+                    let current = steppedMessageID ?? selectedMessageID
+                    guard let target = ReaderMessageStep.target(
+                        forward: step.forward, from: current, in: thread.messages.map(\.id)
+                    ), let id = scrollID(ofMessage: target) else { return }
+                    steppedMessageID = target
+                    withAnimation(.snappy) { scrollProxy.scrollTo(id, anchor: .top) }
+                }
+                // A conversation opens on its first unread message (or the one picked, else the
+                // newest): every message shows in full, so a long thread would open on its oldest.
+                // Back from Calendar to an invitation: its message's section first, so the lazy
+                // stack builds it; the card then scrolls itself into view (`ThreadInvitationCards`).
+                .onChange(of: invitationScrollMessageID, initial: true) { _, messageID in
+                    guard let id = messageID.flatMap(scrollID(ofMessage:)) else { return }
+                    DispatchQueue.main.async { scrollProxy.scrollTo(id, anchor: .top) }
+                }
+                .onChange(of: thread.messages.first?.id, initial: true) {
+                    guard inlineComposer == nil, invitationScrollMessageID == nil,
+                          let landing = ConversationOpenPolicy.landingMessageID(
+                              in: thread.messages, selectedMessageID: selectedMessageID
+                          ),
+                          let id = scrollID(ofMessage: landing) else { return }
+                    DispatchQueue.main.async { scrollProxy.scrollTo(id, anchor: .top) }
+                }
             }
         }
         .mailboxReaderCanvas()
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(MailDesign.workArea, for: .navigationBar)
+        .toolbarBackground(PlainpostTokens.Palette.canvas, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         #else
         .navigationTitle(thread.messages.isEmpty ? "No Selection" : thread.subject)
@@ -1099,17 +377,99 @@ struct ThreadReaderWorkspace: View {
         .onChange(of: thread.messages.first?.id) {
             allowsRemoteContent = false
             isRemoteContentBannerDismissed = false
+            steppedMessageID = nil
         }
-        .task(id: thread.messages.map(\.id)) {
-            await invitations?.prepare(messageIDs: thread.messages.map(\.id))
+        .threadInvitations(invitations, messageIDs: thread.messages.map(\.id))
+    }
+
+    /// Every message in order, the inline reply after the message it answers, then (the Mac)
+    /// the reply pill.
+    private var stackSections: [ReaderStackSection] {
+        ReaderCardStack.sections(
+            messageCount: thread.messages.count,
+            composerAnchorIndex: inlineComposer.flatMap { slot in
+                thread.messages.firstIndex { $0.id == slot.anchorMessageID }
+            },
+            hasComposer: inlineComposer != nil,
+            showsReplyPill: replyPill != nil
+                && ReplyPillModel.shows(hasInlineReply: inlineComposer != nil, canReply: allowsReply)
+        )
+    }
+
+    /// The scroll target of a message's section: what N and P and the open land on. The stack is
+    /// lazy, so the target is the section's own identity, there before the section is built.
+    private func scrollID(ofMessage messageID: String) -> String? {
+        thread.messages.firstIndex { $0.id == messageID }.map { ReaderStackSection.message($0).id }
+    }
+
+    #if os(macOS)
+    /// The whole thread in one card: every message, the inline reply and the reply pill, split
+    /// by hairlines (`ReaderCardStack`). Lazy, so a long thread builds (and reads the large
+    /// bodies of) only the messages scrolled to; each section's slot is keyed by its message's
+    /// offset, so SwiftUI updates the existing WKWebView across conversations instead of
+    /// cold-starting a new WebKit reader.
+    private func readerCardStack(scrollProxy: ScrollViewProxy) -> some View {
+        let sections = stackSections
+        return LazyVStack(spacing: 0) {
+            ForEach(Array(sections.enumerated()), id: \.element.id) { position, section in
+                VStack(spacing: 0) {
+                    if position > 0 {
+                        ReaderStackDivider()
+                    }
+                    stackSection(section, scrollProxy: scrollProxy)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .environment(\.readerStackEdges, ReaderCardStack.edges(at: position, count: sections.count))
+                }
+                .id(section.id)
+            }
         }
-        .onDisappear { invitations?.stop() }
+        .modifier(ReaderCardStackChrome())
+    }
+    #endif
+
+    @ViewBuilder
+    private func stackSection(_ section: ReaderStackSection, scrollProxy: ScrollViewProxy) -> some View {
+        switch section {
+        case .message(let index):
+            messagePanel(thread.messages[index], scrollProxy: scrollProxy)
+        case .composer:
+            if let inlineComposer {
+                #if os(macOS)
+                ReaderStackComposerSection(content: inlineComposer.content)
+                #else
+                inlineComposer.content
+                #endif
+            }
+        case .replyPill:
+            #if os(macOS)
+            if let replyPill {
+                MacReplyPill(slot: replyPill)
+            }
+            #else
+            EmptyView()
+            #endif
+        }
+    }
+
+    private func messagePanel(_ message: ThreadMessageModel, scrollProxy: ScrollViewProxy) -> some View {
+        ConversationMessagePanel(
+            message: message,
+            displayedBody: translation.displayedBody(for: message),
+            isSelected: message.id == selectedMessageID,
+            allowsRemoteContent: allowsRemoteContent || !blockRemoteImages,
+            allowsReply: message.id == selectedMessageID && allowsReply,
+            openComposer: openComposer,
+            openAttachment: openAttachment,
+            invitationCards: invitationCards(for: message, scrollProxy: scrollProxy),
+            menuEntries: messageMenu?.entries(message) ?? [],
+            performMenuAction: { action in messageMenu?.perform(action, message) },
+            ownAddresses: ownAddresses
+        )
     }
 
     /// Calendar invitation cards for one message; the original message body,
     /// MIME and attachments render unchanged below them.
     private func invitationCards(for message: ThreadMessageModel, scrollProxy: ScrollViewProxy) -> AnyView? {
-        #if os(macOS)
         guard let invitations else { return nil }
         let messageID = message.id
         return AnyView(ThreadInvitationCards(
@@ -1119,9 +479,6 @@ struct ThreadReaderWorkspace: View {
             scrollIntoView: invitationScrollMessageID == messageID
                 ? { scrollProxy.scrollTo(ThreadInvitationCards.scrollID(messageID: messageID), anchor: .top) } : nil
         ))
-        #else
-        return nil
-        #endif
     }
 
     private var blockedRemoteImageCount: Int {
@@ -1132,7 +489,16 @@ struct ThreadReaderWorkspace: View {
         #if os(iOS)
         16
         #else
-        28
+        PlainpostTokens.Shell.readerColumnPadding
+        #endif
+    }
+
+    /// The gap between the reader's cards.
+    private var readerStackSpacing: CGFloat {
+        #if os(iOS)
+        16
+        #else
+        12
         #endif
     }
 
@@ -1169,14 +535,17 @@ struct ThreadReaderWorkspace: View {
 
     private var subjectTitle: some View {
         Text(thread.subject)
-            .font(.title2.weight(.semibold))
-            .foregroundStyle(MailDesign.primaryText)
+            .font(PlainpostTokens.Typography.readerSubject)
+            .foregroundStyle(PlainpostTokens.Palette.primaryText)
             .lineLimit(2)
             .accessibilityIdentifier("mailbox.reader.subject")
     }
 
+    @ViewBuilder
     private var categoryBadge: some View {
-        MailCategoryBadge(label: thread.categoryLabel)
+        if !thread.categoryLabel.isEmpty {
+            MailCategoryBadge(label: thread.categoryLabel)
+        }
     }
 
     private var allowsReply: Bool {
@@ -1216,7 +585,7 @@ enum SourceVerifiedReplyTarget {
     }
 
     static func recipient(selectedMessageID: String?, thread: ThreadDetailModel) -> String? {
-        guard thread.categoryLabel != PlainpostDestination.notifications.title,
+        guard thread.categoryLabel != "Notifications",
               let selectedMessageID,
               let message = thread.messages.first(where: { $0.id == selectedMessageID })
         else {
@@ -1240,45 +609,6 @@ enum SourceVerifiedReplyTarget {
     }
 }
 
-struct ReaderToolbar: View {
-    let isUnread: Bool
-    let isWorking: Bool
-    let dismissReader: () -> Void
-    let performMessageAction: (InboxMailAction) -> Void
-
-    init(
-        isUnread: Bool = false,
-        isWorking: Bool = false,
-        dismissReader: @escaping () -> Void = {},
-        performMessageAction: @escaping (InboxMailAction) -> Void = { _ in }
-    ) {
-        self.isUnread = isUnread
-        self.isWorking = isWorking
-        self.dismissReader = dismissReader
-        self.performMessageAction = performMessageAction
-    }
-
-    var body: some View {
-        HStack(spacing: 18) {
-            ToolbarIcon("chevron.left", "Back", selected: true, action: dismissReader)
-            ToolbarIcon("archivebox", "Archive") { performMessageAction(.archive) }
-            ToolbarIcon("trash", "Delete") { performMessageAction(.delete) }
-            MailDivider().frame(height: 28)
-            ToolbarIcon(isUnread ? "envelope.open" : "envelope.badge", isUnread ? "Mark read" : "Mark unread") {
-                performMessageAction(isUnread ? .markRead : .markUnread)
-            }
-            Spacer()
-        }
-        .disabled(isWorking)
-        .padding(.horizontal, 28)
-        .padding(.top, 14)
-        .padding(.bottom, 14)
-        .background(.ultraThinMaterial)
-        .background(MailDesign.workArea.opacity(0.64))
-        .overlay(alignment: .bottom) { Rectangle().fill(MailDesign.stroke).frame(height: 1) }
-    }
-}
-
 struct ToolbarIcon: View {
     let symbol: String
     let help: String
@@ -1296,131 +626,179 @@ struct ToolbarIcon: View {
         Button(action: action) {
             Image(systemName: symbol)
         }
-        .foregroundStyle(MailDesign.secondaryText)
+        .foregroundStyle(PlainpostTokens.Palette.secondaryText)
         .frame(width: 30, height: 30)
         .mailGlassButtonStyle()
-        .tint(selected ? MailDesign.accentBlue : nil)
+        .tint(selected ? PlainpostTokens.Palette.accent : nil)
         .help(help)
         .accessibilityLabel(Text(help))
     }
 }
 
-enum ConversationExpansionPolicy {
-    static func startsExpanded(isSelected _: Bool, isOnlyMessage _: Bool) -> Bool {
-        true
+/// How a conversation opens, shared by the Mac reader and the iPhone's: every message shows in
+/// full (nothing folds), so the open reads the large bodies only of the messages it lands on.
+enum ConversationOpenPolicy {
+    /// The newest messages whose large bodies the open reads: the iPhone shows the newest first
+    /// and the Mac lands on the newest (or the first unread), so these are on screen at once.
+    static let newestBodiesReadAtOpen = 3
+
+    /// The messages whose large bodies an open reads (client-runtime C3, P4): the one opened, the
+    /// unread ones and the newest `newestBodiesReadAtOpen`. Any other message reads its body
+    /// when its section is first built, as the lazy reader scrolls to it (`ThreadMessageBlock`).
+    static func bodiesReadAtOpen(of conversation: [MessageSummary], opening messageID: MessageID) -> Set<MessageID> {
+        let oldestFirst = conversation.sorted {
+            ($0.sentAt ?? .distantPast, $0.id.rawValue) < ($1.sentAt ?? .distantPast, $1.id.rawValue)
+        }
+        var reads = Set(oldestFirst.filter { $0.id == messageID || !$0.isSeen }.map(\.id))
+        reads.formUnion(oldestFirst.suffix(newestBodiesReadAtOpen).map(\.id))
+        return reads
+    }
+
+    /// Where the Mac reader lands on opening a conversation, oldest first: the message picked
+    /// when it isn't the newest (a search result, an older message selected), else the first
+    /// unread, else the newest. Nil to stay at the top (one message, or the landing is the
+    /// first anyway), where the subject is.
+    static func landingMessageID(in messages: [ThreadMessageModel], selectedMessageID: String?) -> String? {
+        guard messages.count > 1, let newest = messages.last else { return nil }
+        let landing: String
+        if let selectedMessageID, selectedMessageID != newest.id, messages.contains(where: { $0.id == selectedMessageID }) {
+            landing = selectedMessageID
+        } else {
+            landing = messages.first(where: \.isUnread)?.id ?? newest.id
+        }
+        return landing == messages.first?.id ? nil : landing
     }
 }
 
-struct ConversationMessageDisclosure: View {
+/// One section of the reader's thread (on the Mac, of its single card stack): a message, the
+/// inline reply (or its Continue Draft or Auto Draft), or the "Reply to …" pill. On the Mac
+/// sections share one card and are split by hairlines.
+enum ReaderStackSection: Equatable, Identifiable {
+    case message(Int)
+    case composer
+    case replyPill
+
+    /// A message keeps its offset, so an open card keeps its slot (and its web view) from one
+    /// conversation to the next; the reply keeps its own wherever it sits, the scroll target
+    /// an opening reply scrolls to.
+    var id: String {
+        switch self {
+        case .message(let index): "message.\(index)"
+        case .composer: InlineComposerSlot.scrollID
+        case .replyPill: "reply-pill"
+        }
+    }
+}
+
+/// Where a section sits in the card stack: the first rounds its top corners, the last its
+/// bottom ones, so a fill inside (hover, focus, the reply's surface) follows the card.
+struct ReaderStackEdges: Equatable {
+    var top: Bool
+    var bottom: Bool
+
+    static let all = ReaderStackEdges(top: true, bottom: true)
+}
+
+/// How the reader stacks a conversation (on the Mac, into one card).
+enum ReaderCardStack {
+    /// The conversation's messages in order, the inline reply right after the message it
+    /// answers (last when that message isn't shown), then the reply pill, which only shows while
+    /// no reply is open (`ReplyPillModel.shows`).
+    static func sections(
+        messageCount: Int,
+        composerAnchorIndex: Int?,
+        hasComposer: Bool,
+        showsReplyPill: Bool
+    ) -> [ReaderStackSection] {
+        var sections: [ReaderStackSection] = []
+        var placedComposer = false
+        for index in 0..<messageCount {
+            sections.append(.message(index))
+            if hasComposer, composerAnchorIndex == index {
+                sections.append(.composer)
+                placedComposer = true
+            }
+        }
+        if hasComposer && !placedComposer { sections.append(.composer) }
+        if showsReplyPill { sections.append(.replyPill) }
+        return sections
+    }
+
+    static func edges(at position: Int, count: Int) -> ReaderStackEdges {
+        ReaderStackEdges(top: position == 0, bottom: position == count - 1)
+    }
+}
+
+/// One message of the reader's thread, always in full: its header (who sent it over "to …",
+/// the date, reply and "…") and its body. The sender's name and avatar open their contact card
+/// (`MessagePeopleActions.showContact`); "to …" opens everyone on the message (on the Mac a
+/// popover of `MessagePeopleList`).
+struct ConversationMessagePanel: View {
     let message: ThreadMessageModel
     let displayedBody: RenderedEmailBody
     let isSelected: Bool
-    let isOnlyMessage: Bool
     let allowsRemoteContent: Bool
     let allowsReply: Bool
     let openComposer: () -> Void
     let openAttachment: (MailAttachment) async -> Void
     let invitationCards: AnyView?
-    @State private var isExpanded: Bool
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.mailAccessibilityPreviewOverrides) private var previewOverrides
+    /// This message's "…" entries; no menu shows while it has none.
+    let menuEntries: [MessageMenuEntry]
+    let performMenuAction: @MainActor (MessageMenuAction) -> Void
+    /// The user's addresses: recipients among them read "Me".
+    let ownAddresses: Set<String>
+    @Environment(\.messagePeopleActions) private var people
+    /// "to …" opened into the People popover.
+    @State private var showsPeople = false
 
-    private var reduceMotion: Bool {
-        previewOverrides.reduceMotion ?? systemReduceMotion
-    }
+    /// The header's avatar, and the gap after it: the body starts on the sender's name.
+    static let avatarSize: CGFloat = PlainpostTokens.Shell.readerAvatarSize
+    static let avatarSpacing: CGFloat = PlainpostTokens.Shell.readerAvatarSpacing
+    /// Where the body starts inside the card: on the sender's name.
+    static let bodyIndent: CGFloat = avatarSize + avatarSpacing
 
     init(
         message: ThreadMessageModel,
         displayedBody: RenderedEmailBody? = nil,
         isSelected: Bool,
-        isOnlyMessage: Bool,
         allowsRemoteContent: Bool,
         allowsReply: Bool,
         openComposer: @escaping () -> Void,
         openAttachment: @escaping (MailAttachment) async -> Void = { _ in },
-        invitationCards: AnyView? = nil
+        invitationCards: AnyView? = nil,
+        menuEntries: [MessageMenuEntry] = [],
+        performMenuAction: @escaping @MainActor (MessageMenuAction) -> Void = { _ in },
+        ownAddresses: Set<String> = []
     ) {
         self.message = message
         self.displayedBody = displayedBody ?? message.renderedBodySnapshot
         self.invitationCards = invitationCards
+        self.menuEntries = menuEntries
+        self.performMenuAction = performMenuAction
+        self.ownAddresses = ownAddresses
         self.isSelected = isSelected
-        self.isOnlyMessage = isOnlyMessage
         self.allowsRemoteContent = allowsRemoteContent
         self.allowsReply = allowsReply
         self.openComposer = openComposer
         self.openAttachment = openAttachment
-        self._isExpanded = State(
-            initialValue: ConversationExpansionPolicy.startsExpanded(
-                isSelected: isSelected,
-                isOnlyMessage: isOnlyMessage
-            )
-        )
+    }
+
+    private var senderName: String {
+        MailSenderIdentity(sender: message.sender, displayName: message.senderDisplayName).displayName
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    HStack(alignment: .center, spacing: 10) {
-                        MailSenderAvatar(
-                            sender: message.sender,
-                            displayName: message.senderDisplayName,
-                            size: 34
-                        )
+            header
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(MailSenderIdentity(
-                                sender: message.sender,
-                                displayName: message.senderDisplayName
-                            ).displayName)
-                            .font(.headline)
-                            .lineLimit(1)
+            #if os(macOS)
+            Spacer().frame(height: 16)
+            #else
+            Divider()
+                .padding(.vertical, 12)
+            #endif
 
-                            Text(message.sender)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                        .frame(minWidth: 0, alignment: .leading)
-                        .layoutPriority(1)
-
-                        Spacer(minLength: 8)
-
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) {
-                                if !message.dateLabel.isEmpty {
-                                    Text(message.dateLabel)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                disclosureChevron
-                            }
-                            .fixedSize(horizontal: true, vertical: false)
-
-                            disclosureChevron
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Message from \(MailSenderIdentity(sender: message.sender, displayName: message.senderDisplayName).displayName)")
-                .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-                .accessibilityHint(isExpanded ? "Collapse message" : "Expand message")
-
-                if allowsReply {
-                    ToolbarIcon("arrowshape.turn.up.left", "Reply", action: openComposer)
-                }
-            }
-
-            if isExpanded {
-                Divider()
-                    .padding(.vertical, 12)
-
+            VStack(alignment: .leading, spacing: 0) {
                 if let invitationCards {
                     invitationCards.padding(.bottom, 12)
                 }
@@ -1431,35 +809,238 @@ struct ConversationMessageDisclosure: View {
                     allowsRemoteContent: allowsRemoteContent,
                     openAttachment: openAttachment
                 )
-                .transition(.opacity)
             }
+            #if os(macOS)
+            // The body starts on the sender's name, past the avatar, as Superhuman's does.
+            .padding(.leading, Self.bodyIndent)
+            #endif
         }
+        #if os(macOS)
+        .padding(PlainpostTokens.Shell.readerCardPadding)
+        #else
         .padding(14)
-        .mailPanel(cornerRadius: 14)
+        .plainpostSurface(.panel)
+        #endif
         .readerPanelLayoutProbe("reader-message-panel")
-        .onChange(of: isSelected) { _, selected in
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                isExpanded = ConversationExpansionPolicy.startsExpanded(
-                    isSelected: selected,
-                    isOnlyMessage: isOnlyMessage
-                )
+    }
+
+    /// The sender's card, from the name or the avatar; nil where the reader's host shows none.
+    private var openSenderContact: (() -> Void)? {
+        guard let showContact = people.showContact else { return nil }
+        let contact = MessageRecipients(message: message, ownAddresses: ownAddresses).senderContact
+        return { showContact(contact) }
+    }
+
+    #if os(macOS)
+    /// Who sent it over "to Me", then the same quiet reply and "…" on every message and the
+    /// date. The name and the avatar open the sender's contact card in the Contact pane; "to …"
+    /// opens the People popover on itself.
+    private var header: some View {
+        let recipients = MessageRecipients(message: message, ownAddresses: ownAddresses)
+        // The avatar, reply, "…" and date centre on the line between the name and "to …".
+        return HStack(alignment: .messageHeaderNameLine, spacing: 8) {
+            HStack(alignment: .messageHeaderNameLine, spacing: Self.avatarSpacing) {
+                Button { openSenderContact?() } label: {
+                    MailSenderAvatar(
+                        sender: message.sender,
+                        displayName: message.senderDisplayName,
+                        size: Self.avatarSize,
+                        // The contact column's pale tint, the letter in the hue: one avatar style app-wide.
+                        style: .tinted
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(MessagePeopleCopy.nameHint)
+                // VoiceOver has the name's button for the same card.
+                .accessibilityHidden(true)
+
+                // Sibling buttons, not one inside another: the name opens the sender's card, the
+                // line under it everyone on the message.
+                VStack(alignment: .leading, spacing: 1) {
+                    Button { openSenderContact?() } label: {
+                        Text(senderName)
+                            .font(PlainpostTokens.Typography.headline)
+                            .foregroundStyle(PlainpostTokens.Palette.primaryText)
+                            .lineLimit(1)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(MessagePeopleCopy.nameHint)
+                    .accessibilityHint(MessagePeopleCopy.nameHint)
+                    .accessibilityIdentifier("conversation.message.sender")
+                    // With no line under the name, everything centres on the name itself.
+                    .alignmentGuide(.messageHeaderNameLine) {
+                        recipients.summary == nil ? $0[VerticalAlignment.center] : $0[.bottom]
+                    }
+                    if let summary = recipients.summary {
+                        Button { showsPeople = true } label: {
+                            Text(summary)
+                                .font(PlainpostTokens.Typography.footnote)
+                                .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(MessagePeopleCopy.recipientsHint)
+                        .accessibilityHint(MessagePeopleCopy.recipientsHint)
+                        .accessibilityIdentifier("conversation.message.recipients-summary")
+                        .popover(isPresented: $showsPeople, arrowEdge: .bottom) {
+                            MessagePeopleList(recipients: recipients, open: { contact in
+                                showsPeople = false
+                                people.showContact?(contact)
+                            })
+                        }
+                    }
+                }
+                .frame(minWidth: 0, alignment: .leading)
+                .layoutPriority(1)
+
+                Spacer(minLength: 8)
             }
-        }
-        .onChange(of: message.id) {
-            isExpanded = ConversationExpansionPolicy.startsExpanded(
-                isSelected: isSelected,
-                isOnlyMessage: isOnlyMessage
-            )
+
+            // Reply and "…" sit before the date, so the date ends on the card's trailing edge:
+            // one right-aligned time column down the thread (r9, r11).
+            HStack(spacing: 4) {
+                replyControl
+                if !menuEntries.isEmpty {
+                    MessageActionsMenu(messageID: message.id, entries: menuEntries, perform: performMenuAction)
+                        .equatable()
+                }
+            }
+            .fixedSize()
+
+            // "Today 00:52": the long form on hover.
+            let date = message.threadDateLabel()
+            if !date.isEmpty {
+                Text(date)
+                    .font(PlainpostTokens.Typography.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.leading, 4)
+                    .help(message.fullDateLabel)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
-    private var disclosureChevron: some View {
-        Image(systemName: "chevron.right")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.tertiary)
-            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+    /// Reply to this message: its menu's Reply, so every card replies to its own message.
+    @ViewBuilder
+    private var replyControl: some View {
+        if let reply = menuEntries.first(where: { $0.action == .reply }) {
+            Button { performMenuAction(.reply) } label: {
+                PlainpostIconGlyph(systemImage: "arrowshape.turn.up.left")
+            }
+            .buttonStyle(.plain)
+            .plainpostIconControl(.tile)
+            .disabled(!reply.isEnabled)
+            .help(reply.disabledReason ?? "Reply")
+            .accessibilityLabel("Reply")
+            .accessibilityIdentifier("conversation.message.reply.\(message.id)")
+        } else if allowsReply {
+            Button(action: openComposer) {
+                PlainpostIconGlyph(systemImage: "arrowshape.turn.up.left")
+            }
+            .buttonStyle(.plain)
+            .plainpostIconControl(.tile)
+            .help("Reply")
+            .accessibilityLabel("Reply")
+            .accessibilityIdentifier("conversation.message.reply.\(message.id)")
+        }
+    }
+    #else
+    /// The iPad's panel header (the iPhone reads conversations in `MobileThreadReader`): the
+    /// sender, whose name opens their card, then the date, reply and "…".
+    private var header: some View {
+        HStack(alignment: .center, spacing: 8) {
+            MailSenderAvatar(sender: message.sender, displayName: message.senderDisplayName, size: 34)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Button { openSenderContact?() } label: {
+                    Text(senderName).font(.headline).lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(MessagePeopleCopy.nameHint)
+                .accessibilityIdentifier("conversation.message.sender")
+                Text(MailSenderDisplay.address(message.sender))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !message.dateLabel.isEmpty {
+                Text(message.dateLabel).font(.caption).foregroundStyle(.secondary).fixedSize()
+            }
+            if allowsReply {
+                ToolbarIcon("arrowshape.turn.up.left", "Reply", action: openComposer)
+            }
+            if !menuEntries.isEmpty {
+                MessageActionsMenu(messageID: message.id, entries: menuEntries, perform: performMenuAction)
+                    .equatable()
+            }
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+extension EnvironmentValues {
+    /// Set on each section of the reader's card stack (`ReaderCardStack`): which of the card's
+    /// rounded edges it touches. Nil outside the stack, where a reply card draws its own card.
+    @Entry var readerStackEdges: ReaderStackEdges? = nil
+}
+
+extension ReaderStackEdges {
+    /// The section's outline: the card's corners where it touches the card's top or bottom.
+    var shape: UnevenRoundedRectangle {
+        let radius = PlainpostTokens.Radius.card
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top ? radius : 0, bottomLeadingRadius: bottom ? radius : 0,
+            bottomTrailingRadius: bottom ? radius : 0, topTrailingRadius: top ? radius : 0,
+            style: .continuous
+        )
     }
 }
+
+/// The reader's one card around the thread: the card surface, its 1 pt stroke and soft shadow.
+/// The shadow sits on the card's shape only, never on the web views inside it.
+struct ReaderCardStackChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .plainpostSurface(.card)
+            .readerPanelLayoutProbe("reader-card-stack")
+    }
+}
+
+/// The 1 pt hairline between two sections of the card stack.
+struct ReaderStackDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(PlainpostTokens.Palette.stackDivider)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The inline reply (or its Continue Draft or Auto Draft) as the stack's section: clipped to the
+/// card's corners where it ends the card. It draws no card of its own here (`readerStackEdges`).
+/// No accent rule down its edge: on the card's border it read as a clipped border in r5 and r6
+/// (all three r6 reviewers); the header's semibold "Draft" already marks the reply as the user's.
+struct ReaderStackComposerSection: View {
+    let content: AnyView
+    @Environment(\.readerStackEdges) private var edges
+
+    var body: some View {
+        content
+            .clipShape((edges ?? .all).shape)
+            .readerPanelLayoutProbe("reader-stack-reply")
+    }
+}
+
+#endif
 
 struct RemoteImagesBanner: View {
     let blockedCount: Int
@@ -1482,66 +1063,48 @@ struct RemoteImagesBanner: View {
         self.dismiss = dismiss
     }
 
+    /// The Mac drops the ✕ once images load (the line clears with the next message); the iPhone's
+    /// reader keeps it, so "Remote images loaded." can be put away.
+    static func offersDismiss(imagesLoaded: Bool) -> Bool {
+        #if os(iOS)
+        true
+        #else
+        !imagesLoaded
+        #endif
+    }
+
     var body: some View {
         Group {
             if isDismissed {
                 Color.clear
                     .accessibilityHidden(true)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: imagesLoaded ? "checkmark.circle.fill" : "photo")
-                            .foregroundStyle(imagesLoaded ? MailDesign.accentTeal : MailDesign.secondaryText)
-                        Text(statusText)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        #if os(macOS)
-                        if !imagesLoaded {
-                            Button("Show images", action: showImages)
-                                .buttonStyle(.bordered)
-                                .font(.caption.weight(.semibold))
-                                .controlSize(.small)
-                                .accessibilityHint("Loads remote images for this message.")
-                            Button(action: dismiss) {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 12, weight: .semibold))
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(MailDesign.secondaryText)
-                            .frame(width: 26, height: 26)
-                            .help("Dismiss remote image warning")
-                            .accessibilityLabel("Dismiss remote image warning")
-                        }
-                        #else
-                        Button(action: dismiss) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 12, weight: .semibold))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(MailDesign.secondaryText)
-                        .frame(width: 26, height: 26)
-                        .help("Dismiss remote image warning")
-                        .accessibilityLabel("Dismiss remote image warning")
-                        #endif
-                    }
-                    #if os(iOS)
+                // One notice on both apps: the Mac keeps its buttons on the text's row, the
+                // iPhone's narrower reader puts Show images under the words.
+                PlainpostNotice(
+                    imagesLoaded ? .info : .neutral,
+                    message: statusText,
+                    systemImage: imagesLoaded ? "checkmark.circle.fill" : "photo",
+                    actionsPlacement: Self.actionsPlacement,
+                    dismiss: Self.offersDismiss(imagesLoaded: imagesLoaded) ? dismiss : nil,
+                    dismissLabel: "Dismiss remote image warning"
+                ) {
                     if !imagesLoaded {
                         Button("Show images", action: showImages)
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.plainpost(.secondary, size: .small))
                             .accessibilityHint("Loads remote images for this message.")
-                            .padding(.leading, 26)
                     }
-                    #endif
                 }
-                .font(.callout)
-                .foregroundStyle(MailDesign.secondaryText)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .mailControlBackground(cornerRadius: MailDesign.Radius.control)
             }
         }
         .frame(minHeight: 44)
     }
+
+    #if os(macOS)
+    private static let actionsPlacement: PlainpostNoticeActionsPlacement = .trailing
+    #else
+    private static let actionsPlacement: PlainpostNoticeActionsPlacement = .below
+    #endif
 
     private var statusText: String {
         if imagesLoaded {
@@ -1558,19 +1121,91 @@ private struct InlineImageTaskID: Equatable {
     let html: String
 }
 
-/// Reads the image parts a message's HTML names by `cid:`.
+/// Reads the image parts a message's HTML names by `cid:`, and downloads the ones its account's sync left for
+/// later (issue #60: an inline image over 1 MiB arrives when its message is opened).
 struct InlineImagePartsLoader {
     let load: @MainActor (String) -> [InlineImagePart]
+    /// Downloads the message's waiting inline images; true when `load` is worth calling again.
+    var download: @MainActor (String) async -> Bool = { _ in false }
+
+    init(load: @escaping @MainActor (String) -> [InlineImagePart],
+         download: @escaping @MainActor (String) async -> Bool = { _ in false }) {
+        self.load = load
+        self.download = download
+    }
+
+    @MainActor
+    init(_ session: MailSession) {
+        self.init(load: session.loadInlineImages, download: session.downloadInlineImages)
+    }
+
+    /// Shows `html` with its `cid:` images: `show` gets the body with the images this device holds, a grey box
+    /// where one waits for its download; then, once the waiting ones arrived, the body with them too. `show` is
+    /// not called when nothing resolves, and never after the task is cancelled.
+    @MainActor
+    func resolve(html: String, messageID: String, show: @MainActor (String) -> Void) async {
+        guard InlineImageResolver.references(in: html) else { return }
+        var parts = load(messageID)
+        var shown = html
+        for pass in 0 ..< 2 {
+            guard !parts.isEmpty else { return }
+            let resolved = await Task.detached(priority: .userInitiated) { [parts] in
+                InlineImageResolver.resolve(html: html, parts: parts)
+            }.value
+            guard !Task.isCancelled else { return }
+            if resolved != shown {
+                shown = resolved
+                show(resolved)
+            }
+            guard pass == 0, parts.contains(where: \.isPending), await download(messageID), !Task.isCancelled else { return }
+            parts = load(messageID)
+        }
+    }
+}
+
+/// Reads the large body a message's open left unread, once the reader scrolls to the message (client-runtime C3,
+/// P4): the session swaps the whole message into the shown conversation. Both apps' readers set it.
+struct MessageBodyLoader {
+    let load: @MainActor (String) async -> Void
+
+    init(load: @escaping @MainActor (String) async -> Void = { _ in }) {
+        self.load = load
+    }
+
+    @MainActor
+    init(_ session: MailSession) {
+        self.init(load: { [weak session] in await session?.inboxSnapshot.loadBody(ofMessage: $0) })
+    }
+}
+
+private struct MessageBodyLoaderKey: EnvironmentKey {
+    static let defaultValue = MessageBodyLoader()
 }
 
 private struct InlineImagePartsKey: EnvironmentKey {
-    static let defaultValue = InlineImagePartsLoader { _ in [] }
+    static let defaultValue = InlineImagePartsLoader(load: { _ in [] })
 }
 
 extension EnvironmentValues {
     var inlineImageParts: InlineImagePartsLoader {
         get { self[InlineImagePartsKey.self] }
         set { self[InlineImagePartsKey.self] = newValue }
+    }
+
+    var messageBodyLoader: MessageBodyLoader {
+        get { self[MessageBodyLoaderKey.self] }
+        set { self[MessageBodyLoaderKey.self] = newValue }
+    }
+}
+
+/// What a message block's body tasks run for: the message, and whether its large body has arrived.
+struct MessageBodyTaskID: Equatable {
+    let messageID: String
+    let awaitsBody: Bool
+
+    init(_ message: ThreadMessageModel) {
+        messageID = message.id
+        awaitsBody = message.awaitsBody
     }
 }
 
@@ -1580,31 +1215,48 @@ struct ThreadMessageBlock: View {
     let allowsRemoteContent: Bool
     let openAttachment: (MailAttachment) async -> Void
     /// The plain-text body's font. The iPhone conversation passes a text style so the body
-    /// follows Dynamic Type; everywhere else keeps the fixed 15 pt.
+    /// follows Dynamic Type; everywhere else keeps the reader body's fixed 15 pt.
     let plainTextFont: Font
+    /// Folds the quoted history under an HTML reply behind "…", as the iPhone conversation
+    /// does for plain text.
+    let foldsQuotedHistory: Bool
     @State private var htmlContentHeight: CGFloat = 180
     @State private var deferredRenderedBody: RenderedEmailBody?
     /// The HTML with its `cid:` images swapped for the message's own parts.
     @State private var inlineResolved: (source: String, html: String)?
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.inlineImageParts) private var inlineImageParts
+    @Environment(\.messageBodyLoader) private var messageBodyLoader
 
     init(
         message: ThreadMessageModel,
         displayedBody: RenderedEmailBody? = nil,
         allowsRemoteContent: Bool = false,
         openAttachment: @escaping (MailAttachment) async -> Void = { _ in },
-        plainTextFont: Font = .system(size: 15)
+        plainTextFont: Font = PlainpostTokens.Typography.readerBody,
+        foldsQuotedHistory: Bool = false
     ) {
         self.message = message
         self.displayedBody = displayedBody ?? message.renderedBodySnapshot
         self.allowsRemoteContent = allowsRemoteContent
         self.openAttachment = openAttachment
         self.plainTextFont = plainTextFont
+        self.foldsQuotedHistory = foldsQuotedHistory
         // A message rendered before shows its HTML, at its last height, on the first frame.
         _deferredRenderedBody = State(initialValue: Self.cachedRenderedBody(for: message))
         _htmlContentHeight = State(initialValue: HTMLMessageHeightCache.height(for: message.id) ?? 180)
     }
+
+    /// The Mac reads at the reader body's 1.5 line height (`readerBodyLineSpacing`); the
+    /// iPhone keeps its looser 6 pt under Dynamic Type.
+    /// What the reader shows for a message with nothing in its body (both apps).
+    static let emptyBodyNotice = "This message has no text."
+
+    #if os(macOS)
+    static let plainTextLineSpacing = PlainpostTokens.Typography.readerBodyLineSpacing
+    #else
+    static let plainTextLineSpacing: CGFloat = 6
+    #endif
 
     private static func cachedRenderedBody(for message: ThreadMessageModel) -> RenderedEmailBody? {
         message.deferredBody.flatMap {
@@ -1615,28 +1267,45 @@ struct ThreadMessageBlock: View {
     @ViewBuilder
     var body: some View {
         Group {
-            if resolvedDisplayedBody.kind == .html,
+            if message.awaitsBody {
+                // A message the open didn't land on reads its large body now that it shows.
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 80)
+                    .accessibilityLabel("Loading message")
+                    .accessibilityIdentifier("mailbox.reader.bodyLoading")
+            } else if bodyIsReady, !resolvedDisplayedBody.hasVisibleContent {
+                // A subject-only message: say so rather than draw an empty card.
+                noTextLine
+            } else if resolvedDisplayedBody.kind == .html,
                let html = resolvedDisplayedBody.safeHTML {
+                // A page that renders nothing (its only content hidden by the sender's own
+                // stylesheet, or a tracking pixel) reports height 0: the notice stands in for the
+                // card, and the page stays loaded, unseen, so a wider reader that shows it again
+                // brings the card back.
+                let rendersNothing = htmlContentHeight == 0
+                if rendersNothing { noTextLine }
                 HTMLMessageView(
                     html: inlineResolved?.source == html ? inlineResolved?.html ?? html : html,
                     allowsRemoteContent: allowsRemoteContent,
+                    foldsQuotedHistory: foldsQuotedHistory,
                     contentHeight: $htmlContentHeight
                 )
                 .task(id: InlineImageTaskID(messageID: message.id, html: html)) {
-                    guard InlineImageResolver.references(in: html) else { return }
-                    let parts = inlineImageParts.load(message.id)
-                    guard !parts.isEmpty else { return }
-                    let resolved = await Task.detached(priority: .userInitiated) {
-                        InlineImageResolver.resolve(html: html, parts: parts)
-                    }.value
-                    guard !Task.isCancelled, resolved != html else { return }
-                    inlineResolved = (html, resolved)
+                    await inlineImageParts.resolve(html: html, messageID: message.id) { resolved in
+                        inlineResolved = (html, resolved)
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: htmlContentHeight)
-                .background(MailDesign.workArea)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(MailDesign.strokeStrong))
+                .background(PlainpostTokens.Palette.canvas)
+                .clipShape(RoundedRectangle(cornerRadius: PlainpostTokens.Radius.control))
+                .overlay {
+                    if !rendersNothing {
+                        RoundedRectangle(cornerRadius: PlainpostTokens.Radius.control).stroke(PlainpostTokens.Palette.strongHairline)
+                    }
+                }
+                .opacity(rendersNothing ? 0 : 1)
+                .accessibilityHidden(rendersNothing)
                 .onChange(of: message.id) {
                     htmlContentHeight = HTMLMessageHeightCache.height(for: message.id) ?? 180
                 }
@@ -1646,27 +1315,26 @@ struct ThreadMessageBlock: View {
             } else {
                 Text(resolvedDisplayedBody.safeText)
                     .font(plainTextFont)
-                    .lineSpacing(6)
-                    .foregroundStyle(MailDesign.primaryText)
+                    .lineSpacing(Self.plainTextLineSpacing)
+                    .foregroundStyle(PlainpostTokens.Palette.primaryText)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !message.attachments.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Attachments").font(.headline)
-                    ForEach(message.attachments, id: \.id) { attachment in
-                        Button {
-                            Task { await openAttachment(attachment) }
-                        } label: {
-                            Label(attachment.filename, systemImage: "paperclip")
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityLabel("Open attachment \(attachment.filename)")
-                    }
-                }
+            if case let files = MailAttachment.files(message.attachments), !files.isEmpty {
+                AttachmentPreviewGrid(
+                    attachments: files,
+                    loadsPreviews: bodyIsReady,
+                    openAttachment: openAttachment
+                )
+                .padding(.top, 4)
             }
         }
-        .task(id: message.id) {
+        .task(id: MessageBodyTaskID(message)) {
+            if message.awaitsBody {
+                deferredRenderedBody = nil
+                await messageBodyLoader.load(message.id)
+                return
+            }
             guard let deferredBody = message.deferredBody else {
                 deferredRenderedBody = nil
                 return
@@ -1676,15 +1344,34 @@ struct ThreadMessageBlock: View {
                 return
             }
             deferredRenderedBody = nil
+            let started = ContinuousClock.now
             let renderedBody = await DeferredEmailBodyRenderStore.shared.render(
                 messageID: message.id,
                 input: deferredBody
             )
+            notificationOpenLogger.notice("reader_body_rendered html=\(renderedBody.kind == .html, privacy: .public) elapsed=\(started.duration(to: .now).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
             guard !Task.isCancelled else {
                 return
             }
             deferredRenderedBody = renderedBody
         }
+    }
+
+    /// "This message has no text.", unless the message's files are its content.
+    @ViewBuilder
+    private var noTextLine: some View {
+        if MailAttachment.files(message.attachments).isEmpty {
+            Text(Self.emptyBodyNotice)
+                .font(plainTextFont)
+                .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("mailbox.reader.emptyBody")
+        }
+    }
+
+    /// The body has rendered, so attachment thumbnails may start loading behind it.
+    private var bodyIsReady: Bool {
+        !message.awaitsBody && (message.deferredBody == nil || deferredRenderedBody != nil)
     }
 
     private var resolvedDisplayedBody: RenderedEmailBody {
@@ -1755,32 +1442,24 @@ private final class ReaderPanelLayoutProbeView: NSView {
 }
 #endif
 
-struct AutomatedReplyAdvisory: View {
-    var body: some View {
-        Label(
-            "This automated sender may not monitor replies.",
-            systemImage: "bell.badge"
-        )
-        .font(.callout.weight(.medium))
-        .foregroundStyle(MailDesign.secondaryText)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-        .mailPanel(cornerRadius: 12)
-        .accessibilityLabel(Text("This automated sender may not monitor replies."))
+/// The reply area's note when replying won't reach anyone: an automated sender, or a message
+/// with no usable reply address. One notice on both apps.
+enum ReplyAreaNotice: Equatable {
+    case automatedSender
+    case replyUnavailable
+
+    var message: String {
+        switch self {
+        case .automatedSender: "This automated sender may not monitor replies."
+        case .replyUnavailable: "Reply is unavailable because this message has no usable reply address."
+        }
     }
 }
 
-struct ReplyUnavailableNotice: View {
+struct ReplyAreaNoticeView: View {
+    let notice: ReplyAreaNotice
+
     var body: some View {
-        Label(
-            "Reply is unavailable because this message has no usable reply address.",
-            systemImage: "bell.badge"
-        )
-        .font(.callout.weight(.medium))
-        .foregroundStyle(MailDesign.secondaryText)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-        .mailPanel(cornerRadius: 12)
-        .accessibilityLabel(Text("Reply is unavailable because this message has no usable reply address."))
+        PlainpostNotice(.neutral, message: notice.message, systemImage: "bell.badge")
     }
 }

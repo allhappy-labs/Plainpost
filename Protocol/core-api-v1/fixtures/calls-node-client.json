@@ -1,0 +1,673 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The Node clients' lifecycle, one per live membership (Spec A phase 6, P6-h0; #76; phase 6 plan, decisions 1, 4 and 18): NodeClientStart, NodeClientStop, NodeClientSetVaultOpen, NodeMirrorWake, NodeMirrorPassBefore and NodeMirrorPasses. These pin what a fresh core answers: the role (a reader core refuses every NodeClient* and NodeMirror* request), submit only for the requests that wait on the client's loops, the bounds and the answers with no client running. A start, its loops, a pass and the events need a host's custody and a Node: core/ffi's submit_node_client_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "node-client-start-reader-forbidden",
+      "doc": "The Node client runs in the writer core: a reader core refuses NodeClientStart (decision 1; a reader never runs it).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "policy": "device",
+                "foregroundOnly": true,
+                "mirrorWindow": true,
+                "nodeID": "40000000-0000-4000-8000-000000000917"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-client-stop-reader-forbidden",
+      "doc": "The Node client runs in the writer core: a reader core refuses NodeClientStop (decision 1; a reader never runs it).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStop"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-client-set-vault-open-reader-forbidden",
+      "doc": "The Node client runs in the writer core: a reader core refuses NodeClientSetVaultOpen (decision 1; a reader never runs it).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientSetVaultOpen",
+            "vaultOpen": true,
+            "lockdown": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-mirror-wake-reader-forbidden",
+      "doc": "The Node client runs in the writer core: a reader core refuses NodeMirrorWake (decision 1; a reader never runs it).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorWake",
+            "urgent": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-mirror-pass-before-reader-forbidden",
+      "doc": "The Node client runs in the writer core: a reader core refuses NodeMirrorPassBefore (decision 1; a reader never runs it).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPassBefore",
+            "deadline": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-mirror-passes-reader-forbidden",
+      "doc": "The Node client runs in the writer core: a reader core refuses NodeMirrorPasses (decision 1; a reader never runs it).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPasses"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-client-start-call-unsupported",
+      "doc": "NodeClientStart may wait on the client's loops: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "policy": "device",
+                "foregroundOnly": true,
+                "mirrorWindow": true,
+                "nodeID": "40000000-0000-4000-8000-000000000917"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "node-client-stop-call-unsupported",
+      "doc": "NodeClientStop may wait on the client's loops: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeClientStop"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "node-mirror-pass-before-call-unsupported",
+      "doc": "NodeMirrorPassBefore may wait on the client's loops: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPassBefore",
+            "deadline": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "node-client-stop-never-started",
+      "doc": "Stopping a client that was never started changes nothing: stopped false.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStop"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeClientStopResult",
+          "stopped": false
+        }
+      }
+    },
+    {
+      "id": "node-client-set-vault-open-call",
+      "doc": "NodeClientSetVaultOpen is local: call or submit.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeClientSetVaultOpen",
+            "vaultOpen": true,
+            "lockdown": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeClientSetVaultOpenResult"
+        }
+      }
+    },
+    {
+      "id": "node-mirror-wake-stopped",
+      "doc": "Without a running client a wake does nothing: running false.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorWake",
+            "urgent": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeMirrorWakeResult",
+          "running": false
+        }
+      }
+    },
+    {
+      "id": "node-mirror-passes-stopped",
+      "doc": "Without a running client: not running, no pass.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPasses"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeMirrorPassesResult",
+          "running": false,
+          "inFlight": false,
+          "finished": 0
+        }
+      }
+    },
+    {
+      "id": "node-mirror-pass-before-never-started",
+      "doc": "No client was ever started: no Node to pass with, passed false.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPassBefore",
+            "deadline": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeMirrorPassBeforeResult",
+          "passed": false
+        }
+      }
+    },
+    {
+      "id": "node-client-start-empty-node-account",
+      "doc": "config.nodeAccountID is 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "",
+                "policy": "device",
+                "nodeID": "40000000-0000-4000-8000-000000000917"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-client-start-unknown-policy",
+      "doc": "config.policy is production or device.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "policy": "sometimes",
+                "nodeID": "40000000-0000-4000-8000-000000000917"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-mirror-pass-before-negative-deadline",
+      "doc": "deadline is Unix seconds, at least 0.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPassBefore",
+            "deadline": -1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "debug-route-node-to-host",
+      "doc": "P6-h1: with debugHooks a core routes its Node lanes for the host to its host (DebugNodeHTTP); answers Accepted.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugRouteNodeToHost",
+            "host": "node.example.ts.net"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        }
+      }
+    },
+    {
+      "id": "debug-route-node-to-host-needs-debug-hooks",
+      "doc": "Without debugHooks it is debug_disabled, as every Debug* request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugRouteNodeToHost",
+            "host": "node.example.ts.net"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "node-client-start-empty-configs",
+      "doc": "#76: configs names every live membership; an empty list starts nothing and stops (and forgets) every client: none was held.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": []
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeClientStartResult",
+          "started": [],
+          "stopped": []
+        }
+      }
+    },
+    {
+      "id": "node-client-start-missing-node-id",
+      "doc": "#76: each config names its membership's Node (nodeID): the client's supervisor, mirror and router sessions serve the accounts whose source names it.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "policy": "device"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-client-start-same-node-account-twice",
+      "doc": "#76: one client per membership: two configs under one nodeAccountID are refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "nodeID": "40000000-0000-4000-8000-000000000917",
+                "policy": "device",
+                "foregroundOnly": true,
+                "mirrorWindow": true
+              },
+              {
+                "nodeAccountID": "node-account-1",
+                "nodeID": "40000000-0000-4000-8000-000000000918",
+                "policy": "device",
+                "foregroundOnly": true,
+                "mirrorWindow": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-client-start-same-node-twice",
+      "doc": "#76: one client per Node: two memberships naming one Node (compared without case) are refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "nodeID": "40000000-0000-4000-8000-000000000917",
+                "policy": "device",
+                "foregroundOnly": true,
+                "mirrorWindow": true
+              },
+              {
+                "nodeAccountID": "node-account-2",
+                "nodeID": "40000000-0000-4000-8000-000000000917",
+                "policy": "device",
+                "foregroundOnly": true,
+                "mirrorWindow": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-client-start-config-request-shape",
+      "doc": "#76: the single-client shape (config) is gone: configs is the request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "config": {
+              "nodeAccountID": "node-account-1",
+              "nodeID": "40000000-0000-4000-8000-000000000917",
+              "policy": "device",
+              "foregroundOnly": true,
+              "mirrorWindow": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-mirror-pass-before-unknown-client",
+      "doc": "#76: nodeAccountID names one client; one that was never started has no Node to pass with: passed false.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPassBefore",
+            "deadline": 1,
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeMirrorPassBeforeResult",
+          "passed": false
+        }
+      }
+    },
+    {
+      "id": "node-mirror-passes-one-client-stopped",
+      "doc": "#76: NodeMirrorPasses of one client that doesn't run: not running, no pass.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPasses",
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeMirrorPassesResult",
+          "running": false,
+          "inFlight": false,
+          "finished": 0
+        }
+      }
+    },
+    {
+      "id": "node-mirror-passes-empty-node-account",
+      "doc": "nodeAccountID is 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMirrorPasses",
+            "nodeAccountID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-client-start-unknown-audience",
+      "doc": "#76: config.audience is personal or team (absent: personal).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "nodeID": "40000000-0000-4000-8000-000000000917",
+                "audience": "everyone",
+                "policy": "device"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

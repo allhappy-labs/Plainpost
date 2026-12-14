@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/codegen-selftest-v1/actions.schema.json",
+  "title": "protocol-codegen action-catalogue self-test",
+  "$comment": "Not a wire format, and not mail-actions-v1: its own codegen family (codegen-selftest-actions-v1, CodegenSelftestActions.swift, protocol/gen/codegenselftestactions) so that selftest.schema.json can $ref it across families, the way core-api-v1's PerformAction will $ref mail-actions-v1. Each action $def carries an x-plainpost-action annotation; fixtures/catalog.json pins the catalogue table both sides generate from them, and fixtures/roundtrip.json decodes the actions through selftest.schema.json's perform. It covers every catalogue field: each capability, read qualifiers, core and shell effects, every target kind (with and without max), both confirm values and each undo kind (with and without windowSeconds).",
+  "$defs": {
+    "messageID": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "archive": {
+      "x-plainpost-action": {
+        "id": "mail.archive", "toolName": "archive", "capability": "change", "effect": "core",
+        "targets": { "kind": "messages", "max": 500 }, "confirm": "policy",
+        "undo": { "kind": "inverse" }, "readsUntrusted": false
+      },
+      "type": "object", "additionalProperties": false, "required": ["kind", "messageIDs"],
+      "properties": {
+        "kind": { "const": "mail.archive" },
+        "messageIDs": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "#/$defs/messageID" } },
+        "shownIn": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    },
+    "readMessage": {
+      "x-plainpost-action": {
+        "id": "read.message", "toolName": "read_message", "capability": "read", "qualifiers": ["body", "attachments"],
+        "effect": "core", "targets": { "kind": "messages", "max": 1 }, "confirm": "policy",
+        "undo": { "kind": "none" }, "readsUntrusted": true
+      },
+      "type": "object", "additionalProperties": false, "required": ["kind", "messageID"],
+      "properties": {
+        "kind": { "const": "read.message" },
+        "messageID": { "$ref": "#/$defs/messageID" }
+      }
+    },
+    "sendDraft": {
+      "x-plainpost-action": {
+        "id": "draft.send", "toolName": "send_draft", "capability": "send", "effect": "core",
+        "targets": { "kind": "draft", "max": 1 }, "confirm": "always",
+        "undo": { "kind": "cancel", "windowSeconds": 30 }, "readsUntrusted": false
+      },
+      "type": "object", "additionalProperties": false, "required": ["kind", "draftID", "expectedHash"],
+      "properties": {
+        "kind": { "const": "draft.send" },
+        "draftID": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "expectedHash": { "type": "string", "minLength": 64, "maxLength": 64 }
+      }
+    },
+    "createDraft": {
+      "x-plainpost-action": {
+        "id": "draft.create", "toolName": "create_draft", "capability": "draft", "effect": "core",
+        "targets": { "kind": "account", "max": 1 }, "confirm": "policy",
+        "undo": { "kind": "inverse", "windowSeconds": 600 }, "readsUntrusted": false
+      },
+      "type": "object", "additionalProperties": false, "required": ["kind", "accountID"],
+      "properties": {
+        "kind": { "const": "draft.create" },
+        "accountID": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "subject": { "type": "string", "maxLength": 998 }
+      }
+    },
+    "erase": {
+      "x-plainpost-action": {
+        "id": "mail.erase", "toolName": "erase", "capability": "erase", "effect": "core",
+        "targets": { "kind": "messages", "max": 500 }, "confirm": "always",
+        "undo": { "kind": "none" }, "readsUntrusted": false
+      },
+      "type": "object", "additionalProperties": false, "required": ["kind", "messageIDs"],
+      "properties": {
+        "kind": { "const": "mail.erase" },
+        "messageIDs": { "type": "array", "minItems": 1, "maxItems": 500, "items": { "$ref": "#/$defs/messageID" } }
+      }
+    },
+    "search": {
+      "x-plainpost-action": {
+        "id": "ui.search", "toolName": "show_search", "capability": "read", "effect": "shell",
+        "targets": { "kind": "none" }, "confirm": "policy", "undo": { "kind": "none" }, "readsUntrusted": false
+      },
+      "type": "object", "additionalProperties": false, "required": ["kind", "query"],
+      "properties": {
+        "kind": { "const": "ui.search" },
+        "query": { "type": "string", "maxLength": 1024 }
+      }
+    },
+    "action": {
+      "$comment": "Closed: a server decodes actions, so an unknown one is refused.",
+      "oneOf": [
+        { "$ref": "#/$defs/archive" }, { "$ref": "#/$defs/readMessage" }, { "$ref": "#/$defs/sendDraft" },
+        { "$ref": "#/$defs/createDraft" }, { "$ref": "#/$defs/erase" }, { "$ref": "#/$defs/search" }
+      ]
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import Foundation
+import PlainpostAI
 import PlainpostAccounts
 import PlainpostCore
 import PlainpostDB
@@ -29,7 +30,8 @@ enum LocalOperationFailurePolicy {
         default:
             permanentCredentialFailure = false
         }
-        let permanent = error is PlainpostError || permanentCredentialFailure
+        let permanentAIFailure = (error as? RemoteAIError)?.failure.isPermanent == true
+        let permanent = error is PlainpostError || permanentCredentialFailure || permanentAIFailure
         let retryAt = !permanent && job.attempt < job.maxAttempts
             ? now.addingTimeInterval(retryDelay(attempt: job.attempt, jobID: job.id))
             : nil
@@ -88,7 +90,7 @@ enum LocalOperationFailurePolicy {
             message = "The mail server does not offer Google sign-in for this account."
         case MailCredentialError.reauthorizationRequired:
             code = "MAIL_REAUTHORIZATION_REQUIRED"
-            message = "Google sign-in for this account has expired. Choose Sign in again in Settings."
+            message = "This account’s sign-in has expired. Open the account in Settings to fix it."
         case MailCredentialError.oauthNotConfigured:
             code = "GOOGLE_OAUTH_NOT_CONFIGURED"
             message = "Google sign-in isn't available in this build."
@@ -116,6 +118,9 @@ enum LocalOperationFailurePolicy {
              CredentialVaultError.clientUnauthorized:
             code = "CREDENTIAL_ACCESS_DENIED"
             message = "Saved mail credentials are unavailable until the vault is repaired."
+        case let error as RemoteAIError:
+            code = error.failure.isPermanent ? "AI_PROVIDER_REJECTED" : "AI_PROVIDER_UNAVAILABLE"
+            message = error.failureMessage
         default:
             code = "OPERATION_FAILED"
             message = "The local operation failed and will be retried when safe."

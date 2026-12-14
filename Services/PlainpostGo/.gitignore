@@ -1,0 +1,6 @@
+# Binaries `go build ./cmd/...` leaves in this directory.
+/plainpost-api
+/plainpost-sync-node
+# ...and the binary `go build` leaves inside each command's own directory.
+/cmd/*/plainpost-*
+!/cmd/*/plainpost-*.go

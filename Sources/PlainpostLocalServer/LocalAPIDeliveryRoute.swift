@@ -36,6 +36,16 @@ public enum LocalAPIDeliveryState: String, Codable, Equatable, Sendable {
         case .sending, .approved, .pending: .waitingForNode
         }
     }
+
+    /// A finished approved-delivery job whose send request didn't read: never
+    /// `sent`, since the job finishing doesn't say the reply went. A Sync Node
+    /// account's answers waiting (its caller reads the request again while it
+    /// waits); any other's, or one whose account didn't read either, may have
+    /// been sent (`deliveryUncertain`, which the extension shows as such). Both
+    /// are never resent.
+    public static func completedDeliveryUnread(nodeBacked: Bool) -> LocalAPIDeliveryState {
+        nodeBacked ? .waitingForNode : .deliveryUncertain
+    }
 }
 
 public struct LocalAPIDeliveryResult: Codable, Equatable, Sendable {
@@ -72,97 +82,5 @@ public final class ReplySendRoute: LocalAPIRoute, @unchecked Sendable {
             idempotencyKey: request.parameters.idempotencyKey
         )
         return try encodeSuccess(requestID: requestID, result: result)
-    }
-}
-
-public actor BrowserReplyDeliveryService: BrowserReplyDelivering {
-    private static let idempotencyPrefix = "browser-send:"
-    private static let authorizationReason = "Direct reply authorized in Plainpost browser extension"
-
-    private let store: SQLiteMailStore
-    private let runtime: LocalOperationRuntime
-
-    public init(store: SQLiteMailStore, runtime: LocalOperationRuntime) {
-        self.store = store
-        self.runtime = runtime
-    }
-
-    public func send(
-        draftID: String,
-        expectedHash: String,
-        idempotencyKey: String
-    ) async throws -> LocalAPIDeliveryResult {
-        let jobKey = try normalizedJobKey(idempotencyKey)
-        let draft = try browserDraft(id: DraftID(draftID), store: store)
-        try requireHash(expectedHash, matches: draft)
-
-        let authorization: PlainpostApprovedDeliveryAuthorization
-        do {
-            authorization = try store.authorizeAndEnqueueApprovedDelivery(
-                draftID: draft.id,
-                expectedHash: expectedHash,
-                actor: browserActor,
-                reason: Self.authorizationReason,
-                idempotencyKey: jobKey,
-                requiredDraftIDPrefix: "drf_browser_"
-            )
-        } catch PlainpostError.validationFailed(let message) {
-            throw LocalAPIRouteError(code: .conflict, safeMessage: message)
-        } catch let error as PlainpostError {
-            throw routeError(for: error)
-        }
-        return try await receipt(for: authorization.job)
-    }
-
-    private func normalizedJobKey(_ idempotencyKey: String) throws -> String {
-        guard !idempotencyKey.isEmpty, idempotencyKey.utf8.count <= 128 else {
-            throw LocalAPIRouteError(
-                code: .invalidRequest,
-                safeMessage: "The idempotency key is invalid."
-            )
-        }
-        return Self.idempotencyPrefix + idempotencyKey
-    }
-
-    private func receipt(for job: PlainpostDurableJob) async throws -> LocalAPIDeliveryResult {
-        guard job.kind == .approvedDelivery,
-              let input = try? JSONDecoder().decode(
-                  PlainpostApprovalDecisionInput.self,
-                  from: Data(job.payloadJSON.utf8)
-              ) else {
-            throw LocalAPIRouteError(
-                code: .unavailable,
-                safeMessage: "The delivery receipt is unavailable."
-            )
-        }
-
-        let terminal: PlainpostDurableJob
-        switch job.state {
-        case .completed, .failed, .cancelled, .deliveryUncertain:
-            terminal = job
-        case .queued, .running, .paused:
-            terminal = try await runtime.runUntilTerminalState(jobID: job.id)
-        }
-
-        let state: LocalAPIDeliveryState
-        switch terminal.state {
-        case .completed:
-            let request = try? store.sendRequest(id: input.requestID)
-            state = request.map { LocalAPIDeliveryState.completedDelivery(requestStatus: $0.status) } ?? .sent
-        case .deliveryUncertain:
-            state = .deliveryUncertain
-        case .failed, .cancelled:
-            state = .failed
-        case .queued, .running, .paused:
-            throw LocalAPIRouteError(
-                code: .unavailable,
-                safeMessage: "The delivery is not yet complete."
-            )
-        }
-        return LocalAPIDeliveryResult(
-            requestID: input.requestID.rawValue,
-            jobID: terminal.id,
-            state: state
-        )
     }
 }

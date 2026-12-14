@@ -24,9 +24,7 @@ final class MailboxReadStateToggleTests: XCTestCase {
     func testToggleHitTargetOverlaysExistingIndicatorFootprint() {
         XCTAssertEqual(MailboxReadStateToggleLayout.hitTargetSize, 26)
         XCTAssertEqual(MailboxReadStateToggleLayout.actionPreviewSize, 20)
-        XCTAssertEqual(MailboxReadStateToggleLayout.indicatorFootprint, 5)
-        XCTAssertEqual(MailboxReadStateToggleLayout.horizontalOffset, -10.5)
-        XCTAssertEqual(MailboxReadStateToggleLayout.narrowVerticalOffset, 2.5)
+        XCTAssertEqual(MailboxReadStateToggleLayout.indicatorFootprint, 7)
     }
 
     @MainActor

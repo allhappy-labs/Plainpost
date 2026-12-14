@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/node-session-v1/vectors.schema.json",
+  "title": "node-session-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs for this family's new-style vector files (kind node-session-v1.vectors with cases). The older fixtures here keep their own shapes (node-session.schema.json, validate-acceptance.mjs). clock-skew-v1: how the client reads a Node answer that refused its signature, against the device clock (ENG-4).",
+  "$defs": {
+    "clock-skew-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "answer",
+        "deviceNow"
+      ],
+      "properties": {
+        "answer": {
+          "$comment": "The Node's answer: its status and, when type is set, the middleware's fixed two-member problem document {type, status}; date is its Date header as sent (absent: none).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            "type": {
+              "type": "string"
+            },
+            "date": {
+              "type": "string"
+            }
+          }
+        },
+        "deviceNow": {
+          "$comment": "The device clock when the answer arrived (RFC 3339 UTC).",
+          "type": "string"
+        }
+      }
+    },
+    "clock-skew-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "disposition"
+      ],
+      "properties": {
+        "disposition": {
+          "$comment": "authRejected: node-auth-rejected (the device left the Node or its key is wrong: reconnect). clockSkew: node-auth-rejected whose Date is more than 240 s off the device clock (fix the clock; it still counts as a refused signature). other: not a node-auth-rejected answer, whatever its Date.",
+          "enum": [
+            "authRejected",
+            "clockSkew",
+            "other"
+          ]
+        }
+      }
+    },
+    "handshake-v1.input": {
+      "$comment": "One call of a handshake rule; the fixture's description lists each rule's arguments.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule"
+      ],
+      "properties": {
+        "rule": {
+          "enum": [
+            "clientHeaders",
+            "admit",
+            "node",
+            "decodeFailure"
+          ]
+        },
+        "platform": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "features": {},
+        "nodeLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "clientLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "hosted": {
+          "type": "boolean"
+        },
+        "client": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        }
+      }
+    },
+    "handshake-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "type": "string"
+        },
+        "features": {
+          "type": "string"
+        },
+        "refused": {
+          "const": true
+        },
+        "answer": {
+          "enum": [
+            "served",
+            "invalid_request",
+            "client_update_required"
+          ]
+        },
+        "minimumProtocol": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "nodeLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "standing": {
+          "enum": [
+            "current",
+            "one_below",
+            "update_node"
+          ]
+        },
+        "failure": {
+          "enum": [
+            "update_client",
+            "invalid_response"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,48 +1,38 @@
 import Darwin
 import Foundation
 import XCTest
+import PlainpostCoreBridge
 import PlainpostBrowserIntegration
 import PlainpostCore
+import PlainpostCoreTestSupport
 import PlainpostDB
 import PlainpostLocalAPI
-import PlainpostLocalServer
+@testable import PlainpostLocalServer
 import PlainpostOperationRuntime
 import PlainpostOperations
+import PlainpostProtocolTypes
 import PlainpostSecrets
+import PlainpostServiceIPC
 import PlainpostTestSupport
 
 final class BrowserExtensionLocalAPITests: XCTestCase, @unchecked Sendable {
-    func testOverlappingIncrementalRoutesPerformOneLocalIMAPSync() async throws {
-        let fixture = try await BrowserExtensionLocalAPIFixture.make()
-        defer { XCTAssertNoThrow(try fixture.stop()) }
-        let loginCountBeforeSync = fixture.imap.loginAttempts.count
-        let route = IncrementalSyncAllRoute(
-            accountIDs: { [fixture.accountID] },
-            syncer: LocalOperationClient(runtime: fixture.runtime)
-        )
-
-        async let first = Self.invokeIncrementalSync(route)
-        async let second = Self.invokeIncrementalSync(route)
-        let results = try await [first, second]
-
-        XCTAssertEqual(results[0], results[1])
-        XCTAssertEqual(results[0].completedAccountIDs, [fixture.accountID.rawValue])
-        XCTAssertEqual(fixture.imap.loginAttempts.count, loginCountBeforeSync + 1)
-        let syncJobs = try fixture.store.jobs(limit: 100).filter { job in
-            guard let input = try? JSONDecoder().decode(
-                PlainpostInboxSyncInput.self,
-                from: Data(job.payloadJSON.utf8)
-            ) else { return false }
-            return input.accountID == fixture.accountID && input.scope == .incremental
-        }
-        XCTAssertEqual(syncJobs.count, 1)
+    override func setUp() {
+        super.setUp()
+        // Sends go through the process's core (ProviderTransportRuntime).
+        PlainpostCoreRuntime.startForTesting()
     }
 
+    /// The browser extension's local mail workflow through the native bridge's frames, each signed by the native
+    /// host's forwarder under the extension's grant and checked by the app's gate (agent-actions design, section 16):
+    /// unread list, open (a read, then the host's signed `mail.mark_read`, here applied by a stand-in core channel),
+    /// summary and AI draft (Ollama), and the reply send handed to the delivery service (the service's core sends it
+    /// since P4-g).
     func testLocalMailWorkflowThroughNativeBridgeFrames() async throws {
         let fixture = try await BrowserExtensionLocalAPIFixture.make()
         defer { XCTAssertNoThrow(try fixture.stop()) }
+        let channel = MarkingReadCoreChannel(store: fixture.store)
         let bridge = TestUnlockedNativeBridge(
-            socketURL: fixture.localAPISocketURL
+            socketURL: fixture.localAPISocketURL, channel: channel
         )
 
         let unread: LocalAPIUnreadListResult = try bridge.request(
@@ -58,19 +48,7 @@ final class BrowserExtensionLocalAPITests: XCTestCase, @unchecked Sendable {
         )
         XCTAssertTrue(opened.isSeen)
         XCTAssertTrue(try XCTUnwrap(fixture.store.messageSummary(id: fixture.messageID)).isSeen)
-
-        let mailboxFlagJob = try XCTUnwrap(
-            try fixture.store.job(
-                idempotencyKey: "mailbox-flag:\(fixture.accountID.rawValue):INBOX:1:1:\(fixture.messageID.rawValue):true"
-            )
-        )
-        _ = try await fixture.runtime.runUntilTerminal(jobID: mailboxFlagJob.id)
-        let imap = PlaintextIMAPClient(host: "127.0.0.1", port: fixture.imap.port)
-        try await imap.login(username: fixture.username, password: fixture.password)
-        _ = try await imap.selectMailbox("INBOX")
-        let remoteHeader = try await imap.fetchHeader(uid: 1)
-        XCTAssertTrue(remoteHeader.contains("\\Seen"))
-        await imap.disconnect()
+        XCTAssertEqual(channel.actors, [PlainpostCoreRequestPolicy.browserExtensionActor], "the read state is the extension's signed change")
 
         let summary: LocalAPISummaryResult = try bridge.request(
             method: .aiSummarize,
@@ -103,46 +81,27 @@ final class BrowserExtensionLocalAPITests: XCTestCase, @unchecked Sendable {
             parameters: sendParameters
         )
         XCTAssertEqual(delivery.state, .sent)
-        let acceptedAfterSend = await fixture.smtp.acceptedMessages()
-        XCTAssertEqual(acceptedAfterSend.count, 1)
+        let sends = await fixture.delivery.sends
+        XCTAssertEqual(sends, [.init(
+            draftID: aiDraft.id, expectedHash: aiDraft.contentHash, idempotencyKey: "browser-local-e2e-send"
+        )])
 
-        let replayed: LocalAPIDeliveryResult = try bridge.request(
-            method: .replySend,
-            parameters: sendParameters
+        // The MCP server reads an installed store (P5-cli): a fixture account's, its core file beside it.
+        let world = try CLIReadFixtureWorld()
+        defer { world.close() }
+        try await MCPTestPairing.pair(databaseURL: world.databaseURL, writer: world.writer)
+        let mcpOutputs = try MCPEmailReadProcess.invokeTwice(
+            messageID: CLIReadFixtureWorld.firstMessageID, arguments: ["mcp", "serve", "--db-path", world.databaseURL.path]
         )
-        XCTAssertEqual(replayed, delivery)
-        let acceptedAfterReplay = await fixture.smtp.acceptedMessages()
-        XCTAssertEqual(acceptedAfterReplay.count, 1)
-
-        let mcpOutputs = try MCPEmailReadProcess.invokeTwice(messageID: MessageID("msg_alice_1"))
         XCTAssertEqual(mcpOutputs.count, 2, mcpOutputs.joined(separator: "\n"))
         for output in mcpOutputs {
-            XCTAssertTrue(output.contains(#""message":{"body":"Can you meet next Tuesday?""#), output)
+            XCTAssertTrue(output.contains(#""body":"\#(CLIReadFixtureWorld.body)""#), output)
             XCTAssertTrue(output.contains(#""seen":false"#), output)
         }
         let descriptor = try XCTUnwrap(
             MCPToolRegistry.default.tools.first { $0.name == "email.read" }
         )
         XCTAssertTrue(descriptor.annotations.readOnlyHint)
-    }
-
-    private static func invokeIncrementalSync(
-        _ route: IncrementalSyncAllRoute
-    ) async throws -> LocalAPISyncResult {
-        let requestID = UUID().uuidString
-        let request = LocalAPIRequest(
-            requestID: requestID,
-            method: .syncIncrementalAll,
-            parameters: LocalAPIEmptyParameters()
-        )
-        let response = try await route.handle(
-            requestData: JSONEncoder().encode(request),
-            requestID: requestID
-        )
-        return try JSONDecoder().decode(
-            LocalAPISuccess<LocalAPISyncResult>.self,
-            from: response
-        ).result
     }
 
     func testFixtureCleanupRemovesOnlyItsOwnedChild() async throws {
@@ -603,9 +562,8 @@ final class BrowserExtensionLocalAPITests: XCTestCase, @unchecked Sendable {
 
         while try await fixture.runtime.processNextJob() != nil {}
         XCTAssertTrue(try XCTUnwrap(fixture.store.messageSummary(id: fixture.messageID)).isSeen)
-        let acceptedMessages = await fixture.smtp.acceptedMessages()
-        XCTAssertEqual(acceptedMessages.count, 1)
-        XCTAssertTrue(try XCTUnwrap(acceptedMessages.first).data.contains("Friday"))
+        let sends = await fixture.delivery.sends
+        XCTAssertEqual(sends.count, 1)
         let summaryRequest = try await fixture.ollama.request(at: 0)
         let draftRequest = try await fixture.ollama.request(at: 1)
         XCTAssertEqual(summaryRequest.path, "/api/generate")
@@ -848,8 +806,6 @@ private enum BrowserExtensionFixtureFailurePoint {
 private enum FixtureCleanupStep: String, Equatable, Sendable {
     case bridgeProcess
     case localAPIServer
-    case imapServer
-    case smtpServer
     case ollamaServer
     case imapCredential
     case smtpCredential
@@ -932,6 +888,21 @@ private func cleanupStep(for record: CredentialRecordKey) -> FixtureCleanupStep 
 }
 
 private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
+    /// The test native host's key (software, in memory) and the grant the person approved for it: every class.
+    static let browserKeys: InMemoryAgentClientKeyStore = {
+        let keys = InMemoryAgentClientKeyStore(kind: .browser)
+        _ = try? keys.makeKey(for: BrowserHostGrant.clientName)
+        return keys
+    }()
+    static let browserGrant: CoreAPIV1.AgentGrant = {
+        let key = (try? browserKeys.key(for: BrowserHostGrant.clientName)) ?? nil
+        let now = Date().timeIntervalSince1970.rounded(.down)
+        return CoreAPIV1.AgentGrant(
+            grantID: key?.grantID ?? "", label: BrowserHostGrant.clientName, clientName: BrowserHostGrant.clientName,
+            agentKey: key?.agentKey ?? "", capabilities: [.read, .draft, .change, .send], notBefore: now - 60,
+            expiresAt: now + 30 * 86_400, issuedAt: now - 60, issuedBy: .init(origin: .human, surface: .ui), state: .active)
+    }()
+
     private let ownedDirectory: OwnedFixtureDirectory
     private let credentialDelete: CredentialDelete
     private let markerLock = NSLock()
@@ -939,8 +910,7 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
     let rootURL: URL
     let databaseURL: URL
     let store: SQLiteMailStore
-    let imap: LocalIMAPServer
-    let smtp: LocalSMTPServer
+    let delivery: RecordingBrowserReplyDelivery
     let ollama: LocalOllamaServer
     let runtime: LocalOperationRuntime
     let server: LocalAPIUnixServer
@@ -961,8 +931,7 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
         ownedDirectory: OwnedFixtureDirectory,
         databaseURL: URL,
         store: SQLiteMailStore,
-        imap: LocalIMAPServer,
-        smtp: LocalSMTPServer,
+        delivery: RecordingBrowserReplyDelivery,
         ollama: LocalOllamaServer,
         runtime: LocalOperationRuntime,
         server: LocalAPIUnixServer,
@@ -975,8 +944,7 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
         self.rootURL = ownedDirectory.rootURL
         self.databaseURL = databaseURL
         self.store = store
-        self.imap = imap
-        self.smtp = smtp
+        self.delivery = delivery
         self.ollama = ollama
         self.runtime = runtime
         self.server = server
@@ -1006,16 +974,12 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
         let socketURL = homeURL.appendingPathComponent(
             "Library/Application Support/Plainpost/LocalAPI-v1.sock"
         )
-        var cleanupIMAP: LocalIMAPServer?
-        var cleanupSMTP: LocalSMTPServer?
         var cleanupOllama: LocalOllamaServer?
         let credentials = suppliedCredentials ?? InMemoryCredentialVault()
         let credentialKeys = [
             CredentialRecordKey(rawValue: "account:account-browser-e2e:imap-password"),
             CredentialRecordKey(rawValue: "account:account-browser-e2e:smtp-password"),
         ]
-        var imapStarted = false
-        var smtpStarted = false
         var ollamaStarted = false
         var server: LocalAPIUnixServer?
         var bridge: NativeBridgeProcess?
@@ -1039,40 +1003,11 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
                 replyTo: EmailAddress("maya@example.com"),
                 to: [EmailAddress("me@example.com")]
             )
-            let imap = LocalIMAPServer(
-                username: "me@example.com",
-                password: "local-browser-e2e-secret",
-                message: message
-            )
-            cleanupIMAP = imap
-            let smtp = LocalSMTPServer(
-                username: "me@example.com",
-                password: "local-browser-e2e-secret"
-            )
-            cleanupSMTP = smtp
             let ollama = LocalOllamaServer()
             ollama.generateResponseText = "Friday works for me. Thank you, Maya."
             cleanupOllama = ollama
-            try await imap.start()
-            imapStarted = true
-            try await smtp.start()
-            smtpStarted = true
             try await ollama.start()
             ollamaStarted = true
-
-            let seedIMAP = PlaintextIMAPClient(host: "127.0.0.1", port: imap.port)
-            do {
-                try await seedIMAP.login(
-                    username: "me@example.com",
-                    password: "local-browser-e2e-secret"
-                )
-                _ = try await seedIMAP.selectMailbox("INBOX")
-                try await seedIMAP.markUnread(uid: 1)
-            } catch {
-                await seedIMAP.disconnect()
-                throw error
-            }
-            await seedIMAP.disconnect()
 
             let databaseURL = rootURL.appendingPathComponent("Plainpost.sqlite")
             let store = try SQLiteMailStore(path: databaseURL.path)
@@ -1082,9 +1017,9 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
                 displayName: "Me",
                 email: EmailAddress("me@example.com"),
                 imapHost: "127.0.0.1",
-                imapPort: imap.port,
+                imapPort: 1143,
                 smtpHost: "127.0.0.1",
-                smtpPort: smtp.port
+                smtpPort: 1025
             )
             try store.cacheAccounts([account])
             try store.cacheThreads([
@@ -1125,21 +1060,28 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
                     "PLAINPOST_OLLAMA_CHAT_MODEL": "qwen3:8b",
                     "PLAINPOST_OLLAMA_EMBEDDING_MODEL": "mxbai-embed-large",
                 ],
-                allowedJobKinds: [.inboxSync, .mailboxFlag, .aiOperation, .approvedDelivery]
+                allowedJobKinds: [.aiOperation]
             )
             let operationClient = LocalOperationClient(runtime: runtime)
+            let delivery = RecordingBrowserReplyDelivery()
             let createdServer = try PlainpostLocalServerFactory.make(
                 socketURL: socketURL,
                 store: store,
                 lastSync: { Date(timeIntervalSince1970: 1_752_422_400) },
-                messageOpening: MessageOpeningService(
-                    store: store,
-                    scheduler: DurableMailboxFlagScheduler(store: store)
-                ),
+                // `mail.open` only reads; the native host sends the read state (`MarkingReadCoreChannel`).
+                messageReading: MessageOpeningService(open: { messageID in
+                    guard let message = try store.messageSummary(id: messageID) else {
+                        throw PlainpostError.notFound("Message not found.")
+                    }
+                    return message
+                }),
                 inboxSyncer: operationClient,
                 aiClient: operationClient,
                 selectedProviderID: { "ollama" },
-                deliveryService: BrowserReplyDeliveryService(store: store, runtime: runtime)
+                deliveryService: delivery,
+                grants: { [BrowserExtensionLocalAPIFixture.browserGrant] },
+                // The test's in-process bridge is the client, not the signed native host (issue #18).
+                peerPolicy: .anySameUserPeerForTesting
             )
             server = createdServer
             try createdServer.start()
@@ -1153,8 +1095,7 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
                 ownedDirectory: ownedDirectory,
                 databaseURL: databaseURL,
                 store: store,
-                imap: imap,
-                smtp: smtp,
+                delivery: delivery,
                 ollama: ollama,
                 runtime: runtime,
                 server: createdServer,
@@ -1172,12 +1113,6 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
             }
             if let server {
                 cleanup.attempt(.localAPIServer) { server.stop() }
-            }
-            if imapStarted, let cleanupIMAP {
-                cleanup.attempt(.imapServer) { cleanupIMAP.stop() }
-            }
-            if smtpStarted, let cleanupSMTP {
-                cleanup.attempt(.smtpServer) { cleanupSMTP.stop() }
             }
             if ollamaStarted, let cleanupOllama {
                 cleanup.attempt(.ollamaServer) { cleanupOllama.stop() }
@@ -1206,8 +1141,6 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
         var cleanup = FixtureCleanupCollector()
         cleanup.attempt(.bridgeProcess) { try bridge.stop() }
         cleanup.attempt(.localAPIServer) { server.stop() }
-        cleanup.attempt(.imapServer) { imap.stop() }
-        cleanup.attempt(.smtpServer) { smtp.stop() }
         cleanup.attempt(.ollamaServer) { ollama.stop() }
         for record in credentialKeys {
                 cleanup.attempt(cleanupStep(for: record)) {
@@ -1258,6 +1191,22 @@ private final class BrowserExtensionLocalAPIFixture: @unchecked Sendable {
     }
 }
 
+/// The reply send's delivery: records each request and answers it sent.
+private actor RecordingBrowserReplyDelivery: BrowserReplyDelivering {
+    struct Send: Equatable, Sendable {
+        let draftID: String
+        let expectedHash: String
+        let idempotencyKey: String
+    }
+
+    private(set) var sends: [Send] = []
+
+    func send(draftID: String, expectedHash: String, idempotencyKey: String) async throws -> LocalAPIDeliveryResult {
+        sends.append(Send(draftID: draftID, expectedHash: expectedHash, idempotencyKey: idempotencyKey))
+        return LocalAPIDeliveryResult(requestID: "send-request-\(sends.count)", jobID: "job-\(sends.count)", state: .sent)
+    }
+}
+
 private final class FixtureCredentialDeletion: @unchecked Sendable {
     private let lock = NSLock()
     private let completion = DispatchSemaphore(value: 0)
@@ -1268,12 +1217,20 @@ private final class FixtureCredentialDeletion: @unchecked Sendable {
         completion.signal()
     }
 
+    /// Bounded (issue #115): the removal runs in a task, and a wait without a limit would hang the test instead of
+    /// failing it.
     func wait() throws {
-        completion.wait()
+        guard completion.wait(timeout: .now() + 30) == .success else {
+            throw FixtureCredentialDeletionTimeout()
+        }
         if let error = lock.withLock({ error }) {
             throw error
         }
     }
+}
+
+private struct FixtureCredentialDeletionTimeout: Error, CustomStringConvertible {
+    var description: String { "the fixture's credential removal did not finish within 30 s" }
 }
 
 private enum ProcessCleanupStep: String, Equatable, Sendable {
@@ -1345,29 +1302,29 @@ private enum BoundedProcessLifecycle {
                 }
             }
         }
-        if !process.isRunning {
-            process.waitUntilExit()
-        }
+        // No `waitUntilExit()` once `isRunning` is false: Foundation has reaped the child by then, and that call runs
+        // the thread's run loop, which never returned twice here on an async test's thread (issue #115).
         if !failures.isEmpty {
             throw ProcessCleanupError(failures: failures)
         }
     }
 
     static func waitForExit(_ process: Process, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning, Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.005)
-        }
-        return !process.isRunning
+        process.exited(within: timeout)
     }
 }
 
 private final class TestUnlockedNativeBridge {
     private let client: LocalAPIUnixClient
+    private let forwarder: BrowserHostForwarder
     private var requestNumber = 0
 
-    init(socketURL: URL) {
-        client = LocalAPIUnixClient(socketURL: socketURL)
+    init(socketURL: URL, channel: (any PlainpostCoreRequestChannel)?) {
+        let client = LocalAPIUnixClient(socketURL: socketURL)
+        self.client = client
+        forwarder = BrowserHostForwarder(
+            grant: BrowserHostGrant(keys: BrowserExtensionLocalAPIFixture.browserKeys),
+            send: { try client.request($0) }, channel: channel)
     }
 
     func request<Parameters, Result>(
@@ -1394,7 +1351,7 @@ private final class TestUnlockedNativeBridge {
             )
         }
 
-        let responsePayload = try client.request(forwardedRequest)
+        let responsePayload = try forwarder.forward(forwardedRequest)
         let framedResponse = try NativeMessagingFrameCodec.encode(responsePayload)
         let response = try decodeSingleFrame(framedResponse)
         if let failure = try? JSONDecoder().decode(
@@ -1683,4 +1640,34 @@ private enum NativeBridgeTestError: Error {
     case processTimeout(String)
     case truncatedFrame(String)
     case unsafeFixtureDirectory(String)
+}
+
+/// The service's core channel as the test native host sees it: a signed `mail.mark_read` from the browser extension
+/// marks the message read in the fixture's store (the core's executor is pinned in Go and `MCPClientsSettingsTests`).
+private final class MarkingReadCoreChannel: PlainpostCoreRequestChannel, @unchecked Sendable {
+    private let store: SQLiteMailStore
+    private let lock = NSLock()
+    private var recorded: [CoreAPIV1.ActionActor] = []
+
+    var actors: [CoreAPIV1.ActionActor] { lock.withLock { recorded } }
+
+    init(store: SQLiteMailStore) { self.store = store }
+
+    func performCoreRequest(_ envelope: Data, submit: Bool) async throws -> Data {
+        let request = try PlainpostCoreRequestPolicy.admit(envelope, mode: .submit, capability: .browserHost)
+        guard case .performAction(let perform) = request, case .mailMarkRead(let action) = perform.action,
+              perform.signature != nil else { throw PlainpostServiceClientError.invalidRequest }
+        lock.withLock { recorded.append(perform.actor) }
+        for id in action.messageIDs {
+            _ = try store.markSeen(MessageID(id), seen: true, actor: PlainpostFixtures.guiUser)
+        }
+        let result = CoreAPIV1.ActionResult(
+            actionID: "mail.mark_read", status: .done, verdict: .allow,
+            targets: action.messageIDs.map { .init(id: $0, outcome: .done) }, untrusted: true)
+        return try JSONEncoder().encode(CoreAPIV1.ResponseEnvelope(ok: true, result: .actionResult(result)))
+    }
+
+    func performCoreRequestBlocking(_ envelope: Data) throws -> Data {
+        throw PlainpostServiceClientError.invalidRequest
+    }
 }

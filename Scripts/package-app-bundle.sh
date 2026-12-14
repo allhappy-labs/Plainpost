@@ -58,6 +58,10 @@ plainpost_validate_package_fixture \
     "${PLAINPOST_PACKAGE_TEST_MODE:-}" \
     "${PLAINPOST_PACKAGE_TEST_ROOT:-}"
 package_fixture_mode="$plainpost_package_fixture_mode"
+# The Go mail core the app and service link (Spec A, A8): build it first, unless this is a structural fixture run.
+if [[ "$package_fixture_mode" != "true" ]]; then
+    "$root_dir/Scripts/build-core.sh"
+fi
 
 reject_bundle_output() {
     echo "PLAINPOST_APP_BUNDLE_OUTPUT must be an .app below .build." >&2
@@ -253,6 +257,9 @@ require_plist_value() {
 validated_service_info_plist="$package_preflight_directory/Info.plist"
 validated_service_entitlements="$package_preflight_directory/PlainpostService.entitlements"
 validated_app_entitlements="$package_preflight_directory/PlainpostApp.entitlements"
+# What the app is signed with: the committed entitlements, plus what the app profile grants
+# beyond them (Communication Notifications, below).
+app_signing_entitlements="$validated_app_entitlements"
 [[ -f "$service_info_plist" && ! -L "$service_info_plist" ]] ||
     reject_service_info
 [[ -f "$service_entitlements" && ! -L "$service_entitlements" ]] ||
@@ -299,6 +306,11 @@ require_plist_value \
 require_plist_value \
     "$validated_service_info_plist" LSBackgroundOnly bool true \
     reject_service_info
+# The service posts this Mac's Send Later and follow-up alerts (#95): its
+# Notifications entry and its alerts show the app's icon.
+require_plist_value \
+    "$validated_service_info_plist" CFBundleIconFile string AppIcon \
+    reject_service_info
 require_plist_value \
     "$validated_service_info_plist" LSMinimumSystemVersion string 26.0 \
     reject_service_info
@@ -309,6 +321,7 @@ service_info_key_scratch="$package_preflight_directory/info-keys.plist"
 for service_info_key in \
     CFBundleDevelopmentRegion \
     CFBundleExecutable \
+    CFBundleIconFile \
     CFBundleIdentifier \
     CFBundleInfoDictionaryVersion \
     CFBundleName \
@@ -387,6 +400,10 @@ require_plist_value \
     reject_app_entitlements
 require_plist_value \
     "$validated_app_entitlements" \
+    'com\.apple\.security\.device\.audio-input' bool true \
+    reject_app_entitlements
+require_plist_value \
+    "$validated_app_entitlements" \
     'com\.apple\.security\.personal-information\.addressbook' bool true \
     reject_app_entitlements
 require_plist_value \
@@ -412,6 +429,7 @@ for app_entitlement_key in \
     com.apple.application-identifier \
     com.apple.developer.team-identifier \
     com.apple.developer.applesignin \
+    com.apple.security.device.audio-input \
     com.apple.security.personal-information.addressbook \
     com.apple.security.personal-information.calendars \
     keychain-access-groups; do
@@ -434,6 +452,7 @@ validated_service_entitlements_sha256="$(
 validated_app_entitlements_sha256="$(
     sha256_file "$validated_app_entitlements"
 )"
+app_signing_entitlements_sha256="$validated_app_entitlements_sha256"
 
 identity_metadata="$("$signing_identity_script" "$configuration" --metadata)"
 IFS='|' read -r signing_identity signing_certificate_sha256 identity_extra \
@@ -463,6 +482,18 @@ if [[ "$package_fixture_mode" == "true" ]]; then
             "$profile_decoder_command" \
             "Fixture profile decoder command"
     )"
+fi
+
+# Passkeys on the Mac (docs/plans/2026-11-22-email-passkey-signin-design.md §13): PLAINPOST_MAC_PASSKEYS=1 signs
+# the app with its relying party's webcredentials domain, which only a provisioning profile with Associated
+# Domains allows. The owner sets it once the Mac App ID has Associated Domains and its profile is downloaded again;
+# until then (the default) the app signs with the committed entitlements alone and has no passkeys.
+mac_passkeys="${PLAINPOST_MAC_PASSKEYS:-0}"
+[[ "$mac_passkeys" == "0" || "$mac_passkeys" == "1" ]] ||
+    reject_app_profile "PLAINPOST_MAC_PASSKEYS is 0 or 1."
+if [[ "$mac_passkeys" == "1" && "$signing_identity" == "-" ]]; then
+    reject_app_profile \
+        "PLAINPOST_MAC_PASSKEYS=1 needs signed packaging: an ad-hoc signature can't carry Associated Domains."
 fi
 
 if [[ "$signing_identity" != "-" ]]; then
@@ -603,6 +634,52 @@ if [[ "$signing_identity" != "-" ]]; then
         reject_app_profile \
             "The app provisioning profile does not contain the selected Apple Development certificate."
 
+    # Communication Notifications (new-mail alerts show the sender's photo) is signed in only when
+    # the app's profile grants it: an entitlement the profile lacks stops the app launching. The
+    # committed entitlements stay the contract; the signing copy adds this one key.
+    app_profile_communication="$(
+        /usr/bin/plutil -extract \
+            'Entitlements.com\.apple\.developer\.usernotifications\.communication' raw -o - \
+            "$decoded_app_profile" 2>/dev/null || true
+    )"
+    # Passkeys (PLAINPOST_MAC_PASSKEYS=1, above): the signing copy is then
+    # Support/PlainpostApp/PlainpostAppPasskeys.entitlements with the relying party filled in, the committed
+    # entitlements plus webcredentials:<relying party> (Scripts/verify-associated-domain.sh holds the two files to
+    # that). The relying party is the build's: an exported PLAINPOST_PASSKEY_RP_ID (a staging build), else
+    # Config/PlainpostCentral.xcconfig's. A profile without Associated Domains stops packaging rather than sign an
+    # app that won't launch.
+    app_passkey_domain=""
+    if [[ "$mac_passkeys" == "1" ]]; then
+        passkey_rp_id="${PLAINPOST_PASSKEY_RP_ID:-$(/usr/bin/awk -F' = ' '/^PLAINPOST_PASSKEY_RP_ID = / {print $2}' "$root_dir/Config/PlainpostCentral.xcconfig" 2>/dev/null || true)}"
+        [[ "$passkey_rp_id" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] ||
+            reject_app_profile "PLAINPOST_MAC_PASSKEYS=1 needs the passkey relying party (PLAINPOST_PASSKEY_RP_ID)."
+        /usr/bin/plutil -extract 'Entitlements.com\.apple\.developer\.associated-domains' raw -o - \
+            "$decoded_app_profile" >/dev/null 2>&1 ||
+            reject_app_profile \
+                "PLAINPOST_MAC_PASSKEYS=1, but the app provisioning profile has no Associated Domains: give the Mac App ID Associated Domains and download its profile again."
+        app_passkey_domain="webcredentials:$passkey_rp_id"
+    fi
+    if [[ "$app_profile_communication" == "true" || -n "$app_passkey_domain" ]]; then
+        /bin/mkdir -p "$package_preflight_directory/signing" || reject_app_entitlements
+        app_signing_entitlements="$package_preflight_directory/signing/PlainpostApp.entitlements"
+        /usr/bin/ditto "$validated_app_entitlements" "$app_signing_entitlements" ||
+            reject_app_entitlements
+        if [[ "$app_profile_communication" == "true" ]]; then
+            /usr/libexec/PlistBuddy \
+                -c "Add :com.apple.developer.usernotifications.communication bool true" \
+                "$app_signing_entitlements" >/dev/null 2>&1 || reject_app_entitlements
+        fi
+        if [[ -n "$app_passkey_domain" ]]; then
+            /usr/libexec/PlistBuddy \
+                -c "Add :com.apple.developer.associated-domains array" \
+                -c "Add :com.apple.developer.associated-domains:0 string $app_passkey_domain" \
+                "$app_signing_entitlements" >/dev/null 2>&1 || reject_app_entitlements
+        fi
+        /usr/bin/plutil -lint "$app_signing_entitlements" >/dev/null 2>&1 ||
+            reject_app_entitlements
+        app_signing_entitlements_sha256="$(sha256_file "$app_signing_entitlements")"
+    fi
+
     service_provisioning_profile="${PLAINPOST_SERVICE_PROVISIONING_PROFILE:-}"
     if [[ -z "$service_provisioning_profile" ||
           "$service_provisioning_profile" != /* ||
@@ -741,6 +818,8 @@ assert_package_preflight_integrity() {
         reject_service_entitlements
     [[ "$(sha256_file "$validated_app_entitlements")" == "$validated_app_entitlements_sha256" ]] ||
         reject_app_entitlements
+    [[ "$(sha256_file "$app_signing_entitlements")" == "$app_signing_entitlements_sha256" ]] ||
+        reject_app_entitlements
     if [[ "$signing_identity" != "-" ]]; then
         [[ "$(sha256_file "$validated_app_profile")" == "$validated_app_profile_sha256" ]] ||
             reject_app_profile \
@@ -755,7 +834,8 @@ assert_package_preflight_integrity
 /bin/chmod 400 \
     "$validated_service_info_plist" \
     "$validated_service_entitlements" \
-    "$validated_app_entitlements"
+    "$validated_app_entitlements" \
+    "$app_signing_entitlements"
 if [[ "$signing_identity" != "-" ]]; then
     /bin/chmod 400 "$validated_app_profile" "$validated_service_profile"
 fi
@@ -767,6 +847,18 @@ if [[ -n "${PLAINPOST_PACKAGE_TEST_HOOK:-}" ]]; then
 fi
 pinned_bundle="$(/bin/pwd -P)/$bundle_leaf"
 
+# The Central origin comes from the PLAINPOST_CENTRAL_ORIGIN build setting
+# (Config/PlainpostCentral.xcconfig). An exported PLAINPOST_CENTRAL_ORIGIN
+# overrides it for this build; xcodebuild only honours it as an argument. A build
+# against staging also exports PLAINPOST_PASSKEY_RP_ID=staging.plainpost.dev.
+central_origin_setting=()
+if [[ -n "${PLAINPOST_CENTRAL_ORIGIN:-}" ]]; then
+    central_origin_setting=("PLAINPOST_CENTRAL_ORIGIN=$PLAINPOST_CENTRAL_ORIGIN")
+fi
+if [[ -n "${PLAINPOST_PASSKEY_RP_ID:-}" ]]; then
+    central_origin_setting+=("PLAINPOST_PASSKEY_RP_ID=$PLAINPOST_PASSKEY_RP_ID")
+fi
+
 if [[ "$package_fixture_mode" == "true" ]]; then
 "$xcodebuild_command" \
     -project "$root_dir/Plainpost.xcodeproj" \
@@ -774,6 +866,7 @@ if [[ "$package_fixture_mode" == "true" ]]; then
     -configuration "$xcode_configuration" \
     -derivedDataPath "$derived_data" \
     CODE_SIGNING_ALLOWED=NO \
+    ${central_origin_setting[@]+"${central_origin_setting[@]}"} \
     build
 else
     rtk proxy python3 "$build_artifacts" build --root "$root_dir" --cache "$derived_data" \
@@ -782,7 +875,7 @@ else
       --product "app=Build/Products/$xcode_configuration/Plainpost.app" -- \
       "$xcodebuild_command" -project "$root_dir/Plainpost.xcodeproj" -scheme Plainpost \
       -configuration "$xcode_configuration" -sdk macosx -derivedDataPath "$derived_data" \
-      CODE_SIGNING_ALLOWED=NO build
+      CODE_SIGNING_ALLOWED=NO ${central_origin_setting[@]+"${central_origin_setting[@]}"} build
     for receipt in "${helper_receipts[@]}"; do
         rtk proxy python3 "$build_artifacts" verify --root "$root_dir" --configuration "$xcode_configuration" \
           --signing adhoc --receipt "$receipt"
@@ -858,6 +951,57 @@ require_plist_value "$app_info_plist" \
 require_plist_value "$app_info_plist" \
     'UTExportedTypeDeclarations.0.UTTypeTagSpecification.public\.filename-extension.0' \
     string plainpostserver reject_app_document_registration
+# The app's Central origin (PlainpostCentralOrigin, from the
+# PLAINPOST_CENTRAL_ORIGIN build setting) must be a canonical https origin:
+# the app refuses any other at runtime, so refuse to package it.
+if [[ "$package_fixture_mode" != "true" ]]; then
+    central_origin="$(
+        /usr/bin/plutil -extract PlainpostCentralOrigin raw -expect string -o - \
+            "$app_info_plist" 2>/dev/null
+    )" || central_origin=""
+    if [[ ! "$central_origin" =~ ^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[1-9][0-9]{0,4})?$ ||
+          "$central_origin" == *:443 ]]; then
+        echo "The app's PlainpostCentralOrigin is not a canonical https origin: '$central_origin'. Set PLAINPOST_CENTRAL_ORIGIN." >&2
+        exit 1
+    fi
+fi
+# Microsoft sign-in on the Mac: the public Entra client (no secret) for the
+# loopback redirect http://127.0.0.1/oauth/mail/microsoft. The
+# service helper reads the keys from this app's Info.plist. Unset means
+# Plainpost's own registration (a public ID, not a secret); set it empty to
+# build without Microsoft sign-in ("Server settings" only).
+microsoft_client_id="${PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID-fb30335a-e71a-4f58-a161-2d85c77dae7d}"
+microsoft_personal_audience="${PLAINPOST_MICROSOFT_OAUTH_PERSONAL_AUDIENCE:-YES}"
+for microsoft_key in PlainpostMicrosoftMacOAuthClientID PlainpostMicrosoftMacOAuthPersonalAudience; do
+    if /usr/bin/plutil -extract "$microsoft_key" raw -o - "$app_info_plist" >/dev/null 2>&1; then
+        /usr/libexec/PlistBuddy -c "Delete :$microsoft_key" "$app_info_plist" >/dev/null 2>&1 || {
+            echo "Plainpost Microsoft sign-in configuration failed." >&2
+            exit 1
+        }
+    fi
+done
+if [[ -n "$microsoft_client_id" ]]; then
+    if [[ ! "$microsoft_client_id" =~ ^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$ ]]; then
+        echo "PLAINPOST_MICROSOFT_OAUTH_CLIENT_ID must be the Entra application (client) ID, a UUID." >&2
+        exit 1
+    fi
+    # Plainpost's registration serves personal and work accounts; a client
+    # without personal accounts would be refused at runtime, so refuse it here.
+    if [[ "$microsoft_personal_audience" != "YES" ]]; then
+        echo "PLAINPOST_MICROSOFT_OAUTH_PERSONAL_AUDIENCE must be YES: the Entra registration must allow personal Microsoft accounts." >&2
+        exit 1
+    fi
+    /usr/libexec/PlistBuddy -c "Add :PlainpostMicrosoftMacOAuthClientID string $microsoft_client_id" "$app_info_plist" &&
+        /usr/libexec/PlistBuddy -c "Add :PlainpostMicrosoftMacOAuthPersonalAudience string $microsoft_personal_audience" "$app_info_plist" &&
+        /usr/bin/plutil -lint "$app_info_plist" >/dev/null 2>&1 || {
+        echo "Plainpost Microsoft sign-in configuration failed." >&2
+        exit 1
+    }
+fi
+if [[ "${PLAINPOST_HOSTED_SYNC_BETA:-}" == "1" ]]; then
+    /usr/libexec/PlistBuddy -c "Add :PlainpostHostedSyncBeta bool true" "$app_info_plist" ||
+        { echo "Could not add PlainpostHostedSyncBeta to the app Info.plist." >&2; exit 1; }
+fi
 helper_bundle="$bundle_leaf/Contents/Library/Helpers/PlainpostBackgroundAgent.app"
 mkdir -p "$helper_bundle/Contents/MacOS"
 /usr/bin/ditto "$root_dir/Support/PlainpostBackgroundAgent/Info.plist" "$helper_bundle/Contents/Info.plist"
@@ -870,8 +1014,19 @@ mkdir -p "$service_helper_bundle/Contents/MacOS"
     "$service_helper_bundle/Contents/Info.plist"
 /usr/bin/ditto "$service_binary" "$service_helper_bundle/Contents/MacOS/PlainpostService"
 chmod 755 "$service_helper_bundle/Contents/MacOS/PlainpostService"
-# SwiftPM resource bundles (the bundled Central configuration and account trust
-# anchors) must sit in each helper's own Resources: a helper's Bundle.module
+# The service posts this Mac's Send Later and follow-up alerts (#95): they play
+# the app's alert sound and show its icon (the one Xcode compiled into the app).
+mkdir -p "$service_helper_bundle/Contents/Resources"
+/usr/bin/ditto "$root_dir/Support/PlainpostApp/Resources/PlainpostNotification.caf" \
+    "$service_helper_bundle/Contents/Resources/PlainpostNotification.caf"
+if [[ -f "$bundle_leaf/Contents/Resources/AppIcon.icns" ]]; then
+    /usr/bin/ditto "$bundle_leaf/Contents/Resources/AppIcon.icns" \
+        "$service_helper_bundle/Contents/Resources/AppIcon.icns"
+elif [[ "$package_fixture_mode" != "true" ]]; then
+    echo "The built app has no AppIcon.icns for the service helper's alerts." >&2
+    exit 1
+fi
+# SwiftPM resource bundles (the account trust anchors) must sit in each helper's own Resources: a helper's Bundle.module
 # looks there and traps when the bundle is missing. The products directory
 # holds them next to the helper binaries.
 swift_resource_directory="${service_binary%/*}"
@@ -971,7 +1126,7 @@ app_entitlement_arguments=()
 if [[ "$signing_identity" != "-" ]]; then
     runtime_options=(--options runtime)
     app_entitlement_arguments=(
-        --entitlements "$validated_app_entitlements"
+        --entitlements "$app_signing_entitlements"
     )
     service_signing_arguments+=(
         --entitlements "$validated_service_entitlements"

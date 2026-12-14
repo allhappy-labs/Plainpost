@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/calendar-draft-v1/vectors.schema.json",
+  "title": "calendar-draft-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. The input is core-api-v1's ValidateCalendarDraft request without kind ($defs calendarDraft), the expect its ValidateCalendarDraftResult without kind (calendarWireCreate, calendarDraftProblem); keep the copies below in step with Protocol/core-api-v1/core-api.schema.json. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/calendar_draft.py, expects captured from Swift).",
+  "$defs": {
+    "repeat": { "enum": ["none", "daily", "weekdays", "weekly", "monthly", "yearly"] },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "color", "timezone", "writable", "scheduling", "meet"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "name": { "type": "string", "maxLength": 512 },
+        "color": { "type": "string", "maxLength": 64 },
+        "timezone": { "type": "string", "maxLength": 255 },
+        "writable": { "type": "boolean" },
+        "scheduling": { "type": "boolean" },
+        "meet": { "type": "boolean" }
+      }
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "guests", "location", "notes", "startInstant", "endInstant", "allDay", "timeZone", "repeat", "meeting", "calendarID"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 65536 },
+        "guests": { "type": "array", "maxItems": 1000, "items": { "type": "string", "maxLength": 1024 } },
+        "location": { "type": "string", "maxLength": 65536 },
+        "notes": { "type": "string", "maxLength": 1048576 },
+        "startInstant": { "type": "integer", "minimum": -62135596800000, "maximum": 253402300799999 },
+        "endInstant": { "type": "integer", "minimum": -62135596800000, "maximum": 253402300799999 },
+        "allDay": { "type": "boolean" },
+        "timeZone": { "type": "string", "maxLength": 255 },
+        "repeat": { "$ref": "#/$defs/repeat" },
+        "meeting": { "enum": ["none", "google_meet", "zoom"] },
+        "calendarID": { "type": "string", "maxLength": 512 },
+        "calendar": { "$ref": "#/$defs/collection" },
+        "zoomLink": { "type": "string", "maxLength": 2048 }
+      }
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value", "timezone"],
+      "properties": {
+        "kind": { "enum": ["date", "date_time"] },
+        "value": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 255 }
+      }
+    },
+    "create": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["calendarID", "title", "location", "notes", "start", "end", "repeat", "guests", "conference"],
+      "properties": {
+        "calendarID": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "location": { "type": "string", "maxLength": 4096 },
+        "notes": { "type": "string", "maxLength": 16000 },
+        "start": { "$ref": "#/$defs/time" },
+        "end": { "$ref": "#/$defs/time" },
+        "repeat": { "$ref": "#/$defs/repeat" },
+        "guests": { "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 3, "maxLength": 320 } },
+        "conference": { "enum": ["none", "google_meet"] }
+      }
+    },
+    "problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": { "enum": ["missingTitle", "tooLong", "invalidCharacters", "endBeforeStart", "dateOutOfRange", "tooManyGuests", "invalidGuest", "noCalendar", "meetUnavailable", "noZoomLink", "invalidTimeZone"] },
+        "field": { "enum": ["title", "location", "notes"] },
+        "guest": { "type": "string", "maxLength": 1024 }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draft", "now"],
+      "properties": {
+        "draft": { "$ref": "#/$defs/draft" },
+        "now": { "$comment": "The host clock (Unix ms) the request carries. No rule reads it today.", "type": "integer", "minimum": 0, "maximum": 253402300799999 }
+      }
+    },
+    "expect": {
+      "$comment": "Exactly one of create (the draft is valid) and problem (the first problem, in Swift's order).",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["create"], "properties": { "create": { "$ref": "#/$defs/create" } } },
+        { "type": "object", "additionalProperties": false, "required": ["problem"], "properties": { "problem": { "$ref": "#/$defs/problem" } } }
+      ]
+    }
+  }
+}

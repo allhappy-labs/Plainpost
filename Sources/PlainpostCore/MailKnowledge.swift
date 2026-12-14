@@ -207,14 +207,17 @@ public struct StoredMailEmbeddingChunk: Equatable, Sendable {
 
 public protocol MailKnowledgeRepository: MessageRepository {
     func rankedMailSearch(_ query: MailKnowledgeQuery) throws -> [RankedMailKnowledgeCandidate]
+    /// The newest `limit` messages matching `filter`, limited to `accountID` when set, and the total that match. With
+    /// `bodies` false each body is empty (the summary keeps its preview) and there's no HTML: a reader that shows rows
+    /// (Ask Mail's list) leaves the bodies out of the read (issue 91).
     func filteredMailMessages(
-        _ filter: MailKnowledgeFilter, accountID: AccountID?, limit: Int
+        _ filter: MailKnowledgeFilter, accountID: AccountID?, limit: Int, bodies: Bool
     ) throws -> MailFilterResult
     /// Every message matching `filter` (same predicate and ownership test as
     /// `filteredMailMessages`), counted per smart category without a row limit.
     func filteredMailCategoryCounts(_ filter: MailKnowledgeFilter, accountID: AccountID?) throws -> [SmartCategory: Int]
     func accountMessageIDs(accountID: AccountID) throws -> Set<MessageID>
-    /// Undeleted messages whose `MailThreading.conversationKey` is `conversationKey`, limited to
+    /// Undeleted messages whose `MailThreading.listGroupKey` is `conversationKey`, limited to
     /// `accountID` when set (same ownership test as `filteredMailMessages`).
     func conversationMessages(conversationKey: String, accountID: AccountID?) throws -> [MessageSummary]
     func storedMailEmbeddingChunks(providerID: String, modelID: String) throws -> [StoredMailEmbeddingChunk]
@@ -228,6 +231,13 @@ public protocol MailKnowledgeRepository: MessageRepository {
 }
 
 public extension MailKnowledgeRepository {
+    /// `filteredMailMessages` with whole bodies.
+    func filteredMailMessages(
+        _ filter: MailKnowledgeFilter, accountID: AccountID?, limit: Int
+    ) throws -> MailFilterResult {
+        try filteredMailMessages(filter, accountID: accountID, limit: limit, bodies: true)
+    }
+
     func storedMailEmbeddingChunks(providerID: String, modelID: String) throws -> [StoredMailEmbeddingChunk] { [] }
     func replaceMailEmbeddingChunks(
         messageID: MessageID,

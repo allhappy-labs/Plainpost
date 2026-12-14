@@ -1,0 +1,258 @@
+{
+  "account": {
+    "id": "acct_parity",
+    "email": "me@example.test",
+    "username": "me@example.test",
+    "password": "parity-pass"
+  },
+  "mailboxes": [
+    {
+      "name": "INBOX",
+      "specialUse": ""
+    },
+    {
+      "name": "Archive",
+      "specialUse": "\\Archive"
+    },
+    {
+      "name": "Drafts",
+      "specialUse": "\\Drafts"
+    },
+    {
+      "name": "Junk",
+      "specialUse": "\\Junk"
+    },
+    {
+      "name": "Sent",
+      "specialUse": "\\Sent"
+    },
+    {
+      "name": "Trash",
+      "specialUse": "\\Trash"
+    }
+  ],
+  "uidValidity": {
+    "INBOX": 1001,
+    "Archive": 1002,
+    "Drafts": 1003,
+    "Junk": 1004,
+    "Sent": 1005,
+    "Trash": 1006
+  },
+  "messages": [
+    {
+      "mailbox": "INBOX",
+      "uid": 1,
+      "file": "01-plain.eml",
+      "flags": [
+        "\\Seen"
+      ],
+      "internalDate": "2026-10-01T08:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 2,
+      "file": "02-alternative.eml",
+      "flags": [
+        "\\Flagged"
+      ],
+      "internalDate": "2026-10-01T11:15:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 3,
+      "file": "03-pdf-attachment.eml",
+      "flags": [],
+      "internalDate": "2026-10-02T09:30:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 4,
+      "file": "04-inline-cid.eml",
+      "flags": [],
+      "internalDate": "2026-10-02T14:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 5,
+      "file": "05-thread-start.eml",
+      "flags": [
+        "\\Seen"
+      ],
+      "internalDate": "2026-10-03T08:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 6,
+      "file": "06-thread-reply.eml",
+      "flags": [],
+      "internalDate": "2026-10-03T10:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 7,
+      "file": "07-no-date.eml",
+      "flags": [],
+      "internalDate": "2026-10-03T12:34:56Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 8,
+      "file": "08-encoded-words.eml",
+      "flags": [
+        "\\Seen",
+        "\\Flagged"
+      ],
+      "internalDate": "2026-10-04T10:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 9,
+      "file": "09-newsletter.eml",
+      "flags": [],
+      "internalDate": "2026-10-05T06:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 10,
+      "file": "10-no-message-id.eml",
+      "flags": [],
+      "internalDate": "2026-10-05T07:30:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 11,
+      "file": "11-duplicate.eml",
+      "flags": [],
+      "internalDate": "2026-10-06T08:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 12,
+      "file": "11-duplicate.eml",
+      "flags": [],
+      "internalDate": "2026-10-06T08:00:06Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 13,
+      "file": "13-verification.eml",
+      "flags": [],
+      "internalDate": "2026-10-06T09:00:00Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 14,
+      "file": "14-html-only.eml",
+      "flags": [],
+      "internalDate": "2026-10-07T15:45:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 15,
+      "file": "16-latin1.eml",
+      "flags": [],
+      "internalDate": "2026-10-08T07:00:05Z"
+    },
+    {
+      "mailbox": "INBOX",
+      "uid": 16,
+      "file": "17-base64-text.eml",
+      "flags": [
+        "\\Seen"
+      ],
+      "internalDate": "2026-10-08T12:00:05Z"
+    },
+    {
+      "mailbox": "Sent",
+      "uid": 1,
+      "file": "21-sent-reply.eml",
+      "flags": [
+        "\\Seen"
+      ],
+      "internalDate": "2026-10-03T09:00:01Z"
+    },
+    {
+      "mailbox": "Sent",
+      "uid": 2,
+      "file": "22-sent-bcc.eml",
+      "flags": [
+        "\\Seen"
+      ],
+      "internalDate": "2026-10-09T16:00:01Z"
+    }
+  ],
+  "sync": {
+    "mailboxPaths": [
+      "INBOX",
+      "Sent"
+    ],
+    "recentMessageLimit": 100,
+    "downloadCompleteHistory": false,
+    "incrementalOnly": false,
+    "reconcileRemoteState": true
+  },
+  "steps": [
+    {
+      "description": "Initial sync of a fresh store: the messages above, as the server holds them.",
+      "actions": [],
+      "sync": {
+        "mailboxPaths": [
+          "INBOX",
+          "Sent"
+        ],
+        "recentMessageLimit": 100,
+        "downloadCompleteHistory": false,
+        "incrementalOnly": false,
+        "reconcileRemoteState": true
+      }
+    },
+    {
+      "description": "Same store, same server session state: one new INBOX arrival, a flag change and two expunges (one ordinary message, one of the duplicate UIDs), then an incremental sync.",
+      "actions": [
+        {
+          "op": "deliver",
+          "mailbox": "INBOX",
+          "uid": 17,
+          "file": "18-new-arrival.eml",
+          "flags": [],
+          "internalDate": "now-60s"
+        },
+        {
+          "op": "setFlags",
+          "mailbox": "INBOX",
+          "uid": 2,
+          "flags": [
+            "\\Seen"
+          ]
+        },
+        {
+          "op": "expunge",
+          "mailbox": "INBOX",
+          "uid": 3
+        },
+        {
+          "op": "expunge",
+          "mailbox": "INBOX",
+          "uid": 11
+        }
+      ],
+      "sync": {
+        "mailboxPaths": [
+          "INBOX",
+          "Sent"
+        ],
+        "recentMessageLimit": 100,
+        "downloadCompleteHistory": false,
+        "incrementalOnly": true,
+        "reconcileRemoteState": true
+      }
+    }
+  ],
+  "notes": [
+    "The server keeps UIDNEXT across expunges: the verification mail (INBOX UID 13) is erased by the client during step 1 (UID STORE +FLAGS.SILENT (\\Deleted), UID EXPUNGE 13), and its UID is never reused.",
+    "internalDate \"now-60s\" is 60 seconds before the step's sync starts, truncated to whole seconds. expected.json writes values derived from it as {\"arrivalOffset\": seconds} (arrival time + seconds).",
+    "UID SEARCH UID n:* follows RFC 3501: when n is above every UID, the highest UID still matches.",
+    "13-verification.eml puts To: before From: on purpose. Swift's AccountVerificationMessage.recognizes reads the raw header FETCH text, and PlaintextIMAPClient splices the literal's first line onto `* n FETCH (... BODY[HEADER.FIELDS (...)] `, so a verification mail whose first requested field is From (the order AccountVerificationMessage.smtpData writes) is never recognised from a literal-framed answer and is imported like any mail. The expected behaviour pinned here is the intended one: recognised, erased on the server, not stored."
+  ]
+}

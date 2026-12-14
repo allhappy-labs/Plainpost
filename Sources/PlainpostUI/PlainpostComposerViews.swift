@@ -1,37 +1,129 @@
 import SwiftUI
 import PlainpostCore
+import PlainpostDB
+import UniformTypeIdentifiers
 
 public struct ComposerWindow: View {
     @Environment(\.mailContactDirectoryModel) private var contactDirectory
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #endif
-    @ObservedObject var viewModel: ComposerViewModel
+    @Bindable var viewModel: ComposerViewModel
+    /// The AI writing menu, when this host offers AI; nil hides it.
+    let aiMenu: ComposeAIMenuModel?
     @State private var isCloseConfirmationPresented = false
     let close: () -> Void
     let showsEmbeddedChrome: Bool
     let showsCommandBar: Bool
+    /// The host's suggestions (the Mac reader's inline reply); else this composer's own.
+    private let hostSuggestions: RecipientSuggestionProvider?
+    @StateObject private var ownSuggestions: RecipientSuggestionProvider
+    /// Draft with AI: true once, when the composer should start Draft reply as it opens.
+    var takesAIDraftOnOpen: () -> Bool = { false }
+    @FocusState private var focus: ComposeField?
+    #if os(macOS)
+    @StateObject private var closeGuard = ComposeWindowCloseGuard()
+    #endif
+    @State private var showsCc = false
+    @State private var showsBcc = false
+    @State private var choosesFrom = false
+    #if os(iOS)
+    // A hardware keyboard on iPad: the shortcuts and ⌘K palette (`ComposeKeyboardShortcuts`).
+    @State private var editor = ComposeEditorController()
+    @State private var isBodyFocused = false
+    @State private var showsPalette = false
+    @State private var showsAIBar = false
+    @State private var isImporting = false
+    @State private var importFailure: String?
+    @State private var showsSendLater = false
+    @State private var showsRemindMe = false
+    /// "Aa": the formatting row shows above the body. Off until asked for; remembered.
+    @AppStorage(ComposeFormattingPreference.key) private var showsFormatting = ComposeFormattingPreference.defaultValue
+    #endif
 
+    /// `loadCorrespondents`: the people this account has mailed with, for suggestions and the
+    /// several-people check; nil suggests from Contacts alone.
     public init(
         viewModel: ComposerViewModel,
+        aiMenu: ComposeAIMenuModel? = nil,
         close: @escaping () -> Void,
         showsEmbeddedChrome: Bool = true,
-        showsCommandBar: Bool = true
+        showsCommandBar: Bool = true,
+        loadCorrespondents: (() async -> CorrespondentHistory)? = nil,
+        takesAIDraftOnOpen: @escaping () -> Bool = { false }
     ) {
         self.viewModel = viewModel
+        self.aiMenu = aiMenu
         self.close = close
         self.showsEmbeddedChrome = showsEmbeddedChrome
         self.showsCommandBar = showsCommandBar
+        self.hostSuggestions = nil
+        self.takesAIDraftOnOpen = takesAIDraftOnOpen
+        _ownSuggestions = StateObject(wrappedValue: RecipientSuggestionProvider(
+            contacts: nil, history: loadCorrespondents ?? { .empty }
+        ))
     }
 
+    private var suggestions: RecipientSuggestionProvider { hostSuggestions ?? ownSuggestions }
+
     public var body: some View {
+        content
+            .task {
+                suggestions.useContacts(contactDirectory)
+                await contactDirectory?.requestAccessAndRefresh()
+            }
+    }
+
+    #if os(macOS)
+    /// A window of its own: the Mac compose surface. Its close button saves first, and asks
+    /// when the draft can't be saved (`ComposeWindowCloseGuard`).
+    private var content: some View {
+        ComposeSurface(
+            composer: viewModel,
+            aiMenu: aiMenu,
+            suggestions: suggestions,
+            style: .window,
+            close: {
+                closeGuard.allowsClose = true
+                close()
+            },
+            takesAIDraftOnOpen: takesAIDraftOnOpen,
+            askToCloseRequests: closeGuard.askRequests
+        )
+        .background(WindowAccessor { [closeGuard, viewModel] window in
+            closeGuard.install(on: window, composer: viewModel)
+        })
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // One surface: the title bar wears the body's colour, not a band of its own.
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // The title in primary 13 pt semibold: the system's drew grey on this see-through bar
+        // even in the key window, and read as disabled (r10 panel). The window keeps its
+        // `navigationTitle` for the Window menu.
+        .toolbar(removing: .title)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Text(ComposeWindowTitle.text(subject: viewModel.subject))
+                    .font(PlainpostTokens.Typography.headline)
+                    .foregroundStyle(PlainpostTokens.Palette.primaryText)
+                    .lineLimit(1)
+                    .padding(.leading, PlainpostTokens.Spacing.xs)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("compose.window.title")
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        .containerBackground(PlainpostTokens.Palette.canvas, for: .window)
+        // Closing the window any way (its close button too) saves what's unsaved.
+        .onDisappear { viewModel.saveOnDismiss() }
+    }
+    #else
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showsEmbeddedChrome {
                 ComposerHeader(mode: viewModel.presentationMode, close: requestClose,
                                compact: isCompactHeight)
             }
 
-            #if os(iOS)
             // With little height (an iPhone in landscape with the keyboard
             // up) the address fields and editor scroll between the pinned
             // header and command bar; with room, the editor fills it.
@@ -44,25 +136,48 @@ public struct ComposerWindow: View {
             } editor: {
                 bodyEditor
             }
-            #else
-            addressFields
-            bodyEditor
-            #endif
 
             if showsCommandBar {
-                ComposerCommandBar(viewModel: viewModel, onSendScheduled: close)
+                ComposerCommandBar(viewModel: viewModel, aiMenu: aiMenu, aiBarPresented: $showsAIBar,
+                                   showsFormatting: $showsFormatting, onSendScheduled: close)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(MailDesign.background)
-        .foregroundStyle(MailDesign.primaryText)
-        #if os(macOS)
-        .onExitCommand(perform: requestClose)
-        #endif
-        .task {
-            await contactDirectory?.requestAccessAndRefresh()
+        .background(PlainpostTokens.Palette.windowBackground)
+        .foregroundStyle(PlainpostTokens.Palette.primaryText)
+        .overlay(alignment: .top) {
+            if showsPalette {
+                ComposeCommandPalette(available: availableCommands, run: run, close: { showsPalette = false })
+                    .padding(.top, PlainpostTokens.Spacing.m)
+            }
         }
-        #if os(iOS)
+        .background {
+            ComposeKeyboardShortcuts(
+                available: availableCommands, canSend: viewModel.canPerformSendAction, run: run,
+                send: send, togglePalette: { showsPalette.toggle() }, escape: escape
+            )
+        }
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case let .success(urls): Task { await attach(urls) }
+            case .failure: importFailure = "Plainpost couldn't open the file picker."
+            }
+        }
+        .composerSchedulePickers(composer: viewModel, showsSendLater: $showsSendLater, showsRemindMe: $showsRemindMe,
+                                 onScheduled: close)
+        .alert("Attachment", isPresented: Binding(get: { importFailure != nil }, set: { if !$0 { importFailure = nil } })) {
+            Button("OK") { importFailure = nil }
+        } message: {
+            Text(importFailure ?? "")
+        }
+        .composeAIAlerts(aiMenu)
+        .onAppear {
+            aiMenu?.refresh()
+            viewModel.recipientNameLookup = { [weak suggestions] address in
+                suggestions?.knownNames(for: address) ?? []
+            }
+        }
+        .onDisappear { aiMenu?.stop() }
         .alert(
             "Keep this draft?",
             isPresented: $isCloseConfirmationPresented
@@ -101,51 +216,108 @@ public struct ComposerWindow: View {
                  ? "Keep it for later or delete it from this device."
                  : "Keep the saved draft or discard your latest changes.")
         }
-        #endif
     }
 
     private var addressFields: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ComposerFromRow(viewModel: viewModel)
-            ComposerAddressFields(
-                to: $viewModel.to,
-                cc: $viewModel.cc,
-                bcc: $viewModel.bcc,
-                subject: $viewModel.subject
+            ComposeRecipientFields(
+                composer: viewModel, suggestions: suggestions, focus: $focus,
+                showsCc: $showsCc, showsBcc: $showsBcc, choosesFrom: $choosesFrom,
+                focusBody: { focus = nil }
             )
+            ComposeStatusRows(composer: viewModel, aiMenu: aiMenu)
         }
         .disabled(viewModel.isWorking)
     }
 
+    // MARK: Hardware keyboard
+
+    /// What ⌘K's palette and the keyboard shortcuts offer now.
+    private var availableCommands: [ComposeCommand] {
+        ComposeCommand.availableOnIOS(composer: viewModel, aiVisible: aiMenu?.isVisible == true,
+                                      canChangeFrom: viewModel.fromAccounts.count > 1)
+    }
+
+    private func run(_ command: ComposeCommand) {
+        showsPalette = false
+        switch command {
+        case .remindMe: showsRemindMe = true
+        case .sendLater: showsSendLater = true
+        case .insertSnippet:
+            isBodyFocused = true
+            editor.openSnippetPicker()
+        case .addCc:
+            showsCc = true
+            focus = .cc
+        case .addBcc:
+            showsBcc = true
+            focus = .bcc
+        case .changeFrom: choosesFrom = true
+        case .attach: isImporting = true
+        case .ai: showsAIBar = true
+        case .sendSeparately:
+            Task { if await viewModel.sendSeparately() { close() } }
+        case .popOut, .sendAndDone, .discard: break
+        }
+    }
+
+    /// ⌘↩, as the Send button does.
+    private func send() {
+        showsPalette = false
+        guard viewModel.canPerformSendAction else { return }
+        Task { if await viewModel.performSendAction() { close() } }
+    }
+
+    /// Esc: closes the palette when it shows; else saves and closes, asking only when the
+    /// draft can't be saved.
+    private func escape() {
+        if showsPalette {
+            showsPalette = false
+            return
+        }
+        guard !viewModel.isWorking else { return }
+        Task {
+            if await viewModel.saveBeforeClosing() {
+                close()
+            } else {
+                isCloseConfirmationPresented = true
+            }
+        }
+    }
+
+    private func attach(_ urls: [URL]) async {
+        let failures = await viewModel.importAttachments(from: urls) { url, existing in
+            try AttachmentImport.attachment(from: url, addingTo: existing)
+        }
+        if !failures.isEmpty { importFailure = failures.joined(separator: "\n") }
+    }
+
     private var bodyEditor: some View {
         ComposerBodyEditor(
-            bodyMarkdown: $viewModel.bodyMarkdown,
-            placeholder: viewModel.presentationMode == .newMessage ? "Write your message..." : "Write your reply...",
-            replyContext: viewModel.replyContext,
-            includesQuotedHistory: $viewModel.includesQuotedHistory,
-            close: requestClose
+            composer: viewModel,
+            placeholder: viewModel.presentationMode == .newMessage ? "Write your message" : "Write your reply",
+            close: escape,
+            aiMenu: aiMenu,
+            editor: editor,
+            isFocused: $isBodyFocused,
+            showsFormattingBar: showsFormatting
         )
         .disabled(viewModel.isWorking)
     }
 
     private func requestClose() {
         guard !viewModel.isWorking else { return }
-        #if os(iOS)
         if (viewModel.hasUnsavedChanges || viewModel.hasSavedDraft) && !viewModel.isSendScheduled {
             isCloseConfirmationPresented = true
             return
         }
-        #endif
         close()
     }
 
     private var isCompactHeight: Bool {
-        #if os(iOS)
         verticalSizeClass == .compact
-        #else
-        false
-        #endif
     }
+    #endif
 }
 
 #if os(iOS)
@@ -155,26 +327,43 @@ public struct ComposerWindow: View {
 /// both cases, so the editor keeps focus as the keyboard changes the height.
 struct ComposerScrollingContent<Fields: View, Editor: View>: View {
     let minimumEditorHeight: CGFloat
+    /// Where the bar pinned below with `safeAreaInset` begins, in global coordinates: the editor
+    /// ends there. With the keyboard up the scroll view's frame already stops above the keyboard
+    /// while its bottom inset still counts it, so the insets alone took the keyboard off twice and
+    /// left the editor at its minimum, cutting the text off mid-page. Nil: the insets.
+    var bottomEdge: CGFloat? = nil
     @ViewBuilder let fields: () -> Fields
     @ViewBuilder let editor: () -> Editor
     @State private var viewportHeight: CGFloat = 0
     @State private var fieldsHeight: CGFloat = 0
+    /// Where the fields begin on screen, and how far the content has scrolled: together, where
+    /// they begin when not scrolled.
+    @State private var fieldsTop: CGFloat = 0
+    @State private var scrolled: CGFloat = 0
 
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 fields()
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldsHeight = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { fieldsTop = $0 }
                 editor()
                     .frame(height: Self.editorHeight(
-                        viewport: viewportHeight,
+                        viewport: bottomEdge.map { $0 - (fieldsTop + scrolled) } ?? viewportHeight,
                         fields: fieldsHeight,
                         minimum: minimumEditorHeight
                     ))
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
+        // What shows between the bars pinned above and below (`safeAreaInset`), so the editor
+        // ends where they begin rather than running on under them.
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom
+        } action: { viewportHeight = $0 }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            scrolled = offset
+        }
         .frame(maxHeight: .infinity)
     }
 
@@ -184,52 +373,29 @@ struct ComposerScrollingContent<Fields: View, Editor: View>: View {
 }
 #endif
 
+#if os(iOS)
+/// The iPad composer's title bar: "New message" or "Reply draft" and Close.
 struct ComposerHeader: View {
     let mode: ComposerPresentationMode
     let close: () -> Void
     var compact = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            #if os(macOS)
-            if !compact {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(MailDesign.tertiaryText.opacity(0.55))
-                    .frame(width: 30, height: 4)
-            }
-            #endif
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline.weight(.semibold))
-                #if os(macOS)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .lineLimit(1)
-                #endif
-            }
-
+        HStack(spacing: PlainpostTokens.Spacing.m) {
+            Text(title)
+                .font(PlainpostTokens.Typography.panelTitle)
             Spacer()
-
-            #if os(macOS)
-            Label("Local draft", systemImage: "checkmark.circle.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(MailDesign.accentTeal)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .background(MailDesign.accentTeal.opacity(0.12), in: Capsule())
-            #endif
-
             Button(action: close) {
-                Image(systemName: "xmark")
+                PlainpostIconGlyph(systemImage: "xmark")
             }
-            .iconButton(help: "Close composer")
+            .buttonStyle(.plainpostIcon(.tile))
+            .help("Close composer")
+            .accessibilityLabel(Text("Close composer"))
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, compact ? 6 : 14)
+        .padding(.horizontal, PlainpostTokens.Spacing.l)
+        .padding(.vertical, compact ? PlainpostTokens.Spacing.xs : PlainpostTokens.Spacing.m)
         .background(.bar)
-        .overlay(alignment: .bottom) { Rectangle().fill(MailDesign.stroke).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(PlainpostTokens.Palette.hairline).frame(height: 1) }
     }
 
     private var title: String {
@@ -240,353 +406,30 @@ struct ComposerHeader: View {
             "Reply draft"
         }
     }
+}
+#endif
 
-    #if os(macOS)
-    private var subtitle: String {
-        switch mode {
-        case .newMessage:
-            "Compose and send from this device."
-        case .reply(let recipient, let subject):
-            "Reply to \(recipient.mailDisplayName) · \(subject)"
-        }
-    }
-    #endif
+/// How the body editor takes its height.
+enum ComposeBodySizing: Equatable {
+    /// Fills what its host gives it, never below `minimum` (a compose window, iPhone, iPad).
+    case fills(minimum: CGFloat)
+    /// Sizes to its text (the Mac's inline reply): about three lines when empty, growing with
+    /// what's written up to a share of the viewport, then scrolling (`ComposeBodyGrowth`).
+    case grows
 }
 
-struct ComposerAddressFields: View {
-    @Binding var to: String
-    @Binding var cc: String
-    @Binding var bcc: String
-    @Binding var subject: String
-    @State private var showsCc: Bool
-    @State private var showsBcc: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// The inline reply's body height: at least 80 pt of writing space (about four lines), so an
+/// empty reply isn't a tall blank card before its toolbar (all three r6 reviewers), then the
+/// text's own height, capped at 60% of the viewport (the reader's visible height), past which
+/// the editor scrolls.
+enum ComposeBodyGrowth {
+    /// Writing room for about four lines of 13 pt text with the editor's insets.
+    static let minimumHeight: CGFloat = 80
+    static let maximumViewportFraction: CGFloat = 0.6
 
-    init(
-        to: Binding<String>,
-        cc: Binding<String>,
-        bcc: Binding<String>,
-        subject: Binding<String>
-    ) {
-        self._to = to
-        self._cc = cc
-        self._bcc = bcc
-        self._subject = subject
-        self._showsCc = State(initialValue: Self.shouldRevealRecipientField(cc.wrappedValue))
-        self._showsBcc = State(initialValue: Self.shouldRevealRecipientField(bcc.wrappedValue))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                ComposerFieldLabel("To")
-                ComposerRecipientTextField(
-                    label: "To",
-                    placeholder: "Recipient name or email",
-                    text: $to
-                )
-
-                Spacer(minLength: 8)
-
-                if !showsCc {
-                    recipientDisclosureButton("Cc") {
-                        revealCc()
-                    }
-                }
-
-                if !showsBcc {
-                    recipientDisclosureButton("Bcc") {
-                        revealBcc()
-                    }
-                }
-            }
-            .frame(height: 40)
-            .zIndex(1)
-
-            fieldSeparator
-
-            if showsCc {
-                recipientField("Cc", placeholder: "Carbon copy", text: $cc)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                fieldSeparator
-            }
-
-            if showsBcc {
-                recipientField("Bcc", placeholder: "Blind carbon copy", text: $bcc)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                fieldSeparator
-            }
-
-            HStack(spacing: 12) {
-                ComposerFieldLabel("Subject")
-                TextField("Subject", text: $subject)
-                    .textFieldStyle(.plain)
-                    .font(.callout)
-            }
-            .frame(height: 40)
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 8)
-        .overlay(alignment: .bottom) { Rectangle().fill(MailDesign.stroke).frame(height: 1) }
-        .onChange(of: cc) { _, value in
-            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                showsCc = true
-            }
-        }
-        .onChange(of: bcc) { _, value in
-            if !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                showsBcc = true
-            }
-        }
-    }
-
-    private func recipientField(
-        _ label: String,
-        placeholder: String,
-        text: Binding<String>
-    ) -> some View {
-        HStack(spacing: 12) {
-            ComposerFieldLabel(label)
-            ComposerRecipientTextField(
-                label: label,
-                placeholder: placeholder,
-                text: text
-            )
-        }
-        .frame(height: 40)
-    }
-
-    static func shouldRevealRecipientField(_ value: String) -> Bool {
-        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func recipientDisclosureButton(
-        _ title: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .frame(minWidth: 30, minHeight: 28)
-            .contentShape(Rectangle())
-            .help("Show \(title) field")
-            .accessibilityLabel("Show \(title) recipient field")
-    }
-
-    private func revealCc() {
-        if reduceMotion {
-            showsCc = true
-        } else {
-            withAnimation(.snappy(duration: 0.20)) {
-                showsCc = true
-            }
-        }
-    }
-
-    private func revealBcc() {
-        if reduceMotion {
-            showsBcc = true
-        } else {
-            withAnimation(.snappy(duration: 0.20)) {
-                showsBcc = true
-            }
-        }
-    }
-
-    private var fieldSeparator: some View {
-        Rectangle()
-            .fill(MailDesign.stroke)
-            .frame(height: 1)
-    }
-}
-
-/// The account a draft goes out from, above To: a picker for a new message when there is
-/// more than one account, the fixed address for a reply or forward, nothing with one account.
-struct ComposerFromRow: View {
-    @ObservedObject var viewModel: ComposerViewModel
-
-    var body: some View {
-        if viewModel.fromAccounts.count > 1 {
-            row {
-                Picker("From", selection: Binding(
-                    get: { viewModel.fromAccountID },
-                    set: { if let id = $0 { viewModel.selectFromAccount(id) } }
-                )) {
-                    ForEach(viewModel.fromAccounts, id: \.id) { account in
-                        Text(account.email.rawValue).tag(Optional(account.id))
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityLabel("From")
-                .accessibilityIdentifier("compose.from-picker")
-            }
-        } else if let address = viewModel.fixedFromAddress {
-            row {
-                Text(address)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("compose.from-address")
-            }
-        } else if viewModel.sendBlockedReason == ComposerViewModel.missingFromAccountReason {
-            // A reply whose original's account is gone: say why Send is off.
-            row {
-                Text(ComposerViewModel.missingFromAccountReason)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .accessibilityIdentifier("compose.from-unavailable")
-            }
-        }
-    }
-
-    private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                ComposerFieldLabel("From")
-                content()
-                Spacer(minLength: 8)
-            }
-            .frame(height: 40)
-            Divider()
-        }
-    }
-}
-
-struct ComposerFieldLabel: View {
-    let title: String
-
-    init(_ title: String) {
-        self.title = title
-    }
-
-    var body: some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(MailDesign.tertiaryText)
-            .frame(width: 58, alignment: .leading)
-    }
-}
-
-struct ComposerRecipientTextField: View {
-    let label: String
-    let placeholder: String
-    @Binding var text: String
-    @Environment(\.mailContactDirectorySnapshot) private var contactDirectory
-    @FocusState private var isFocused: Bool
-    @State private var showsSuggestions = false
-
-    var body: some View {
-        TextField(placeholder, text: $text)
-            .textFieldStyle(.plain)
-            .font(.callout)
-            .focused($isFocused)
-            .accessibilityLabel("\(label) recipients")
-            .onChange(of: text) { _, _ in
-                updateSuggestionPresentation()
-            }
-            .onChange(of: isFocused) { _, focused in
-                if focused {
-                    updateSuggestionPresentation()
-                } else {
-                    // Allow a suggestion button to receive its tap before a
-                    // focus change dismisses the inline completion list.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        if !isFocused { showsSuggestions = false }
-                    }
-                }
-            }
-            .onChange(of: contactDirectory) { _, _ in
-                updateSuggestionPresentation()
-            }
-            .onSubmit {
-                if let firstSuggestion = suggestions.first {
-                    select(firstSuggestion)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if showsSuggestions {
-                    ComposerRecipientSuggestions(
-                        suggestions: Array(suggestions.prefix(4)),
-                        select: select
-                    )
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .offset(y: 38)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                    .zIndex(1)
-                }
-            }
-            .zIndex(showsSuggestions ? 1 : 0)
-    }
-
-    private var suggestions: [MailContact] {
-        contactDirectory.suggestions(
-            matching: ComposerRecipientInput.activeFragment(in: text),
-            excluding: ComposerRecipientInput.completedAddresses(in: text)
-        )
-    }
-
-    private func updateSuggestionPresentation() {
-        showsSuggestions = isFocused && !suggestions.isEmpty
-    }
-
-    private func select(_ contact: MailContact) {
-        text = ComposerRecipientInput.replacingActiveFragment(
-            in: text,
-            with: contact.emailAddress
-        )
-        showsSuggestions = false
-        isFocused = true
-    }
-}
-
-struct ComposerRecipientSuggestions: View {
-    let suggestions: [MailContact]
-    let select: (MailContact) -> Void
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(suggestions) { contact in
-                    Button {
-                        select(contact)
-                    } label: {
-                        HStack(spacing: 10) {
-                            MailContactPhoto(contact: contact, size: 30)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(contact.displayName)
-                                    .font(.callout.weight(.medium))
-                                    .foregroundStyle(MailDesign.primaryText)
-                                    .lineLimit(1)
-                                Text(contact.emailAddress)
-                                    .font(.caption)
-                                    .foregroundStyle(MailDesign.secondaryText)
-                                    .lineLimit(1)
-                            }
-
-                            Spacer(minLength: 12)
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(contact.displayName), \(contact.emailAddress)")
-
-                    if contact.id != suggestions.last?.id {
-                        Divider().padding(.leading, 50)
-                    }
-                }
-            }
-        }
-        .frame(maxHeight: 4 * 46)
-        .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(MailDesign.stroke, lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
-        .accessibilityIdentifier("composer.recipient-suggestions")
+    static func height(content: CGFloat, viewport: CGFloat) -> CGFloat {
+        let cap = max(minimumHeight, (viewport * maximumViewportFraction).rounded())
+        return min(max(content.rounded(.up), minimumHeight), cap)
     }
 }
 
@@ -603,127 +446,243 @@ struct ComposerBodyEditor: View {
 
     #if os(iOS)
     /// The whole editor block at its smallest: formatting toolbar, text view,
-    /// top padding and, for a reply, the quoted-history disclosure.
+    /// top padding and, for a reply, the quoted-text line.
     static func minimumBlockHeight(hasReplyContext: Bool) -> CGFloat {
         minimumEditorHeight + 56 + (hasReplyContext ? 56 : 0)
     }
     #endif
 
-    @Binding var bodyMarkdown: String
+    /// Between the text's last line and the line after it.
+    static let metaLineGap: CGFloat = 10
+
+    let composer: ComposerViewModel
     let placeholder: String
-    let replyContext: ComposerReplyContext?
-    @Binding var includesQuotedHistory: Bool
     let close: () -> Void
-    @StateObject private var editor = MarkdownComposerController()
+    /// The AI writing menu, when the host has one. The editor lends it the selection.
+    private let aiMenu: ComposeAIMenuModel?
+    /// The host's editor (the Mac surface drives snippets and focus through it); without one
+    /// the editor keeps its own and binds ⌘; itself.
+    private let hostEditor: ComposeEditorController?
+    private let isFocused: Binding<Bool>?
+    private let sizing: ComposeBodySizing
+    /// The formatting row above the text ("Aa" in the footer). Its keys work either way.
+    private let showsFormattingBar: Bool
+    /// The signature library, for the line after the text (the Mac's); nil leaves it out.
+    private let signatures: SignaturesViewModel?
+    /// What the editor sits on: the line after the text covers the text scrolling under it.
+    private let surface: Color
+    @State private var ownEditor = ComposeEditorController()
+    @Environment(\.composeTextLeading) private var textLeading
+    #if os(macOS)
+    /// Where the text's last line ends, from the editor's top, as it scrolls.
+    @State private var textBottom: CGFloat = 0
+    @State private var metaHeight: CGFloat = 0
+    @State private var viewportHeight: CGFloat = 0
+    /// The text's own height, insets included (`.grows`).
+    @State private var contentHeight: CGFloat = 0
+    /// The visible height of what the reply sits in (`.grows`): the reader's scroll view.
+    @State private var containerHeight: CGFloat = 0
+    #endif
 
     init(
-        bodyMarkdown: Binding<String>,
+        composer: ComposerViewModel,
         placeholder: String,
-        replyContext: ComposerReplyContext? = nil,
-        includesQuotedHistory: Binding<Bool> = .constant(true),
-        close: @escaping () -> Void = {}
+        close: @escaping () -> Void = {},
+        aiMenu: ComposeAIMenuModel? = nil,
+        editor: ComposeEditorController? = nil,
+        isFocused: Binding<Bool>? = nil,
+        sizing: ComposeBodySizing = .fills(minimum: ComposerBodyEditor.minimumEditorHeight),
+        showsFormattingBar: Bool = true,
+        signatures: SignaturesViewModel? = nil,
+        surface: Color = PlainpostTokens.Palette.canvas
     ) {
-        self._bodyMarkdown = bodyMarkdown
+        self.composer = composer
         self.placeholder = placeholder
-        self.replyContext = replyContext
-        self._includesQuotedHistory = includesQuotedHistory
         self.close = close
+        self.aiMenu = aiMenu
+        self.hostEditor = editor
+        self.isFocused = isFocused
+        self.sizing = sizing
+        self.showsFormattingBar = showsFormattingBar
+        self.signatures = signatures
+        self.surface = surface
     }
+
+    private var editor: ComposeEditorController { hostEditor ?? ownEditor }
+
+    /// The host's text column (`composeTextLeading`, the Mac reader's card stack) less the text
+    /// view's own inset, so the first glyph lands on it; else 12 pt.
+    private var leadingPadding: CGFloat {
+        #if os(macOS)
+        textLeading.map { max(0, $0 - ComposeTextView.textInset.width) } ?? 12
+        #else
+        12
+        #endif
+    }
+
+    #if os(macOS)
+    /// The Mac keeps only the signature's text after the body; its controls are in the footer.
+    private var hasMetaLine: Bool {
+        ComposeMetaLine(composer: composer, showsSignature: signatures != nil).signaturePreview != nil
+    }
+    #else
+    private var hasMetaLine: Bool {
+        !ComposeMetaLine(composer: composer, showsSignature: signatures != nil).isEmpty
+    }
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
-            MarkdownFormattingToolbar(controller: editor)
-            MarkdownComposerTextView(
-                markdown: $bodyMarkdown,
-                controller: editor,
-                placeholder: placeholder,
-                onCancel: close
-            )
-            .frame(minHeight: Self.minimumEditorHeight, maxHeight: .infinity)
+            if showsFormattingBar {
+                MarkdownFormattingToolbar(controller: editor)
+            }
+            sized(textView)
+                #if os(macOS)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
+                .overlay(alignment: .topLeading) {
+                    if hasMetaLine { placedMetaLine }
+                }
+                #endif
+                // The snippet picker opens at the caret, over the text.
+                .overlay(alignment: .topLeading) {
+                    if let templates = composer.templates {
+                        ComposeSnippetPopover(controller: editor, templates: templates)
+                    }
+                }
+                .background {
+                    if hostEditor == nil {
+                        // ⌘; opens the snippet picker at the caret.
+                        Button("Insert Snippet") { editor.openSnippetPicker() }
+                            .keyboardShortcut(";", modifiers: [.command])
+                            .opacity(0)
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
+                }
 
-            if let replyContext {
-                ComposerQuotedHistoryDisclosure(
-                    context: replyContext,
-                    isIncluded: $includesQuotedHistory
-                )
+            #if os(iOS)
+            if hasMetaLine {
+                ComposeMetaLineView(composer: composer, library: signatures)
+                    .padding(.horizontal, PlainpostTokens.Spacing.s)
+                    .padding(.vertical, PlainpostTokens.Spacing.s + PlainpostTokens.Spacing.xxs)
+            }
+            #endif
+        }
+        .padding(.leading, leadingPadding)
+        .padding(.trailing, PlainpostTokens.Spacing.m)
+        .padding(.top, sizing == .grows ? 2 : 10)
+        #if os(macOS)
+        .background {
+            if sizing == .grows {
+                // The reader's visible height: what the reply may take 60% of.
+                Color.clear
+                    .containerRelativeFrame(.vertical)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerHeight = $0 }
+                    .hidden()
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
+        #endif
+        .onAppear {
+            aiMenu?.textSelection = editor
+            editor.snippetTemplates = { [weak composer] in composer?.templates?.templates ?? [] }
+        }
+    }
+
+    @ViewBuilder
+    private func sized(_ view: some View) -> some View {
+        switch sizing {
+        case let .fills(minimum):
+            view.frame(minHeight: minimum, maxHeight: .infinity)
+        case .grows:
+            #if os(macOS)
+            view.frame(height: ComposeBodyGrowth.height(
+                content: contentHeight + (hasMetaLine ? metaHeight : 0), viewport: containerHeight
+            ))
+            #else
+            view.frame(minHeight: ComposeBodyGrowth.minimumHeight)
+            #endif
+        }
+    }
+
+    #if os(macOS)
+    /// Right after the text's last line while there's room, then held at the editor's foot
+    /// with the text scrolling above it (the editor's bottom inset is its height).
+    private var placedMetaLine: some View {
+        ComposeMetaLineView(composer: composer, library: signatures, part: .signaturePreview)
+            // In line with the text, which starts inside the text view's inset.
+            .padding(.horizontal, ComposeTextView.textInset.width)
+            .padding(.top, Self.metaLineGap)
+            .padding(.bottom, PlainpostTokens.Spacing.s)
+            .background(surface)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { metaHeight = $0 }
+            .offset(y: ComposeMetaLinePlacement.offset(
+                textBottom: textBottom, height: metaHeight, viewport: viewportHeight
+            ))
+    }
+    #endif
+
+    @ViewBuilder
+    private var textView: some View {
+        #if os(macOS)
+        ComposeTextView(composer: composer, controller: editor, placeholder: placeholder, onCancel: close,
+                        isFocused: isFocused, bottomInset: hasMetaLine ? metaHeight : 0,
+                        textBottomChanged: { textBottom = $0 },
+                        contentHeightChanged: { contentHeight = $0 })
+        #else
+        ComposeTextView(composer: composer, controller: editor, placeholder: placeholder, onCancel: close,
+                        isFocused: isFocused)
+        #endif
     }
 }
 
-private struct ComposerQuotedHistoryDisclosure: View {
-    let context: ComposerReplyContext
-    @Binding var isIncluded: Bool
-    @State private var isExpanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Button {
-                    isExpanded.toggle()
-                } label: {
-                    Label(
-                        isExpanded ? "Hide quoted message" : "Show quoted message",
-                        systemImage: isExpanded ? "chevron.down" : "ellipsis"
-                    )
-                }
-                .buttonStyle(.plain)
-                .font(.caption.weight(.medium))
-
-                Text(context.senderName)
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .lineLimit(1)
-
-                Spacer()
-
-                Toggle("Include in reply", isOn: $isIncluded)
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #else
-                    .toggleStyle(.switch)
-                    #endif
-                    .font(.caption)
-            }
-
-            if isExpanded {
-                ScrollView {
-                    Text(context.quotedBody)
-                        .font(.callout)
-                        .foregroundStyle(MailDesign.secondaryText)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 160)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { Rectangle().fill(MailDesign.stroke).frame(height: 1) }
+/// Where the line after the body sits: just under the text's last line, never past the
+/// editor's foot.
+enum ComposeMetaLinePlacement {
+    static func offset(textBottom: CGFloat, height: CGFloat, viewport: CGFloat) -> CGFloat {
+        max(0, min(textBottom, viewport - height))
     }
 }
 
+/// The status capsule's colour and glyph, from the composer's `StatusKind` (never its words):
+/// a failure or warning in its status colour and glyph, the rest a check in the kind's colour.
+/// Pure, so one test covers both apps.
+struct ComposerStatusCapsuleLook: Equatable {
+    let tint: Color
+    /// The glyph before the words; nil while work is under way (a spinner shows).
+    let systemImage: String?
+
+    static func look(kind: StatusKind, isWorking: Bool) -> ComposerStatusCapsuleLook {
+        let glyph: String? = switch kind {
+        case _ where isWorking: nil
+        case .error, .warning: kind.systemImage
+        case .success, .info, .neutral: StatusKind.success.systemImage
+        }
+        return .init(tint: kind.color, systemImage: glyph)
+    }
+}
+
+/// Where the iPad's draft stands, in its command bar: a spinner or glyph and the words, on a
+/// soft capsule, coloured by `kind` (`ComposerViewModel.displayStatusKind`).
 public struct ComposerToolbarStatusCapsule: View {
     public let isWorking: Bool
     public let message: String
-    public let tint: Color
+    public let kind: StatusKind
 
-    public init(isWorking: Bool, message: String, tint: Color = .primary) {
+    public init(isWorking: Bool, message: String, kind: StatusKind = .neutral) {
         self.isWorking = isWorking
         self.message = message
-        self.tint = tint
+        self.kind = kind
     }
 
     public var body: some View {
-        HStack(spacing: 6) {
-            if isWorking {
+        let look = ComposerStatusCapsuleLook.look(kind: kind, isWorking: isWorking)
+        HStack(spacing: PlainpostTokens.Spacing.xs + PlainpostTokens.Spacing.xxs) {
+            if let systemImage = look.systemImage {
+                Image(systemName: systemImage)
+            } else {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(tint)
-            } else {
-                Image(systemName: "checkmark.circle.fill")
+                    .tint(look.tint)
             }
             Text(message)
                 #if os(iOS)
@@ -732,216 +691,95 @@ public struct ComposerToolbarStatusCapsule: View {
                 .lineLimit(1)
                 #endif
         }
-        .font(.callout.weight(.medium))
-        .foregroundStyle(tint)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.quaternary, in: Capsule())
+        .font(PlainpostTokens.Typography.callout.weight(.medium))
+        .foregroundStyle(look.tint)
+        .padding(.horizontal, PlainpostTokens.Spacing.s + PlainpostTokens.Spacing.xxs)
+        .padding(.vertical, PlainpostTokens.Spacing.xs + PlainpostTokens.Spacing.xxs)
+        .background(PlainpostTokens.Palette.softFill, in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }
 
+/// Undo Send's countdown: "Sending in 7s" with Undo, then "Sending…" without.
 struct UndoSendPendingPresentation: Equatable {
     let message: String
-    let symbol: String
     let actionTitle: String?
 
-    init(deadline: Date, date: Date) {
+    /// `count` is how many messages a Send Separately batch holds: "Sending 4 messages in 7s".
+    init(deadline: Date, date: Date, count: Int = 1) {
+        let what = count > 1 ? " \(UndoSendBatchSummary.messages(count))" : ""
         guard date < deadline else {
-            message = "Sending…"
-            symbol = "clock.fill"
+            message = "Sending\(what)…"
             actionTitle = nil
             return
         }
 
         let seconds = max(0, Int(deadline.timeIntervalSince(date).rounded(.up)))
-        message = "Sending in \(seconds)s"
-        symbol = "clock"
+        message = "Sending\(what) in \(seconds)s"
         actionTitle = "Undo"
     }
 }
 
-struct UndoSendSnackbar: View {
-    let state: UndoSendSnackbarState
-    let undo: () -> Void
-    let openDraft: () -> Void
-
-    init(
-        state: UndoSendSnackbarState,
-        undo: @escaping () -> Void,
-        openDraft: @escaping () -> Void = {}
-    ) {
-        self.state = state
-        self.undo = undo
-        self.openDraft = openDraft
-    }
-
-    @ViewBuilder
-    var body: some View {
-        switch state {
-        case let .pending(_, deadline):
-            TimelineView(.periodic(from: Self.timelineStart(deadline: deadline), by: 1)) { context in
-                let presentation = UndoSendPendingPresentation(deadline: deadline, date: context.date)
-                content(
-                    message: presentation.message,
-                    symbol: presentation.symbol,
-                    actionTitle: presentation.actionTitle,
-                    action: undo
-                )
-            }
-        case .sending:
-            content(message: "Sending…", symbol: "paperplane.fill")
-        case .uncertain:
-            content(message: "Delivery uncertain. Check Sent mail before sending again.", symbol: "exclamationmark.triangle.fill")
-                .accessibilityIdentifier("composer.send-status.uncertain")
-        case .failed:
-            content(
-                message: "Couldn’t send. Draft saved.",
-                symbol: "exclamationmark.triangle.fill",
-                actionTitle: actionTitle,
-                action: openDraft
-            )
-        case .sent:
-            content(message: "Sent", symbol: "checkmark.circle.fill")
-                .accessibilityIdentifier("composer.send-status.sent")
-        case .queuedForSyncNode:
-            content(message: Self.queuedMessage, symbol: "clock.arrow.circlepath")
-        }
-    }
-
-    static func timelineStart(deadline: Date) -> Date {
-        deadline.addingTimeInterval(-10)
-    }
-
-    var actionTitle: String? {
-        switch state {
-        case let .pending(_, deadline):
-            UndoSendPendingPresentation(deadline: deadline, date: .now).actionTitle
-        case .failed:
-            "Open Draft"
-        case .sending, .sent, .queuedForSyncNode, .uncertain:
-            nil
-        }
-    }
-
-    static let queuedMessage = "Queued for Sync Node"
-
-    @ViewBuilder
-    private func content(
-        message: String,
-        symbol: String,
-        actionTitle: String? = nil,
-        action: @escaping () -> Void = {}
-    ) -> some View {
-        HStack(spacing: 12) {
-            Label(message, systemImage: symbol)
-            if let actionTitle {
-                Spacer(minLength: 12)
-                Button(actionTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-            }
-        }
-        .font(.callout.weight(.medium))
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.control).stroke(MailDesign.stroke))
-        .shadow(color: .black.opacity(0.16), radius: 14, x: 0, y: 6)
-        .accessibilityElement(children: .contain)
-    }
-}
-
+#if os(iOS)
+/// The iPad composer's bottom bar: where the draft stands, then Aa, ✦, snippets and Send.
 struct ComposerCommandBar: View {
-    @ObservedObject var viewModel: ComposerViewModel
+    var viewModel: ComposerViewModel
+    /// The AI writing menu, first among the actions when the host offers AI. Insert Snippet
+    /// goes beside it.
+    var aiMenu: ComposeAIMenuModel? = nil
+    /// The host's AI bar state, so its ⌘J and palette open the same bar; nil lets the button
+    /// keep its own and bind ⌘J itself.
+    var aiBarPresented: Binding<Bool>? = nil
+    /// "Aa": the formatting row above the body; nil hides the button.
+    var showsFormatting: Binding<Bool>? = nil
     var onSendScheduled: () -> Void = {}
-    #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    #endif
 
     var body: some View {
-        Group {
-        #if os(iOS)
-        HStack(spacing: 12) {
+        HStack(spacing: PlainpostTokens.Spacing.m) {
             if viewModel.statusMessage != nil {
-                status
+                ComposerToolbarStatusCapsule(
+                    isWorking: viewModel.isWorking,
+                    message: viewModel.displayStatusMessage,
+                    kind: viewModel.displayStatusKind
+                )
             }
             Spacer(minLength: 0)
             actions
         }
-        #else
-        HStack(spacing: 12) {
-            status
-            Spacer()
-            actions
-        }
-        #endif
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, commandBarVerticalPadding)
+        .padding(.horizontal, PlainpostTokens.Spacing.l)
+        .padding(.vertical, verticalSizeClass == .compact ? PlainpostTokens.Spacing.xs : PlainpostTokens.Spacing.m)
         .background(.bar)
-        .overlay(alignment: .top) { Rectangle().fill(MailDesign.stroke).frame(height: 1) }
-    }
-
-    private var commandBarVerticalPadding: CGFloat {
-        #if os(iOS)
-        verticalSizeClass == .compact ? 6 : 14
-        #else
-        14
-        #endif
-    }
-
-    private var status: some View {
-        ComposerToolbarStatusCapsule(
-            isWorking: viewModel.isWorking,
-            message: viewModel.displayStatusMessage,
-            tint: statusTint
-        )
+        .overlay(alignment: .top) { Rectangle().fill(PlainpostTokens.Palette.hairline).frame(height: 1) }
     }
 
     private var actions: some View {
-        HStack(spacing: 12) {
-            #if os(macOS)
-            Button("Save Draft") {
-                Task {
-                    do {
-                        try await viewModel.saveDraft()
-                    } catch {
-                        // The view model exposes a safe, actionable status message.
-                    }
+        HStack(spacing: PlainpostTokens.Spacing.m) {
+            if let showsFormatting {
+                Button { showsFormatting.wrappedValue.toggle() } label: {
+                    PlainpostIconGlyph(systemImage: ComposeFooterItem.formatting.symbol ?? "textformat")
+                }
+                .buttonStyle(.plainpostIcon(.tile, isActive: showsFormatting.wrappedValue))
+                .accessibilityLabel(ComposeFooterItem.formatting.title)
+                .accessibilityValue(showsFormatting.wrappedValue ? "Shown" : "Hidden")
+                .accessibilityIdentifier(ComposeFooterItem.formatting.identifier)
+            }
+            if let aiMenu {
+                if let aiBarPresented {
+                    ComposeAIBarButton(model: aiMenu, isPresented: aiBarPresented, bindsShortcut: false)
+                } else {
+                    ComposeAIBarButton(model: aiMenu)
                 }
             }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(!viewModel.canSaveDraft)
-            #endif
-            Button {
-                Task {
-                    do {
-                        if try await viewModel.send() {
-                            onSendScheduled()
-                        }
-                    } catch {
-                        // The view model exposes a safe, actionable status message.
-                    }
-                }
-            } label: {
-                Label("Send", systemImage: "paperplane.fill")
+            if let templates = viewModel.templates {
+                InsertSnippetMenu(composer: viewModel, templates: templates)
+                    .controlSize(.large)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .font(.callout.weight(.semibold))
-            .opacity(viewModel.canSend ? 1 : 0.55)
-            .disabled(!viewModel.canSend)
+            // The one primary: the accent fill, as Send is on the Mac and the iPhone.
+            ComposerSendControl(composer: viewModel, usesSendShortcut: false, onDone: onSendScheduled)
+                .menuStyle(.button)
+                .buttonStyle(.plainpost(.primary, size: .regular, shape: .capsule))
         }
-    }
-
-    private var statusTint: Color {
-        if viewModel.statusMessage?.localizedCaseInsensitiveContains("could not") == true
-            || viewModel.statusMessage?.localizedCaseInsensitiveContains("valid") == true {
-            return Color(hex: 0xFF6B6B)
-        }
-        if viewModel.lastSentMessageID != nil || viewModel.lastDraftID != nil {
-            return MailDesign.accentTeal
-        }
-        return MailDesign.secondaryText
     }
 }
+#endif

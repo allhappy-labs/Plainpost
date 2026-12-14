@@ -1,0 +1,380 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "source": "spec",
+  "description": "The actor and the activity log (team-foundations design 2.7, TF-14, #24; README, Actor and activity): where a mutation's actor comes from (the request's own, the envelope's, the channel's, a rule's), which actors a mutation refuses (activity.v1's rules), that reads ignore it, and ActivityLog's reads and bounds. The entries a mutation writes carry the time and this core's device ID, so their content is pinned by core/ffi's activity tests (each mutation kind's actor, TestMutationKindsRecordTheirActor) and the entry shape by node-sync-v1's activity-v1.json, which the core reads too. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "cases": [
+    {
+      "id": "mutation-without-actor-rejected",
+      "doc": "A mutation names its actor: with no requestEnvelope.actor on a core opened with no channelActor it is invalid_request, before anything runs (CancelJob of no job would otherwise answer cancelled false).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "channelActor": null
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mutation-envelope-actor",
+      "doc": "The envelope names the actor: the same mutation runs on a core with no channel.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "channelActor": null
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          },
+          "actor": {
+            "origin": "human",
+            "surface": "ui"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CancelJobResult",
+          "cancelled": false
+        }
+      }
+    },
+    {
+      "id": "mutation-channel-actor-derived",
+      "doc": "With no envelope actor the core takes its channel's (Config.channelActor: the app's person, as the readers open by default).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CancelJobResult",
+          "cancelled": false
+        }
+      }
+    },
+    {
+      "id": "mutation-envelope-actor-wins-over-channel",
+      "doc": "An envelope actor wins over the channel: an Ask Mail run on the app's core.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          },
+          "actor": {
+            "origin": "agent",
+            "surface": "agent_chat",
+            "runID": "run-0001"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CancelJobResult",
+          "cancelled": false
+        }
+      }
+    },
+    {
+      "id": "mutation-unknown-origin-rejected",
+      "doc": "An origin this core can't record (activity.v1 knows human, agent and rule) is invalid_request on a mutation.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          },
+          "actor": {
+            "origin": "robot"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mutation-agent-without-run-rejected",
+      "doc": "An agent names its run (activity.v1): without runID the mutation is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          },
+          "actor": {
+            "origin": "agent",
+            "surface": "agent_chat"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mutation-person-with-run-rejected",
+      "doc": "A person's change names no run.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          },
+          "actor": {
+            "origin": "human",
+            "runID": "run-0001",
+            "surface": "ui"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "surface-unknown-kept",
+      "doc": "A surface this build has no name for is kept (forward-compatible): the mutation runs, and its log entry names that surface (core/ffi TestActivityKeepsAnUnknownSurface reads it back).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelJob",
+            "jobID": "job-none"
+          },
+          "actor": {
+            "origin": "human",
+            "surface": "watch"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CancelJobResult",
+          "cancelled": false
+        }
+      }
+    },
+    {
+      "id": "read-actor-ignored",
+      "doc": "A read ignores the actor, even one a mutation would refuse, on a core with no channel.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "channelActor": null
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Labels"
+          },
+          "actor": {
+            "origin": "robot"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "LabelsResult",
+          "labels": []
+        }
+      }
+    },
+    {
+      "id": "rule-kind-actor-derived",
+      "doc": "A rule kind is a rule's whatever the envelope says: MailRuleRunWrite runs on a core with no channel and an actor a mutation would refuse.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "channelActor": null
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailRuleRunWrite",
+            "ops": [
+              {
+                "kind": "FinishRuleRunItem",
+                "runID": "rule_run_x",
+                "messageID": "msg_x",
+                "jobIDs": [],
+                "state": "completed"
+              }
+            ]
+          },
+          "actor": {
+            "origin": "robot"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRunWritten",
+          "changed": [
+            false
+          ]
+        }
+      }
+    },
+    {
+      "id": "activity-log-empty",
+      "doc": "A fresh store's log is empty.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActivityLog"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActivityLogResult",
+          "entries": [],
+          "more": false
+        }
+      }
+    },
+    {
+      "id": "activity-log-reader",
+      "doc": "ActivityLog is a read, so a reader may send it (the Mac app reads the log on its reader core); a reader with no store yet answers store_unavailable, as every store read does before the writer made the file.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActivityLog",
+            "accountID": "acc",
+            "threadID": "t1",
+            "limit": 200
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "activity-log-submit",
+      "doc": "ActivityLog is a submit too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ActivityLog",
+            "before": "12",
+            "limit": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActivityLogResult",
+          "entries": [],
+          "more": false
+        }
+      }
+    },
+    {
+      "id": "activity-log-limit-over-200",
+      "doc": "A page holds at most 200 entries.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActivityLog",
+            "limit": 201
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "activity-log-before-not-a-seq",
+      "doc": "before is a seq the log gave.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActivityLog",
+            "before": "x1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

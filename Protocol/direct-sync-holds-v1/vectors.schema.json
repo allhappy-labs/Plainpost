@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/direct-sync-holds-v1/vectors.schema.json",
+  "title": "direct-sync-holds-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. A case is one Direct account's messages, one change shown before it left (pending), confirmed or withdrawn, and the IMAP pages a sync then commits; expect is the store after the change is shown and after each page.",
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^m[0-9]+$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "uid": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "copy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "uidValidity",
+        "uid"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "uidValidity": {
+          "$ref": "#/$defs/uid"
+        },
+        "uid": {
+          "$ref": "#/$defs/uid"
+        },
+        "flags": {
+          "$ref": "#/$defs/flags"
+        }
+      }
+    },
+    "folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "use": {
+          "enum": [
+            "\\Archive",
+            "\\All",
+            "\\Trash",
+            "\\Junk"
+          ]
+        }
+      }
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ref",
+        "copies"
+      ],
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "copies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/copy"
+          }
+        }
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message",
+        "intent",
+        "state"
+      ],
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/ref"
+        },
+        "intent": {
+          "enum": [
+            "archive",
+            "delete",
+            "move",
+            "flag",
+            "unflag"
+          ]
+        },
+        "folder": {
+          "$ref": "#/$defs/path"
+        },
+        "state": {
+          "description": "pending: shown, not left (mail_queued_changes kept); confirmed: the provider made it (the queued row settled, the hold kept); withdrawn: it ended without effect (put back).",
+          "enum": [
+            "pending",
+            "confirmed",
+            "withdrawn"
+          ]
+        }
+      }
+    },
+    "upsert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message",
+        "uid"
+      ],
+      "properties": {
+        "message": {
+          "$ref": "#/$defs/ref"
+        },
+        "uid": {
+          "$ref": "#/$defs/uid"
+        },
+        "flags": {
+          "$ref": "#/$defs/flags"
+        }
+      }
+    },
+    "flagUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uid",
+        "flags"
+      ],
+      "properties": {
+        "uid": {
+          "$ref": "#/$defs/uid"
+        },
+        "flags": {
+          "$ref": "#/$defs/flags"
+        }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mailbox",
+        "uidValidity"
+      ],
+      "properties": {
+        "mailbox": {
+          "$ref": "#/$defs/path"
+        },
+        "uidValidity": {
+          "$ref": "#/$defs/uid"
+        },
+        "upserts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/upsert"
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flagUpdate"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uid"
+          }
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "messages",
+        "change",
+        "passes"
+      ],
+      "properties": {
+        "folders": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/folder"
+          }
+        },
+        "messages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/message"
+          }
+        },
+        "change": {
+          "$ref": "#/$defs/change"
+        },
+        "passes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/page"
+          }
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "copies",
+        "held",
+        "heldStar",
+        "flagged"
+      ],
+      "properties": {
+        "copies": {
+          "description": "Each message's copies, sorted: '<path> <uidValidity> <uid>', or '<path> (local)' for a placeholder with no provider coordinate.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "held": {
+          "description": "The change's held coordinates, sorted.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "heldStar": {
+          "description": "The star the change holds, or null.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "flagged": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "membership": {
+          "description": "MembershipUIDs of the page's mailbox generation before the page (a reconcile's comparison).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/uid"
+          }
+        }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shown",
+        "passes"
+      ],
+      "properties": {
+        "shown": {
+          "$ref": "#/$defs/observation"
+        },
+        "passes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/observation"
+          }
+        }
+      }
+    }
+  }
+}

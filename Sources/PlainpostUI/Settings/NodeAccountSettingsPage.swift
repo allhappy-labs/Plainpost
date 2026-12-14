@@ -1,60 +1,44 @@
 import PlainpostAccountRuntime
+import PlainpostCore
 import PlainpostNodeTransport
 import SwiftUI
 
-/// A mail account the Sync Node owns: read-only, since the Node manages its sign-in and sync.
+/// A mail account the Sync Node owns: read-only, since the Node manages its sign-in and sync,
+/// except Sign In Again for a Gmail account the Node can no longer sign in to.
 struct NodeAccountSettingsPage: View {
     let account: NodeMailAccount
+    @Environment(\.plainpostSettingsHost) private var host
 
     var body: some View {
-        Form {
+        PlainpostForm(layout: .page) {
             // The same header as a direct account's page.
-            Section { header }
-            Section {
-                LabeledContent("Status", value: Self.status(account.state))
-            } footer: {
-                if let footer = Self.footer(account.state) {
-                    Text(footer)
+            AccountPageHeaderSection(heading: SettingsAccountHeading(
+                title: account.providerIdentity,
+                subtitle: "\(SettingsAccountRow.providerName(nodeAccount: account)) · Via \(NodeWording.current.productName)"))
+            FormSection("Sync", footer: Self.footer(account.state)) {
+                let health = SyncNodeAccountHealth(account.state)
+                let status = FormRow("Status") {
+                    FormStatus(health.statusKind, health.title)
+                        .accessibilityIdentifier("settings.node-account.status")
+                }
+                if let nodeAccounts = host.syncNodeAccounts, let signInAgain = host.syncNodeSignInAgain {
+                    SyncNodeSignInAgainControl(email: account.providerIdentity, nodeAccounts: nodeAccounts, model: signInAgain) {
+                        status
+                    }
+                } else {
+                    status
                 }
             }
         }
-        .formStyle(.grouped)
+        .task { await host.syncNodeAccounts?.refresh() }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "envelope")
-                .font(.title)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account.providerIdentity)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text("\(account.providerKind == "gmail" ? "Gmail" : "IMAP") · Via Sync Node")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// The same on both platforms. There's no Mac re-sign-in for Node accounts yet, so the
-    /// attention copy promises nothing more than reconnecting.
+    /// The same on both platforms and the same words as the Sync Node page's account list.
     static func footer(_ state: NodeSyncMailAccountState) -> String? {
-        switch state {
-        case .ready: "Your Sync Node signs in to this account and keeps it synced."
-        case .degraded: nil
-        case .authenticationRequired: "Your Sync Node can't sign in to this account, so it isn't syncing."
-        }
+        SyncNodeAccountHealth(state).detail
     }
 
     static func status(_ state: NodeSyncMailAccountState) -> String {
-        switch state {
-        case .ready: "Ready"
-        case .degraded: "Sync delayed"
-        case .authenticationRequired: "Needs attention"
-        }
+        SyncNodeAccountHealth(state).title
     }
 }

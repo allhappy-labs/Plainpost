@@ -5,6 +5,8 @@ import PlainpostCore
 import PlainpostOperationRuntime
 import PlainpostOperations
 @testable import PlainpostService
+import PlainpostTestSupport
+import PlainpostNodeSeeding
 
 final class ServiceMailMonitorTests: XCTestCase {
     func testStartIsIdempotentAndSchedulesImmediateSignalForEnabledAccounts() async throws {
@@ -32,6 +34,33 @@ final class ServiceMailMonitorTests: XCTestCase {
         XCTAssertEqual(reconcileCount, 1)
         XCTAssertEqual(recordedSignals, [fixture.enabledAccount.id])
         try await waitUntil { sleeps.durations == [.seconds(5 * 60)] }
+        await monitor.stop()
+    }
+
+    /// R4 M7: Instant updates off stops only IDLE; the periodic pass still syncs the account, as on
+    /// the iPhone.
+    func testAnAccountWithInstantUpdatesOffIsStillPolled() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.url) }
+        try fixture.store.saveSyncPreferences(
+            MailSyncPreferences(accountID: fixture.enabledAccount.id, realTimeMonitoringEnabled: false)
+        )
+        let signals = SignalRecorder()
+        let sleeps = SleepController()
+        let monitor = ServiceMailMonitor(
+            store: fixture.store,
+            idleSupervisor: IdleSupervisorRecorder(),
+            signal: { accountID in await signals.record(accountID) },
+            sleep: { duration in try await sleeps.sleep(duration) },
+            notificationCenter: NotificationCenter(),
+            observeDistributedNotifications: false
+        )
+        await monitor.start()
+        try await waitUntil { sleeps.durations.count == 1 }
+        sleeps.resumeNext()
+        try await waitUntil { await signals.count == 2 }
+        let recordedSignals = await signals.values
+        XCTAssertEqual(recordedSignals, [fixture.enabledAccount.id, fixture.enabledAccount.id])
         await monitor.stop()
     }
 
@@ -96,6 +125,46 @@ final class ServiceMailMonitorTests: XCTestCase {
         await monitor.stop()
     }
 
+    /// IDLE never reconciles read state, so the fallback poll must: its first
+    /// pass and every tick ask for a reconciling sync, while an account change
+    /// keeps the cheap real-time one.
+    func testFallbackPassesReconcileAndAccountChangesStayRealtime() async throws {
+        let fixture = try makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.url) }
+        let center = NotificationCenter()
+        let realtime = SignalRecorder()
+        let reconciling = SignalRecorder()
+        let sleeps = SleepController()
+        let monitor = ServiceMailMonitor(
+            store: fixture.store,
+            idleSupervisor: IdleSupervisorRecorder(),
+            signal: { accountID in await realtime.record(accountID) },
+            reconcilingSignal: { accountID in await reconciling.record(accountID) },
+            sleep: { duration in try await sleeps.sleep(duration) },
+            notificationCenter: center,
+            observeDistributedNotifications: false
+        )
+        await monitor.start()
+        try await waitUntil { sleeps.durations.count == 1 }
+        sleeps.resumeNext()
+        try await waitUntil { await reconciling.count == 2 }
+        center.post(
+            name: MailStoreChangeSignal.notificationName,
+            object: nil,
+            userInfo: [
+                MailStoreChangeSignal.scopeUserInfoKey:
+                    MailStoreChangeScope.accounts.rawValue
+            ]
+        )
+        try await waitUntil { await realtime.count == 1 }
+
+        let reconciled = await reconciling.values
+        let realtimeSignals = await realtime.values
+        XCTAssertEqual(reconciled, [fixture.enabledAccount.id, fixture.enabledAccount.id])
+        XCTAssertEqual(realtimeSignals, [fixture.enabledAccount.id])
+        await monitor.stop()
+    }
+
     func testAccountsChangeReconcilesWatchersAndFallbackMembership() async throws {
         let fixture = try makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.url) }
@@ -115,12 +184,7 @@ final class ServiceMailMonitorTests: XCTestCase {
         // The fallback loop has signalled once and is parked in its sleep, so
         // the preference change below cannot race its first signal.
         try await waitUntil { sleeps.durations.count == 1 }
-        try fixture.store.saveSyncPreferences(
-            MailSyncPreferences(
-                accountID: fixture.disabledAccount.id,
-                realTimeMonitoringEnabled: true
-            )
-        )
+        try syncHere(fixture.disabledAccount.id, in: fixture.store)
 
         center.post(
             name: MailStoreChangeSignal.notificationName,
@@ -133,8 +197,8 @@ final class ServiceMailMonitorTests: XCTestCase {
         try await waitUntil { await supervisor.reconcileCount == 2 }
         try await waitUntil { await signals.count == 3 }
 
-        // The first fallback signal, then every enabled account in account-ID
-        // order ("acc-disabled" sorts before "acc-enabled").
+        // The first fallback signal, then every account synced here in account-ID
+        // order ("acc-disabled" sorts before "acc-enabled"), Instant updates on or off.
         let recordedSignals = await signals.values
         XCTAssertEqual(recordedSignals, [
             fixture.enabledAccount.id,
@@ -347,14 +411,10 @@ final class ServiceMailMonitorTests: XCTestCase {
         try await waitUntil { sleeps.durations.count == 1 }
         postAccountsChanged(center)
         try await waitUntil { await signal.values.count == 2 }
-        // The first pass captured the old enabled set before entering signal.
+        // The first pass captured the old synced set before entering signal.
         // Signals during this suspension must retain a follow-up account read.
-        try fixture.store.saveSyncPreferences(MailSyncPreferences(
-            accountID: fixture.enabledAccount.id, realTimeMonitoringEnabled: false
-        ))
-        try fixture.store.saveSyncPreferences(MailSyncPreferences(
-            accountID: fixture.disabledAccount.id, realTimeMonitoringEnabled: true
-        ))
+        try handToNode(fixture.enabledAccount.id, in: fixture.store)
+        try syncHere(fixture.disabledAccount.id, in: fixture.store)
         for _ in 0..<20 { postAccountsChanged(center) }
         await fulfillment(of: [overlappingSignal], timeout: 0.1)
         let heldReconciles = await supervisor.reconcileCount
@@ -447,15 +507,17 @@ final class ServiceMailMonitorTests: XCTestCase {
         )
     }
 
+    /// Two accounts: `enabledAccount` the Mac syncs itself (Instant updates on), and `disabledAccount`,
+    /// with Instant updates off, which its Sync Node handles: not synced here until `syncHere`
+    /// puts it in fallback. Which accounts the monitor passes follows the mail sources, never the
+    /// Instant updates toggle (`MailMonitorSchedule`, R4 M7).
     private func makeFixture() throws -> (
         store: SQLiteMailStore,
         enabledAccount: Account,
         disabledAccount: Account,
         url: URL
     ) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "plainpost-service-monitor-\(UUID().uuidString).sqlite"
-        )
+        let url = SQLiteTestFiles.databaseURL("plainpost-service-monitor")
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let enabledAccount = account(id: "acc-enabled", email: "enabled@example.com")
@@ -473,7 +535,27 @@ final class ServiceMailMonitorTests: XCTestCase {
                 realTimeMonitoringEnabled: false
             )
         )
+        try handToNode(disabledAccount.id, in: store)
         return (store, enabledAccount, disabledAccount, url)
+    }
+
+    private func handToNode(_ accountID: AccountID, in store: SQLiteMailStore) throws {
+        let current = try store.mailSource(accountID: accountID)
+        let email = try XCTUnwrap(store.accounts.first { $0.id == accountID }).email.rawValue
+        try store.replaceMailSource(
+            current.nodeBacked(
+                nodeID: "30000000-0000-4000-8000-000000000802",
+                logicalMailboxID: String(repeating: email.hasPrefix("enabled") ? "g" : "w", count: 43),
+                providerIdentity: email
+            ),
+            expectedGeneration: current.generation
+        )
+    }
+
+    /// The Node is away: the Mac syncs the account itself (fallback).
+    private func syncHere(_ accountID: AccountID, in store: SQLiteMailStore) throws {
+        let current = try store.mailSource(accountID: accountID)
+        try store.replaceMailSource(current.withMode(.fallback), expectedGeneration: current.generation)
     }
 
     private func account(id: String, email: String) -> Account {

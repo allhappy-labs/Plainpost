@@ -2,20 +2,84 @@ import Combine
 import Foundation
 import PlainpostCore
 import PlainpostDB
+import PlainpostProtocolTypes
 import PlainpostServiceIPC
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The mailbox header's Sync Node status line. The service owns the Node
 /// session, fallback and reconnect; the app only renders the status it
 /// reports and holds no Node session for mail.
 public enum NodeMailModeStatusLine {
-    public static func text(for status: PlainpostNodeMailModeStatus?) -> String? {
+    public static func text(for status: PlainpostNodeMailModeStatus?, wording: NodeWording = .current) -> String? {
         switch status?.state {
-        case .connectedDirectly: "Sync Node unavailable — connected directly"
-        case .updateRequired: "Update your Sync Node"
-        case .reconnectRequired: "Reconnect Sync Node"
+        case .connectedDirectly: "\(wording.productName) unavailable — connected directly"
+        case .updateRequired: wording.isHosted ? PlainpostSyncCopy.notAvailableNow : "Update your server"
+        case .reconnectRequired: "Reconnect \(wording.productName)"
+        // ENG-4: the Node refuses this device's requests because its clock is off; reconnecting can't fix that.
+        case .clockWrong: clockWrongLine(wording: wording)
+        // The version handshake: this app is too old for the Node. Neither reconnecting nor waiting helps.
+        case .appUpdateRequired: appUpdateRequiredLine(wording: wording)
         case .connected, .noNode, nil: nil
         }
+    }
+
+    /// What the line offers to do about its state, besides saying it.
+    public static func action(for status: PlainpostNodeMailModeStatus?) -> NodeMailModeStatusAction? {
+        status?.state == .clockWrong ? .fixDateAndTime : nil
+    }
+
+    /// The device clock is more than 4 minutes off the Node's (ENG-4): "your server" or "Plainpost Sync" is what it's
+    /// compared with.
+    static func clockWrongLine(wording: NodeWording) -> String {
+        "Check this device’s date and time to sync with \(wording.theName)"
+    }
+
+    /// This app's protocol level is below the lowest the Node serves it (`client_update_required`).
+    static func appUpdateRequiredLine(wording: NodeWording) -> String {
+        "Update Plainpost to sync with \(wording.theName)"
+    }
+}
+
+/// Something the status line can do about its state.
+public enum NodeMailModeStatusAction: Equatable, Sendable {
+    /// The device clock is wrong (ENG-4): the system's Date & Time settings.
+    case fixDateAndTime
+}
+
+/// The system's Date & Time settings, where a wrong device clock is fixed (ENG-4). The Mac opens them directly; iOS
+/// has no public link into Settings › General, so the iPhone says where they are instead.
+enum DeviceDateTimeSettings {
+    #if os(macOS)
+    /// System Settings › General › Date & Time (macOS 13 and later).
+    static let url = URL(string: "x-apple.systempreferences:com.apple.Date-Time-Settings.extension")
+    #else
+    static let url: URL? = nil
+    #endif
+
+    /// The open action's title where there is one.
+    static var openTitle: String? { url == nil ? nil : "Open Date & Time Settings" }
+
+    /// Where to fix it, in this platform's words.
+    static var instructions: String {
+        #if os(macOS)
+        "Open System Settings › General › Date & Time and turn on “Set time and date automatically”."
+        #else
+        "Open Settings › General › Date & Time and turn on Set Automatically."
+        #endif
+    }
+
+    /// Opens the Date & Time settings; false where this platform can't.
+    @MainActor @discardableResult
+    static func open() -> Bool {
+        #if os(macOS)
+        guard let url else { return false }
+        return NSWorkspace.shared.open(url)
+        #else
+        return false
+        #endif
     }
 }
 
@@ -64,20 +128,57 @@ public struct NodeSendOutcomeNotice: Equatable, Identifiable, Sendable {
     }
 }
 
-/// Polls the service's `nodeMailModeStatus()` for the status line (every
-/// 5 s while the mailbox is visible, and on `.accounts` changes) and reads
-/// the shared store's journal for send outcome notices. A dismissed notice
-/// never returns: the dismissal watermark is kept in user defaults.
+extension PlainpostNodeMailModeStatus {
+    /// The status line's status from the core's `NodeClientStatus` (decision 6; P6-h2): the device's state, the
+    /// Node-backed accounts and their waiting changes. `unknown` (the supervisor's persisted row is missing or stale:
+    /// the service isn't running, or hasn't probed since the account was bound) shows no line, as the Swift
+    /// supervisor's `noNode` before its first probe did.
+    public init(clientStatus: CoreAPIV1.NodeClientStatusResult) {
+        let state: State = switch clientStatus.state {
+        case .noNode?, nil: .noNode
+        case .connected?, .unknown?: .connected
+        case .connectedDirectly?: .connectedDirectly
+        case .updateRequired?: .updateRequired
+        case .reconnectRequired?: .reconnectRequired
+        case .clockWrong?: .clockWrong
+        case .appUpdateRequired?: .appUpdateRequired
+        }
+        let accounts = clientStatus.accounts ?? []
+        self.init(
+            state: accounts.isEmpty ? .noNode : state,
+            nodeBackedAccountCount: accounts.count,
+            waitingIntentCount: accounts.reduce(0) { $0 + Int($1.waitingIntentCount) })
+    }
+
+    /// The store's reader core's `NodeClientStatus` as the status line reads it.
+    public static func read(from store: SQLiteMailStore) throws -> PlainpostNodeMailModeStatus {
+        PlainpostNodeMailModeStatus(clientStatus: try store.nodeClientStatus())
+    }
+}
+
+/// Reads the core's `NodeClientStatus` (the app's reader core, P6-h2) for the status line and the shared store's
+/// journal for send outcome notices, when a signal says they may have changed (`MailActivityCoordinator`: the core's
+/// `NodeClientState`, as `CoreChangeSignal.nodeStatusChanged`; `.accounts` and `.operations` changes), never on a
+/// timer (client-runtime B4a). A dismissed notice never returns: the dismissal watermark is kept in user defaults.
 @MainActor
 public final class NodeMailModeStatusModel: ObservableObject {
-    public static let pollInterval: Duration = .seconds(5)
     static let watermarkKey = "PlainpostNodeSendNoticeWatermark"
     /// The dismissed notice's operation ID: the watermark's tiebreak, so a
     /// second outcome with the same timestamp is still shown.
     static let watermarkIDKey = "PlainpostNodeSendNoticeWatermarkID"
 
     @Published public private(set) var statusLine: String?
+    /// What the line offers to do (open Date & Time while the clock is wrong); nil when it only says.
+    @Published public private(set) var statusAction: NodeMailModeStatusAction?
     @Published public private(set) var notice: NodeSendOutcomeNotice?
+    /// The iPhone's wrong-clock notice was closed: it stays closed until the clock is fixed and goes wrong again.
+    @Published public private(set) var clockNoticeDismissed = false
+
+    /// The wrong-clock notice (the iPhone shows it, having no status line): the line and where to fix it.
+    public var clockNotice: String? {
+        guard statusAction == .fixDateAndTime, !clockNoticeDismissed else { return nil }
+        return statusLine
+    }
 
     private let fetchStatus: (@Sendable () async throws -> PlainpostNodeMailModeStatus)?
     private let store: SQLiteMailStore?
@@ -112,15 +213,22 @@ public final class NodeMailModeStatusModel: ObservableObject {
         refreshGeneration &+= 1
         let generation = refreshGeneration
         let line: String?
+        var action: NodeMailModeStatusAction?
         if let fetchStatus {
             let status = try? await fetchStatus()
             guard !Task.isCancelled, generation == refreshGeneration, canPublish() else { return }
             line = NodeMailModeStatusLine.text(for: status) ?? deferralLine()
+            action = NodeMailModeStatusLine.action(for: status)
         } else {
             guard canPublish() else { return }
             line = deferralLine()
         }
-        statusLine = line
+        // Read again on every signal: an unchanged line isn't news (a publish redraws the window).
+        if statusLine != line { statusLine = line }
+        if statusAction != action {
+            statusAction = action
+            if action == nil, clockNoticeDismissed { clockNoticeDismissed = false }
+        }
         loadNotices()
     }
 
@@ -130,6 +238,12 @@ public final class NodeMailModeStatusModel: ObservableObject {
     private func deferralLine() -> String? {
         guard let waiting = (try? store?.pendingDirectDeferrals())?.first else { return nil }
         return "\(waiting.accountName): \(waiting.reason.message) It will retry."
+    }
+
+    /// Closes the wrong-clock notice until the clock is right again.
+    public func dismissClockNotice() {
+        guard statusAction == .fixDateAndTime else { return }
+        clockNoticeDismissed = true
     }
 
     public func dismissNotice() {
@@ -142,15 +256,6 @@ public final class NodeMailModeStatusModel: ObservableObject {
         let watermark = currentWatermark()
         pending.removeAll { ($0.settledAt, $0.id) <= (watermark.date, watermark.id) }
         self.notice = pending.first
-    }
-
-    /// Refreshes every `interval` until the calling task is cancelled (the
-    /// view disappeared).
-    public func pollWhileVisible(interval: Duration = NodeMailModeStatusModel.pollInterval) async {
-        while !Task.isCancelled {
-            await refresh()
-            do { try await Task.sleep(for: interval) } catch { return }
-        }
     }
 
     private func currentWatermark() -> (date: Date, id: String) {
@@ -174,44 +279,82 @@ public final class NodeMailModeStatusModel: ObservableObject {
         }
         let watermark = currentWatermark()
         pending = NodeSendOutcomeNotice.load(store: store, after: watermark.date, afterOperationID: watermark.id)
-        notice = pending.first
+        if notice != pending.first { notice = pending.first }
     }
 }
 
-/// The status line under the mailbox title: small, secondary, no action.
+/// The status line under the mailbox title: small and secondary. A line with an action (the wrong clock's Date &
+/// Time settings) is a link to it where the platform can open it.
 struct NodeMailModeStatusLineView: View {
     let text: String
+    var action: NodeMailModeStatusAction? = nil
 
     var body: some View {
-        Text(text)
-            .font(.caption2)
-            .foregroundStyle(MailDesign.secondaryText)
-            .lineLimit(1)
+        if action == .fixDateAndTime, let title = DeviceDateTimeSettings.openTitle {
+            Button { DeviceDateTimeSettings.open() } label: {
+                Label(text, systemImage: "clock.badge.exclamationmark")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption2)
+                    .foregroundStyle(PlainpostTokens.Palette.statusWarning)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .help(DeviceDateTimeSettings.instructions)
+            .accessibilityLabel(text)
+            .accessibilityHint(title)
             .accessibilityIdentifier("mailbox.header.sync-node-status")
+        } else {
+            Text(text)
+                .font(.caption2)
+                .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                .lineLimit(1)
+                .accessibilityIdentifier("mailbox.header.sync-node-status")
+        }
     }
 }
 
-/// A dismissable notice for a send that did not go out as confirmed.
+/// The wrong device clock, as a notice where no status line shows (the iPhone's mail list): what's wrong, where to fix
+/// it, and the settings button where the platform can open them.
+struct NodeClockWrongNoticeView: View {
+    let line: String
+    let dismiss: () -> Void
+    private static let glyph = "clock.badge.exclamationmark"
+    private static let dismissIdentifier = "mailbox.sync-node.clock-notice.dismiss"
+
+    var body: some View {
+        Group {
+            if let title = DeviceDateTimeSettings.openTitle {
+                PlainpostNotice(
+                    .warning, title: line, message: DeviceDateTimeSettings.instructions, systemImage: Self.glyph,
+                    style: .card, dismiss: dismiss, dismissIdentifier: Self.dismissIdentifier
+                ) {
+                    Button(title) { DeviceDateTimeSettings.open() }
+                        .buttonStyle(.plainpost(.secondary, size: .small))
+                }
+            } else {
+                PlainpostNotice(
+                    .warning, title: line, message: DeviceDateTimeSettings.instructions, systemImage: Self.glyph,
+                    style: .card, dismiss: dismiss, dismissIdentifier: Self.dismissIdentifier)
+            }
+        }
+        .accessibilityIdentifier("mailbox.sync-node.clock-notice")
+    }
+}
+
+/// A dismissable notice for a send that did not go out as confirmed: a card (as the send
+/// status it follows is), a grey glyph, the message, and Dismiss beside it.
 struct NodeSendOutcomeNoticeView: View {
     let notice: NodeSendOutcomeNotice
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            Text(notice.message)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
+        PlainpostNotice(
+            .neutral, message: notice.message, systemImage: "exclamationmark.circle", style: .card,
+            actionsPlacement: .trailing
+        ) {
             Button("Dismiss", action: dismiss)
-                .buttonStyle(.borderless)
+                .buttonStyle(.plainpost(.secondary, size: .small))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("mailbox.sync-node.send-notice")
     }
 }

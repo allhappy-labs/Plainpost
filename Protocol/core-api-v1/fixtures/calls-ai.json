@@ -1,0 +1,727 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The AI-input requests through pp_core_call / pp_core_submit (Spec A phase 5, P5-r6): SmartInboxInputs, SmartInboxLabelState, ConversationReference, KnowledgeMailboxes, KnowledgeCounts, AutoDraftCandidates, AutoDraftFacts and AutoDraftMarkers, MessagesQuery's owned, conversation and knowledge filters and the bodies member, on a fresh core: roles, transports and refusals (members a request or filter doesn't read). The SQL over stored mail is pinned by core/store/sqlite's query-fixture-ai (Swift's capture). Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "smart-inbox-inputs-call",
+      "doc": "P5-r6: SmartInboxInputs is a read call; a fresh store has no input.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SmartInboxInputsResult",
+          "inputs": []
+        }
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-submit",
+      "doc": "A submitted SmartInboxInputs answers the same, in a CallResult event.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs",
+            "accountID": "acc",
+            "since": 1700000000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SmartInboxInputsResult",
+          "inputs": []
+        }
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-one-message",
+      "doc": "With messageID, that message alone.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs",
+            "messageID": "m1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SmartInboxInputsResult",
+          "inputs": []
+        }
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-message-with-scope",
+      "doc": "messageID reads no account or since.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs",
+            "messageID": "m1",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-page",
+      "doc": "A page of inputs: after a message id, at most limit of them (a host pages a large mailbox under the reply bound).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs",
+            "accountID": "acc",
+            "after": "msg_0",
+            "limit": 200
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SmartInboxInputsResult",
+          "inputs": []
+        }
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-message-with-page",
+      "doc": "messageID reads one message: a page member with it is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs",
+            "messageID": "m1",
+            "limit": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-limit-zero",
+      "doc": "limit is 1…1000: 0 is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs",
+            "limit": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-limit-over-maximum",
+      "doc": "limit is 1…1000: 1001 is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs",
+            "limit": 1001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "smart-inbox-inputs-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxInputs"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "smart-inbox-label-state",
+      "doc": "SmartInboxLabelState: no stored label, exclusion or Smart Inbox label.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SmartInboxLabelState",
+            "labelIDs": [
+              "l1"
+            ],
+            "messageID": "m1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SmartInboxLabelStateResult",
+          "labels": [],
+          "excludedLabelIDs": [],
+          "smartLabelIDs": []
+        }
+      }
+    },
+    {
+      "id": "conversation-reference-message",
+      "doc": "ConversationReference with a message the store doesn't have: no thread.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ConversationReference",
+            "messageID": "m1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ConversationReferenceResult",
+          "threadFound": false
+        }
+      }
+    },
+    {
+      "id": "conversation-reference-thread",
+      "doc": "With threadID, that thread, not stored.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ConversationReference",
+            "threadID": "thr_1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ConversationReferenceResult",
+          "threadID": "thr_1",
+          "threadFound": false
+        }
+      }
+    },
+    {
+      "id": "conversation-reference-both",
+      "doc": "Exactly one of messageID and threadID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ConversationReference",
+            "messageID": "m1",
+            "threadID": "thr_1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "conversation-reference-neither",
+      "doc": "Neither is refused too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ConversationReference"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "knowledge-mailboxes",
+      "doc": "KnowledgeMailboxes on a fresh store.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeMailboxes",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "KnowledgeMailboxesResult",
+          "inUse": [],
+          "legacy": []
+        }
+      }
+    },
+    {
+      "id": "knowledge-counts",
+      "doc": "KnowledgeCounts on a fresh store: nothing.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeCounts",
+            "knowledge": {
+              "filter": {
+                "unreadOnly": false,
+                "mailbox": "any",
+                "categories": []
+              },
+              "excludedMailboxes": [],
+              "excludedLegacyMailboxes": []
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "KnowledgeCountsResult",
+          "total": 0,
+          "categories": []
+        }
+      }
+    },
+    {
+      "id": "knowledge-counts-any-without-exclusions",
+      "doc": "Mailbox any needs both excluded lists.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeCounts",
+            "knowledge": {
+              "filter": {
+                "unreadOnly": false,
+                "mailbox": "any",
+                "categories": []
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "knowledge-counts-inbox-with-exclusions",
+      "doc": "Another mailbox reads no excluded lists.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeCounts",
+            "knowledge": {
+              "filter": {
+                "unreadOnly": false,
+                "mailbox": "inbox",
+                "categories": []
+              },
+              "excludedMailboxes": [],
+              "excludedLegacyMailboxes": []
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "messages-query-knowledge",
+      "doc": "MessagesQuery's knowledge filter, newest first, without bodies.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "knowledge",
+              "accountID": "acc",
+              "knowledge": {
+                "filter": {
+                  "unreadOnly": false,
+                  "mailbox": "any",
+                  "categories": []
+                },
+                "excludedMailboxes": [],
+                "excludedLegacyMailboxes": []
+              }
+            },
+            "order": "newestFirst",
+            "limit": 12,
+            "bodies": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-owned",
+      "doc": "The owned filter needs accountID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "owned",
+              "accountID": "acc"
+            },
+            "order": "id",
+            "limit": 1000,
+            "bodies": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-owned-without-account",
+      "doc": "An owned filter without accountID is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "owned"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "messages-query-conversation",
+      "doc": "The conversation filter, oldest sent first.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "conversation",
+              "conversationKey": "thr_1"
+            },
+            "order": "sentAt",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "messages-query-conversation-extra-member",
+      "doc": "A conversation filter reads no threadID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "conversation",
+              "conversationKey": "thr_1",
+              "threadID": "thr_1"
+            },
+            "order": "sentAt",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "messages-query-thread-with-knowledge",
+      "doc": "An r1 filter reads no knowledge.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "thread",
+              "threadID": "thr_1",
+              "knowledge": {
+                "filter": {
+                  "unreadOnly": false,
+                  "mailbox": "any",
+                  "categories": []
+                },
+                "excludedMailboxes": [],
+                "excludedLegacyMailboxes": []
+              }
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "messages-bodies",
+      "doc": "Messages with bodies false.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Messages",
+            "ids": [
+              "m1"
+            ],
+            "bodies": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "auto-draft-candidates",
+      "doc": "AutoDraftCandidates on a fresh store.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AutoDraftCandidates",
+            "since": 1700000000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AutoDraftCandidatesResult",
+          "messageIDs": []
+        }
+      }
+    },
+    {
+      "id": "auto-draft-facts",
+      "doc": "AutoDraftFacts of a message the store doesn't have: no facts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AutoDraftFacts",
+            "messageID": "m1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AutoDraftFactsResult"
+        }
+      }
+    },
+    {
+      "id": "auto-draft-markers",
+      "doc": "AutoDraftMarkers leaves out a draft whose message isn't in the Inbox.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AutoDraftMarkers",
+            "drafts": [
+              {
+                "messageID": "m1",
+                "accountID": "acc",
+                "threadKey": "thr_1"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AutoDraftMarkersResult",
+          "entries": []
+        }
+      }
+    },
+    {
+      "id": "auto-draft-markers-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AutoDraftMarkers",
+            "drafts": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    }
+  ]
+}

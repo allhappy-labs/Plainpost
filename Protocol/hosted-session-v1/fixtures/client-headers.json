@@ -1,0 +1,64 @@
+{
+  "kind": "hosted-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "What an app tells Central of itself on every hosted request (#100): the Node handshake's Plainpost-Client (platform, the bundle's short version or 0 when it doesn't fit, the node-sync protocol level, which Central ignores) and Plainpost-Features naming hosted_step_up.v1, so Central applies the recency gate of the warning address and the billing portal to it. Readers: Go TestVectorHostedClientHeaders (handshake.Client writes the values and hosted.DeclaresStepUp reads them as a step-up client); Swift HostedSessionWireVectorTests.testClientHeaders (NodeHandshake.centralClient, which HostedCentralClient sends as NodeHandshake.central).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "client-headers-ios",
+      "doc": "An iPhone app names its version and step-up.",
+      "input": {
+        "platform": "ios",
+        "version": "1.4.0"
+      },
+      "expect": {
+        "headers": {
+          "Plainpost-Client": "ios/1.4.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        }
+      }
+    },
+    {
+      "id": "client-headers-macos",
+      "doc": "A Mac app names its version and step-up.",
+      "input": {
+        "platform": "macos",
+        "version": "2.0.1"
+      },
+      "expect": {
+        "headers": {
+          "Plainpost-Client": "macos/2.0.1 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        }
+      }
+    },
+    {
+      "id": "client-headers-build-suffix",
+      "doc": "A version with a build suffix is carried as it is.",
+      "input": {
+        "platform": "macos",
+        "version": "2.1.0+812"
+      },
+      "expect": {
+        "headers": {
+          "Plainpost-Client": "macos/2.1.0+812 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        }
+      }
+    },
+    {
+      "id": "client-headers-unwritable-version",
+      "doc": "A bundle version that doesn't fit the header is sent as 0, and the app still declares step-up.",
+      "input": {
+        "platform": "ios",
+        "version": "0"
+      },
+      "expect": {
+        "headers": {
+          "Plainpost-Client": "ios/0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        }
+      }
+    }
+  ]
+}

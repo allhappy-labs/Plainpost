@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostAccountRuntime
 import PlainpostAccounts
@@ -38,6 +39,9 @@ public protocol AccountSetupHandling: Sendable {
     func reauthorizeMicrosoftAccount(
         accountID: AccountID, email: EmailAddress, authorization: MicrosoftAuthorizationCode
     ) async throws
+    /// "Use an App Password": a Gmail account signed in with Google connects with a Google app password instead,
+    /// verified on IMAP and SMTP first (SPEC-H §8.1).
+    func switchGoogleAccountToAppPassword(accountID: AccountID, appPassword: String) async throws
 }
 
 /// Thrown by account setup handlers that do not support a capability, for
@@ -85,9 +89,19 @@ public extension AccountSetupHandling {
     func reauthorizeMicrosoftAccount(
         accountID: AccountID, email: EmailAddress, authorization: MicrosoftAuthorizationCode
     ) async throws { throw AccountSetupHandlingError.unsupported }
+
+    func switchGoogleAccountToAppPassword(accountID: AccountID, appPassword: String) async throws {
+        throw AccountSetupHandlingError.unsupported
+    }
 }
 
 extension AccountSetupService: AccountSetupHandling {}
+
+/// Which side of a mail server form a host and port belong to.
+public enum MailServerDirection: Sendable {
+    case incoming
+    case outgoing
+}
 
 public enum GmailSignInState: Equatable, Sendable {
     case idle
@@ -141,6 +155,14 @@ public final class AccountSetupViewModel: ObservableObject {
     @Published public var smtpPassword: String
     @Published public var gmailAppPassword: String
     @Published public var icloudAppPassword: String
+    /// The guided app password of the email-first setup (iCloud, Yahoo, AOL,
+    /// Fastmail), checked against `appPasswordGuide.rule`.
+    @Published public var appPassword: String = ""
+    /// The address an iCloud custom domain signs in with (its iCloud
+    /// address); prefilled with the entered address.
+    @Published public var appPasswordSignInAddress: String = ""
+    /// Set by `prepare(route:email:displayName:)` for an app-password route.
+    @Published public private(set) var appPasswordGuide: AppPasswordGuide?
     @Published public private(set) var isSubmitting: Bool
     @Published public private(set) var isSyncing: Bool
     @Published public private(set) var isSavingAccountCredentials: Bool
@@ -152,6 +174,13 @@ public final class AccountSetupViewModel: ObservableObject {
     @Published public private(set) var accounts: [Account]
     @Published public private(set) var lastSyncedMessageCount: Int?
     @Published public private(set) var lastSyncError: String?
+    /// `lastSyncError` is this page's own sync pass failing (not a save error): the core's sync
+    /// health for the account answers for it on the Status row once the core keeps one.
+    private var lastSyncErrorIsHostPass: Bool { lastSyncError == Self.inboxSyncFailedMessage }
+    static let inboxSyncFailedMessage = "Inbox sync failed. Check the account’s server settings and try again."
+    /// The core's sync health for this page's account (`ok`, `retrying`, `failing`); nil with no
+    /// provider or when the core keeps none for it.
+    @Published public private(set) var syncHealth: AccountSyncHealth?
     @Published public private(set) var accountSettingsMessage: String?
     /// Whether the last account-settings save (name or servers) failed, so pages can show
     /// `accountSettingsMessage` as an error without parsing it.
@@ -161,9 +190,14 @@ public final class AccountSetupViewModel: ObservableObject {
     @Published public private(set) var microsoftSetupRecoveryMessage: String?
     @Published public private(set) var microsoftSetupRecoveryAccountID: AccountID?
     @Published public private(set) var credentialSettingsMessage: String?
+    /// What `credentialSettingsMessage` reports: saved, or a problem to fix.
+    @Published public private(set) var credentialSettingsMessageKind: StatusKind = .warning
     @Published public private(set) var accountDeletionMessage: String?
+    /// What `accountDeletionMessage` reports: deleted (cleanup pending), or not deleted.
+    @Published public private(set) var accountDeletionMessageKind: StatusKind = .warning
     @Published public var downloadCompleteHistory: Bool
     @Published public var recentMessageLimit: Int
+    @Published public var keepDays: Int?
     @Published public var realTimeMonitoringEnabled: Bool
     @Published public private(set) var mailboxModes: [String: MailboxSyncMode]
     @Published public private(set) var mailboxSyncStatuses: [MailboxSyncStatus]
@@ -179,7 +213,7 @@ public final class AccountSetupViewModel: ObservableObject {
     /// Opens Google consent for a login hint and returns the loopback
     /// authorization code. `nil` means Google sign-in isn't available in this
     /// build. Cancelling the calling task cancels the authorization.
-    public var googleAuthorization: (@MainActor @Sendable (String) async throws -> GmailAuthorizationCode)? {
+    public var googleAuthorization: (@MainActor @Sendable (String, GoogleOAuthConsent) async throws -> GmailAuthorizationCode)? {
         didSet { refreshGmailAvailability() }
     }
     public var microsoftAuthorization: (@MainActor @Sendable (String) async throws -> MicrosoftAuthorizationCode)? {
@@ -194,16 +228,25 @@ public final class AccountSetupViewModel: ObservableObject {
     private var microsoftSignInTask: Task<Void, Never>?
     private var microsoftSignInGeneration: UInt64 = 0
     private let accountsProvider: (@Sendable () throws -> [Account])?
-    private let accountSaver: (@Sendable (Account) throws -> Void)?
+    private let accountSaver: (@Sendable (Account) async throws -> Void)?
     private let accountCredentialSaver: (@Sendable (AccountID, String, String) async throws -> Void)?
     private let accountDeleter: (@Sendable (AccountID) async throws -> Void)?
+    /// Runs when a deletion leaves no account on this device: what the app kept for all of
+    /// them goes too (the notification avatar cache; `PlainpostAppRuntime` sets it).
+    var lastAccountRemoved: (@MainActor () -> Void)?
     private let syncPreferencesProvider: (@Sendable (AccountID) throws -> MailSyncPreferences?)?
     private let mailboxPreferencesProvider: (@Sendable (AccountID) throws -> [MailboxSyncPreference])?
     private let mailboxPathsProvider: (@Sendable (AccountID) throws -> [String])?
     private let syncPreferencesSaver: (@Sendable (MailSyncPreferences) throws -> Void)?
     private let mailboxPreferenceSaver: (@Sendable (MailboxSyncPreference) throws -> Void)?
+    /// Starts the sync a saved preference asks for (`SyncPreferenceSync`): the iPhone's engine,
+    /// the Mac's service.
+    private let preferenceSyncStarter: (@Sendable (AccountID, SyncPreferenceSync) async throws -> Void)?
+    /// The sync the last preference save started, while it runs.
+    private(set) var preferenceSyncTask: Task<Void, Never>?
     private let mailboxStatusProvider: (@Sendable () throws -> [MailboxSyncStatus])?
     private let accountMailboxStatusProvider: (@Sendable (AccountID) throws -> [MailboxSyncStatus])?
+    private let accountSyncHealthProvider: (@Sendable (AccountID) -> AccountSyncHealth?)?
     private var accountConfigurationGeneration: UInt64
     private let onCompletedAdd: @MainActor (AccountID) -> Void
 
@@ -228,7 +271,7 @@ public final class AccountSetupViewModel: ObservableObject {
         lastSyncedMessageCount: Int? = nil,
         lastSyncError: String? = nil,
         accountsProvider: (@Sendable () throws -> [Account])? = nil,
-        accountSaver: (@Sendable (Account) throws -> Void)? = nil,
+        accountSaver: (@Sendable (Account) async throws -> Void)? = nil,
         accountCredentialSaver: (@Sendable (AccountID, String, String) async throws -> Void)? = nil,
         accountDeleter: (@Sendable (AccountID) async throws -> Void)? = nil,
         syncPreferences: MailSyncPreferences? = nil,
@@ -239,10 +282,12 @@ public final class AccountSetupViewModel: ObservableObject {
         mailboxPreferencesProvider: (@Sendable (AccountID) throws -> [MailboxSyncPreference])? = nil,
         mailboxPathsProvider: (@Sendable (AccountID) throws -> [String])? = nil,
         mailboxPreferenceSaver: (@Sendable (MailboxSyncPreference) throws -> Void)? = nil,
+        preferenceSyncStarter: (@Sendable (AccountID, SyncPreferenceSync) async throws -> Void)? = nil,
         mailboxSyncStatuses: [MailboxSyncStatus] = [],
         mailboxStatusProvider: (@Sendable () throws -> [MailboxSyncStatus])? = nil,
         accountMailboxStatusProvider: (@Sendable (AccountID) throws -> [MailboxSyncStatus])? = nil,
-        googleAuthorization: (@MainActor @Sendable (String) async throws -> GmailAuthorizationCode)? = nil,
+        accountSyncHealthProvider: (@Sendable (AccountID) -> AccountSyncHealth?)? = nil,
+        googleAuthorization: (@MainActor @Sendable (String, GoogleOAuthConsent) async throws -> GmailAuthorizationCode)? = nil,
         microsoftAuthorization: (@MainActor @Sendable (String) async throws -> MicrosoftAuthorizationCode)? = nil,
         accountAuthenticationProvider: (@Sendable (AccountID) throws -> AccountAuthenticationSummary)? = nil,
         syncNodeSignInProvider: (@Sendable (AccountID) async -> SyncNodeSignIn?)? = nil,
@@ -293,6 +338,7 @@ public final class AccountSetupViewModel: ObservableObject {
         self.accountDeletionMessage = nil
         self.downloadCompleteHistory = syncPreferences?.downloadCompleteHistory ?? false
         self.recentMessageLimit = syncPreferences?.recentMessageLimit ?? 100
+        self.keepDays = syncPreferences?.keepDays
         self.realTimeMonitoringEnabled = syncPreferences?.realTimeMonitoringEnabled ?? true
         self.accountsProvider = accountsProvider
         self.accountSaver = accountSaver
@@ -307,9 +353,11 @@ public final class AccountSetupViewModel: ObservableObject {
         self.mailboxPreferencesProvider = mailboxPreferencesProvider
         self.mailboxPathsProvider = mailboxPathsProvider
         self.mailboxPreferenceSaver = mailboxPreferenceSaver
+        self.preferenceSyncStarter = preferenceSyncStarter
         self.mailboxSyncStatuses = mailboxSyncStatuses
         self.mailboxStatusProvider = mailboxStatusProvider
         self.accountMailboxStatusProvider = accountMailboxStatusProvider
+        self.accountSyncHealthProvider = accountSyncHealthProvider
         self.accountConfigurationGeneration = 0
         refreshAccountAuthentications()
     }
@@ -325,6 +373,12 @@ public final class AccountSetupViewModel: ObservableObject {
     }
 
     public var isConnectDisabled: Bool {
+        if let appPasswordGuide {
+            return isSubmitting || displayName.trimmedForAccountSetup.isEmpty || !isGmailEmailValid
+                || !appPasswordGuide.rule.isValid(appPassword)
+                || (appPasswordGuide.asksForICloudAddress
+                    && !Self.isPlausibleAddress(appPasswordSignInAddress.trimmedForAccountSetup))
+        }
         if selectedProvider == .icloud {
             return isSubmitting || displayName.trimmedForAccountSetup.isEmpty
                 || !isGmailEmailValid || !isICloudAppPasswordValid
@@ -392,7 +446,112 @@ public final class AccountSetupViewModel: ObservableObject {
         return "Ready to connect securely."
     }
 
+    /// Readies the form for an email-first route: the provider, the name and
+    /// address, and the servers the route knows (also the prefill of the
+    /// Server settings fallback when a sign-in isn't available).
+    public func prepare(route: MailSetupRoute, email address: String, displayName name: String) {
+        cancelGoogleSignIn()
+        cancelMicrosoftSignIn()
+        let address = address.trimmedForAccountSetup
+        email = address
+        displayName = name
+        username = address
+        status = .idle
+        imapPassword = ""
+        smtpPassword = ""
+        gmailAppPassword = ""
+        icloudAppPassword = ""
+        appPassword = ""
+        appPasswordSignInAddress = ""
+        appPasswordGuide = nil
+        func fill(_ settings: MailServerSettings) {
+            imapHost = settings.imap.host
+            imapPort = String(settings.imap.port)
+            smtpHost = settings.smtp.host
+            smtpPort = String(settings.smtp.port)
+            username = settings.username(for: EmailAddress(address))
+        }
+        func fill(_ profile: MailProviderProfile) {
+            imapHost = profile.imapHost
+            imapPort = String(profile.imapPort)
+            smtpHost = profile.smtpHost
+            smtpPort = String(profile.smtpPort)
+        }
+        switch route {
+        case .google:
+            fill(.gmail)
+            selectedProvider = isGoogleSignInAvailable ? .gmail : .other
+        case .microsoft:
+            fill(.microsoft)
+            selectedProvider = isMicrosoftSignInAvailable ? .microsoft : .other
+        case .appPassword(let guide):
+            fill(guide.profile)
+            appPasswordGuide = guide
+            appPasswordSignInAddress = guide.asksForICloudAddress ? address : ""
+            selectedProvider = guide.profile.kind
+        case .password(let settings, _), .serverSettings(let settings, _):
+            fill(settings)
+            selectedProvider = .other
+        }
+    }
+
+    nonisolated static let unsupportedServerPortsMessage =
+        "Plainpost connects securely: incoming mail on port 993 or 143, outgoing on 465 or 587."
+
+    /// What the transports would speak to a typed host and port, or nil when
+    /// they can't: SSL 993 / STARTTLS 143 incoming, SSL 465 / STARTTLS 587
+    /// outgoing, or any port on this Mac itself (`MailTransportSecurityPolicy`'s
+    /// loopback: localhost, ::1, 127.0.0.0/8 literals; never a name like
+    /// `127.evil.example`), which is Proton Mail Bridge's `onThisMac`.
+    nonisolated public static func serverEndpoint(host: String, port: String, kind: MailServerDirection) -> MailServerEndpoint? {
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, let port = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        let security: MailSocketSecurity
+        if MailTransportSecurityPolicy.isLoopback(host) {
+            security = .onThisMac
+        } else {
+            switch (kind, port) {
+            case (.incoming, 993), (.outgoing, 465): security = .ssl
+            case (.incoming, 143), (.outgoing, 587): security = .startTLS
+            default: return nil
+            }
+        }
+        let endpoint = MailServerEndpoint(host: host, port: port, security: security)
+        let supported = kind == .incoming ? endpoint.isSupportedIMAP : endpoint.isSupportedSMTP
+        return supported ? endpoint : nil
+    }
+
+    private static func isPlausibleAddress(_ value: String) -> Bool {
+        let parts = value.split(separator: "@", omittingEmptySubsequences: false)
+        return parts.count == 2 && !parts[0].isEmpty && parts[1].contains(".")
+            && !value.contains(where: \.isWhitespace)
+    }
+
     public func submit() async throws {
+        if let guide = appPasswordGuide {
+            let name = displayName.trimmedForAccountSetup
+            let signIn = guide.asksForICloudAddress
+                ? appPasswordSignInAddress.trimmedForAccountSetup : email.trimmedForAccountSetup
+            guard !name.isEmpty, isGmailEmailValid, Self.isPlausibleAddress(signIn) else {
+                status = .failed(message: "Enter your name and your full email address.")
+                return
+            }
+            guard guide.rule.isValid(appPassword) else {
+                status = .failed(message: "Paste the \(guide.providerName) app password (\(guide.formatHint)).")
+                return
+            }
+            let password = guide.rule.normalized(appPassword)
+            let profile = guide.profile
+            try await submit(
+                AccountSetupRequest(
+                    displayName: name, email: EmailAddress(email.trimmedForAccountSetup),
+                    imapHost: profile.imapHost, imapPort: profile.imapPort,
+                    smtpHost: profile.smtpHost, smtpPort: profile.smtpPort,
+                    username: signIn, sentMailbox: profile.sentMailbox,
+                    imapPassword: password, smtpPassword: password),
+                provider: profile.kind)
+            return
+        }
         if selectedProvider == .icloud {
             guard !displayName.trimmedForAccountSetup.isEmpty, isGmailEmailValid,
                   isICloudAppPasswordValid else {
@@ -440,6 +599,12 @@ public final class AccountSetupViewModel: ObservableObject {
             status = .failed(message: "Enter valid IMAP and SMTP ports.")
             return
         }
+        guard Self.serverEndpoint(host: imapHost, port: imapPort, kind: .incoming) != nil,
+              Self.serverEndpoint(host: smtpHost, port: smtpPort, kind: .outgoing) != nil
+        else {
+            status = .failed(message: Self.unsupportedServerPortsMessage)
+            return
+        }
 
         try await submit(
             AccountSetupRequest(
@@ -457,18 +622,11 @@ public final class AccountSetupViewModel: ObservableObject {
         )
     }
 
-    public func selectProvider(_ provider: MailProviderKind) {
-        cancelGoogleSignIn()
-        cancelMicrosoftSignIn()
-        selectedProvider = provider
-        status = .idle
-    }
-
     // MARK: Google sign-in
 
-    /// Guided Gmail setup signs in with Google; App Passwords are entered only
-    /// through "Other IMAP account".
-    public var gmailSetupRequiresAppPassword: Bool { false }
+    /// Gmail mail connects with a Google app password (SPEC-H §8.1, no CASA at launch). The Google sign-in code
+    /// below stays for later and for Calendar; setup and settings don't offer it for mail.
+    public var gmailSetupRequiresAppPassword: Bool { true }
 
     public var isGoogleSignInAvailable: Bool { googleAuthorization != nil }
     public var isMicrosoftSignInAvailable: Bool { microsoftAuthorization != nil }
@@ -479,7 +637,7 @@ public final class AccountSetupViewModel: ObservableObject {
         !isMicrosoftSignInAvailable || isMicrosoftSignInInProgress || isSubmitting
             || displayName.trimmedForAccountSetup.isEmpty || !isGmailEmailValid
     }
-    public static let microsoftSignInUnavailableMessage = "Microsoft sign-in isn't available in this build."
+    public static let microsoftSignInUnavailableMessage = "Outlook sign-in isn't available in this build yet."
     public var microsoftSignInReadinessMessage: String {
         switch microsoftSignInState {
         case .unavailable: Self.microsoftSignInUnavailableMessage
@@ -494,11 +652,11 @@ public final class AccountSetupViewModel: ObservableObject {
     }
 
     public var gmailProviderDetail: String {
-        "Sign in with Google. No App Password needed."
+        "Connect with a Google app password. Plainpost shows you how to make one."
     }
 
     public var otherIMAPDetail: String {
-        "Enter custom incoming and outgoing mail server settings. Use this for Gmail App Passwords."
+        "Enter custom incoming and outgoing mail server settings."
     }
 
     public var isGoogleSignInInProgress: Bool {
@@ -613,7 +771,7 @@ public final class AccountSetupViewModel: ObservableObject {
             do {
                 self.gmailSignInState = .waitingForBrowser
                 self.status = .idle
-                let code = try await googleAuthorization(emailAddress.rawValue)
+                let code = try await googleAuthorization(emailAddress.rawValue, .newSignIn)
                 try Task.checkCancellation()
                 guard self.googleSignInGeneration == generation else { return }
                 self.gmailSignInState = .verifying
@@ -793,11 +951,13 @@ public final class AccountSetupViewModel: ObservableObject {
             case .cancelled, .denied: return "Microsoft sign-in was cancelled."
             case .busy: return "Microsoft sign-in is already open. Finish or cancel it first."
             case .cannotStart: return "Plainpost couldn't open Microsoft sign-in. Try again."
-            case .invalidCallback: return "Microsoft sign-in returned an unexpected response. Try again."
+            case .invalidCallback: return MicrosoftSignInFailureCopy.unexpectedReturn
             case .invalidConfiguration: return microsoftSignInUnavailableMessage
             }
         }
 #endif
+        if let refused = error as? MicrosoftAuthorizationRefused { return MicrosoftSignInFailureCopy.message(for: refused) }
+        if error is MicrosoftConsentBlocked { return MicrosoftSignInFailureCopy.organizationApproval }
         switch error {
         case MicrosoftOAuthError.notConfigured, AccountSetupHandlingError.unsupported,
              MicrosoftAccountSetupError.notConfigured: return microsoftSignInUnavailableMessage
@@ -805,10 +965,24 @@ public final class AccountSetupViewModel: ObservableObject {
         case MicrosoftOAuthError.scopeMissing: return "Allow Plainpost to access Microsoft Mail, then try again."
         case MicrosoftOAuthError.wrongAudience: return "This Microsoft account isn't supported by this app registration."
         case MicrosoftOAuthError.invalidGrant: return "Microsoft sign-in expired. Try again."
+        case MicrosoftAccountSetupError.incompatibleMailbox(let service) where service == MicrosoftAccountSetupError.sendingService:
+            return "This Microsoft account doesn't let mail apps send mail. If it's a work or school account, ask your administrator to allow Plainpost to send, then try again."
         case MicrosoftAccountSetupError.incompatibleMailbox(let service):
             return "Microsoft \(service) is disabled for this mailbox. Ask your Microsoft 365 administrator to enable it."
         case MicrosoftAccountSetupError.cleanupFailed:
             return "Microsoft setup was interrupted. Check connected accounts before retrying."
+        case GmailOAuthAuthorizer.Error.denied, GmailOAuthAuthorizer.Error.cancelled:
+            return "Microsoft sign-in was cancelled."
+        case GmailOAuthAuthorizer.Error.busy:
+            return "Microsoft sign-in is already open. Finish or cancel it first."
+        case GmailOAuthAuthorizer.Error.timedOut:
+            return "Microsoft sign-in timed out. Try again."
+        case GmailOAuthAuthorizer.Error.cannotStart:
+            return "Plainpost couldn't open Microsoft sign-in in your browser. Try again."
+        case GmailOAuthAuthorizer.Error.invalidCallback:
+            return MicrosoftSignInFailureCopy.unexpectedReturn
+        case GmailOAuthAuthorizer.Error.invalidConfiguration:
+            return microsoftSignInUnavailableMessage
         case is CancellationError: return "Microsoft sign-in was cancelled."
         default: return "Microsoft Mail setup failed. Check your connection and try again."
         }
@@ -875,7 +1049,7 @@ public final class AccountSetupViewModel: ObservableObject {
         reauthorizingAccountID = accountID
         defer { reauthorizingAccountID = nil }
         do {
-            let code = try await googleAuthorization(target.email.rawValue)
+            let code = try await googleAuthorization(target.email.rawValue, .signInAgain)
             try await setup.reauthorizeGoogleAccount(
                 accountID: accountID, email: target.email, authorization: code)
             refreshAccountAuthentications()
@@ -991,6 +1165,8 @@ public final class AccountSetupViewModel: ObservableObject {
             return "Gmail setup was interrupted, and Plainpost couldn't finish removing the account. Check connected accounts before retrying."
         case GmailOAuthAuthorizer.Error.denied, GmailOAuthAuthorizer.Error.cancelled:
             return "Google sign-in was cancelled."
+        case GmailOAuthAuthorizer.Error.busy:
+            return "Google sign-in is already open. Finish or cancel it first."
         case GmailOAuthAuthorizer.Error.timedOut:
             return "Google sign-in timed out. Try again."
         case GmailOAuthAuthorizer.Error.cannotStart:
@@ -1017,13 +1193,16 @@ public final class AccountSetupViewModel: ObservableObject {
         }
     }
 
-    public func showProviderChooser() {
+    public func clearProviderChoice() {
         cancelGoogleSignIn()
         cancelMicrosoftSignIn()
         selectedProvider = nil
         status = .idle
         gmailAppPassword = ""
         icloudAppPassword = ""
+        appPassword = ""
+        appPasswordSignInAddress = ""
+        appPasswordGuide = nil
         imapPassword = ""
         smtpPassword = ""
     }
@@ -1069,18 +1248,44 @@ public final class AccountSetupViewModel: ObservableObject {
         defer { isDeletingAccount = false }
         do {
             try await accountDeleter(accountID)
-            reloadAccounts()
-        } catch PlainpostServiceClientError.accountDeletionCleanupPending {
-            reloadAccounts()
-            accountDeletionMessage =
-                "Account deleted from Plainpost. Local audit cleanup will finish automatically."
+            finishDeletion(of: accountID, cleanupPending: false)
+        } catch where AccountDeletionOutcome.isCleanupPending(error) || AccountDeletionOutcome.isAlreadyRemoved(error) {
+            // The Mac's service and the iPhone's store say it alike: the core purged the account's mail and only
+            // the local cleanup after it is left, or the account is gone already.
+            if AccountDeletionOutcome.isCleanupPending(error) {
+                finishDeletion(of: accountID, cleanupPending: true)
+            } else {
+                // "Not found" is only gone when the list agrees; an account still listed wasn't removed.
+                reloadAccounts()
+                if accounts.contains(where: { $0.id == accountID }) {
+                    accountDeletionMessageKind = .warning
+                    accountDeletionMessage = AccountDeletionOutcome.failureMessage(for: error)
+                } else if accounts.isEmpty {
+                    lastAccountRemoved?()
+                }
+            }
         } catch {
-            accountDeletionMessage =
-                "Account could not be deleted from Plainpost."
+            accountDeletionMessageKind = .warning
+            accountDeletionMessage = AccountDeletionOutcome.failureMessage(for: error)
         }
     }
 
-    public func saveAccountSettings() {
+    /// The list without the removed account. A cleanup still pending says so: done when the account left the
+    /// list, unfinished (Remove again, or the next launch finishes it) while its rows are still there.
+    private func finishDeletion(of accountID: AccountID, cleanupPending: Bool) {
+        reloadAccounts()
+        if accounts.isEmpty { lastAccountRemoved?() }
+        guard cleanupPending else { return }
+        if accounts.contains(where: { $0.id == accountID }) {
+            accountDeletionMessageKind = .warning
+            accountDeletionMessage = AccountDeletionOutcome.unfinishedMessage
+        } else {
+            accountDeletionMessageKind = .success
+            accountDeletionMessage = AccountDeletionOutcome.removedCleanupPendingMessage
+        }
+    }
+
+    public func saveAccountSettings() async {
         guard let current = account,
               let edited = editedAccount(id: current.id)
         else {
@@ -1090,7 +1295,7 @@ public final class AccountSetupViewModel: ObservableObject {
         }
 
         do {
-            try accountSaver?(edited)
+            try await accountSaver?(edited)
             account = edited
             lastConnectedEmail = edited.email.rawValue
             accounts = accounts.map { $0.id == edited.id ? edited : $0 }
@@ -1106,7 +1311,7 @@ public final class AccountSetupViewModel: ObservableObject {
     /// Saves a new name for one account, whichever account is selected now, so an edit made on
     /// an account's page lands on that account even after another page took the selection.
     /// Leaves the shared, possibly half-edited server fields alone.
-    public func saveDisplayName(_ name: String, accountID: AccountID) {
+    public func saveDisplayName(_ name: String, accountID: AccountID) async {
         guard let current = accounts.first(where: { $0.id == accountID }) else { return }
         let trimmed = name.trimmedForAccountSetup
         guard !trimmed.isEmpty else {
@@ -1121,7 +1326,7 @@ public final class AccountSetupViewModel: ObservableObject {
             imapHost: current.imapHost, imapPort: current.imapPort,
             smtpHost: current.smtpHost, smtpPort: current.smtpPort)
         do {
-            try accountSaver?(edited)
+            try await accountSaver?(edited)
             accounts = accounts.map { $0.id == edited.id ? edited : $0 }
             if account?.id == accountID {
                 account = edited
@@ -1146,7 +1351,7 @@ public final class AccountSetupViewModel: ObservableObject {
 
     public var credentialReplacementHelp: String {
         if isSelectedAccountGoogleOAuth {
-            return "This Gmail account signs in with Google. Passwords aren't used."
+            return "This Gmail account is signed in with Google. Use an app password to keep it syncing."
         }
         if isSelectedAccountMicrosoftOAuth {
             return "This Microsoft Mail account signs in with Microsoft. Passwords aren't used."
@@ -1182,9 +1387,19 @@ public final class AccountSetupViewModel: ObservableObject {
         return imapPassword.isEmpty || smtpPassword.isEmpty
     }
 
-    public func saveAccountPasswords() async {
+    /// Starts a fresh password change: no drafts, no message from the last one.
+    public func resetCredentialReplacement() {
+        guard !isSavingAccountCredentials else { return }
+        imapPassword = ""
+        smtpPassword = ""
+        credentialSettingsMessage = nil
+    }
+
+    /// Saves the replacement password(s); `true` once they're saved for the account still selected.
+    @discardableResult
+    public func saveAccountPasswords() async -> Bool {
         guard !isSavingAccountCredentials, let account,
-              !isSelectedAccountGoogleOAuth, !isSelectedAccountMicrosoftOAuth else { return }
+              !isSelectedAccountGoogleOAuth, !isSelectedAccountMicrosoftOAuth else { return false }
         let submittedAccountID = account.id
         let submittedIMAPDraft = imapPassword
         let submittedSMTPDraft = smtpPassword
@@ -1195,19 +1410,21 @@ public final class AccountSetupViewModel: ObservableObject {
         if submittedForGmail {
             let imap = MailProviderProfile.gmail.normalizedAppPassword(submittedIMAPDraft)
             guard imap.count == 16 else {
+                credentialSettingsMessageKind = .warning
                 credentialSettingsMessage = "Enter the 16-character Google App Password."
-                return
+                return false
             }
             replacement = (imap, imap)
         } else if submittedForICloud {
             let imap = MailProviderProfile.icloud.normalizedAppPassword(submittedIMAPDraft)
             guard !imap.isEmpty else {
+                credentialSettingsMessageKind = .warning
                 credentialSettingsMessage = "Enter the Apple app-specific password."
-                return
+                return false
             }
             replacement = (imap, imap)
         } else {
-            guard !isCredentialSaveDisabled else { return }
+            guard !isCredentialSaveDisabled else { return false }
             replacement = (submittedIMAPDraft, submittedSMTPDraft)
         }
 
@@ -1221,19 +1438,23 @@ public final class AccountSetupViewModel: ObservableObject {
                 imapDraft: submittedIMAPDraft,
                 smtpDraft: submittedSMTPDraft,
                 generation: submittedGeneration
-            ) else { return }
+            ) else { return false }
             imapPassword = ""
             smtpPassword = ""
-            credentialSettingsMessage = "Passwords updated."
+            credentialSettingsMessageKind = .success
+            credentialSettingsMessage = submittedForGmail || submittedForICloud
+                ? "Password updated." : "Passwords updated."
             // Saving the password clears an account's "sign in again" state.
             refreshAccountAuthentications()
+            return true
         } catch {
             guard isCurrentCredentialReplacement(
                 accountID: submittedAccountID,
                 imapDraft: submittedIMAPDraft,
                 smtpDraft: submittedSMTPDraft,
                 generation: submittedGeneration
-            ) else { return }
+            ) else { return false }
+            credentialSettingsMessageKind = .warning
             credentialSettingsMessage = if submittedForGmail {
                 "Check the 16-character Google App Password and try again."
             } else if submittedForICloud {
@@ -1241,6 +1462,86 @@ public final class AccountSetupViewModel: ObservableObject {
             } else {
                 "Passwords could not be updated. Check both passwords and try again."
             }
+            return false
+        }
+    }
+
+    // MARK: Sign-in row and "Use an App Password"
+
+    /// The selected account's Sign-in row (`AccountSignInPresenter`), both apps.
+    /// The account page's sign-in-again section, for the selected account.
+    public var selectedAccountReauthorization: AccountReauthorizationPresentation {
+        AccountReauthorizationPresentation.presentation(
+            needsPasswordAgain: selectedAccountNeedsPasswordAgain,
+            isGoogleOAuth: isSelectedAccountGoogleOAuth,
+            microsoftMessage: microsoftReauthorizationMessage,
+            microsoftSignInAvailable: isMicrosoftSignInAvailable,
+            isSigningIn: reauthorizingAccountID != nil)
+    }
+
+    public var selectedAccountSignIn: AccountSignInPresentation? {
+        guard let account else { return nil }
+        let summary = accountAuthentications[account.id]
+            ?? AccountAuthenticationSummary(method: .password, state: .ready)
+        return AccountSignInPresenter.presentation(
+            provider: AccountSignInProvider.of(account, method: summary.method),
+            method: summary.method, state: summary.state,
+            microsoftSignInAvailable: isMicrosoftSignInAvailable,
+            isSigningIn: reauthorizingAccountID == account.id)
+    }
+
+    /// A Gmail account signed in with Google can switch to a Google app password (SPEC-H §8.1).
+    public var canSwitchSelectedAccountToAppPassword: Bool {
+        isSelectedAccountGoogleOAuth && isSelectedAccountGmail
+    }
+
+    public var isAppPasswordSwitchDisabled: Bool {
+        !canSwitchSelectedAccountToAppPassword || isSavingAccountCredentials
+            || !MailProviderProfile.gmail.isValidAppPassword(imapPassword)
+    }
+
+    /// "Use an App Password": the app password typed in `imapPassword` replaces the account's Google sign-in. The
+    /// service checks it on IMAP and SMTP before anything changes; `true` once the account switched and is still the
+    /// one selected.
+    @discardableResult
+    public func switchSelectedAccountToAppPassword() async -> Bool {
+        guard !isSavingAccountCredentials, let account, canSwitchSelectedAccountToAppPassword else { return false }
+        let submittedAccountID = account.id
+        let submittedIMAPDraft = imapPassword
+        let submittedSMTPDraft = smtpPassword
+        let submittedGeneration = accountConfigurationGeneration
+        guard MailProviderProfile.gmail.isValidAppPassword(submittedIMAPDraft) else {
+            credentialSettingsMessageKind = .warning
+            credentialSettingsMessage = "Enter the 16-character Google App Password."
+            return false
+        }
+        credentialSettingsMessage = nil
+        isSavingAccountCredentials = true
+        defer { isSavingAccountCredentials = false }
+        let isCurrent = { [unowned self] in
+            isCurrentCredentialReplacement(
+                accountID: submittedAccountID, imapDraft: submittedIMAPDraft, smtpDraft: submittedSMTPDraft,
+                generation: submittedGeneration)
+        }
+        do {
+            try await setup.switchGoogleAccountToAppPassword(
+                accountID: submittedAccountID,
+                appPassword: MailProviderProfile.gmail.normalizedAppPassword(submittedIMAPDraft))
+            // The account changed whichever page shows now.
+            refreshAccountAuthentications()
+            guard isCurrent() else { return false }
+            imapPassword = ""
+            smtpPassword = ""
+            gmailReauthorizationMessage = nil
+            credentialSettingsMessageKind = .success
+            credentialSettingsMessage = AccountSignInPresenter.switchedMessage
+            return true
+        } catch {
+            guard isCurrent() else { return false }
+            if Self.isSilentCancellation(error) { return false }
+            credentialSettingsMessageKind = .warning
+            credentialSettingsMessage = AccountSignInPresenter.switchFailureMessage(for: error)
+            return false
         }
     }
 
@@ -1272,6 +1573,7 @@ public final class AccountSetupViewModel: ObservableObject {
             mailboxPreferencesProvider: mailboxPreferencesProvider,
             mailboxPathsProvider: mailboxPathsProvider,
             mailboxPreferenceSaver: mailboxPreferenceSaver,
+            preferenceSyncStarter: preferenceSyncStarter,
             accountMailboxStatusProvider: accountMailboxStatusProvider,
             googleAuthorization: googleAuthorization,
             microsoftAuthorization: microsoftAuthorization,
@@ -1302,6 +1604,9 @@ public final class AccountSetupViewModel: ObservableObject {
         smtpPassword = ""
         gmailAppPassword = ""
         icloudAppPassword = ""
+        appPassword = ""
+        appPasswordSignInAddress = ""
+        appPasswordGuide = nil
         account = nil
         status = .idle
         lastConnectedEmail = nil
@@ -1312,17 +1617,21 @@ public final class AccountSetupViewModel: ObservableObject {
         credentialSettingsMessage = nil
     }
 
-    public var syncStatusMessage: String {
-        if let lastSyncError {
-            return lastSyncError
-        }
-        if case .syncing(let progress) = status {
-            return Self.syncProgressMessage(progress)
-        }
-        if lastSyncedMessageCount != nil {
-            return "Up to date"
-        }
-        return "Not synced yet"
+    public var syncStatusMessage: String { syncStatusMessage(now: Date()) }
+
+    func syncStatusMessage(now: Date) -> String {
+        var progress: IMAPSyncProgress?
+        if case .syncing(let current) = status { progress = current }
+        return DirectAccountSyncStatus.text(
+            lastSyncError: lastSyncErrorIsHostPass ? nil : lastSyncError,
+            hostPassError: lastSyncErrorIsHostPass ? lastSyncError : nil,
+            health: syncHealth,
+            accountTitle: account.map { $0.displayName.isEmpty ? $0.email.rawValue : $0.displayName },
+            progress: progress,
+            mailboxStatuses: mailboxSyncStatuses.filter { $0.accountID == account?.id },
+            syncedThisSession: lastSyncedMessageCount != nil,
+            now: now
+        )
     }
 
     nonisolated static func syncProgressMessage(_ progress: IMAPSyncProgress) -> String {
@@ -1371,7 +1680,7 @@ public final class AccountSetupViewModel: ObservableObject {
                 ?? mailboxSyncStatuses
             status = .connected(accountID: account.id.rawValue)
         } catch {
-            lastSyncError = "Inbox sync failed. Check the IMAP settings and try again."
+            lastSyncError = Self.inboxSyncFailedMessage
             status = .connected(accountID: account.id.rawValue)
         }
     }
@@ -1380,31 +1689,48 @@ public final class AccountSetupViewModel: ObservableObject {
         updateSyncPreferences(
             downloadCompleteHistory: downloadCompleteHistory,
             recentMessageLimit: recentMessageLimit,
-            realTimeMonitoringEnabled: realTimeMonitoringEnabled
+            realTimeMonitoringEnabled: realTimeMonitoringEnabled,
+            keepDays: keepDays
         )
     }
 
     public func updateSyncPreferences(
         downloadCompleteHistory: Bool,
         recentMessageLimit: Int,
-        realTimeMonitoringEnabled: Bool
+        realTimeMonitoringEnabled: Bool,
+        keepDays: Int? = nil
     ) {
         let previous = (
             self.downloadCompleteHistory,
             self.recentMessageLimit,
-            self.realTimeMonitoringEnabled
+            self.realTimeMonitoringEnabled,
+            self.keepDays
         )
         self.downloadCompleteHistory = downloadCompleteHistory
         self.recentMessageLimit = recentMessageLimit
         self.realTimeMonitoringEnabled = realTimeMonitoringEnabled
+        self.keepDays = keepDays
         do {
             try saveCurrentSyncPreferences()
             lastSyncError = nil
+            if let account {
+                let before = MailSyncPreferences(
+                    accountID: account.id, downloadCompleteHistory: previous.0,
+                    recentMessageLimit: previous.1, realTimeMonitoringEnabled: previous.2, keepDays: previous.3
+                )
+                let after = MailSyncPreferences(
+                    accountID: account.id, downloadCompleteHistory: self.downloadCompleteHistory,
+                    recentMessageLimit: self.recentMessageLimit, realTimeMonitoringEnabled: self.realTimeMonitoringEnabled,
+                    keepDays: self.keepDays
+                )
+                startPreferenceSync(SyncPreferenceSync.after(saving: after, over: before), accountID: account.id)
+            }
         } catch {
             (
                 self.downloadCompleteHistory,
                 self.recentMessageLimit,
-                self.realTimeMonitoringEnabled
+                self.realTimeMonitoringEnabled,
+                self.keepDays
             ) = previous
             lastSyncError = "Sync preferences could not be saved."
         }
@@ -1416,18 +1742,24 @@ public final class AccountSetupViewModel: ObservableObject {
             accountID: account.id,
             downloadCompleteHistory: downloadCompleteHistory,
             recentMessageLimit: recentMessageLimit,
-            realTimeMonitoringEnabled: realTimeMonitoringEnabled
+            realTimeMonitoringEnabled: realTimeMonitoringEnabled,
+            keepDays: keepDays
         )
         try syncPreferencesSaver?(preferences)
         recentMessageLimit = preferences.recentMessageLimit
+        keepDays = preferences.keepDays
     }
 
+    /// Publishes only a change: an unchanged read leaves every view observing this model alone,
+    /// so a page that re-reads on a timer or a store signal can't re-render itself into another read.
     public func refreshMailboxSyncStatuses() {
-        if let account {
-            mailboxSyncStatuses = (try? accountMailboxStatusProvider?(account.id))
-                ?? (try? mailboxStatusProvider?())
-                ?? mailboxSyncStatuses
-        }
+        guard let account else { return }
+        let latest = (try? accountMailboxStatusProvider?(account.id))
+            ?? (try? mailboxStatusProvider?())
+            ?? mailboxSyncStatuses
+        if latest != mailboxSyncStatuses { mailboxSyncStatuses = latest }
+        let health = accountSyncHealthProvider?(account.id)
+        if health != syncHealth { syncHealth = health }
     }
 
     public var availableMailboxPaths: [String] {
@@ -1467,13 +1799,23 @@ public final class AccountSetupViewModel: ObservableObject {
             : .off
         mailboxModes[path] = requestedMode
         do {
-            try mailboxPreferenceSaver?(
-                MailboxSyncPreference(accountID: account.id, mailboxPath: path, mode: requestedMode)
-            )
+            let preference = MailboxSyncPreference(accountID: account.id, mailboxPath: path, mode: requestedMode)
+            try mailboxPreferenceSaver?(preference)
             lastSyncError = nil
+            startPreferenceSync(SyncPreferenceSync.after(saving: preference, over: previousMode), accountID: account.id)
         } catch {
             mailboxModes[path] = previousMode
             lastSyncError = "Mailbox selection could not be saved."
+        }
+    }
+
+    /// Starts `sync` once the save went through. A failed sync shows as the account's sync
+    /// state, like any other pass; the saved preference stands.
+    private func startPreferenceSync(_ sync: SyncPreferenceSync?, accountID: AccountID) {
+        guard let sync, let preferenceSyncStarter else { return }
+        preferenceSyncTask = Task { [weak self] in
+            do { try await preferenceSyncStarter(accountID, sync) } catch {}
+            self?.refreshMailboxSyncStatuses()
         }
     }
 
@@ -1490,6 +1832,8 @@ public final class AccountSetupViewModel: ObservableObject {
         _ request: AccountSetupRequest,
         provider: MailProviderKind?
     ) async throws {
+        // One add at a time: a second Connect while one runs does nothing.
+        guard !isSubmitting else { return }
         status = .validating
         isSubmitting = true
         defer { isSubmitting = false }
@@ -1508,6 +1852,7 @@ public final class AccountSetupViewModel: ObservableObject {
             smtpPassword = ""
             gmailAppPassword = ""
             icloudAppPassword = ""
+            appPassword = ""
             publishCompletedAdd(result.account.id)
             status = .connected(accountID: result.account.id.rawValue)
         } catch {
@@ -1519,9 +1864,19 @@ public final class AccountSetupViewModel: ObservableObject {
                 failureMessage = "Microsoft Mail setup failed. Check your connection and try again."
             case .icloud:
                 failureMessage = "iCloud setup failed. Check your app-specific password and connection, then try again."
+            case .yahoo:
+                failureMessage = "Yahoo setup failed. Check your app password and connection, then try again."
+            case .aol:
+                failureMessage = "AOL setup failed. Check your app password and connection, then try again."
+            case .fastmail:
+                failureMessage = "Fastmail setup failed. Check your app password and connection, then try again."
             case .other, nil:
                 failureMessage = "Account verification failed."
             }
+            #if DEBUG
+            // The cause, for a simulator run's log (`log show`); the UI shows only the summary.
+            NSLog("Mail account setup failed: %@", String(describing: error))
+            #endif
             status = .failed(message: failureMessage)
             throw error
         }
@@ -1599,6 +1954,7 @@ public final class AccountSetupViewModel: ObservableObject {
         }
         downloadCompleteHistory = preferences?.downloadCompleteHistory ?? false
         recentMessageLimit = preferences?.recentMessageLimit ?? 100
+        keepDays = preferences?.keepDays
         realTimeMonitoringEnabled = preferences?.realTimeMonitoringEnabled ?? true
 
         let mailboxPreferences = (try? mailboxPreferencesProvider?(selected.id)) ?? []
@@ -1635,6 +1991,7 @@ public final class AccountSetupViewModel: ObservableObject {
         credentialSettingsMessage = nil
         downloadCompleteHistory = false
         recentMessageLimit = 100
+        keepDays = nil
         realTimeMonitoringEnabled = true
         mailboxModes = [:]
         mailboxSyncStatuses = []
@@ -1678,18 +2035,8 @@ public final class AccountSetupViewModel: ObservableObject {
     }
 
     /// Preview-only Google authorization that never opens a browser.
-    private static let previewGoogleAuthorization: @MainActor @Sendable (String) async throws -> GmailAuthorizationCode = { _ in
+    private static let previewGoogleAuthorization: @MainActor @Sendable (String, GoogleOAuthConsent) async throws -> GmailAuthorizationCode = { _, _ in
         throw CancellationError()
-    }
-
-    public static func gmailPreview() -> AccountSetupViewModel {
-        AccountSetupViewModel(
-            setup: PreviewAccountSetupService(),
-            selectedProvider: .gmail,
-            displayName: "Personal Gmail",
-            email: "alex@gmail.com",
-            googleAuthorization: previewGoogleAuthorization
-        )
     }
 
     public static func gmailRecoveryPreview() -> AccountSetupViewModel {
@@ -1741,21 +2088,6 @@ public final class AccountSetupViewModel: ObservableObject {
         )
         viewModel.gmailSignInState = .failed(message)
         return viewModel
-    }
-
-    public static func gmailWaitingForBrowserPreview() -> AccountSetupViewModel {
-        let viewModel = gmailPreview()
-        viewModel.gmailSignInState = .waitingForBrowser
-        return viewModel
-    }
-
-    public static func gmailUnavailablePreview() -> AccountSetupViewModel {
-        AccountSetupViewModel(
-            setup: PreviewAccountSetupService(),
-            selectedProvider: .gmail,
-            displayName: "Personal Gmail",
-            email: "alex@gmail.com"
-        )
     }
 
     /// A connected Gmail account whose Google grant needs reauthorization.
@@ -1846,8 +2178,6 @@ private extension String {
 public enum SyncNodeSignIn: Equatable, Sendable {
     /// The account's provider sign-in is on this device.
     case signedIn
-    /// Gmail, without its sign-in here yet: Google sign-in adds it.
-    case googleAvailable
     /// No sign-in on this device can be added for this account yet.
     case unavailable
 }

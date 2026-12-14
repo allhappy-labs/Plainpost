@@ -1,0 +1,392 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/scheduled-mail-v1/vectors.schema.json",
+  "title": "scheduled-mail-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. There is no shared $defs.input/expect: each fixture file has its own ($defs[\"payload-v1.input\"], \"decision-v1.input\", \"bulk-decision-v1.input\", \"device-v1.input\", \"listing-v1.input\", and their .expect). Times are RFC 3339 UTC.",
+  "$defs": {
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$" },
+    "optionalTime": { "anyOf": [{ "$ref": "#/$defs/time" }, { "type": "null" }] },
+    "mailKind": { "enum": ["scheduled_send", "follow_up", "bulk_mail"] },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "reason": { "type": "string", "maxLength": 512 },
+
+    "sendFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draftID", "to", "subject", "undoSend"],
+      "properties": {
+        "draftID": { "type": "string" },
+        "to": { "$ref": "#/$defs/strings" },
+        "subject": { "type": "string" },
+        "undoSend": { "type": "boolean" },
+        "draftDigest": { "type": "string" },
+        "draftRevision": { "type": "string" }
+      }
+    },
+    "followUpFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["followUpID", "draftID", "alerts", "sent", "to", "subject", "due"],
+      "properties": {
+        "followUpID": { "type": "string" },
+        "draftID": { "type": "string" },
+        "alerts": { "type": "boolean" },
+        "sent": { "type": "boolean" },
+        "to": { "$ref": "#/$defs/strings" },
+        "subject": { "type": "string" },
+        "due": { "type": "boolean" }
+      }
+    },
+    "bulkFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "action": { "enum": ["archive", "delete", "move", "mark_read", "mark_unread"] },
+        "destinationPath": { "type": "string", "minLength": 1 },
+        "sweep": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cutoff", "keepUnread", "keepStarred"],
+          "properties": { "cutoff": { "$ref": "#/$defs/time" }, "keepUnread": { "type": "boolean" }, "keepStarred": { "type": "boolean" } }
+        },
+        "messageIDs": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "fields": { "anyOf": [{ "$ref": "#/$defs/sendFields" }, { "$ref": "#/$defs/followUpFields" }, { "$ref": "#/$defs/bulkFields" }] },
+
+    "payload-v1.input": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "kind"],
+          "properties": { "op": { "const": "kind" }, "kind": { "type": "string", "minLength": 1 } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "kind", "fields"],
+          "properties": { "op": { "const": "encode" }, "kind": { "$ref": "#/$defs/mailKind" }, "fields": { "$ref": "#/$defs/fields" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "kind", "json"],
+          "properties": { "op": { "const": "decode" }, "kind": { "$ref": "#/$defs/mailKind" }, "json": { "type": "string" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "json"],
+          "properties": { "op": { "const": "park" }, "json": { "type": "string" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "sizeBytes"],
+          "properties": { "op": { "const": "size" }, "kind": { "$ref": "#/$defs/mailKind" }, "sizeBytes": { "type": "integer", "minimum": 8 } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "action", "count", "pad"],
+          "properties": {
+            "op": { "const": "split" }, "action": { "enum": ["archive", "delete"] },
+            "count": { "type": "integer", "minimum": 1, "maximum": 5000 }, "pad": { "type": "integer", "minimum": 0, "maximum": 400 }
+          }
+        }
+      ]
+    },
+    "payload-v1.expect": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["known"], "properties": { "known": { "type": "boolean" } } },
+        {
+          "$comment": "encode and park: the exact payload bytes, and the fields they decode to",
+          "type": "object", "additionalProperties": false, "required": ["json", "fields"],
+          "properties": { "json": { "type": "string" }, "fields": { "$ref": "#/$defs/fields" } }
+        },
+        {
+          "$comment": "decode: whether the Node takes the payload; the fields it reads when it does",
+          "type": "object", "additionalProperties": false, "required": ["nodeAccepts"],
+          "properties": { "nodeAccepts": { "type": "boolean" }, "fields": { "$ref": "#/$defs/fields" } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["withinCap"], "properties": { "withinCap": { "type": "boolean" } } },
+        {
+          "type": "object", "additionalProperties": false, "required": ["partCounts", "maxPartBytes"],
+          "properties": {
+            "partCounts": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } },
+            "maxPartBytes": { "type": "integer", "minimum": 1, "maximum": 15360 }
+          }
+        }
+      ]
+    },
+
+    "decision-v1.input": {
+      "oneOf": [
+        {
+          "$comment": "ScheduleTimeRefusal",
+          "type": "object", "additionalProperties": false, "required": ["decision", "kind", "operation", "due", "now"],
+          "properties": {
+            "decision": { "const": "schedule-time" }, "kind": { "enum": ["scheduled_send", "follow_up"] },
+            "operation": { "enum": ["schedule_job", "update_scheduled_job"] }, "due": { "$ref": "#/$defs/time" }, "now": { "$ref": "#/$defs/time" }
+          }
+        },
+        {
+          "$comment": "SendBeforeReminderRefusal (kind scheduled_send: otherDue is the earliest unsent reminder) and ReminderAfterSendRefusal (kind follow_up: otherDue is the send holding its draft); null: none",
+          "type": "object", "additionalProperties": false, "required": ["decision", "kind", "due", "otherDue"],
+          "properties": {
+            "decision": { "const": "order" }, "kind": { "enum": ["scheduled_send", "follow_up"] },
+            "due": { "$ref": "#/$defs/time" }, "otherDue": { "$ref": "#/$defs/optionalTime" }
+          }
+        },
+        {
+          "$comment": "SentLateness + SentPushes; began null: the journal has no begin time",
+          "type": "object", "additionalProperties": false, "required": ["decision", "due", "began", "undoSend"],
+          "properties": { "decision": { "const": "sent-push" }, "due": { "$ref": "#/$defs/time" }, "began": { "$ref": "#/$defs/optionalTime" }, "undoSend": { "type": "boolean" } }
+        },
+        {
+          "$comment": "SavingWaitDefers",
+          "type": "object", "additionalProperties": false, "required": ["decision", "due", "now"],
+          "properties": { "decision": { "const": "saving-wait" }, "due": { "$ref": "#/$defs/time" }, "now": { "$ref": "#/$defs/time" } }
+        },
+        {
+          "$comment": "FollowUpClockStart",
+          "type": "object", "additionalProperties": false, "required": ["decision", "sent", "now", "draftSentAt", "sentCopyAt"],
+          "properties": {
+            "decision": { "const": "follow-up-clock" }, "sent": { "type": "boolean" }, "now": { "$ref": "#/$defs/time" },
+            "draftSentAt": { "$ref": "#/$defs/optionalTime" }, "sentCopyAt": { "$ref": "#/$defs/optionalTime" }
+          }
+        },
+        {
+          "$comment": "DecideFollowUpRun + FollowUpDuePreview",
+          "type": "object", "additionalProperties": false, "required": ["decision", "standing", "state", "sent", "heldBySend", "answered", "alerts", "recipient"],
+          "properties": {
+            "decision": { "const": "follow-up-run" }, "standing": { "type": "boolean" }, "state": { "enum": ["pending", "due", "satisfied", "dismissed"] },
+            "sent": { "type": "boolean" }, "heldBySend": { "type": "boolean" }, "answered": { "type": "boolean" }, "alerts": { "type": "boolean" }, "recipient": { "type": "string" }
+          }
+        },
+        {
+          "$comment": "ReplyTransition",
+          "type": "object", "additionalProperties": false, "required": ["decision", "state", "sentAt", "followUpFrom", "receivedAt", "inSent", "from", "ownAddresses"],
+          "properties": {
+            "decision": { "const": "follow-up-reply" }, "state": { "enum": ["pending", "due"] }, "sentAt": { "$ref": "#/$defs/optionalTime" },
+            "followUpFrom": { "type": "string" }, "receivedAt": { "$ref": "#/$defs/time" }, "inSent": { "type": "boolean" },
+            "from": { "type": "string" }, "ownAddresses": { "$ref": "#/$defs/strings" },
+            "autoSubmitted": { "type": "boolean", "$comment": "the message is an auto-reply or other machine mail (CAL-7); absent is false" }
+          }
+        },
+        {
+          "$comment": "FollowUpUpdateRefusal (update) and FollowUpChangeable (cancel: Dismiss)",
+          "type": "object", "additionalProperties": false,
+          "required": ["decision", "operation", "payloadDue", "due", "now", "standing", "state", "sent", "sendDue"],
+          "properties": {
+            "decision": { "const": "follow-up-change" }, "operation": { "enum": ["update_scheduled_job", "cancel_scheduled_job"] },
+            "payloadDue": { "type": "boolean" }, "due": { "$ref": "#/$defs/time" }, "now": { "$ref": "#/$defs/time" },
+            "standing": { "type": "boolean" }, "state": { "enum": ["pending", "due", "satisfied", "dismissed"] },
+            "sent": { "type": "boolean" }, "sendDue": { "$ref": "#/$defs/optionalTime" }
+          }
+        },
+        {
+          "$comment": "DailySendCapApplies + DailySendCapRefuses + DailySendCapWindowStart",
+          "type": "object", "additionalProperties": false, "required": ["decision", "limit", "operation", "jobKind", "jobExists", "createdInWindow", "now"],
+          "properties": {
+            "decision": { "const": "daily-cap" }, "limit": { "type": "integer", "minimum": 0 },
+            "operation": { "enum": ["schedule_job", "update_scheduled_job", "cancel_scheduled_job"] }, "jobKind": { "type": "string" },
+            "jobExists": { "type": "boolean" }, "createdInWindow": { "type": "integer", "minimum": 0 }, "now": { "$ref": "#/$defs/time" }
+          }
+        },
+        {
+          "$comment": "RecipientLimitRefusal",
+          "type": "object", "additionalProperties": false, "required": ["decision", "limit", "to", "cc", "bcc"],
+          "properties": {
+            "decision": { "const": "recipient-cap" }, "limit": { "type": "integer", "minimum": 0 },
+            "to": { "type": "integer", "minimum": 0 }, "cc": { "type": "integer", "minimum": 0 }, "bcc": { "type": "integer", "minimum": 0 }
+          }
+        },
+        {
+          "$comment": "scheduler.JobChangeable: may a client's update or cancel still change a job in this state",
+          "type": "object", "additionalProperties": false, "required": ["decision", "operation", "state"],
+          "properties": {
+            "decision": { "const": "job-change" }, "operation": { "enum": ["update_scheduled_job", "cancel_scheduled_job"] },
+            "state": { "enum": ["scheduled", "running", "done", "failed", "cancelled"] }
+          }
+        }
+      ]
+    },
+    "decision-v1.expect": {
+      "oneOf": [
+        { "$comment": "a refusal reason, \"\" accepts", "type": "object", "additionalProperties": false, "required": ["refusal"], "properties": { "refusal": { "$ref": "#/$defs/reason" } } },
+        {
+          "type": "object", "additionalProperties": false, "required": ["late", "lateSeconds", "pushes"],
+          "properties": { "late": { "type": "boolean" }, "lateSeconds": { "type": "integer", "minimum": 0 }, "pushes": { "type": "boolean" } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["defers"], "properties": { "defers": { "type": "boolean" } } },
+        { "type": "object", "additionalProperties": false, "required": ["clockStart"], "properties": { "clockStart": { "$ref": "#/$defs/optionalTime" } } },
+        {
+          "type": "object", "additionalProperties": false, "required": ["action", "push", "preview"],
+          "properties": { "action": { "enum": ["skip", "wait", "dismiss", "satisfy", "due"] }, "push": { "type": "boolean" }, "preview": { "type": "string" } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["transition"], "properties": { "transition": { "enum": ["", "satisfied", "dismissed"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["dismisses"], "properties": { "dismisses": { "type": "boolean" } } },
+        { "type": "object", "additionalProperties": false, "required": ["changeable"], "properties": { "changeable": { "type": "boolean" } } },
+        {
+          "type": "object", "additionalProperties": false, "required": ["applies", "refused", "windowStart"],
+          "properties": { "applies": { "type": "boolean" }, "refused": { "type": "boolean" }, "windowStart": { "$ref": "#/$defs/time" } }
+        }
+      ]
+    },
+
+    "deviceJobKind": { "type": "string", "minLength": 1, "$comment": "Config.deviceJobs entries: sendLater, followUp; any other value is ignored (forward-compatible)" },
+    "device-v1.input": {
+      "oneOf": [
+        {
+          "$comment": "DeviceScheduleRoute: a Direct account's Send Later or follow-up, on a platform that declared deviceJobs",
+          "type": "object", "additionalProperties": false, "required": ["decision", "kind", "deviceJobs", "due", "now"],
+          "properties": {
+            "decision": { "const": "device-schedule" }, "kind": { "enum": ["sendLater", "followUp"] },
+            "deviceJobs": { "type": "array", "items": { "$ref": "#/$defs/deviceJobKind" } },
+            "due": { "$ref": "#/$defs/time" }, "now": { "$ref": "#/$defs/time" }
+          }
+        },
+        {
+          "$comment": "DeviceSendDue: a directSendLater claimed at now",
+          "type": "object", "additionalProperties": false, "required": ["decision", "due", "now"],
+          "properties": { "decision": { "const": "device-send" }, "due": { "$ref": "#/$defs/time" }, "now": { "$ref": "#/$defs/time" } }
+        },
+        {
+          "$comment": "DeviceCredentialsWait: a directSendLater whose account's credentials the host can't read (a locked keychain) at now",
+          "type": "object", "additionalProperties": false, "required": ["decision", "due", "now"],
+          "properties": { "decision": { "const": "device-credentials-unreadable" }, "due": { "$ref": "#/$defs/time" }, "now": { "$ref": "#/$defs/time" } }
+        },
+        {
+          "$comment": "DeviceSourceMoved: a directSendLater whose source fence stopped the local send at now; nodeHolds is what the device knows of the Node's copy",
+          "type": "object", "additionalProperties": false, "required": ["decision", "due", "now", "nodeHolds"],
+          "properties": { "decision": { "const": "device-source-moved" }, "due": { "$ref": "#/$defs/time" }, "now": { "$ref": "#/$defs/time" },
+            "nodeHolds": { "enum": ["held", "absent", "unknown"] } }
+        },
+        {
+          "$comment": "DeviceFollowUpCompletes: a stored message of the follow-up's conversation; sentAt null: its message hasn't gone out",
+          "type": "object", "additionalProperties": false,
+          "required": ["decision", "sentAt", "receivedAt", "from", "followUpFrom", "inSent", "ownAddresses"],
+          "properties": {
+            "decision": { "const": "device-follow-up-reply" }, "sentAt": { "$ref": "#/$defs/optionalTime" },
+            "receivedAt": { "$ref": "#/$defs/time" }, "from": { "type": "string" }, "followUpFrom": { "type": "string" },
+            "inSent": { "type": "boolean" }, "ownAddresses": { "$ref": "#/$defs/strings" },
+            "autoSubmitted": { "type": "boolean", "$comment": "absent is false" }
+          }
+        },
+        {
+          "$comment": "#96: an edit in place of a Send Later's draft (SaveDraft with sendLaterJobID) while its job is scheduled (unclaimed), retryWaiting (#106: an attempt failed before the server took it and the job waits to retry, unclaimed), claimed (a claim took it: running) or cancelled",
+          "type": "object", "additionalProperties": false, "required": ["decision", "jobState"],
+          "properties": { "decision": { "const": "device-edit" }, "jobState": { "enum": ["scheduled", "retryWaiting", "claimed", "cancelled"] } }
+        },
+        {
+          "$comment": "#110: Change Time (UpdateScheduledMail's new due time, the runner's Reschedule) on a Send Later while its job is scheduled (unclaimed), retryWaiting (an attempt failed before the server took it; it waits to retry, unclaimed), retryMaybeSent (waiting to retry, but its content's send intent is past reserved: it may have gone out) or claimed (running)",
+          "type": "object", "additionalProperties": false, "required": ["decision", "jobState"],
+          "properties": { "decision": { "const": "device-reschedule" }, "jobState": { "enum": ["scheduled", "retryWaiting", "retryMaybeSent", "claimed"] } }
+        },
+        {
+          "$comment": "DeviceFollowUpDue: a directFollowUp at its due time",
+          "type": "object", "additionalProperties": false, "required": ["decision", "sent", "heldBySend", "answered", "alerts", "recipient"],
+          "properties": {
+            "decision": { "const": "device-follow-up-due" }, "sent": { "type": "boolean" }, "heldBySend": { "type": "boolean" },
+            "answered": { "type": "boolean" }, "alerts": { "type": "boolean" }, "recipient": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "device-v1.expect": {
+      "oneOf": [
+        {
+          "$comment": "device: a directSendLater or directFollowUp job; needsSync: the router's answer as today; refused: refusal is the user's copy",
+          "type": "object", "additionalProperties": false, "required": ["outcome", "refusal"],
+          "properties": { "outcome": { "enum": ["device", "needsSync", "refused"] }, "refusal": { "$ref": "#/$defs/reason" } }
+        },
+        {
+          "$comment": "send: hand the draft to the Direct outbox; missed: 24 hours late or more, not sent, the draft kept",
+          "type": "object", "additionalProperties": false, "required": ["action", "late", "lateSeconds"],
+          "properties": { "action": { "enum": ["send", "missed"] }, "late": { "type": "boolean" }, "lateSeconds": { "type": "integer", "minimum": 0 } }
+        },
+        {
+          "$comment": "wait: the credentials are unreadable and it is less than 24 hours late (no attempt counted, the due time kept); missed: 24 hours late or more",
+          "type": "object", "additionalProperties": false, "required": ["action"], "properties": { "action": { "enum": ["wait", "missed"] } }
+        },
+        {
+          "$comment": "handedOver: the Node holds the job, which ends done here with no failure; failed: sourceChanged, the draft kept; wait: ask the Node again",
+          "type": "object", "additionalProperties": false, "required": ["outcome"], "properties": { "outcome": { "enum": ["handedOver", "failed", "wait"] } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["completes"], "properties": { "completes": { "type": "boolean" } } },
+        {
+          "$comment": "device-edit: saved (the job's pin moved to the edit, its time and ID kept; at its time it sends the edit) or refused with the copy (nothing written; the job as it was)",
+          "type": "object", "additionalProperties": false, "required": ["edit", "refusal"],
+          "properties": { "edit": { "enum": ["saved", "refused"] }, "refusal": { "$ref": "#/$defs/reason" } }
+        },
+        {
+          "$comment": "device-reschedule: applied (due and run time at the new time, attempts kept; at that time it sends) or rejected (ScheduleRejected: the job as it was)",
+          "type": "object", "additionalProperties": false, "required": ["reschedule"],
+          "properties": { "reschedule": { "enum": ["applied", "rejected"] } }
+        },
+        {
+          "$comment": "notify: the alert fires now (due with Alert Me on); preview: the alert's text, \"\" unless due; parked (#96, the job runner's reader): the job stays scheduled, marked due and never run again, listed in Follow-ups until Dismiss, a reply or Remind Again (true only for due); else it ended done or waits",
+          "type": "object", "additionalProperties": false, "required": ["action", "notify", "preview"],
+          "properties": { "action": { "enum": ["skip", "wait", "dismiss", "satisfy", "due"] }, "notify": { "type": "boolean" }, "preview": { "type": "string" },
+            "parked": { "type": "boolean" } }
+        }
+      ]
+    },
+
+    "bulk-decision-v1.input": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["decision", "moveStates"],
+          "properties": { "decision": { "const": "run" }, "moveStates": { "type": "array", "items": { "enum": ["pending", "running", "done", "failed"] } } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["decision", "queued"],
+          "properties": { "decision": { "const": "after-queue" }, "queued": { "type": "integer", "minimum": 0 } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["decision", "action", "destinationPath"],
+          "properties": { "decision": { "const": "destination" }, "action": { "enum": ["archive", "delete", "move", "mark_read", "mark_unread"] }, "destinationPath": { "type": "string" } }
+        }
+      ]
+    },
+    "bulk-decision-v1.expect": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["step"], "properties": { "step": { "enum": ["queue", "wait", "done", "failed"] } } },
+        {
+          "type": "object", "additionalProperties": false, "required": ["role", "path"],
+          "properties": { "role": { "enum": ["", "archive", "trash"] }, "path": { "type": "string" } }
+        }
+      ]
+    },
+    "target-v1.input": {
+      "$comment": "ScheduleMail's target of a Send Later or follow-up (core-api-v1 mailScheduleTarget's send and followUp members; the core's router builds the job from it).",
+      "type": "object", "additionalProperties": false, "required": ["kind", "jobID", "target"],
+      "properties": {
+        "kind": { "enum": ["sendLater", "followUp"] },
+        "jobID": { "type": "string", "minLength": 1 },
+        "target": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "send": {
+              "type": "object", "additionalProperties": false, "required": ["draftID"],
+              "properties": {
+                "draftID": { "type": "string" }, "to": { "$ref": "#/$defs/strings" }, "subject": { "type": "string" }, "undoSend": { "type": "boolean" },
+                "draftDigest": { "type": "string" }, "draftRevision": { "type": "string" }
+              }
+            },
+            "followUp": {
+              "type": "object", "additionalProperties": false, "required": ["draftID", "alerts"],
+              "properties": {
+                "draftID": { "type": "string" }, "followUpID": { "type": "string" }, "alerts": { "type": "boolean" }, "sent": { "type": "boolean" },
+                "to": { "$ref": "#/$defs/strings" }, "subject": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "target-v1.expect": {
+      "$comment": "Accepted: the Node job's kind and its exact payload bytes, and the device job's kind. Refused: the target isn't its kind's or misses what it needs.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["nodeJobKind", "deviceJobKind", "payload"],
+          "properties": { "nodeJobKind": { "type": "string", "minLength": 1 }, "deviceJobKind": { "type": "string", "minLength": 1 }, "payload": { "type": "string", "minLength": 2 } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["refused"], "properties": { "refused": { "const": true } } }
+      ]
+    },
+    "listing-v1.input": {"$comment": "list: the Node's answer for a client naming features, from its stored jobs of jobKind (in listing order). read: a client's reader of a listing.", "oneOf": [{"type": "object", "additionalProperties": false, "required": ["op", "features", "jobKind", "jobs"], "properties": {"op": {"const": "list"}, "features": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*\\.v[0-9]+$"}}, "jobKind": {"$ref": "#/$defs/mailKind"}, "jobs": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["jobID", "jobKind", "dueAt", "state"], "properties": {"jobID": {"type": "string", "minLength": 1}, "jobKind": {"$ref": "#/$defs/mailKind"}, "dueAt": {"$ref": "#/$defs/time"}, "state": {"enum": ["scheduled", "running", "done", "failed", "cancelled"]}, "payloadText": {"type": "string", "minLength": 2}, "payloadFillBytes": {"type": "integer", "minimum": 2, "maximum": 163840}}}}}}, {"type": "object", "additionalProperties": false, "required": ["op", "json"], "properties": {"op": {"const": "read"}, "json": {"type": "string", "minLength": 2}}}]},
+    "listing-v1.expect": {"oneOf": [{"type": "object", "additionalProperties": false, "required": ["json"], "properties": {"json": {"type": "string", "minLength": 2}}}, {"type": "object", "additionalProperties": false, "required": ["valid"], "properties": {"valid": {"const": false}}}, {"type": "object", "additionalProperties": false, "required": ["valid", "jobs"], "properties": {"valid": {"const": true}, "jobs": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["jobID", "payloadBytes"], "properties": {"jobID": {"type": "string", "minLength": 1}, "payloadBytes": {"type": "integer", "minimum": 0}, "payloadDigest": {"type": "string", "minLength": 43, "maxLength": 43}}}}}}]}
+  }
+}

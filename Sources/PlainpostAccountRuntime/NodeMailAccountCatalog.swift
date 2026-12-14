@@ -14,6 +14,8 @@ public struct NodeMailAccount: Equatable, Sendable, Identifiable {
     public let isPrimary: Bool
     public let state: NodeSyncMailAccountState
     public let mailboxes: [SyncNodeProviderMailbox]
+    /// Why a degraded or authentication-required account is failing, when the Node says.
+    public let reason: NodeSyncProblemReason?
 
     public init(
         logicalMailboxID: LogicalMailboxID,
@@ -21,7 +23,8 @@ public struct NodeMailAccount: Equatable, Sendable, Identifiable {
         providerKind: String,
         isPrimary: Bool,
         state: NodeSyncMailAccountState,
-        mailboxes: [SyncNodeProviderMailbox]
+        mailboxes: [SyncNodeProviderMailbox],
+        reason: NodeSyncProblemReason? = nil
     ) {
         self.logicalMailboxID = logicalMailboxID
         self.providerIdentity = providerIdentity
@@ -29,6 +32,7 @@ public struct NodeMailAccount: Equatable, Sendable, Identifiable {
         self.isPrimary = isPrimary
         self.state = state
         self.mailboxes = mailboxes
+        self.reason = reason
     }
 
     init(_ account: NodeSyncMailAccount) {
@@ -38,7 +42,8 @@ public struct NodeMailAccount: Equatable, Sendable, Identifiable {
             providerKind: account.providerKind,
             isPrimary: account.primary,
             state: account.state,
-            mailboxes: account.assignments.map(NodeMailAccountCatalog.mailbox)
+            mailboxes: account.assignments.map(NodeMailAccountCatalog.mailbox),
+            reason: account.reason
         )
     }
 }

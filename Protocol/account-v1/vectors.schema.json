@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/account-v1/vectors.schema.json",
+  "title": "account-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs, for the new-style account-v1 vector files (trust-v2.json, and root-set-v1.json and manifest-refresh-v1.json through their overrides); the older fixtures keep their own shapes. A state, record or checkpoint object is its canonical wire (account.schema.json): readers serialise it with sorted keys and no whitespace. A state given as a string is the document's exact bytes, which readers feed to the decoder unchanged (the decode-* cases). index -1 in a rejection is the checkpoint itself.",
+  "$defs": {
+    "root-set-v1.input": {
+      "description": "root-set-v1.json (docs/plans/2026-11-22-backup-root-design.md): verify a Central manifest response against a pinned root set, or parse a plainpost.offline-root-set.v1 descriptor.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "roots", "response", "now"],
+          "properties": {
+            "op": { "const": "verify-manifests" },
+            "roots": {
+              "type": "array", "minItems": 1,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["rootKeyID", "suite", "publicKey"],
+                "properties": { "rootKeyID": { "type": "string", "minLength": 1 }, "suite": { "type": "string", "minLength": 1 }, "publicKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{87}$" } }
+              }
+            },
+            "response": { "$ref": "#/$defs/wireObject" },
+            "now": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "descriptor", "allowPending"],
+          "properties": { "op": { "const": "parse-root-set" }, "descriptor": { "$ref": "#/$defs/wireObject" }, "allowPending": { "type": "boolean" } }
+        }
+      ]
+    },
+    "root-set-v1.expect": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["result"],
+          "properties": { "result": { "const": "rejected" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["result", "current", "signers"],
+          "properties": { "result": { "const": "accepted" }, "current": { "$ref": "#/$defs/decimal" }, "signers": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["result", "roots", "pending"],
+          "properties": { "result": { "const": "accepted" }, "roots": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "type": "string", "minLength": 1 } }, "pending": { "type": "integer", "minimum": 0, "maximum": 1 } }
+        }
+      ]
+    },
+    "manifest-refresh-v1.input": {
+      "description": "manifest-refresh-v1.json (docs/plans/2026-11-22-backup-root-design.md §6, #87): the bundled manifest document, the kept response (null: none), the fetched body (null: no fetch; a string: the body's exact text) and now, under the pinned roots.",
+      "type": "object", "additionalProperties": false, "required": ["op", "roots", "bundled", "kept", "fetched", "now"],
+      "properties": {
+        "op": { "const": "refresh" },
+        "roots": {
+          "type": "array", "minItems": 1, "maxItems": 2,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["rootKeyID", "suite", "publicKey"],
+            "properties": { "rootKeyID": { "type": "string", "minLength": 1 }, "suite": { "type": "string", "minLength": 1 }, "publicKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]{87}$" } }
+          }
+        },
+        "bundled": { "$ref": "#/$defs/wireObject" },
+        "kept": { "oneOf": [{ "$ref": "#/$defs/wireObject" }, { "type": "null" }] },
+        "fetched": { "oneOf": [{ "$ref": "#/$defs/wireObject" }, { "type": "string" }, { "type": "null" }] },
+        "now": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" }
+      }
+    },
+    "manifest-refresh-v1.expect": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["result"],
+          "properties": { "result": { "const": "rejected" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["result", "kept", "outcome", "source", "current", "expiresAt", "valid", "needsUpdate"],
+          "properties": {
+            "result": { "const": "ok" },
+            "kept": { "enum": ["none", "used", "dropped"] },
+            "outcome": { "enum": ["none", "adopted", "unchanged", "older", "rejected"] },
+            "reason": { "enum": ["invalid", "not_current", "conflict"] },
+            "source": { "enum": ["bundled", "central"] },
+            "current": { "$ref": "#/$defs/decimal" },
+            "expiresAt": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+            "valid": { "type": "boolean" },
+            "needsUpdate": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "wireObject": { "type": "object" },
+    "stateDocument": { "oneOf": [{ "$ref": "#/$defs/wireObject" }, { "type": "string", "description": "The document's exact bytes." }] },
+    "input": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "record"],
+          "properties": { "op": { "const": "record-transcript" }, "record": { "$ref": "#/$defs/wireObject" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "state"],
+          "properties": { "op": { "const": "state-transcript" }, "state": { "$ref": "#/$defs/wireObject" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "checkpoint"],
+          "properties": { "op": { "const": "checkpoint-wire" }, "checkpoint": { "$ref": "#/$defs/wireObject" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "from", "states"],
+          "properties": {
+            "op": { "const": "verify" },
+            "from": {
+              "oneOf": [
+                { "const": "genesis" },
+                {
+                  "type": "object", "additionalProperties": false, "required": ["checkpoint", "head"],
+                  "properties": { "checkpoint": { "$ref": "#/$defs/wireObject" }, "head": { "$ref": "#/$defs/wireObject" } }
+                }
+              ]
+            },
+            "states": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/stateDocument" } }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "head", "entry"],
+          "properties": {
+            "op": { "const": "node-append" },
+            "head": { "$ref": "#/$defs/wireObject" },
+            "entry": { "type": "string", "description": "The account.trust-history-entry.v2's exact bytes, applied by the Sync Node's rule to head." }
+          }
+        }
+      ]
+    },
+    "hex": { "type": "string", "pattern": "^([0-9a-f]{2})+$" },
+    "b64": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "decimal": { "type": "string", "pattern": "^[1-9][0-9]{0,19}$" },
+    "act": {
+      "enum": ["genesis", "admission-own-person", "admission-new-person", "admission-other-person", "operator-admission", "removal-own-person",
+        "removal-other-person", "operator-removal", "recovery", "role-change"]
+    },
+    "expect": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["transcript", "digest"],
+          "properties": { "transcript": { "$ref": "#/$defs/hex" }, "digest": { "$ref": "#/$defs/hex" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["wire"],
+          "properties": { "wire": { "type": "string", "minLength": 2 } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["result", "head", "acts", "notices", "members"],
+          "properties": {
+            "result": { "const": "accepted" },
+            "head": {
+              "type": "object", "additionalProperties": false, "required": ["commitDigest", "epoch", "revision"],
+              "properties": { "commitDigest": { "$ref": "#/$defs/b64" }, "epoch": { "$ref": "#/$defs/decimal" }, "revision": { "$ref": "#/$defs/decimal" } }
+            },
+            "acts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/act" } },
+            "notices": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["act", "commitDigest", "deviceID", "kind", "personID", "platform", "revision", "signerDeviceID"],
+                "properties": {
+                  "act": { "enum": ["admission-own-person", "operator-admission", "operator-removal", "recovery"] },
+                  "commitDigest": { "$ref": "#/$defs/b64" }, "deviceID": { "$ref": "#/$defs/uuid" }, "kind": { "type": "string" },
+                  "personID": { "$ref": "#/$defs/uuid" }, "platform": { "type": "string" }, "revision": { "$ref": "#/$defs/decimal" },
+                  "signerDeviceID": { "$ref": "#/$defs/uuid" }
+                }
+              }
+            },
+            "members": {
+              "type": "array", "minItems": 1,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["authority", "deviceID"],
+                "properties": { "authority": { "enum": ["admin", "member", "recovery", "node", "none"] }, "deviceID": { "$ref": "#/$defs/uuid" } }
+              }
+            }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["result", "index", "reason"],
+          "properties": {
+            "result": { "const": "rejected" },
+            "index": { "type": "integer", "minimum": -1 },
+            "reason": {
+              "enum": ["malformed", "version", "cap", "checkpoint", "link", "refused-transition", "policy", "unauthorized", "signature",
+                "transition-mismatch", "consistency"]
+            }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["result"],
+          "properties": { "result": { "const": "update-required" } }
+        }
+      ]
+    }
+  }
+}

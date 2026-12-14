@@ -1,0 +1,1098 @@
+{
+  "kind": "codegen-selftest-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Round trips through the types protocol-codegen generates from selftest.schema.json (and, through perform's cross-family $ref, actions.schema.json): decode input.json as input.type, re-encode, compare with expect.json (as JSON values), or expect the decode to fail. Read by Tests/PlainpostProtocolTypesTests/CodegenSelftestVectorTests.swift and Services/PlainpostGo/protocol/gen/codegenselftest/roundtrip_test.go (TestVectorCodegenSelftest).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "envelope-required-members-only",
+      "doc": "Only the required members: no optional member appears on re-encode.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ]
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "envelope-every-member",
+      "doc": "Every member set, nested and inline objects, both union variants, a fractional number and false.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-2",
+          "status": "delivery_failed",
+          "priority": "high",
+          "labels": [
+            "work",
+            "später"
+          ],
+          "to": [
+            {
+              "mailbox": "ann@example.com",
+              "displayName": "Ann Example"
+            },
+            {
+              "mailbox": "bo@example.org"
+            }
+          ],
+          "retry": {
+            "attempts": 10,
+            "backoffSeconds": 86400
+          },
+          "shapes": [
+            {
+              "kind": "rectangle",
+              "width": 2,
+              "height": 1000,
+              "label": "door"
+            },
+            {
+              "kind": "circle",
+              "radius": 1
+            }
+          ],
+          "mode": "if_no_reply",
+          "channel": "email",
+          "flagged": false,
+          "score": 2.5,
+          "tags": [
+            {
+              "name": "a",
+              "weight": 0
+            },
+            {
+              "name": "b"
+            }
+          ],
+          "extensions": {
+            "note": "kept"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-2",
+          "status": "delivery_failed",
+          "priority": "high",
+          "labels": [
+            "work",
+            "später"
+          ],
+          "to": [
+            {
+              "mailbox": "ann@example.com",
+              "displayName": "Ann Example"
+            },
+            {
+              "mailbox": "bo@example.org"
+            }
+          ],
+          "retry": {
+            "attempts": 10,
+            "backoffSeconds": 86400
+          },
+          "shapes": [
+            {
+              "kind": "rectangle",
+              "width": 2,
+              "height": 1000,
+              "label": "door"
+            },
+            {
+              "kind": "circle",
+              "radius": 1
+            }
+          ],
+          "mode": "if_no_reply",
+          "channel": "email",
+          "flagged": false,
+          "score": 2.5,
+          "tags": [
+            {
+              "name": "a",
+              "weight": 0
+            },
+            {
+              "name": "b"
+            }
+          ],
+          "extensions": {
+            "note": "kept"
+          }
+        }
+      }
+    },
+    {
+      "id": "envelope-empty-optional-arrays-kept",
+      "doc": "An optional array that is present but empty re-encodes as [], not dropped.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "labels": [],
+          "tags": []
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "labels": [],
+          "tags": []
+        }
+      }
+    },
+    {
+      "id": "envelope-forward-compatible-unknown-values-kept",
+      "doc": "A forward-compatible enum keeps a value this build doesn't know, unchanged.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "priority": "urgent",
+          "channel": "sms"
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "priority": "urgent",
+          "channel": "sms"
+        }
+      }
+    },
+    {
+      "id": "envelope-open-object-drops-unknown-member",
+      "doc": "An object without additionalProperties: false accepts and drops a member it doesn't know.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "extensions": {
+            "note": "x",
+            "extra": 1
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "extensions": {
+            "note": "x"
+          }
+        }
+      }
+    },
+    {
+      "id": "envelope-closed-enum-unknown-value-rejected",
+      "doc": "A closed enum rejects a value the schema doesn't list.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "archived",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-inline-closed-enum-unknown-value-rejected",
+      "doc": "An inline closed enum rejects a value the schema doesn't list.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "mode": "always"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-missing-required-member-rejected",
+      "doc": "A required member that is absent is an error.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-unknown-member-rejected",
+      "doc": "A closed object rejects a member it doesn't list.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ],
+          "colour": "blue"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-wrong-kind-const-rejected",
+      "doc": "The fixed kind must be exactly the schema's const.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.other",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-nested-unknown-member-rejected",
+      "doc": "A nested $ref object is closed too.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com",
+              "colour": "blue"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-fractional-integer-rejected",
+      "doc": "An integer member rejects a fractional number.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 1.5
+          },
+          "shapes": [
+            {
+              "kind": "circle",
+              "radius": 3
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-unknown-union-kind-rejected",
+      "doc": "A union rejects a kind none of its variants has.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [
+            {
+              "kind": "triangle",
+              "sides": 3
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "shape-rectangle",
+      "doc": "A union decodes the variant its kind names and re-encodes it.",
+      "input": {
+        "type": "Shape",
+        "json": {
+          "kind": "rectangle",
+          "width": 4,
+          "height": 5
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "rectangle",
+          "width": 4,
+          "height": 5
+        }
+      }
+    },
+    {
+      "id": "shape-without-kind-rejected",
+      "doc": "A union member without kind is an error.",
+      "input": {
+        "type": "Shape",
+        "json": {
+          "width": 4,
+          "height": 5
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "shape-variant-unknown-member-rejected",
+      "doc": "A union variant is a closed object.",
+      "input": {
+        "type": "Shape",
+        "json": {
+          "kind": "circle",
+          "radius": 2,
+          "width": 4
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "priority-standalone-unknown-value-kept",
+      "doc": "A forward-compatible enum on its own keeps an unknown value.",
+      "input": {
+        "type": "Priority",
+        "json": "urgent"
+      },
+      "expect": {
+        "json": "urgent"
+      }
+    },
+    {
+      "id": "status-standalone-known-value",
+      "doc": "A closed enum on its own round-trips a listed value.",
+      "input": {
+        "type": "Status",
+        "json": "queued"
+      },
+      "expect": {
+        "json": "queued"
+      }
+    },
+    {
+      "id": "status-is-case-sensitive",
+      "doc": "Enum values are matched exactly, case included.",
+      "input": {
+        "type": "Status",
+        "json": "Queued"
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "address-empty-optional-string-kept",
+      "doc": "An optional string that is present but empty re-encodes as \"\".",
+      "input": {
+        "type": "Address",
+        "json": {
+          "mailbox": "ann@example.com",
+          "displayName": ""
+        }
+      },
+      "expect": {
+        "json": {
+          "mailbox": "ann@example.com",
+          "displayName": ""
+        }
+      }
+    },
+    {
+      "id": "keywords-every-member",
+      "doc": "Members named self, init, operator, default and Type round-trip.",
+      "input": {
+        "type": "Keywords",
+        "json": {
+          "self": "me",
+          "init": 3,
+          "operator": "+",
+          "default": true,
+          "Type": "T"
+        }
+      },
+      "expect": {
+        "json": {
+          "self": "me",
+          "init": 3,
+          "operator": "+",
+          "default": true,
+          "Type": "T"
+        }
+      }
+    },
+    {
+      "id": "keywords-required-only",
+      "doc": "Only the required keyword members.",
+      "input": {
+        "type": "Keywords",
+        "json": {
+          "self": "",
+          "init": 0
+        }
+      },
+      "expect": {
+        "json": {
+          "self": "",
+          "init": 0
+        }
+      }
+    },
+    {
+      "id": "keywords-missing-self-rejected",
+      "doc": "self is required.",
+      "input": {
+        "type": "Keywords",
+        "json": {
+          "init": 1
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "union-unknown-kind-forward-compatible",
+      "doc": "An older reader keeps a forward-compatible union's kind it doesn't know (a newer writer's), whole and unchanged, and re-encodes it as written.",
+      "input": {
+        "type": "Notice",
+        "json": {
+          "kind": "poll",
+          "question": "Lunch at 12:30?",
+          "options": [
+            "yes",
+            "no"
+          ],
+          "closesIn": -1.5,
+          "anonymous": false,
+          "meta": {
+            "by": {
+              "mailbox": "bo@example.com"
+            },
+            "note": null,
+            "ünï": "çödé"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "poll",
+          "question": "Lunch at 12:30?",
+          "options": [
+            "yes",
+            "no"
+          ],
+          "closesIn": -1.5,
+          "anonymous": false,
+          "meta": {
+            "by": {
+              "mailbox": "bo@example.com"
+            },
+            "note": null,
+            "ünï": "çödé"
+          }
+        }
+      }
+    },
+    {
+      "id": "union-forward-compatible-known-kind",
+      "doc": "A known kind of a forward-compatible union decodes to its variant.",
+      "input": {
+        "type": "Notice",
+        "json": {
+          "kind": "reminder",
+          "at": "2026-11-19T10:00:00Z",
+          "priority": "urgent"
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "reminder",
+          "at": "2026-11-19T10:00:00Z",
+          "priority": "urgent"
+        }
+      }
+    },
+    {
+      "id": "union-forward-compatible-known-kind-stays-strict",
+      "doc": "A known kind is decoded as strictly as in a closed union: its unknown member is still refused.",
+      "input": {
+        "type": "Notice",
+        "json": {
+          "kind": "mention",
+          "by": {
+            "mailbox": "ann@example.com"
+          },
+          "extra": 1
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "union-forward-compatible-known-kind-missing-member-rejected",
+      "doc": "A known kind missing a required member is refused, not kept as unknown.",
+      "input": {
+        "type": "Notice",
+        "json": {
+          "kind": "mention"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "union-forward-compatible-without-kind-rejected",
+      "doc": "A forward-compatible union still needs a kind.",
+      "input": {
+        "type": "Notice",
+        "json": {
+          "by": {
+            "mailbox": "ann@example.com"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "union-forward-compatible-non-string-kind-rejected",
+      "doc": "A kind that isn't a string is refused, not kept.",
+      "input": {
+        "type": "Notice",
+        "json": {
+          "kind": 3
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "union-forward-compatible-non-object-rejected",
+      "doc": "Only an object can be kept as an unknown variant.",
+      "input": {
+        "type": "Notice",
+        "json": "poll"
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "union-forward-compatible-null-rejected",
+      "doc": "null is not a variant.",
+      "input": {
+        "type": "Notice",
+        "json": null
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "union-unknown-kind-strict-rejected",
+      "doc": "A closed union (no x-plainpost-forwardCompatible) refuses a kind it doesn't list.",
+      "input": {
+        "type": "Shape",
+        "json": {
+          "kind": "triangle",
+          "side": 3
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "envelope-newer-writer-union-and-enum-kept",
+      "doc": "An older reader decodes a newer writer's envelope: unknown union kinds nested in an array and unknown forward-compatible enum values survive the round trip beside known ones.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [],
+          "priority": "urgent",
+          "channel": "sms",
+          "notices": [
+            {
+              "kind": "mention",
+              "by": {
+                "mailbox": "bo@example.com",
+                "displayName": "Bo"
+              }
+            },
+            {
+              "kind": "poll",
+              "question": "Lunch at 12:30?",
+              "options": [
+                "yes",
+                "no"
+              ],
+              "closesIn": -1.5,
+              "anonymous": false,
+              "meta": {
+                "by": {
+                  "mailbox": "bo@example.com"
+                },
+                "note": null,
+                "ünï": "çödé"
+              }
+            },
+            {
+              "kind": "reminder",
+              "at": "2026-11-19T10:00:00Z",
+              "priority": "someday"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "draft",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [],
+          "priority": "urgent",
+          "channel": "sms",
+          "notices": [
+            {
+              "kind": "mention",
+              "by": {
+                "mailbox": "bo@example.com",
+                "displayName": "Bo"
+              }
+            },
+            {
+              "kind": "poll",
+              "question": "Lunch at 12:30?",
+              "options": [
+                "yes",
+                "no"
+              ],
+              "closesIn": -1.5,
+              "anonymous": false,
+              "meta": {
+                "by": {
+                  "mailbox": "bo@example.com"
+                },
+                "note": null,
+                "ünï": "çödé"
+              }
+            },
+            {
+              "kind": "reminder",
+              "at": "2026-11-19T10:00:00Z",
+              "priority": "someday"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "envelope-newer-writer-closed-enum-still-rejected",
+      "doc": "Forward compatibility is per schema node: a newer writer's value of a closed enum is still refused.",
+      "input": {
+        "type": "Envelope",
+        "json": {
+          "kind": "codegen_selftest.envelope",
+          "id": "msg-1",
+          "status": "archived",
+          "to": [
+            {
+              "mailbox": "ann@example.com"
+            }
+          ],
+          "retry": {
+            "attempts": 0
+          },
+          "shapes": [],
+          "notices": [
+            {
+              "kind": "poll",
+              "question": "Lunch at 12:30?",
+              "options": [
+                "yes",
+                "no"
+              ],
+              "closesIn": -1.5,
+              "anonymous": false,
+              "meta": {
+                "by": {
+                  "mailbox": "bo@example.com"
+                },
+                "note": null,
+                "ünï": "çödé"
+              }
+            }
+          ]
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "perform-cross-family-action",
+      "doc": "Members typed by another family's schema (a property, array items and an alias) decode and re-encode.",
+      "input": {
+        "type": "Perform",
+        "json": {
+          "kind": "codegen_selftest.perform",
+          "action": {
+            "kind": "mail.archive",
+            "messageIDs": [
+              "m1",
+              "m2"
+            ],
+            "shownIn": "Inbox"
+          },
+          "then": [
+            {
+              "kind": "read.message",
+              "messageID": "m1"
+            },
+            {
+              "kind": "ui.search",
+              "query": ""
+            }
+          ],
+          "messageID": "m1"
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "codegen_selftest.perform",
+          "action": {
+            "kind": "mail.archive",
+            "messageIDs": [
+              "m1",
+              "m2"
+            ],
+            "shownIn": "Inbox"
+          },
+          "then": [
+            {
+              "kind": "read.message",
+              "messageID": "m1"
+            },
+            {
+              "kind": "ui.search",
+              "query": ""
+            }
+          ],
+          "messageID": "m1"
+        }
+      }
+    },
+    {
+      "id": "perform-cross-family-unknown-action-rejected",
+      "doc": "The referenced family's closed union still refuses an action it doesn't list.",
+      "input": {
+        "type": "Perform",
+        "json": {
+          "kind": "codegen_selftest.perform",
+          "action": {
+            "kind": "mail.unknown",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "perform-cross-family-unknown-member-rejected",
+      "doc": "The referenced family's closed objects still refuse an unknown member.",
+      "input": {
+        "type": "Perform",
+        "json": {
+          "kind": "codegen_selftest.perform",
+          "action": {
+            "kind": "draft.send",
+            "draftID": "d1",
+            "expectedHash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "force": true
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    }
+  ]
+}

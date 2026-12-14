@@ -1,0 +1,176 @@
+{
+  "$comment": "A Direct device's definitions as the app DB exports them for ImportUserRecords (P6-u2): each payload is the JSON its Swift writer produces (MailRuleRecordV1.encode as journalMailRule calls it, InboxSplitRecordV1/SenderSplitRecordV1.encode, ReminderReturnRecordV1/ReminderSeenRecordV1 as the Node writes them), byte for byte from the Swift tests named in each note where one pins them, else written to that encoder's canonical form (sorted keys, unescaped slashes, whole-second UTC). canonical: the core stores the payload as given (rules and splits). expect: the import's outcome. userrecord_defs_test.go reads it.",
+  "records": [
+    {
+      "recordKind": "reminder_seen.v1",
+      "recordID": "job-1",
+      "payloadJSON": "{\"jobID\":\"job-1\",\"kind\":\"reminder_seen.v1\",\"seenAt\":\"2026-10-30T16:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "ReminderRecordsTests' seenBytes (listed before its return is applied: seen records go last)"
+    },
+    {
+      "recordKind": "mail_rule.v1",
+      "recordID": "rule_block_1",
+      "payloadJSON": "{\"actions\":[\"moveToJunk\"],\"conditions\":[{\"field\":\"from\",\"id\":\"cond_1\",\"operator\":\"domainIs\",\"value\":\"spam.example\"}],\"createdAt\":\"2026-10-01T09:00:00Z\",\"id\":\"rule_block_1\",\"isEnabled\":true,\"kind\":\"mail_rule.v1\",\"labelIDs\":[],\"name\":\"Block spam.example\",\"scope\":{\"type\":\"allAccounts\"},\"updatedAt\":\"2026-10-01T09:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "a Block rule (MakeBlockRules' shape), all accounts"
+    },
+    {
+      "recordKind": "mail_rule.v1",
+      "recordID": "rule_label_2",
+      "payloadJSON": "{\"actions\":[\"markAsRead\"],\"conditions\":[{\"field\":\"subject\",\"id\":\"cond_2\",\"operator\":\"contains\",\"value\":\"Invoice\"},{\"field\":\"from\",\"id\":\"cond_3\",\"operator\":\"emailIs\",\"value\":\"billing@shop.example\"}],\"createdAt\":\"2026-09-12T18:30:00Z\",\"id\":\"rule_label_2\",\"isEnabled\":true,\"kind\":\"mail_rule.v1\",\"labelIDs\":[\"label.finance\",\"label.other-device\"],\"name\":\"Invoices\",\"scope\":{\"accountID\":\"acc-a\",\"type\":\"account\"},\"updatedAt\":\"2026-10-20T07:15:42Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "one account's rule; labelIDs names a label this device lacks (journalMailRule's extraLabelIDs: mail_rule_unresolved_labels), kept in the record"
+    },
+    {
+      "recordKind": "mail_rule.v1",
+      "recordID": "rule_mute_3",
+      "payloadJSON": "{\"actions\":[\"markAsRead\",\"skipInbox\",\"suppressNotification\"],\"conditions\":[{\"field\":\"thread\",\"id\":\"cond_4\",\"operator\":\"threadIs\",\"value\":\"root/1@x.example\"}],\"createdAt\":\"2026-10-30T12:00:00Z\",\"id\":\"rule_mute_3\",\"isEnabled\":false,\"kind\":\"mail_rule.v1\",\"labelIDs\":[],\"name\":\"Mute: Plans\",\"scope\":{\"accountID\":\"acc-b\",\"type\":\"account\"},\"updatedAt\":\"2026-10-30T12:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "a disabled thread mute (the root Message-ID as MailRule.validated keeps it, without brackets); its slash stays unescaped"
+    },
+    {
+      "recordKind": "mail_rule.v1",
+      "recordID": "future",
+      "payloadJSON": "{\"kind\":\"mail_rule.v1\",\"id\":\"future\",\"actions\":[\"forward\"]}",
+      "expect": "invalid",
+      "canonical": false,
+      "note": "a newer Plainpost's rule (MailRuleSyncStoreTests' future record): parked in the app DB, not imported"
+    },
+    {
+      "recordKind": "mail_rule.v1",
+      "recordID": "rule_other",
+      "payloadJSON": "{\"actions\":[\"moveToJunk\"],\"conditions\":[{\"field\":\"from\",\"id\":\"c\",\"operator\":\"emailIs\",\"value\":\"x@y.example\"}],\"createdAt\":\"2026-10-01T09:00:00Z\",\"id\":\"rule_mismatch\",\"isEnabled\":true,\"kind\":\"mail_rule.v1\",\"labelIDs\":[],\"name\":\"Mismatch\",\"scope\":{\"type\":\"allAccounts\"},\"updatedAt\":\"2026-10-01T09:00:00Z\"}",
+      "expect": "invalid",
+      "canonical": false,
+      "note": "the record ID isn't the payload's id"
+    },
+    {
+      "recordKind": "inbox_split.v1",
+      "recordID": "newsletters",
+      "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"newsletters\",\"kind\":\"inbox_split.v1\",\"position\":2,\"source\":{\"categories\":[\"finance\",\"newsletter\"],\"type\":\"category\"},\"title\":\"Newsletters\",\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "InboxSplitRecordsTests.testCategorySplitEncodesCanonicallyAndRoundTrips' bytes"
+    },
+    {
+      "recordKind": "inbox_split.v1",
+      "recordID": "label.trips",
+      "payloadJSON": "{\"alsoShowInImportant\":true,\"id\":\"label.trips\",\"kind\":\"inbox_split.v1\",\"position\":0.5,\"source\":{\"labelID\":\"trips\",\"type\":\"label\"},\"title\":\"Trips\",\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "testLabelAndFilterSplitsRoundTripByteExact's label split"
+    },
+    {
+      "recordKind": "inbox_split.v1",
+      "recordID": "f_1",
+      "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"f_1\",\"kind\":\"inbox_split.v1\",\"position\":-1.25,\"source\":{\"criteria\":[{\"field\":\"sender\",\"value\":\"anna@x.com\"},{\"field\":\"subjectContains\",\"value\":\"a/b\"},{\"field\":\"query\",\"value\":\"from:anna has:attachment\"}],\"type\":\"filter\"},\"title\":\"Anna\",\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "testLabelAndFilterSplitsRoundTripByteExact's filter split"
+    },
+    {
+      "recordKind": "inbox_split.v1",
+      "recordID": "f_2",
+      "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"f_2\",\"kind\":\"inbox_split.v1\",\"position\":1,\"source\":{\"criteria\":[{\"field\":\"query\",\"value\":\"newer:syntax((\"}],\"type\":\"filter\"},\"title\":\"Odd\",\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "testUnparsableQueryStillDecodes: kept, matches nothing"
+    },
+    {
+      "recordKind": "inbox_split.v1",
+      "recordID": "f_3",
+      "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"f_3\",\"kind\":\"inbox_split.v1\",\"position\":1,\"source\":{\"criteria\":[{\"field\":\"sender\",\"value\":\" Anna@X.com \"},{\"field\":\"domain\",\"value\":\"Shop.Example\"},{\"field\":\"subjectContains\",\"value\":\"  sale \"}],\"type\":\"filter\"},\"title\":\"Odd\",\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "imported",
+      "canonical": false,
+      "note": "testRemoteFilterCriteriaAreNormalized: stored normalized"
+    },
+    {
+      "recordKind": "inbox_split.v1",
+      "recordID": "important",
+      "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"important\",\"kind\":\"inbox_split.v1\",\"position\":1,\"title\":\"X\",\"updatedAt\":\"2027-01-15T08:00:00Z\",\"source\":{\"type\":\"label\",\"labelID\":\"a\"}}",
+      "expect": "invalid",
+      "canonical": false,
+      "note": "testUnknownSplitShapesThrow: Important isn't stored"
+    },
+    {
+      "recordKind": "inbox_split.v1",
+      "recordID": "x",
+      "payloadJSON": "{\"alsoShowInImportant\":false,\"id\":\"x\",\"kind\":\"inbox_split.v1\",\"position\":1,\"title\":\"X\",\"updatedAt\":\"2027-01-15T08:00:00+01:00\",\"source\":{\"type\":\"label\",\"labelID\":\"a\"}}",
+      "expect": "invalid",
+      "canonical": false,
+      "note": "testUnknownSplitShapesThrow: a timestamp with an offset"
+    },
+    {
+      "recordKind": "sender_split.v1",
+      "recordID": "s_4d48014862873f4bedbe7a2110543007e54d2fac0d452b8be525b4268b3b1bf1",
+      "payloadJSON": "{\"address\":\"anna@x.com\",\"kind\":\"sender_split.v1\",\"target\":{\"type\":\"important\"},\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "testSenderOverridesRoundTripByteExact's important pin"
+    },
+    {
+      "recordKind": "sender_split.v1",
+      "recordID": "s_855fb34030755ecacfc621a620ee8284c6985629931688a929ef4b35a58c902a",
+      "payloadJSON": "{\"address\":\"bob@y.org\",\"kind\":\"sender_split.v1\",\"target\":{\"splitID\":\"newsletters\",\"type\":\"split\"},\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "testSenderOverridesRoundTripByteExact's split pin"
+    },
+    {
+      "recordKind": "sender_split.v1",
+      "recordID": "s_wrong",
+      "payloadJSON": "{\"address\":\"carol@z.org\",\"kind\":\"sender_split.v1\",\"target\":{\"type\":\"important\"},\"updatedAt\":\"2027-01-15T08:00:00Z\"}",
+      "expect": "invalid",
+      "canonical": false,
+      "note": "the record ID isn't the address's hash"
+    },
+    {
+      "recordKind": "reminder_return.v1",
+      "recordID": "job-1",
+      "payloadJSON": "{\"jobID\":\"job-1\",\"kind\":\"reminder_return.v1\",\"mailboxID\":\"mbx\",\"returnedAt\":\"2026-10-30T15:00:00Z\",\"rfcMessageIDs\":[\"<a@x.test>\",\"<b/c@x.test>\"],\"sender\":\"Ada\",\"subject\":\"Plans\",\"threadID\":\"t1\"}",
+      "expect": "imported",
+      "canonical": true,
+      "note": "ReminderRecordsTests' returnBytes, in acc-b",
+      "accountID": "acc-b"
+    },
+    {
+      "recordKind": "reminder_return.v1",
+      "recordID": "job-2",
+      "payloadJSON": "{\"jobID\":\"job-2\",\"kind\":\"reminder_return.v1\",\"mailboxID\":\"unknown-mailbox\",\"returnedAt\":\"2026-10-31T15:00:00Z\",\"rfcMessageIDs\":[\"<d@x.test>\"],\"sender\":\"Bea\",\"subject\":\"Later\",\"threadID\":\"t2\"}",
+      "expect": "unknownAccount",
+      "canonical": true,
+      "note": "no accountID, and no account here has its mailbox"
+    },
+    {
+      "recordKind": "reminder_seen.v1",
+      "recordID": "job-9",
+      "payloadJSON": "{\"jobID\":\"job-9\",\"kind\":\"reminder_seen.v1\",\"seenAt\":\"2026-10-30T16:00:00Z\"}",
+      "expect": "missingReturn",
+      "canonical": true,
+      "note": "a seen record whose return isn't here"
+    },
+    {
+      "recordKind": "snippet.v1",
+      "recordID": "snip-1",
+      "payloadJSON": "{\"kind\":\"snippet.v1\",\"id\":\"snip-1\"}",
+      "expect": "unsupportedKind",
+      "canonical": true,
+      "note": "a Swift-owned kind: not a definition"
+    }
+  ],
+  "notificationPolicies": [
+    {
+      "accountID": "acc-a",
+      "policy": "none"
+    },
+    {
+      "accountID": "acc-b",
+      "policy": "all"
+    }
+  ]
+}

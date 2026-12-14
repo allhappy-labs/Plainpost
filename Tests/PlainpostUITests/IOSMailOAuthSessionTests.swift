@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import PlainpostAccounts
+import PlainpostCore
 import PlainpostUI
 import XCTest
 
@@ -19,7 +20,8 @@ final class IOSMailOAuthSessionTests: XCTestCase {
             func value(_ name: String) -> String? { query.first(where: { $0.name == name })?.value }
             XCTAssertEqual(value("client_id"), self.client.clientID)
             XCTAssertEqual(value("redirect_uri"), self.client.redirectURI)
-            XCTAssertEqual(value("scope"), "https://mail.google.com/")
+            XCTAssertEqual(value("scope"), "https://mail.google.com/ https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events")
+            XCTAssertNil(value("include_granted_scopes"))
             XCTAssertEqual(value("code_challenge_method"), "S256")
             XCTAssertNil(value("client_secret"))
             let state = try XCTUnwrap(value("state"))
@@ -28,15 +30,29 @@ final class IOSMailOAuthSessionTests: XCTestCase {
             attempts.append((state, challenge))
             return URL(string: "\(self.client.redirectURI)?state=\(state)&code=4%2Fcode")!
         }
-        let first = try await session.authorize(client: client, loginHint: "ada+mail@example.test")
+        let first = try await session.authorize(client: client, loginHint: "ada+mail@example.test", consent: .newSignIn)
         let expectedChallenge = Data(SHA256.hash(data: Data(first.verifier.utf8))).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         XCTAssertEqual(attempts[0].1, expectedChallenge)
         XCTAssertEqual(first.code, "4/code")
-        _ = try await session.authorize(client: client, loginHint: "ada@example.test")
+        _ = try await session.authorize(client: client, loginHint: "ada@example.test", consent: .newSignIn)
         XCTAssertNotEqual(attempts[0].0, attempts[1].0)
         XCTAssertFalse(String(reflecting: first).contains("4/code"))
+    }
+
+    /// Sign in again keeps what was granted (decision 15, scopes-v1).
+    func testSignInAgainConsentIncludesGrantedScopes() async throws {
+        for consent in [GoogleOAuthConsent.signInAgain] {
+            let session = IOSMailOAuthSession { url, _ in
+                let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+                XCTAssertEqual(query.filter { $0.name == "scope" }.map(\.value), [consent.scopes.joined(separator: " ")])
+                XCTAssertEqual(query.filter { $0.name == "include_granted_scopes" }.map(\.value), ["true"])
+                let state = try XCTUnwrap(query.first(where: { $0.name == "state" })?.value)
+                return URL(string: "\(self.client.redirectURI)?state=\(state)&code=4%2Fcode")!
+            }
+            _ = try await session.authorize(client: client, loginHint: "ada@example.test", consent: consent)
+        }
     }
 
     func testOneTapGmailSignInShowsAccountChooserWithoutLoginHint() async throws {
@@ -47,7 +63,7 @@ final class IOSMailOAuthSessionTests: XCTestCase {
             return URL(string: "\(self.client.redirectURI)?state=\(state)&code=4%2Fcode")!
         }
 
-        let result = try await session.authorize(client: client, loginHint: "")
+        let result = try await session.authorize(client: client, loginHint: "", consent: .newSignIn)
         XCTAssertEqual(result.code, "4/code")
     }
 
@@ -89,8 +105,8 @@ final class IOSMailOAuthSessionTests: XCTestCase {
     func testMicrosoftAuthorizationUsesExactRegisteredRedirectAndDistinctExchangeScopes() async throws {
         let microsoft = try XCTUnwrap(MicrosoftOAuthPublicClient(
             clientID: "00000000-1111-4222-8333-444444444444",
-            redirectURI: "com.plainpost.mail:/oauth/microsoft",
-            registeredSchemes: ["com.plainpost.mail"], supportsPersonalAccounts: true))
+            redirectURI: "msauth.com.plainpost.mail://auth",
+            registeredSchemes: ["msauth.com.plainpost.mail"], supportsPersonalAccounts: true))
         let session = IOSMailOAuthSession { url, scheme in
             XCTAssertEqual(scheme, microsoft.callbackScheme)
             let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
@@ -106,6 +122,81 @@ final class IOSMailOAuthSessionTests: XCTestCase {
         XCTAssertEqual(result.code, "opaque-code")
         XCTAssertEqual(result.redirectURI, microsoft.redirectURI)
         XCTAssertFalse(String(reflecting: result).contains("opaque-code"))
+    }
+
+    func testMicrosoftCallbackMustMatchTheMsauthRedirect() throws {
+        let redirect = "msauth.com.marynavdovenko.plainpost.ios://auth"
+        // Microsoft's personal-account sign-in matches `://auth/` to the registration too.
+        for accepted in ["\(redirect)?state=s&code=c", "\(redirect)/?state=s&code=c"] {
+            XCTAssertEqual(try IOSMailOAuthSession.validateMicrosoft(
+                callback: URL(string: accepted)!, redirectURI: redirect, expectedState: "s"), "c", accepted)
+        }
+        for wrong in [
+            "msauth.com.marynavdovenko.plainpost.ios://auth/x?state=s&code=c",
+            "msauth.com.marynavdovenko.plainpost.ios://other?state=s&code=c",
+            "msauth.com.marynavdovenko.plainpost.ios:/oauth/microsoft?state=s&code=c",
+            "msauth.other://auth?state=s&code=c",
+        ] {
+            XCTAssertThrowsError(try IOSMailOAuthSession.validateMicrosoft(
+                callback: URL(string: wrong)!, redirectURI: redirect, expectedState: "s"), wrong) {
+                    XCTAssertEqual($0 as? IOSMailOAuthSession.Failure, .invalidCallback, wrong)
+                }
+        }
+        XCTAssertThrowsError(try IOSMailOAuthSession.validateMicrosoft(
+            callback: URL(string: "\(redirect)?state=s&error=unauthorized_client&error_description=AADSTS700016%3A%20not%20found")!,
+            redirectURI: redirect, expectedState: "s")) {
+                XCTAssertEqual($0 as? MicrosoftAuthorizationRefused,
+                               MicrosoftAuthorizationRefused(error: "unauthorized_client", description: "AADSTS700016"))
+            }
+    }
+
+    /// The real session hands a Microsoft error back as a refusal the setup screen can name.
+    func testMicrosoftSignInReturnsMicrosoftsRefusal() async throws {
+        let microsoft = try XCTUnwrap(MicrosoftOAuthPublicClient(
+            clientID: "00000000-0000-0000-0000-000000000000", redirectURI: "msauth.plainpost-test://auth",
+            registeredSchemes: ["msauth.plainpost-test"], supportsPersonalAccounts: true))
+        let session = IOSMailOAuthSession { url, _ in
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            let state = try XCTUnwrap(query.first { $0.name == "state" }?.value)
+            return URL(string: "\(microsoft.redirectURI)/?state=\(state)&error=invalid_scope&error_description=AADSTS70011%20bad%20scope")!
+        }
+        do {
+            _ = try await session.authorize(client: microsoft, loginHint: "ada@outlook.com")
+            XCTFail("a refusal returned a code")
+        } catch {
+            XCTAssertEqual((error as? MicrosoftAuthorizationRefused)?.code, "AADSTS70011")
+        }
+    }
+
+    /// The Node's sign-in asks for the Node's scopes, and a refusal naming the organization's
+    /// approval says so; an ordinary denial stays one.
+    func testMicrosoftSignInForTheNodeReadsABlockedConsent() async throws {
+        let microsoft = try XCTUnwrap(MicrosoftOAuthPublicClient(
+            clientID: "00000000-0000-0000-0000-000000000000", redirectURI: "msauth.plainpost-test://auth",
+            registeredSchemes: ["msauth.plainpost-test"], supportsPersonalAccounts: true))
+        let session = IOSMailOAuthSession { url, _ in
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(query.first { $0.name == "scope" }?.value, "scope-a scope-b")
+            let state = try XCTUnwrap(query.first { $0.name == "state" }?.value)
+            return URL(string: "\(microsoft.redirectURI)?state=\(state)&error=access_denied&error_description=AADSTS90094%20admin%20approval")!
+        }
+        do {
+            _ = try await session.authorize(client: microsoft, loginHint: "ada@contoso.example", scope: "scope-a scope-b")
+            XCTFail("a blocked consent returned a code")
+        } catch {
+            XCTAssertEqual(error as? MicrosoftConsentBlocked, MicrosoftConsentBlocked(tenant: nil))
+        }
+        let denied = IOSMailOAuthSession { url, _ in
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            let state = try XCTUnwrap(query.first { $0.name == "state" }?.value)
+            return URL(string: "\(microsoft.redirectURI)?state=\(state)&error=access_denied")!
+        }
+        do {
+            _ = try await denied.authorize(client: microsoft, loginHint: "ada@contoso.example")
+            XCTFail("a denial returned a code")
+        } catch {
+            XCTAssertEqual(error as? IOSMailOAuthSession.Failure, .denied)
+        }
     }
 }
 #endif

@@ -14,31 +14,31 @@ public enum NodeCalendarError: Error, Equatable, Sendable {
     case calendarIndexPending
 }
 
-public enum NodeCalendarStepState: String, Codable, Equatable, Sendable {
+public enum NodeCalendarStepState: String, Codable, Equatable, Sendable, CaseIterable {
     case notNeeded = "not_needed", pending, inFlight = "in_flight", confirmed, failed, uncertain
 }
 
-public enum NodeCalendarDeliveryOwner: String, Codable, Equatable, Sendable {
+public enum NodeCalendarDeliveryOwner: String, Codable, Equatable, Sendable, CaseIterable {
     case google, caldavServer = "caldav_server", email
 }
 
-public enum NodeCalendarParticipation: String, Codable, Equatable, Sendable {
+public enum NodeCalendarParticipation: String, Codable, Equatable, Sendable, CaseIterable {
     case none = "", needsAction, accepted, tentative, declined
 }
 
-public enum NodeCalendarScope: String, Codable, Equatable, Sendable {
+public enum NodeCalendarScope: String, Codable, Equatable, Sendable, CaseIterable {
     case occurrence, series
 }
 
-public enum NodeCalendarProviderKind: String, Codable, Equatable, Sendable {
+public enum NodeCalendarProviderKind: String, Codable, Equatable, Sendable, CaseIterable {
     case google, caldav
 }
 
-public enum NodeCalendarTimeKind: String, Codable, Equatable, Sendable {
+public enum NodeCalendarTimeKind: String, Codable, Equatable, Sendable, CaseIterable {
     case date, dateTime = "date_time"
 }
 
-public enum NodeCalendarInvitationState: String, Codable, Equatable, Sendable {
+public enum NodeCalendarInvitationState: String, Codable, Equatable, Sendable, CaseIterable {
     case actionable, superseded, cancelled, unresolved, informational
 }
 
@@ -82,6 +82,41 @@ public struct NodeCalendarEdit: Codable, Equatable, Sendable {
     }
 }
 
+/// A repeat preset; the Node builds the RRULE from the event's start.
+public enum NodeCalendarRepeat: String, Codable, Equatable, Sendable, CaseIterable {
+    case none, daily, weekdays, weekly, monthly, yearly
+}
+
+public enum NodeCalendarConference: String, Codable, Equatable, Sendable, CaseIterable {
+    case none, googleMeet = "google_meet"
+}
+
+/// A new event. Start and end are the same kind and name their zone; an all-day
+/// end is exclusive. Guests are unique and lowercase.
+public struct NodeCalendarCreate: Codable, Equatable, Sendable {
+    public var calendarID: String
+    public var title: String
+    public var location: String
+    public var notes: String
+    public var start: NodeCalendarTime
+    public var end: NodeCalendarTime
+    public var `repeat`: NodeCalendarRepeat
+    public var guests: [String]
+    public var conference: NodeCalendarConference
+
+    public init(calendarID: String, title: String, location: String, notes: String, start: NodeCalendarTime, end: NodeCalendarTime, repeat: NodeCalendarRepeat, guests: [String], conference: NodeCalendarConference) {
+        self.calendarID = calendarID
+        self.title = title
+        self.location = location
+        self.notes = notes
+        self.start = start
+        self.end = end
+        self.repeat = `repeat`
+        self.guests = guests
+        self.conference = conference
+    }
+}
+
 public struct NodeCalendarCommand: Codable, Equatable, Sendable {
     public var operationID: String
     public var connectionID: String
@@ -92,10 +127,11 @@ public struct NodeCalendarCommand: Codable, Equatable, Sendable {
     public var scope: NodeCalendarScope
     public var edit: NodeCalendarEdit?
     public var response: NodeCalendarParticipation?
+    public var create: NodeCalendarCreate?
     /// Destination calendar of a new attendee copy; omitted when not chosen.
     public var targetCalendarID: String?
 
-    public init(operationID: String, connectionID: String, generation: UInt64, eventID: String, invitationID: String, revision: String, scope: NodeCalendarScope, edit: NodeCalendarEdit? = nil, response: NodeCalendarParticipation? = nil, targetCalendarID: String? = nil) {
+    public init(operationID: String, connectionID: String, generation: UInt64, eventID: String, invitationID: String, revision: String, scope: NodeCalendarScope, edit: NodeCalendarEdit? = nil, response: NodeCalendarParticipation? = nil, create: NodeCalendarCreate? = nil, targetCalendarID: String? = nil) {
         self.operationID = operationID
         self.connectionID = connectionID
         self.generation = generation
@@ -105,7 +141,13 @@ public struct NodeCalendarCommand: Codable, Equatable, Sendable {
         self.scope = scope
         self.edit = edit
         self.response = response
+        self.create = create
         self.targetCalendarID = targetCalendarID
+    }
+
+    /// A create names no existing event; the receipt names the new one.
+    public static func create(operationID: String, connectionID: String, generation: UInt64, _ create: NodeCalendarCreate) -> NodeCalendarCommand {
+        NodeCalendarCommand(operationID: operationID, connectionID: connectionID, generation: generation, eventID: "", invitationID: "", revision: "", scope: .occurrence, create: create)
     }
 }
 
@@ -222,8 +264,10 @@ public struct NodeCalendarEvent: Codable, Equatable, Sendable {
     public var threadID: String
     public var messageID: String
     public var providerLink: String
+    /// The event's video link (Google Meet); empty when it has none.
+    public var conferenceURL: String
 
-    public init(id: String, connectionID: String, calendarID: String, recurrenceID: String, organizer: String, revision: String, sequence: UInt64, stamp: String, title: String, location: String, notes: String, start: NodeCalendarTime, end: NodeCalendarTime, recurring: Bool, cancelled: Bool, attendeeAddress: String, response: NodeCalendarParticipation, canEditOccurrence: Bool, canEditSeries: Bool, canRespond: Bool, disabledReason: String, threadID: String, messageID: String, providerLink: String) {
+    public init(id: String, connectionID: String, calendarID: String, recurrenceID: String, organizer: String, revision: String, sequence: UInt64, stamp: String, title: String, location: String, notes: String, start: NodeCalendarTime, end: NodeCalendarTime, recurring: Bool, cancelled: Bool, attendeeAddress: String, response: NodeCalendarParticipation, canEditOccurrence: Bool, canEditSeries: Bool, canRespond: Bool, disabledReason: String, threadID: String, messageID: String, providerLink: String, conferenceURL: String = "") {
         self.id = id
         self.connectionID = connectionID
         self.calendarID = calendarID
@@ -248,6 +292,7 @@ public struct NodeCalendarEvent: Codable, Equatable, Sendable {
         self.threadID = threadID
         self.messageID = messageID
         self.providerLink = providerLink
+        self.conferenceURL = conferenceURL
     }
 }
 
@@ -415,13 +460,38 @@ public struct NodeCalendarConnectionsRequest: Codable, Equatable, Sendable {
 }
 
 /// Bounded setup outcome codes carried by `connection-result`.
-public enum NodeCalendarConnectionCode: String, Codable, Equatable, Sendable {
+public enum NodeCalendarConnectionCode: String, Codable, Equatable, Sendable, CaseIterable {
     case none = ""
     /// Discovery found more calendars than one connection may carry (200).
     case calendarLimit = "calendar_limit"
     /// The discovered calendar details (names, links) are too large to journal
     /// for setup, although the count is within bounds.
     case calendarMetadataLimit = "calendar_metadata_limit"
+    /// Google's grant lacks a Calendar permission (one left unticked on Google's consent screen).
+    case accessNotGranted = "access_not_granted"
+    /// Google refused the authorization code (expired, already used, or for another redirect).
+    case authorizationRejected = "authorization_rejected"
+    /// Google refused the Node's OAuth client ID or secret.
+    case clientRejected = "client_rejected"
+    /// The Google Calendar API is off for the Node's Google Cloud project.
+    case apiDisabled = "api_disabled"
+    /// The provider refused the credentials (CalDAV username or password).
+    case accessDenied = "access_denied"
+    /// The provider couldn't be reached or is busy.
+    case unreachable
+    /// The CalDAV address resolves to a private or local network the Node doesn't connect to.
+    case addressNotAllowed = "address_not_allowed"
+    /// The CalDAV address answered, but not as a calendar server.
+    case noCalendars = "no_calendars"
+    /// Any other provider answer; the Node log names it.
+    case providerError = "provider_error"
+    /// The CalDAV server keeps the calendars on another origin (`approvalOrigin`, for example
+    /// iCloud's partition host): the person approves it and the setup is retried with it in
+    /// `approvedRedirectOrigins`.
+    case originApprovalRequired = "origin_approval_required"
+    /// A Direct account's new Google Calendar sign-in was another Google account than the mail account's
+    /// (SPEC-H 8.1): nothing was kept. The Node never answers it.
+    case accountMismatch = "account_mismatch"
 }
 
 public struct NodeCalendarConnectionResult: Codable, Equatable, Sendable {
@@ -429,12 +499,16 @@ public struct NodeCalendarConnectionResult: Codable, Equatable, Sendable {
     public var operationID: String
     public var state: NodeCalendarStepState
     public var code: NodeCalendarConnectionCode
+    /// With `.originApprovalRequired` only: the origin (`https://host[:port]`) to approve, sent
+    /// back exactly so in `approvedRedirectOrigins`.
+    public var approvalOrigin: String?
 
-    public init(connection: NodeCalendarConnection, operationID: String, state: NodeCalendarStepState, code: NodeCalendarConnectionCode = .none) {
+    public init(connection: NodeCalendarConnection, operationID: String, state: NodeCalendarStepState, code: NodeCalendarConnectionCode = .none, approvalOrigin: String? = nil) {
         self.connection = connection
         self.operationID = operationID
         self.state = state
         self.code = code
+        self.approvalOrigin = approvalOrigin
     }
 }
 
@@ -559,7 +633,9 @@ public struct NodeCalendarCollection: Codable, Equatable, Sendable {
     public var timezone: String
     public var writable: Bool
     public var scheduling: Bool
-    public init(id: String, name: String, color: String, timezone: String, writable: Bool, scheduling: Bool) {
-        self.id = id; self.name = name; self.color = color; self.timezone = timezone; self.writable = writable; self.scheduling = scheduling
+    /// The calendar can add Google Meet to a new event.
+    public var meet: Bool
+    public init(id: String, name: String, color: String, timezone: String, writable: Bool, scheduling: Bool, meet: Bool = false) {
+        self.id = id; self.name = name; self.color = color; self.timezone = timezone; self.writable = writable; self.scheduling = scheduling; self.meet = meet
     }
 }

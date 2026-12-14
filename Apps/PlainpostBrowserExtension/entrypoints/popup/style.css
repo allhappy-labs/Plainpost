@@ -599,6 +599,39 @@ input::placeholder {
   color: var(--cool);
 }
 
+.pairing-code {
+  display: block;
+  width: 100%;
+  max-width: 290px;
+  max-height: 84px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+  word-break: break-all;
+  user-select: all;
+}
+
+.pairing-fingerprint {
+  margin-bottom: 4px;
+  color: var(--ink-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.pairing-status {
+  min-height: 16px;
+  margin-top: 8px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
 .connection-pulse {
   width: 42px;
   height: 2px;

@@ -1,0 +1,3879 @@
+{
+  "kind": "draft-render-v1.vectors",
+  "schemaVersion": 1,
+  "description": "DraftRenderer.render (Sources/PlainpostCore/Drafts.swift): the outgoing RFC 5322 message the apps send, save to the Node and hold. Input: draft (id, from, to, cc, bcc, subject, bodyPlain, bodyMarkdown, inReplyTo, references, attachments with base64 data, recipientNames; built through Draft.init, which trims addresses and keeps only own, cleaned recipient names) and exactly one of dateHeader (DraftRenderer(dateHeader:), e.g. the Node save_draft's stable Date) or now (DraftRenderer(now:)). Boundaries and the Message-ID derive from the draft ID (multipart/mixed plainpost-mixed-<id>, multipart/alternative plainpost-alternative-<id>: neither a prefix of the other, RFC 2046 5.1.1), so nothing else is random. Every line ends in CRLF and the message is 7-bit: text parts are 7bit (ASCII, lines <= 998, no NUL) or quoted-printable (lines <= 76), attachments base64 in lines of 76, and a filename that isn't printable ASCII goes as RFC 2047 words in Content-Type name= and RFC 2231 filename*=UTF-8'' (with *0* continuations past 78 characters) in Content-Disposition, as Thunderbird and Apple Mail send it. Expect: headers and body (the message is headers + CRLF CRLF + body) and envelopeRecipients, or error (the validation message). Captured from Swift; readers: Tests/PlainpostCoreTests/DraftRenderVectorTests.swift, Services/PlainpostGo/core/mail/compose/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "plain-minimal",
+      "doc": "A plain draft: text/plain, the header order, Message-ID from the draft ID.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-now-date",
+      "doc": "Date from the clock: RFC 5322 in UTC (+0000), English names.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "now": "2026-11-08T09:30:05Z"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Sun, 08 Nov 2026 09:30:05 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-now-date-single-digit-day",
+      "doc": "The day of month is two digits.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "now": "2027-01-03T00:00:00Z"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Sun, 03 Jan 2027 00:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-stable-save-date",
+      "doc": "Node save_draft's fixed Date, the same on every retry.",
+      "input": {
+        "draft": {
+          "id": "draft-save",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-save@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-empty-body",
+      "doc": "An empty body: the header block, a blank line and nothing.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": ""
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-line-endings-crlf",
+      "doc": "CRLF, LF and bare CR all go out as CRLF.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "one\r\ntwo\nthree\rfour"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "one\r\ntwo\r\nthree\r\nfour",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-very-long-line-qp",
+      "doc": "A 1200-character ASCII line passes 998: quoted-printable, soft breaks at 76.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-unicode-body-qp",
+      "doc": "A UTF-8 body is quoted-printable: 7-bit on the wire.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Grüße aus Köln 🇩🇪 — до встречи"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Gr=C3=BC=C3=9Fe aus K=C3=B6ln =F0=9F=87=A9=F0=9F=87=AA =E2=80=94 =D0=B4=D0=\r\n=BE =D0=B2=D1=81=D1=82=D1=80=D0=B5=D1=87=D0=B8",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-dot-lines",
+      "doc": "Lines starting with a dot aren't stuffed here (SMTP does that); 7bit, CRLF.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": ".\n..hidden\n."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": ".\r\n..hidden\r\n.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-empty-subject",
+      "doc": "An empty subject is still a Subject header.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: \r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-subject-trailing-spaces",
+      "doc": "An ASCII subject is written as is, spaces kept.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "  spaced  ",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject:   spaced  \r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-long-ascii-subject",
+      "doc": "A long ASCII subject isn't folded.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "A very long subject line A very long subject line A very long subject line A very long subject line A very long subject line ",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: A very long subject line A very long subject line A very long subject line A very long subject line A very long subject line \r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-from-trimmed",
+      "doc": "Addresses are trimmed (EmailAddress).",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "  me@example.test \n",
+          "to": [
+            " anna@example.test\t"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "to-several",
+      "doc": "Several To addresses on one line.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test",
+            "ben@example.test",
+            "cleo@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test",
+          "ben@example.test",
+          "cleo@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test, ben@example.test, cleo@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "to-many-unnamed-no-fold",
+      "doc": "Unnamed lists are one line however long.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "person0@example.test",
+            "person1@example.test",
+            "person2@example.test",
+            "person3@example.test",
+            "person4@example.test",
+            "person5@example.test",
+            "person6@example.test",
+            "person7@example.test",
+            "person8@example.test",
+            "person9@example.test",
+            "person10@example.test",
+            "person11@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "person0@example.test",
+          "person1@example.test",
+          "person2@example.test",
+          "person3@example.test",
+          "person4@example.test",
+          "person5@example.test",
+          "person6@example.test",
+          "person7@example.test",
+          "person8@example.test",
+          "person9@example.test",
+          "person10@example.test",
+          "person11@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: person0@example.test, person1@example.test, person2@example.test, person3@example.test, person4@example.test, person5@example.test, person6@example.test, person7@example.test, person8@example.test, person9@example.test, person10@example.test, person11@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "cc-after-mime-version",
+      "doc": "Cc comes after MIME-Version.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "cc": [
+            "ben@example.test",
+            "cleo@example.test"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test",
+          "ben@example.test",
+          "cleo@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nCc: ben@example.test, cleo@example.test\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "bcc-envelope-only",
+      "doc": "Bcc is in the envelope only, never a header.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "bcc": [
+            "secret@example.test"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test",
+          "secret@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "bcc-only",
+      "doc": "A Bcc-only draft has an empty To header.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "bcc": [
+            "secret@example.test"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "secret@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: \r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "envelope-order",
+      "doc": "Envelope: To, Cc, Bcc, duplicates kept.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "a@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "cc": [
+            "b@example.test",
+            "a@example.test"
+          ],
+          "bcc": [
+            "c@example.test"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "a@example.test",
+          "b@example.test",
+          "a@example.test",
+          "c@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: a@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nCc: b@example.test, a@example.test\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-ascii",
+      "doc": "A named recipient: Name <address>.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Anna Berg"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: Anna Berg <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-key-case",
+      "doc": "Names key on the lowercased address.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "Anna@Example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "ANNA@example.TEST": "Anna Berg"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "Anna@Example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: Anna Berg <Anna@Example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-specials-quoted",
+      "doc": "A name with a comma is quoted.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Berg, Anna"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: \"Berg, Anna\" <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-quote-backslash-escaped",
+      "doc": "Quotes and backslashes in a name are escaped.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Anna \"The \\ Boss\" Berg"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: \"Anna \\\"The \\\\ Boss\\\" Berg\" <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-dot-quoted",
+      "doc": "A dot isn't atext: quoted.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Anna B. Berg"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: \"Anna B. Berg\" <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-unicode-encoded",
+      "doc": "A non-ASCII name goes as RFC 2047 words.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Jürgen Müller"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: =?UTF-8?B?SsO8cmdlbiBNw7xsbGVy?= <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-long-unicode-folds",
+      "doc": "A long non-ASCII name splits into words and folds the line.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Ännchen von Thäringen-Großmünster und Söhne GmbH & Co. KG"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: =?UTF-8?B?w4RubmNoZW4gdm9uIFRow6RyaW5nZW4tR3Jvw59tw7xuc3RlciB1bmQgU8O2?=\r\n =?UTF-8?B?aG5lIEdtYkggJiBDby4gS0c=?= <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-equals-address",
+      "doc": "A name that is just the address is dropped.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "ANNA@example.test"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-blank-dropped",
+      "doc": "A blank name is dropped.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "  \n "
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-control-chars-cleaned",
+      "doc": "Line breaks and tabs in a name become one space.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Anna\r\n\tBerg"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: Anna Berg <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-for-other-address-ignored",
+      "doc": "A name for an address not on the draft is ignored.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "zed@example.test": "Zed"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-in-recipient-legacy",
+      "doc": "An older draft's 'Name <address>' recipient keeps its name; the envelope is bare.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "\"Berg, Anna\" <anna@example.test>"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: \"Berg, Anna\" <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-draft-beats-legacy",
+      "doc": "The draft's name wins over one in the recipient.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "Old Name <anna@example.test>"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "New Name"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: Old Name <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-legacy-key-by-bare",
+      "doc": "A legacy recipient finds the draft's name by its bare address.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "Old <anna@example.test>"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Anna"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: Old <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "from-named",
+      "doc": "A From with a name is written the same way.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "Me Myself <me@example.test>",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: Me Myself <me@example.test>\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "from-unicode-name",
+      "doc": "A non-ASCII From name is encoded.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "Zoë <me@example.test>",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: =?UTF-8?B?Wm/Dqw==?= <me@example.test>\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "named-list-folds",
+      "doc": "A named list longer than 78 folds between mailboxes.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test",
+            "ben@example.test",
+            "cleo@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Anna Berg",
+            "ben@example.test": "Ben Carter",
+            "cleo@example.test": "Cleo Dubois"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test",
+          "ben@example.test",
+          "cleo@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: Anna Berg <anna@example.test>, Ben Carter <ben@example.test>, Cleo Dubois\r\n <cleo@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "named-cc-folds",
+      "doc": "Cc folds the same way.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "cc": [
+            "anna@example.test",
+            "ben@example.test",
+            "cleo@example.test",
+            "dan@example.test"
+          ],
+          "recipientNames": {
+            "ben@example.test": "Ben Carter-Longname",
+            "dan@example.test": "Dan Ünal"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test",
+          "anna@example.test",
+          "ben@example.test",
+          "cleo@example.test",
+          "dan@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nCc: anna@example.test, Ben Carter-Longname <ben@example.test>,\r\n cleo@example.test, =?UTF-8?B?RGFuIMOcbmFs?= <dan@example.test>\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "name-emoji-zwj",
+      "doc": "ZWJ is a format character: cleaning makes it a space.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "recipientNames": {
+            "anna@example.test": "Anna 👩‍💻"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: =?UTF-8?B?QW5uYSDwn5GpIPCfkrs=?= <anna@example.test>\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-unicode-short",
+      "doc": "A non-ASCII subject: one encoded word.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Grüße",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?R3LDvMOfZQ==?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-unicode-long",
+      "doc": "A long non-ASCII subject folds into several words.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Einladung zur Weihnachtsfeier — Glühwein, Plätzchen und Überraschungen für alle Mitarbeiter",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?RWlubGFkdW5nIHp1ciBXZWlobmFjaHRzZmVpZXIg4oCUIEdsw7xod2Vp?=\r\n =?UTF-8?B?biwgUGzDpHR6Y2hlbiB1bmQgw5xiZXJyYXNjaHVuZ2VuIGbDvHIgYWxsZSBN?=\r\n =?UTF-8?B?aXRhcmJlaXRlcg==?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-cjk",
+      "doc": "CJK subject: 3-byte characters never split.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "会議の議事録と来週の予定についてのお知らせです。よろしくお願いします",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?5Lya6K2w44Gu6K2w5LqL6Yyy44Go5p2l6YCx44Gu5LqI5a6a44Gr44Gk?=\r\n =?UTF-8?B?44GE44Gm44Gu44GK55+l44KJ44Gb44Gn44GZ44CC44KI44KN44GX44GP44GK?=\r\n =?UTF-8?B?6aGY44GE44GX44G+44GZ?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-emoji-graphemes",
+      "doc": "Emoji clusters (flags, ZWJ families) never split across words.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Trip 🇩🇪🇫🇷🇮🇹🇪🇸 with 👨‍👩‍👧‍👦 and 👍🏽 Trip 🇩🇪🇫🇷🇮🇹🇪🇸 with 👨‍👩‍👧‍👦 and 👍🏽 Trip 🇩🇪🇫🇷🇮🇹🇪🇸 with 👨‍👩‍👧‍👦 and 👍🏽 ",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?VHJpcCDwn4ep8J+HqvCfh6vwn4e38J+HrvCfh7nwn4eq8J+HuCB3aXRo?=\r\n =?UTF-8?B?IPCfkajigI3wn5Gp4oCN8J+Rp+KAjfCfkaYgYW5kIPCfkY3wn4+9IFRyaXAg?=\r\n =?UTF-8?B?8J+HqfCfh6rwn4er8J+Ht/Cfh67wn4e58J+HqvCfh7ggd2l0aCA=?=\r\n =?UTF-8?B?8J+RqOKAjfCfkanigI3wn5Gn4oCN8J+RpiBhbmQg8J+RjfCfj70gVHJpcCA=?=\r\n =?UTF-8?B?8J+HqfCfh6rwn4er8J+Ht/Cfh67wn4e58J+HqvCfh7ggd2l0aCA=?=\r\n =?UTF-8?B?8J+RqOKAjfCfkanigI3wn5Gn4oCN8J+RpiBhbmQg8J+RjfCfj70g?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-combining-marks",
+      "doc": "A base letter and its combining marks stay together.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "éééééééééééééééééééééééééééééééééééééééé",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?ZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyB?=\r\n =?UTF-8?B?ZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyB?=\r\n =?UTF-8?B?ZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyBZcyB?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-mixed-ascii-first",
+      "doc": "Mostly ASCII with one accent: the whole subject is encoded.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Re: Meeting notes from the café on Tuesday afternoon about the budget",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?UmU6IE1lZXRpbmcgbm90ZXMgZnJvbSB0aGUgY2Fmw6kgb24gVHVlc2Rh?=\r\n =?UTF-8?B?eSBhZnRlcm5vb24gYWJvdXQgdGhlIGJ1ZGdldA==?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-re-unicode",
+      "doc": "A reply prefix is part of the encoded text.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Re: Привет",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?UmU6INCf0YDQuNCy0LXRgg==?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "reply-in-reply-to",
+      "doc": "In-Reply-To and References after the address headers.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Re: Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig@mail.example>",
+          "references": [
+            "<root@mail.example>",
+            "<orig@mail.example>"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Re: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nIn-Reply-To: <orig@mail.example>\r\nReferences: <root@mail.example> <orig@mail.example>\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "references-dedup",
+      "doc": "References drop repeats, first kept.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "references": [
+            "<a@x>",
+            "<b@x>",
+            "<a@x>"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nReferences: <a@x> <b@x>\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "references-fold",
+      "doc": "A long References folds before 78 characters.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "references": [
+            "<message-0-0123456789@mail.example.com>",
+            "<message-1-0123456789@mail.example.com>",
+            "<message-2-0123456789@mail.example.com>",
+            "<message-3-0123456789@mail.example.com>",
+            "<message-4-0123456789@mail.example.com>",
+            "<message-5-0123456789@mail.example.com>"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nReferences: <message-0-0123456789@mail.example.com>\r\n <message-1-0123456789@mail.example.com>\r\n <message-2-0123456789@mail.example.com>\r\n <message-3-0123456789@mail.example.com>\r\n <message-4-0123456789@mail.example.com>\r\n <message-5-0123456789@mail.example.com>\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "references-single-long",
+      "doc": "One reference longer than 78 stays on the first line.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "references": [
+            "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@mail.example.com>"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nReferences: <aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@mail.example.com>\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "in-reply-to-only",
+      "doc": "In-Reply-To without References.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig@mail.example>"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nIn-Reply-To: <orig@mail.example>\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "draft-id-crlf",
+      "doc": "A draft ID with CR LF would start a header: refused.",
+      "input": {
+        "draft": {
+          "id": "d\r\nBcc: evil@example.test",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft ID is not valid."
+      }
+    },
+    {
+      "id": "draft-id-quote",
+      "doc": "A quote in the draft ID would end the boundary parameter: refused.",
+      "input": {
+        "draft": {
+          "id": "d\"x",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "bodyMarkdown": "**hi**"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft ID is not valid."
+      }
+    },
+    {
+      "id": "draft-id-angle",
+      "doc": "A > in the draft ID would end the Message-ID: refused.",
+      "input": {
+        "draft": {
+          "id": "d>x",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft ID is not valid."
+      }
+    },
+    {
+      "id": "draft-id-space",
+      "doc": "A space in the draft ID: refused.",
+      "input": {
+        "draft": {
+          "id": "d x",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft ID is not valid."
+      }
+    },
+    {
+      "id": "draft-id-nbsp",
+      "doc": "A no-break space is a separator: refused.",
+      "input": {
+        "draft": {
+          "id": "d x",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft ID is not valid."
+      }
+    },
+    {
+      "id": "draft-id-at",
+      "doc": "An @ in the draft ID would split the Message-ID: refused.",
+      "input": {
+        "draft": {
+          "id": "d@x",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft ID is not valid."
+      }
+    },
+    {
+      "id": "draft-id-local-message-letters",
+      "doc": "An AI draft of a message in a non-ASCII folder keeps its letters.",
+      "input": {
+        "draft": {
+          "id": "drf_ai_msg_acc_1_entwürfe-3619a1d05b1f_1_2",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <drf_ai_msg_acc_1_entwürfe-3619a1d05b1f_1_2@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit",
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ]
+      }
+    },
+    {
+      "id": "draft-id-uuid",
+      "doc": "The apps' drf_<uuid> IDs render.",
+      "input": {
+        "draft": {
+          "id": "drf_0e1f2a3b-4c5d-6e7f-8091-a2b3c4d5e6f7",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <drf_0e1f2a3b-4c5d-6e7f-8091-a2b3c4d5e6f7@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit",
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ]
+      }
+    },
+    {
+      "id": "date-header-crlf",
+      "doc": "A Date header with CR LF: refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000\r\nBcc: evil@example.test"
+      },
+      "expect": {
+        "error": "Date header is not valid."
+      }
+    },
+    {
+      "id": "date-header-trailing-newline",
+      "doc": "A trailing line feed is not part of a date.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000\n"
+      },
+      "expect": {
+        "error": "Date header is not valid."
+      }
+    },
+    {
+      "id": "date-header-free-text",
+      "doc": "Anything but the RFC 5322 form the apps write is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "tomorrow"
+      },
+      "expect": {
+        "error": "Date header is not valid."
+      }
+    },
+    {
+      "id": "in-reply-to-invalid",
+      "doc": "An In-Reply-To without brackets is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "orig@mail.example"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "in-reply-to-space",
+      "doc": "A Message-ID with a space is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig @mail.example>"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "in-reply-to-nbsp",
+      "doc": "A no-break space is whitespace for the check.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig x@mail.example>"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "in-reply-to-vertical-tab-inside",
+      "doc": "A vertical tab inside is whitespace.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig\u000bx@mail.example>"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "in-reply-to-trailing-line-separator",
+      "doc": "A trailing U+2028 after the bracket.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig@mail.example> "
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "in-reply-to-trailing-vertical-tab",
+      "doc": "A trailing vertical tab after the bracket.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig@mail.example>\u000b"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "in-reply-to-too-long",
+      "doc": "Over 900 bytes is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@x>"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "in-reply-to-crlf",
+      "doc": "CR or LF in a Message-ID is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<a@x>\r\nBcc: evil@x"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Header values cannot contain CR or LF."
+      }
+    },
+    {
+      "id": "references-invalid",
+      "doc": "One bad reference refuses the draft.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "references": [
+            "<a@x>",
+            "b@x"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Reply message identifiers are invalid."
+      }
+    },
+    {
+      "id": "forward-quoted",
+      "doc": "A forward's quoted body (no threading headers).",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Fwd: Plans",
+          "bodyPlain": "FYI\n\n> Original line one\n>\n> Original line two"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "FYI\r\n\r\n> Original line one\r\n>\r\n> Original line two",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Fwd: Plans\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "no-recipients",
+      "doc": "No recipients at all is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft must have between 1 and 256 recipients."
+      }
+    },
+    {
+      "id": "too-many-recipients",
+      "doc": "More than 256 recipients is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "p0@example.test",
+            "p1@example.test",
+            "p2@example.test",
+            "p3@example.test",
+            "p4@example.test",
+            "p5@example.test",
+            "p6@example.test",
+            "p7@example.test",
+            "p8@example.test",
+            "p9@example.test",
+            "p10@example.test",
+            "p11@example.test",
+            "p12@example.test",
+            "p13@example.test",
+            "p14@example.test",
+            "p15@example.test",
+            "p16@example.test",
+            "p17@example.test",
+            "p18@example.test",
+            "p19@example.test",
+            "p20@example.test",
+            "p21@example.test",
+            "p22@example.test",
+            "p23@example.test",
+            "p24@example.test",
+            "p25@example.test",
+            "p26@example.test",
+            "p27@example.test",
+            "p28@example.test",
+            "p29@example.test",
+            "p30@example.test",
+            "p31@example.test",
+            "p32@example.test",
+            "p33@example.test",
+            "p34@example.test",
+            "p35@example.test",
+            "p36@example.test",
+            "p37@example.test",
+            "p38@example.test",
+            "p39@example.test",
+            "p40@example.test",
+            "p41@example.test",
+            "p42@example.test",
+            "p43@example.test",
+            "p44@example.test",
+            "p45@example.test",
+            "p46@example.test",
+            "p47@example.test",
+            "p48@example.test",
+            "p49@example.test",
+            "p50@example.test",
+            "p51@example.test",
+            "p52@example.test",
+            "p53@example.test",
+            "p54@example.test",
+            "p55@example.test",
+            "p56@example.test",
+            "p57@example.test",
+            "p58@example.test",
+            "p59@example.test",
+            "p60@example.test",
+            "p61@example.test",
+            "p62@example.test",
+            "p63@example.test",
+            "p64@example.test",
+            "p65@example.test",
+            "p66@example.test",
+            "p67@example.test",
+            "p68@example.test",
+            "p69@example.test",
+            "p70@example.test",
+            "p71@example.test",
+            "p72@example.test",
+            "p73@example.test",
+            "p74@example.test",
+            "p75@example.test",
+            "p76@example.test",
+            "p77@example.test",
+            "p78@example.test",
+            "p79@example.test",
+            "p80@example.test",
+            "p81@example.test",
+            "p82@example.test",
+            "p83@example.test",
+            "p84@example.test",
+            "p85@example.test",
+            "p86@example.test",
+            "p87@example.test",
+            "p88@example.test",
+            "p89@example.test",
+            "p90@example.test",
+            "p91@example.test",
+            "p92@example.test",
+            "p93@example.test",
+            "p94@example.test",
+            "p95@example.test",
+            "p96@example.test",
+            "p97@example.test",
+            "p98@example.test",
+            "p99@example.test",
+            "p100@example.test",
+            "p101@example.test",
+            "p102@example.test",
+            "p103@example.test",
+            "p104@example.test",
+            "p105@example.test",
+            "p106@example.test",
+            "p107@example.test",
+            "p108@example.test",
+            "p109@example.test",
+            "p110@example.test",
+            "p111@example.test",
+            "p112@example.test",
+            "p113@example.test",
+            "p114@example.test",
+            "p115@example.test",
+            "p116@example.test",
+            "p117@example.test",
+            "p118@example.test",
+            "p119@example.test",
+            "p120@example.test",
+            "p121@example.test",
+            "p122@example.test",
+            "p123@example.test",
+            "p124@example.test",
+            "p125@example.test",
+            "p126@example.test",
+            "p127@example.test",
+            "p128@example.test",
+            "p129@example.test",
+            "p130@example.test",
+            "p131@example.test",
+            "p132@example.test",
+            "p133@example.test",
+            "p134@example.test",
+            "p135@example.test",
+            "p136@example.test",
+            "p137@example.test",
+            "p138@example.test",
+            "p139@example.test",
+            "p140@example.test",
+            "p141@example.test",
+            "p142@example.test",
+            "p143@example.test",
+            "p144@example.test",
+            "p145@example.test",
+            "p146@example.test",
+            "p147@example.test",
+            "p148@example.test",
+            "p149@example.test",
+            "p150@example.test",
+            "p151@example.test",
+            "p152@example.test",
+            "p153@example.test",
+            "p154@example.test",
+            "p155@example.test",
+            "p156@example.test",
+            "p157@example.test",
+            "p158@example.test",
+            "p159@example.test",
+            "p160@example.test",
+            "p161@example.test",
+            "p162@example.test",
+            "p163@example.test",
+            "p164@example.test",
+            "p165@example.test",
+            "p166@example.test",
+            "p167@example.test",
+            "p168@example.test",
+            "p169@example.test",
+            "p170@example.test",
+            "p171@example.test",
+            "p172@example.test",
+            "p173@example.test",
+            "p174@example.test",
+            "p175@example.test",
+            "p176@example.test",
+            "p177@example.test",
+            "p178@example.test",
+            "p179@example.test",
+            "p180@example.test",
+            "p181@example.test",
+            "p182@example.test",
+            "p183@example.test",
+            "p184@example.test",
+            "p185@example.test",
+            "p186@example.test",
+            "p187@example.test",
+            "p188@example.test",
+            "p189@example.test",
+            "p190@example.test",
+            "p191@example.test",
+            "p192@example.test",
+            "p193@example.test",
+            "p194@example.test",
+            "p195@example.test",
+            "p196@example.test",
+            "p197@example.test",
+            "p198@example.test",
+            "p199@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "cc": [
+            "q0@example.test",
+            "q1@example.test",
+            "q2@example.test",
+            "q3@example.test",
+            "q4@example.test",
+            "q5@example.test",
+            "q6@example.test",
+            "q7@example.test",
+            "q8@example.test",
+            "q9@example.test",
+            "q10@example.test",
+            "q11@example.test",
+            "q12@example.test",
+            "q13@example.test",
+            "q14@example.test",
+            "q15@example.test",
+            "q16@example.test",
+            "q17@example.test",
+            "q18@example.test",
+            "q19@example.test",
+            "q20@example.test",
+            "q21@example.test",
+            "q22@example.test",
+            "q23@example.test",
+            "q24@example.test",
+            "q25@example.test",
+            "q26@example.test",
+            "q27@example.test",
+            "q28@example.test",
+            "q29@example.test",
+            "q30@example.test",
+            "q31@example.test",
+            "q32@example.test",
+            "q33@example.test",
+            "q34@example.test",
+            "q35@example.test",
+            "q36@example.test",
+            "q37@example.test",
+            "q38@example.test",
+            "q39@example.test",
+            "q40@example.test",
+            "q41@example.test",
+            "q42@example.test",
+            "q43@example.test",
+            "q44@example.test",
+            "q45@example.test",
+            "q46@example.test",
+            "q47@example.test",
+            "q48@example.test",
+            "q49@example.test",
+            "q50@example.test",
+            "q51@example.test",
+            "q52@example.test",
+            "q53@example.test",
+            "q54@example.test",
+            "q55@example.test",
+            "q56@example.test"
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Draft must have between 1 and 256 recipients."
+      }
+    },
+    {
+      "id": "max-recipients",
+      "doc": "Exactly 256 recipients is fine.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "p0@example.test",
+            "p1@example.test",
+            "p2@example.test",
+            "p3@example.test",
+            "p4@example.test",
+            "p5@example.test",
+            "p6@example.test",
+            "p7@example.test",
+            "p8@example.test",
+            "p9@example.test",
+            "p10@example.test",
+            "p11@example.test",
+            "p12@example.test",
+            "p13@example.test",
+            "p14@example.test",
+            "p15@example.test",
+            "p16@example.test",
+            "p17@example.test",
+            "p18@example.test",
+            "p19@example.test",
+            "p20@example.test",
+            "p21@example.test",
+            "p22@example.test",
+            "p23@example.test",
+            "p24@example.test",
+            "p25@example.test",
+            "p26@example.test",
+            "p27@example.test",
+            "p28@example.test",
+            "p29@example.test",
+            "p30@example.test",
+            "p31@example.test",
+            "p32@example.test",
+            "p33@example.test",
+            "p34@example.test",
+            "p35@example.test",
+            "p36@example.test",
+            "p37@example.test",
+            "p38@example.test",
+            "p39@example.test",
+            "p40@example.test",
+            "p41@example.test",
+            "p42@example.test",
+            "p43@example.test",
+            "p44@example.test",
+            "p45@example.test",
+            "p46@example.test",
+            "p47@example.test",
+            "p48@example.test",
+            "p49@example.test",
+            "p50@example.test",
+            "p51@example.test",
+            "p52@example.test",
+            "p53@example.test",
+            "p54@example.test",
+            "p55@example.test",
+            "p56@example.test",
+            "p57@example.test",
+            "p58@example.test",
+            "p59@example.test",
+            "p60@example.test",
+            "p61@example.test",
+            "p62@example.test",
+            "p63@example.test",
+            "p64@example.test",
+            "p65@example.test",
+            "p66@example.test",
+            "p67@example.test",
+            "p68@example.test",
+            "p69@example.test",
+            "p70@example.test",
+            "p71@example.test",
+            "p72@example.test",
+            "p73@example.test",
+            "p74@example.test",
+            "p75@example.test",
+            "p76@example.test",
+            "p77@example.test",
+            "p78@example.test",
+            "p79@example.test",
+            "p80@example.test",
+            "p81@example.test",
+            "p82@example.test",
+            "p83@example.test",
+            "p84@example.test",
+            "p85@example.test",
+            "p86@example.test",
+            "p87@example.test",
+            "p88@example.test",
+            "p89@example.test",
+            "p90@example.test",
+            "p91@example.test",
+            "p92@example.test",
+            "p93@example.test",
+            "p94@example.test",
+            "p95@example.test",
+            "p96@example.test",
+            "p97@example.test",
+            "p98@example.test",
+            "p99@example.test",
+            "p100@example.test",
+            "p101@example.test",
+            "p102@example.test",
+            "p103@example.test",
+            "p104@example.test",
+            "p105@example.test",
+            "p106@example.test",
+            "p107@example.test",
+            "p108@example.test",
+            "p109@example.test",
+            "p110@example.test",
+            "p111@example.test",
+            "p112@example.test",
+            "p113@example.test",
+            "p114@example.test",
+            "p115@example.test",
+            "p116@example.test",
+            "p117@example.test",
+            "p118@example.test",
+            "p119@example.test",
+            "p120@example.test",
+            "p121@example.test",
+            "p122@example.test",
+            "p123@example.test",
+            "p124@example.test",
+            "p125@example.test",
+            "p126@example.test",
+            "p127@example.test",
+            "p128@example.test",
+            "p129@example.test",
+            "p130@example.test",
+            "p131@example.test",
+            "p132@example.test",
+            "p133@example.test",
+            "p134@example.test",
+            "p135@example.test",
+            "p136@example.test",
+            "p137@example.test",
+            "p138@example.test",
+            "p139@example.test",
+            "p140@example.test",
+            "p141@example.test",
+            "p142@example.test",
+            "p143@example.test",
+            "p144@example.test",
+            "p145@example.test",
+            "p146@example.test",
+            "p147@example.test",
+            "p148@example.test",
+            "p149@example.test",
+            "p150@example.test",
+            "p151@example.test",
+            "p152@example.test",
+            "p153@example.test",
+            "p154@example.test",
+            "p155@example.test",
+            "p156@example.test",
+            "p157@example.test",
+            "p158@example.test",
+            "p159@example.test",
+            "p160@example.test",
+            "p161@example.test",
+            "p162@example.test",
+            "p163@example.test",
+            "p164@example.test",
+            "p165@example.test",
+            "p166@example.test",
+            "p167@example.test",
+            "p168@example.test",
+            "p169@example.test",
+            "p170@example.test",
+            "p171@example.test",
+            "p172@example.test",
+            "p173@example.test",
+            "p174@example.test",
+            "p175@example.test",
+            "p176@example.test",
+            "p177@example.test",
+            "p178@example.test",
+            "p179@example.test",
+            "p180@example.test",
+            "p181@example.test",
+            "p182@example.test",
+            "p183@example.test",
+            "p184@example.test",
+            "p185@example.test",
+            "p186@example.test",
+            "p187@example.test",
+            "p188@example.test",
+            "p189@example.test",
+            "p190@example.test",
+            "p191@example.test",
+            "p192@example.test",
+            "p193@example.test",
+            "p194@example.test",
+            "p195@example.test",
+            "p196@example.test",
+            "p197@example.test",
+            "p198@example.test",
+            "p199@example.test",
+            "p200@example.test",
+            "p201@example.test",
+            "p202@example.test",
+            "p203@example.test",
+            "p204@example.test",
+            "p205@example.test",
+            "p206@example.test",
+            "p207@example.test",
+            "p208@example.test",
+            "p209@example.test",
+            "p210@example.test",
+            "p211@example.test",
+            "p212@example.test",
+            "p213@example.test",
+            "p214@example.test",
+            "p215@example.test",
+            "p216@example.test",
+            "p217@example.test",
+            "p218@example.test",
+            "p219@example.test",
+            "p220@example.test",
+            "p221@example.test",
+            "p222@example.test",
+            "p223@example.test",
+            "p224@example.test",
+            "p225@example.test",
+            "p226@example.test",
+            "p227@example.test",
+            "p228@example.test",
+            "p229@example.test",
+            "p230@example.test",
+            "p231@example.test",
+            "p232@example.test",
+            "p233@example.test",
+            "p234@example.test",
+            "p235@example.test",
+            "p236@example.test",
+            "p237@example.test",
+            "p238@example.test",
+            "p239@example.test",
+            "p240@example.test",
+            "p241@example.test",
+            "p242@example.test",
+            "p243@example.test",
+            "p244@example.test",
+            "p245@example.test",
+            "p246@example.test",
+            "p247@example.test",
+            "p248@example.test",
+            "p249@example.test",
+            "p250@example.test",
+            "p251@example.test",
+            "p252@example.test",
+            "p253@example.test",
+            "p254@example.test",
+            "p255@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "p0@example.test",
+          "p1@example.test",
+          "p2@example.test",
+          "p3@example.test",
+          "p4@example.test",
+          "p5@example.test",
+          "p6@example.test",
+          "p7@example.test",
+          "p8@example.test",
+          "p9@example.test",
+          "p10@example.test",
+          "p11@example.test",
+          "p12@example.test",
+          "p13@example.test",
+          "p14@example.test",
+          "p15@example.test",
+          "p16@example.test",
+          "p17@example.test",
+          "p18@example.test",
+          "p19@example.test",
+          "p20@example.test",
+          "p21@example.test",
+          "p22@example.test",
+          "p23@example.test",
+          "p24@example.test",
+          "p25@example.test",
+          "p26@example.test",
+          "p27@example.test",
+          "p28@example.test",
+          "p29@example.test",
+          "p30@example.test",
+          "p31@example.test",
+          "p32@example.test",
+          "p33@example.test",
+          "p34@example.test",
+          "p35@example.test",
+          "p36@example.test",
+          "p37@example.test",
+          "p38@example.test",
+          "p39@example.test",
+          "p40@example.test",
+          "p41@example.test",
+          "p42@example.test",
+          "p43@example.test",
+          "p44@example.test",
+          "p45@example.test",
+          "p46@example.test",
+          "p47@example.test",
+          "p48@example.test",
+          "p49@example.test",
+          "p50@example.test",
+          "p51@example.test",
+          "p52@example.test",
+          "p53@example.test",
+          "p54@example.test",
+          "p55@example.test",
+          "p56@example.test",
+          "p57@example.test",
+          "p58@example.test",
+          "p59@example.test",
+          "p60@example.test",
+          "p61@example.test",
+          "p62@example.test",
+          "p63@example.test",
+          "p64@example.test",
+          "p65@example.test",
+          "p66@example.test",
+          "p67@example.test",
+          "p68@example.test",
+          "p69@example.test",
+          "p70@example.test",
+          "p71@example.test",
+          "p72@example.test",
+          "p73@example.test",
+          "p74@example.test",
+          "p75@example.test",
+          "p76@example.test",
+          "p77@example.test",
+          "p78@example.test",
+          "p79@example.test",
+          "p80@example.test",
+          "p81@example.test",
+          "p82@example.test",
+          "p83@example.test",
+          "p84@example.test",
+          "p85@example.test",
+          "p86@example.test",
+          "p87@example.test",
+          "p88@example.test",
+          "p89@example.test",
+          "p90@example.test",
+          "p91@example.test",
+          "p92@example.test",
+          "p93@example.test",
+          "p94@example.test",
+          "p95@example.test",
+          "p96@example.test",
+          "p97@example.test",
+          "p98@example.test",
+          "p99@example.test",
+          "p100@example.test",
+          "p101@example.test",
+          "p102@example.test",
+          "p103@example.test",
+          "p104@example.test",
+          "p105@example.test",
+          "p106@example.test",
+          "p107@example.test",
+          "p108@example.test",
+          "p109@example.test",
+          "p110@example.test",
+          "p111@example.test",
+          "p112@example.test",
+          "p113@example.test",
+          "p114@example.test",
+          "p115@example.test",
+          "p116@example.test",
+          "p117@example.test",
+          "p118@example.test",
+          "p119@example.test",
+          "p120@example.test",
+          "p121@example.test",
+          "p122@example.test",
+          "p123@example.test",
+          "p124@example.test",
+          "p125@example.test",
+          "p126@example.test",
+          "p127@example.test",
+          "p128@example.test",
+          "p129@example.test",
+          "p130@example.test",
+          "p131@example.test",
+          "p132@example.test",
+          "p133@example.test",
+          "p134@example.test",
+          "p135@example.test",
+          "p136@example.test",
+          "p137@example.test",
+          "p138@example.test",
+          "p139@example.test",
+          "p140@example.test",
+          "p141@example.test",
+          "p142@example.test",
+          "p143@example.test",
+          "p144@example.test",
+          "p145@example.test",
+          "p146@example.test",
+          "p147@example.test",
+          "p148@example.test",
+          "p149@example.test",
+          "p150@example.test",
+          "p151@example.test",
+          "p152@example.test",
+          "p153@example.test",
+          "p154@example.test",
+          "p155@example.test",
+          "p156@example.test",
+          "p157@example.test",
+          "p158@example.test",
+          "p159@example.test",
+          "p160@example.test",
+          "p161@example.test",
+          "p162@example.test",
+          "p163@example.test",
+          "p164@example.test",
+          "p165@example.test",
+          "p166@example.test",
+          "p167@example.test",
+          "p168@example.test",
+          "p169@example.test",
+          "p170@example.test",
+          "p171@example.test",
+          "p172@example.test",
+          "p173@example.test",
+          "p174@example.test",
+          "p175@example.test",
+          "p176@example.test",
+          "p177@example.test",
+          "p178@example.test",
+          "p179@example.test",
+          "p180@example.test",
+          "p181@example.test",
+          "p182@example.test",
+          "p183@example.test",
+          "p184@example.test",
+          "p185@example.test",
+          "p186@example.test",
+          "p187@example.test",
+          "p188@example.test",
+          "p189@example.test",
+          "p190@example.test",
+          "p191@example.test",
+          "p192@example.test",
+          "p193@example.test",
+          "p194@example.test",
+          "p195@example.test",
+          "p196@example.test",
+          "p197@example.test",
+          "p198@example.test",
+          "p199@example.test",
+          "p200@example.test",
+          "p201@example.test",
+          "p202@example.test",
+          "p203@example.test",
+          "p204@example.test",
+          "p205@example.test",
+          "p206@example.test",
+          "p207@example.test",
+          "p208@example.test",
+          "p209@example.test",
+          "p210@example.test",
+          "p211@example.test",
+          "p212@example.test",
+          "p213@example.test",
+          "p214@example.test",
+          "p215@example.test",
+          "p216@example.test",
+          "p217@example.test",
+          "p218@example.test",
+          "p219@example.test",
+          "p220@example.test",
+          "p221@example.test",
+          "p222@example.test",
+          "p223@example.test",
+          "p224@example.test",
+          "p225@example.test",
+          "p226@example.test",
+          "p227@example.test",
+          "p228@example.test",
+          "p229@example.test",
+          "p230@example.test",
+          "p231@example.test",
+          "p232@example.test",
+          "p233@example.test",
+          "p234@example.test",
+          "p235@example.test",
+          "p236@example.test",
+          "p237@example.test",
+          "p238@example.test",
+          "p239@example.test",
+          "p240@example.test",
+          "p241@example.test",
+          "p242@example.test",
+          "p243@example.test",
+          "p244@example.test",
+          "p245@example.test",
+          "p246@example.test",
+          "p247@example.test",
+          "p248@example.test",
+          "p249@example.test",
+          "p250@example.test",
+          "p251@example.test",
+          "p252@example.test",
+          "p253@example.test",
+          "p254@example.test",
+          "p255@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: p0@example.test, p1@example.test, p2@example.test, p3@example.test, p4@example.test, p5@example.test, p6@example.test, p7@example.test, p8@example.test, p9@example.test, p10@example.test, p11@example.test, p12@example.test, p13@example.test, p14@example.test, p15@example.test, p16@example.test, p17@example.test, p18@example.test, p19@example.test, p20@example.test, p21@example.test, p22@example.test, p23@example.test, p24@example.test, p25@example.test, p26@example.test, p27@example.test, p28@example.test, p29@example.test, p30@example.test, p31@example.test, p32@example.test, p33@example.test, p34@example.test, p35@example.test, p36@example.test, p37@example.test, p38@example.test, p39@example.test, p40@example.test, p41@example.test, p42@example.test, p43@example.test, p44@example.test, p45@example.test, p46@example.test, p47@example.test, p48@example.test, p49@example.test, p50@example.test, p51@example.test, p52@example.test, p53@example.test, p54@example.test, p55@example.test, p56@example.test, p57@example.test, p58@example.test, p59@example.test, p60@example.test, p61@example.test, p62@example.test, p63@example.test, p64@example.test, p65@example.test, p66@example.test, p67@example.test, p68@example.test, p69@example.test, p70@example.test, p71@example.test, p72@example.test, p73@example.test, p74@example.test, p75@example.test, p76@example.test, p77@example.test, p78@example.test, p79@example.test, p80@example.test, p81@example.test, p82@example.test, p83@example.test, p84@example.test, p85@example.test, p86@example.test, p87@example.test, p88@example.test, p89@example.test, p90@example.test, p91@example.test, p92@example.test, p93@example.test, p94@example.test, p95@example.test, p96@example.test, p97@example.test, p98@example.test, p99@example.test, p100@example.test, p101@example.test, p102@example.test, p103@example.test, p104@example.test, p105@example.test, p106@example.test, p107@example.test, p108@example.test, p109@example.test, p110@example.test, p111@example.test, p112@example.test, p113@example.test, p114@example.test, p115@example.test, p116@example.test, p117@example.test, p118@example.test, p119@example.test, p120@example.test, p121@example.test, p122@example.test, p123@example.test, p124@example.test, p125@example.test, p126@example.test, p127@example.test, p128@example.test, p129@example.test, p130@example.test, p131@example.test, p132@example.test, p133@example.test, p134@example.test, p135@example.test, p136@example.test, p137@example.test, p138@example.test, p139@example.test, p140@example.test, p141@example.test, p142@example.test, p143@example.test, p144@example.test, p145@example.test, p146@example.test, p147@example.test, p148@example.test, p149@example.test, p150@example.test, p151@example.test, p152@example.test, p153@example.test, p154@example.test, p155@example.test, p156@example.test, p157@example.test, p158@example.test, p159@example.test, p160@example.test, p161@example.test, p162@example.test, p163@example.test, p164@example.test, p165@example.test, p166@example.test, p167@example.test, p168@example.test, p169@example.test, p170@example.test, p171@example.test, p172@example.test, p173@example.test, p174@example.test, p175@example.test, p176@example.test, p177@example.test, p178@example.test, p179@example.test, p180@example.test, p181@example.test, p182@example.test, p183@example.test, p184@example.test, p185@example.test, p186@example.test, p187@example.test, p188@example.test, p189@example.test, p190@example.test, p191@example.test, p192@example.test, p193@example.test, p194@example.test, p195@example.test, p196@example.test, p197@example.test, p198@example.test, p199@example.test, p200@example.test, p201@example.test, p202@example.test, p203@example.test, p204@example.test, p205@example.test, p206@example.test, p207@example.test, p208@example.test, p209@example.test, p210@example.test, p211@example.test, p212@example.test, p213@example.test, p214@example.test, p215@example.test, p216@example.test, p217@example.test, p218@example.test, p219@example.test, p220@example.test, p221@example.test, p222@example.test, p223@example.test, p224@example.test, p225@example.test, p226@example.test, p227@example.test, p228@example.test, p229@example.test, p230@example.test, p231@example.test, p232@example.test, p233@example.test, p234@example.test, p235@example.test, p236@example.test, p237@example.test, p238@example.test, p239@example.test, p240@example.test, p241@example.test, p242@example.test, p243@example.test, p244@example.test, p245@example.test, p246@example.test, p247@example.test, p248@example.test, p249@example.test, p250@example.test, p251@example.test, p252@example.test, p253@example.test, p254@example.test, p255@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "subject-crlf",
+      "doc": "A line break in the subject is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello\nBcc: evil@example.test",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Header values cannot contain CR or LF."
+      }
+    },
+    {
+      "id": "subject-cr",
+      "doc": "A bare CR in the subject is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello\rthere",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Header values cannot contain CR or LF."
+      }
+    },
+    {
+      "id": "subject-line-separator-allowed",
+      "doc": "U+2028 isn't CR or LF: it is encoded.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello there",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you soon.",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: =?UTF-8?B?SGVsbG/igKh0aGVyZQ==?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "recipient-crlf",
+      "doc": "A line break inside a recipient is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test\r\nX: y"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "Header values cannot contain CR or LF."
+      }
+    },
+    {
+      "id": "attachment-bad-mime",
+      "doc": "An attachment with an invalid MIME type is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a.txt",
+              "mimeType": "text",
+              "data": "eA=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "An attachment is invalid."
+      }
+    },
+    {
+      "id": "attachment-bad-filename",
+      "doc": "A slash in a filename is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "dir/a.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "An attachment is invalid."
+      }
+    },
+    {
+      "id": "attachment-duplicate-id",
+      "doc": "Two attachments with one ID are refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a1",
+              "filename": "b.txt",
+              "mimeType": "text/plain",
+              "data": "eQ=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "The attachment list is invalid."
+      }
+    },
+    {
+      "id": "attachment-too-many",
+      "doc": "More than 10 attachments are refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a0",
+              "filename": "0.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a1",
+              "filename": "1.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a2",
+              "filename": "2.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a3",
+              "filename": "3.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a4",
+              "filename": "4.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a5",
+              "filename": "5.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a6",
+              "filename": "6.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a7",
+              "filename": "7.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a8",
+              "filename": "8.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a9",
+              "filename": "9.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            },
+            {
+              "id": "a10",
+              "filename": "10.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "The attachment list is invalid."
+      }
+    },
+    {
+      "id": "attachment-dot-filename",
+      "doc": "A filename of '..' is refused.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "..",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "error": "An attachment is invalid."
+      }
+    },
+    {
+      "id": "attachment-empty-data",
+      "doc": "An empty attachment is fine: an empty base64 body.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "empty.txt",
+              "mimeType": "text/plain",
+              "data": ""
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain; name=\"empty.txt\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"empty.txt\"\r\n\r\n\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-pdf",
+      "doc": "A PDF: multipart/mixed with the text part first.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "Plan.pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/pdf; name=\"Plan.pdf\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"Plan.pdf\"\r\n\r\nJVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAv\r\nUm9vdCAxIDAgUiA+PgolJUVPRgo=\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-several-types",
+      "doc": "PNG, calendar and binary attachments in order.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "photo.png",
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M8AAAMBAQAY3Y20AAAAAElFTkSuQmCC"
+            },
+            {
+              "id": "a2",
+              "filename": "invite.ics",
+              "mimeType": "text/calendar",
+              "data": "QkVHSU46VkNBTEVOREFSDQpWRVJTSU9OOjIuMA0KQkVHSU46VkVWRU5UDQpVSUQ6MUBleGFtcGxlLnRlc3QNClNVTU1BUlk6THVuY2gNCkRUU1RBUlQ6MjAyNjExMTBUMTIwMDAwWg0KRU5EOlZFVkVOVA0KRU5EOlZDQUxFTkRBUg0K"
+            },
+            {
+              "id": "a3",
+              "filename": "blob.bin",
+              "mimeType": "application/octet-stream",
+              "data": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: image/png; name=\"photo.png\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"photo.png\"\r\n\r\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M8AAAMBAQAY3Y20\r\nAAAAAElFTkSuQmCC\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/calendar; name=\"invite.ics\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"invite.ics\"\r\n\r\nQkVHSU46VkNBTEVOREFSDQpWRVJTSU9OOjIuMA0KQkVHSU46VkVWRU5UDQpVSUQ6MUBleGFtcGxl\r\nLnRlc3QNClNVTU1BUlk6THVuY2gNCkRUU1RBUlQ6MjAyNjExMTBUMTIwMDAwWg0KRU5EOlZFVkVO\r\nVA0KRU5EOlZDQUxFTkRBUg0K\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/octet-stream; name=\"blob.bin\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"blob.bin\"\r\n\r\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4\r\nOTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3Bx\r\ncnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmq\r\nq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj\r\n5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-unicode-filename-rfc2231",
+      "doc": "A non-ASCII filename: RFC 2047 words in name=, RFC 2231 filename*=UTF-8''.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "Rechnung März 2026 – Kopie.pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/pdf;\r\n name=\"=?UTF-8?B?UmVjaG51bmcgTcOkcnogMjAyNiDigJMgS29waWUucGRm?=\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;\r\n filename*=UTF-8''Rechnung%20M%C3%A4rz%202026%20%E2%80%93%20Kopie.pdf\r\n\r\nJVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAv\r\nUm9vdCAxIDAgUiA+PgolJUVPRgo=\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-quote-filename",
+      "doc": "A quote in a filename is backslash-escaped.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "say \"hi\".txt",
+              "mimeType": "text/plain",
+              "data": "aGk="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain; name=\"say \\\"hi\\\".txt\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"say \\\"hi\\\".txt\"\r\n\r\naGk=\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-emoji-filename",
+      "doc": "An emoji filename: encoded, never raw UTF-8.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "🎉 party.png",
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M8AAAMBAQAY3Y20AAAAAElFTkSuQmCC"
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: image/png;\r\n name=\"=?UTF-8?B?8J+OiSBwYXJ0eS5wbmc=?=\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;\r\n filename*=UTF-8''%F0%9F%8E%89%20party.png\r\n\r\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M8AAAMBAQAY3Y20\r\nAAAAAElFTkSuQmCC\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-long-base64-wrapped",
+      "doc": "A 3000-byte attachment: base64 in CRLF lines of 76.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "big.bin",
+              "mimeType": "application/octet-stream",
+              "data": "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"
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/octet-stream; name=\"big.bin\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"big.bin\"\r\n\r\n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\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-mime-params-case",
+      "doc": "The MIME type is written as given.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "x.vcf",
+              "mimeType": "Text/X-vCard",
+              "data": "QkVHSU46VkNBUkQNCkVORDpWQ0FSRA0K"
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: Text/X-vCard; name=\"x.vcf\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"x.vcf\"\r\n\r\nQkVHSU46VkNBUkQNCkVORDpWQ0FSRA0K\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-image-not-inline",
+      "doc": "An image is an attachment, never inline: no Content-ID.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "See the photo",
+          "bodyMarkdown": "See the photo",
+          "attachments": [
+            {
+              "id": "img1",
+              "filename": "inline.png",
+              "mimeType": "image/png",
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M8AAAMBAQAY3Y20AAAAAElFTkSuQmCC"
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\"\r\n\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nSee the photo\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<p>See the photo</p>\r\n--plainpost-alternative-draft-1--\r\n--plainpost-mixed-draft-1\r\nContent-Type: image/png; name=\"inline.png\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"inline.png\"\r\n\r\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M8AAAMBAQAY3Y20\r\nAAAAAElFTkSuQmCC\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-with-reply",
+      "doc": "A reply with an attachment keeps the threading headers.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Re: Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "inReplyTo": "<orig@mail.example>",
+          "references": [
+            "<orig@mail.example>"
+          ],
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a.txt",
+              "mimeType": "text/plain",
+              "data": "bm90ZQ=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain; name=\"a.txt\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nbm90ZQ==\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Re: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nIn-Reply-To: <orig@mail.example>\r\nReferences: <orig@mail.example>\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-empty-body",
+      "doc": "An empty body with an attachment.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a.txt",
+              "mimeType": "text/plain",
+              "data": "bm90ZQ=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain; name=\"a.txt\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nbm90ZQ==\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-alternative",
+      "doc": "A Markdown draft: multipart/alternative, plain then HTML.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\n\nSee the plan <https://example.test/plan>.",
+          "bodyMarkdown": "Hi **Anna**,\n\nSee [the plan](https://example.test/plan)."
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\n\r\nSee the plan <https://example.test/plan>.\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<p>Hi <strong>Anna</strong>,</p>\r\n<p>See <a href=\"https://example.test/plan\">the plan</a>.</p>\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-empty",
+      "doc": "An empty Markdown body still sends both parts.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "",
+          "bodyMarkdown": ""
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-with-attachments",
+      "doc": "Markdown with attachments: mixed around alternative.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "- one\n- two",
+          "bodyMarkdown": "- one\n- two",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a.txt",
+              "mimeType": "text/plain",
+              "data": "bm90ZQ=="
+            },
+            {
+              "id": "a2",
+              "filename": "Plan.pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\"\r\n\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n- one\r\n- two\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<ul>\r\n<li>one</li>\r\n<li>two</li>\r\n</ul>\r\n--plainpost-alternative-draft-1--\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain; name=\"a.txt\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"a.txt\"\r\n\r\nbm90ZQ==\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/pdf; name=\"Plan.pdf\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"Plan.pdf\"\r\n\r\nJVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAv\r\nUm9vdCAxIDAgUiA+PgolJUVPRgo=\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-reply-quote",
+      "doc": "A reply with a quote renders a blockquote.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Re: Hello",
+          "bodyPlain": "Sounds good.",
+          "inReplyTo": "<orig@mail.example>",
+          "references": [
+            "<orig@mail.example>"
+          ],
+          "bodyMarkdown": "Sounds good.\n\nOn Monday Anna wrote:\n> Shall we meet?\n> > Earlier: maybe Tuesday\n>\n> Thanks"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nSounds good.\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<p>Sounds good.</p>\r\n<p>On Monday Anna wrote:</p>\r\n<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>Shall we meet?</p><blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>Earlier: maybe Tuesday</p></blockquote><p>Thanks</p></blockquote>\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Re: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nIn-Reply-To: <orig@mail.example>\r\nReferences: <orig@mail.example>\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-plain-differs",
+      "doc": "The plain part is bodyPlain as given, not derived from the Markdown.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Plain version",
+          "bodyMarkdown": "*Different*"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nPlain version\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<p><em>Different</em></p>\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-unicode-subject-names",
+      "doc": "Markdown with an encoded subject and named recipients.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Über das Projekt",
+          "bodyPlain": "Grüße",
+          "bodyMarkdown": "Grüße",
+          "cc": [
+            "ben@example.test"
+          ],
+          "recipientNames": {
+            "anna@example.test": "Anna Ünal",
+            "ben@example.test": "Ben"
+          }
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nGr=C3=BC=C3=9Fe\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>Gr=C3=BC=C3=9Fe</p>\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test",
+          "ben@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: =?UTF-8?B?QW5uYSDDnG5hbA==?= <anna@example.test>\r\nSubject: =?UTF-8?B?w5xiZXIgZGFzIFByb2pla3Q=?=\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nCc: Ben <ben@example.test>\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-link-ampersand",
+      "doc": "A link with & in its query.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "search",
+          "bodyMarkdown": "[search](https://example.test/s?a=1&b=2)"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nsearch\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<p><a href=\"https://example.test/s?a=1&amp;b=2\">search</a></p>\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "plain-ascii-7bit-crlf",
+      "doc": "Pure ASCII with short lines: 7bit, LF made CRLF, a trailing line ending kept.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you.\n"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Hi Anna,\r\nSee you.\r\n",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-line-998-7bit",
+      "doc": "An ASCII line of exactly 998 bytes is still 7bit.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\nshort"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\r\nshort",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit"
+      }
+    },
+    {
+      "id": "plain-line-999-qp",
+      "doc": "999 bytes is one too many: quoted-printable.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy=\r\nyyyyyyyyyyyyyyyyyyyyyyyy",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-qp-trailing-space-tab",
+      "doc": "In quoted-printable a space or tab ending a line is encoded; inside, it is not.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Grüße \nend\t\nmid dle"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "Gr=C3=BC=C3=9Fe=20\r\nend=09\r\nmid dle",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-qp-equals",
+      "doc": "= is always =3D in quoted-printable.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "a=b, c==d — e"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "a=3Db, c=3D=3Dd =E2=80=94 e",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-nul-qp",
+      "doc": "A NUL isn't 7bit: quoted-printable =00.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "a\u0000b"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "a=00b",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-qp-no-split-escape",
+      "doc": "A soft break never splits an =XX.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "éééééééééééééééééééééééééééééééééééééééé"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=\r\n=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=\r\n=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=A9=C3=\r\n=A9=C3=A9=C3=A9",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-qp-cr-only-and-blank-lines",
+      "doc": "Bare CRs and blank lines in a non-ASCII body.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "ü\r\rü\n\n"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "=C3=BC\r\n\r\n=C3=BC\r\n\r\n",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "plain-qp-line-exactly-75",
+      "doc": "A 75-character encoded line needs no soft break; 76 does.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "äxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\näxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "=C3=A4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n=C3=A4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\r\nx",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable"
+      }
+    },
+    {
+      "id": "markdown-long-html-line-qp",
+      "doc": "A long quoted run is one HTML line: past 998, the HTML part is quoted-printable while the plain part stays 7bit.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Short.",
+          "bodyMarkdown": "> word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word "
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nShort.\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<blockquote type=3D\"cite\" style=3D\"margin:0 0 0 0.8ex;border-left:1px solid=\r\n #ccc;padding-left:1ex\"><p>word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd word word word word word word word word word word word word word word wor=\r\nd</p></blockquote>\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "markdown-link-star-url",
+      "doc": "A * in a link URL stays in the href (and the plain part).",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "See x <https://example.test/*a*> now",
+          "bodyMarkdown": "See [x](https://example.test/*a*) *now*"
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-alternative-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nSee x <https://example.test/*a*> now\r\n--plainpost-alternative-draft-1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<p>See <a href=\"https://example.test/*a*\">x</a> <em>now</em></p>\r\n--plainpost-alternative-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"plainpost-alternative-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-base64-57-bytes",
+      "doc": "57 bytes are exactly one 76-character base64 line.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a.bin",
+              "mimeType": "application/octet-stream",
+              "data": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4"
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/octet-stream; name=\"a.bin\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"a.bin\"\r\n\r\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-base64-58-bytes",
+      "doc": "58 bytes spill onto a second line.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a.bin",
+              "mimeType": "application/octet-stream",
+              "data": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OQ=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/octet-stream; name=\"a.bin\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"a.bin\"\r\n\r\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4\r\nOQ==\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-long-unicode-filename",
+      "doc": "A long non-ASCII filename: several encoded words, filename*0*= continuations; %XX never splits.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "Überweisungsbestätigung für die Jahresabrechnung der Wohnungseigentümergemeinschaft Köln-Süd 2026 (endgültig).pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/pdf;\r\n name=\"=?UTF-8?B?w5xiZXJ3ZWlzdW5nc2Jlc3TDpHRpZ3VuZyBmw7xyIGRpZSBKYWhyZXNh?=\r\n =?UTF-8?B?YnJlY2hudW5nIGRlciBXb2hudW5nc2VpZ2VudMO8bWVyZ2VtZWluc2NoYWZ0?=\r\n =?UTF-8?B?IEvDtmxuLVPDvGQgMjAyNiAoZW5kZ8O8bHRpZykucGRm?=\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;\r\n filename*0*=UTF-8''%C3%9Cberweisungsbest%C3%A4tigung%20f%C3%BCr%20die%20Jahr;\r\n filename*1*=esabrechnung%20der%20Wohnungseigent%C3%BCmergemeinschaft%20K;\r\n filename*2*=%C3%B6ln-S%C3%BCd%202026%20%28endg%C3%BCltig%29.pdf\r\n\r\nJVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAv\r\nUm9vdCAxIDAgUiA+PgolJUVPRgo=\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-max-unicode-filename",
+      "doc": "A 255-byte non-ASCII filename.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "äääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää.pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/pdf;\r\n name=\"=?UTF-8?B?w6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOk?=\r\n =?UTF-8?B?w6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6Q=?=\r\n =?UTF-8?B?w6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6Q=?=\r\n =?UTF-8?B?w6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6Q=?=\r\n =?UTF-8?B?w6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6Q=?=\r\n =?UTF-8?B?w6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6TDpMOkw6QucGRm?=\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;\r\n filename*0*=UTF-8''%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*1*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*2*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*3*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*4*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*5*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*6*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*7*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*8*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*9*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*10*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*11*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4;\r\n filename*12*=%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4%C3%A4.pdf\r\n\r\nJVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAv\r\nUm9vdCAxIDAgUiA+PgolJUVPRgo=\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-control-char-filename",
+      "doc": "A tab isn't printable: the name is encoded.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "a\tb.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain;\r\n name=\"=?UTF-8?B?YQliLnR4dA==?=\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;\r\n filename*=UTF-8''a%09b.txt\r\n\r\neA==\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-ascii-specials-filename",
+      "doc": "Printable ASCII stays quoted, as written.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "100% it's (final); v=2.txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain; name=\"100% it's (final); v=2.txt\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"100% it's (final); v=2.txt\"\r\n\r\neA==\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-unicode-filename-quote",
+      "doc": "A non-ASCII name with a quote: encoded, no escaping needed.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Hi Anna,\nSee you soon.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "Café \"Zur Post\".txt",
+              "mimeType": "text/plain",
+              "data": "eA=="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\nHi Anna,\r\nSee you soon.\r\n--plainpost-mixed-draft-1\r\nContent-Type: text/plain;\r\n name=\"=?UTF-8?B?Q2Fmw6kgIlp1ciBQb3N0Ii50eHQ=?=\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;\r\n filename*=UTF-8''Caf%C3%A9%20%22Zur%20Post%22.txt\r\n\r\neA==\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    },
+    {
+      "id": "attachment-unicode-body-and-name",
+      "doc": "A non-ASCII body with a non-ASCII attachment: quoted-printable text, encoded name.",
+      "input": {
+        "draft": {
+          "id": "draft-1",
+          "from": "me@example.test",
+          "to": [
+            "anna@example.test"
+          ],
+          "subject": "Hello",
+          "bodyPlain": "Anbei die Rechnung für März.",
+          "attachments": [
+            {
+              "id": "a1",
+              "filename": "Rechnung März.pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+            }
+          ]
+        },
+        "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+      },
+      "expect": {
+        "body": "--plainpost-mixed-draft-1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nAnbei die Rechnung f=C3=BCr M=C3=A4rz.\r\n--plainpost-mixed-draft-1\r\nContent-Type: application/pdf;\r\n name=\"=?UTF-8?B?UmVjaG51bmcgTcOkcnoucGRm?=\"\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment;\r\n filename*=UTF-8''Rechnung%20M%C3%A4rz.pdf\r\n\r\nJVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAv\r\nUm9vdCAxIDAgUiA+PgolJUVPRgo=\r\n--plainpost-mixed-draft-1--",
+        "envelopeRecipients": [
+          "anna@example.test"
+        ],
+        "headers": "From: me@example.test\r\nTo: anna@example.test\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <draft-1@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"plainpost-mixed-draft-1\""
+      }
+    }
+  ]
+}

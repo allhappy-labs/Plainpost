@@ -9,10 +9,18 @@ or deleted-account resurrection. The approved architecture keeps provider
 credentials and mail plaintext outside the official central service, but that
 boundary is only credible if an offline app-shipped root authenticates online
 bootstrap keys, signed request correlation closes response substitution,
-contiguous signed history preserves removals, account-key packages cover every
-active survivor, metadata AEAD is interoperable and monotonic, recovery/restore
-are atomic, notification replay is enforced, writer leases fence partitions,
-and every route/storage boundary is tested independently.
+contiguous signed history preserves removals, recovery/restore are atomic,
+notification replay is enforced, writer leases fence partitions, and every
+route/storage boundary is tested independently.
+
+Amended 2026-11-19 (owner decisions D1-D3, D5b in
+`docs/reviews/2026-11-19-architecture-readiness.md`; trust v2 in
+`docs/plans/2026-11-19-team-foundations-design.md` §2.3-§2.5): the account-key
+packages and metadata AEAD are retired with the group key, which encrypted
+nothing (TM-019, TM-020). Team tenants add admin and member roles to the
+chain, and outside agents act through grants that are never chain members, so
+a malicious admin (TM-023), a stolen grant key (TM-024) and a member of a kind
+or role a verifier does not know (TM-025) are new rows.
 
 ## Scope and assumptions
 
@@ -65,6 +73,13 @@ runbook, App Attest
 counter transaction/rate thresholds, APNs and central abuse-control limits,
 writer-lease timing, and operational proof that the deletion journal is
 restored independently before serving traffic.
+
+Hosted Plainpost Sync, where Plainpost runs the Sync Node for many tenants in
+one cell, has its own model:
+[`hosted-plainpost-sync-threat-model.md`](hosted-plainpost-sync-threat-model.md)
+(TM-H01 to TM-H19). It covers the operator reading mail, turn-on trust in the
+control plane, cross-tenant isolation and hosted operations. The threats in
+this document still apply to hosted tenants.
 
 ## System model
 
@@ -265,8 +280,7 @@ C --> B["Deletion journal"]
    (TM-003/TM-004).
 3. A stale/reordered history page or cursor is served -> client accepts a head
    without every transition -> removed authority returns (TM-005/TM-018).
-4. A key package is omitted/substituted or still sent to a removed device ->
-   rotation does not exclude it or survivors lose access (TM-019).
+4. Retired 2026-11-19 with the key packages (TM-019).
 5. A stale signed graph or backup is served -> client/restore accepts lower
    state or fails to replay deletion journal -> revoked/deleted authority returns
    (TM-005/TM-008).
@@ -275,8 +289,7 @@ C --> B["Deletion journal"]
 7. Concurrent additions bypass a cap, or an untrusted audience/platform claim
    is accepted -> excess devices or a fake Sync Node gain authority
    (TM-007).
-8. Metadata AES-GCM nonce reuse or generation/revision rollback is accepted ->
-   metadata confidentiality or integrity fails (TM-020).
+8. Retired 2026-11-19 with metadata AEAD (TM-020).
 9. A compromised client/Sync Node steals provider identity and signs malicious
    operations -> provider mail/content is exposed or mutated (TM-010).
 10. Attestation counters or APNs replay/key/token handling is raced -> attacker
@@ -290,6 +303,17 @@ C --> B["Deletion journal"]
 13. LAN/Cloudflare/Tailscale/VPS metadata or termination is mistaken for
     end-to-end trust -> traffic analysis or endpoint impersonation follows
     (TM-016).
+14. A team admin, malicious or careless, removes every other person and reads
+    all of the tenant's mail (TM-023). On a chain whose policy allows operator
+    admission, the operator is effectively an admin: the Node may admit a
+    device for an existing admin person and then sign as an admin
+    (`Protocol/account-v1/trust-transcript.md`, "Trust v2", Authority). Only a
+    chain whose genesis sets `noOperatorAdmission: true` keeps the operator
+    out; self-hosted onboarding must say so when it offers operator admission.
+15. A stolen agent key acts for its person until expiry or revocation
+    (TM-024).
+16. A member of a kind or role an older verifier does not know is given
+    authority there (TM-025).
 
 ## Threat model table
 
@@ -313,8 +337,13 @@ C --> B["Deletion journal"]
 | TM-016 | LAN/Cloudflare/Tailscale/VPS observer or terminator | Controls a route/intermediary. | Correlate metadata, redirect endpoint, or exploit assumed tunnel trust. | Privacy loss or impersonation. | Metadata, endpoint trust | Existing local Network.framework TLS listener/pinning; planned end-to-end node auth across routes. | Routes not implemented/tested. | Authenticate node/device above tunnel, pin account endpoint identity, document visible metadata, minimize labels, test every route. | Endpoint identity changes and route anomaly metrics. | Medium | High | high |
 | TM-017 | Compromised central service/database | Can replace online keys or serve stale manifests but lacks offline root. | Introduce attacker bootstrap/pagination/recovery-authorization key, roll back/equivocate a manifest, or reuse a revoked/wrong-purpose key. | Scalable bootstrap/recovery impersonation or forged delivery metadata. | Offline root, online keys, account identity/history delivery | Planned closed directly root-signed manifests, app-shipped root, version/digest high-water, half-open purpose/status/validity checks, and bounded pre-auth current-plus-overlap distribution. | Root custody, client store, distribution controls, and rotation runbook unimplemented. | Keep root offline; isolate all three online purposes; accept any strictly higher signed version; treat manifest predecessor as audit-only; fail closed on unknown root/rollback/equivocation/expiry/revocation/wrong purpose. | Manifest digest/version fleet telemetry and unexpected key-purpose use alerts. | Medium | High | high |
 | TM-018 | Central history store attacker | Can omit/reorder pages or mint valid delivery signatures through compromised service. | Hide a removal, skip a gap, substitute fork B for A then deliver successor C signed for A, change frozen head, forge terminal state, or cause cursor-expiry rollback. | Stale or equivocated authority accepted. | Trust history, revocation, packages | Planned max-32 closed signed pages/cursors bind exact commit heads/digests; each non-genesis state independently signs exact prior `commitDigest`; delivery signatures carry no trust authority. | Paging implementation absent. | Verify every complete commit from persisted tuple; require `state.previousCommitDigest == acceptedHead.commitDigest`; enforce page bounds and reject gaps/reorder/duplicates/forks/head drift/premature terminal; restart persisted high-water on expiry. | Page-chain, predecessor-commit, cursor-expiry restart, terminal-rule, and inconsistent-head metrics. | Medium | High | high |
-| TM-019 | Malicious state signer or package store | Can omit, duplicate, substitute, or retain a recipient package, vary package bytes at an existing state coordinate, or fail between writes. | Deny survivor keys, leak rotated keys to removed device, persist a partial generation, or exploit state-only idempotency. | Metadata/mailbox privacy loss or account DoS. | Matching/metadata keys, active membership | Planned `TrustStateCommitV1` finalizes state first, binds exact one-package-per-member set, derives complete `commitDigest`, and atomically advances state/packages/head. | Runtime transaction absent. | Reject standalone writes; key CAS/idempotency by complete commit tuple; verify sorted coverage/shared metadata/authorized signer before transaction; reject differing equal-coordinate commit bytes even with identical `stateDigest`; roll back all rows/head on failure. | Partial commit, recipient mismatch, equal-state/different-commit, commitment mismatch, and generation-coverage alerts. | Medium | High | high |
-| TM-020 | Compromised client/storage attacker | Can upload/replay envelopes or cause nonce misuse. | Reuse AES-GCM nonce, alter AAD fields, roll back generation/revision, or equivocate. | Metadata disclosure/forgery or stale policy. | Encrypted account metadata | Planned exact nonce-envelope/AAD/signature and per-record high-water in `trust-transcript.md`; shared Swift/Go vector. | Client crypto/runtime absent; server is intentionally opaque. | Cryptographic RNG with local nonce-reuse guard; no compression; signer-state/generation checks; exact vector/fuzz tests; re-encrypt on rotation. | Duplicate nonce per generation, rollback/equivocation, tag/signature failure alerts. | Medium | High | high |
+| TM-019 | Malicious state signer or package store | Retired 2026-11-19 (D3). | Trust v2 drops `keyGeneration`, `keyCommitment` and the per-member group key packages, so there is no package to omit, substitute or leak; a commit is the signed state alone. | None. | None. | Commit integrity stays under TM-005 and TM-018. | None. | None. | None. | — | — | retired |
+| TM-020 | Compromised client/storage attacker | Retired 2026-11-19 (D3). | The metadata envelopes were sealed under the group key, which trust v2 drops; Node-held data is sealed by the tenant's data key instead (hosted spec §5.4). | None. | None. | Node at-rest encryption (hosted threat model TM-H02). | None. | None. | None. | — | — | retired |
+| TM-021 | Member device or anyone reading the chain | Reads the chain | Reads the recovery member's public keys | None: public halves only, and any use still needs the seed (`validateRecoveryUse`). The chain route needs a member's session or the key's proof, and answers one 404 otherwise | Recovery key public halves | Evidence holds public keys and signatures only (`testOnlyThePublicHalfLeavesTheApp`, `testSeedIsNotPersisted`) | None | None | None | Low | Low | Low |
+| TM-022 | Stolen paper, or anyone who sees the screen while a key is shown | Has the seed | Uses the key once | Becomes a member at once, with every other device notified. See hosted TM-H20 | Account access | Shown only after the Node accepts it, dropped when the screen closes; `RecoveryKey` and `AccountDeviceIdentity` show nothing in a description or dump (`testSeedNeverShowsInDescriptionsOrFailures`) | Printed paper is the user's own choice (index Q7); screenshots of the page aren't blocked | Replace the key if the page may have been seen | Notice on every other device | Low | High | Medium |
+| TM-023 | Malicious or careless team admin | An admin device in a team tenant. | Removes every other person, admits devices of its own, issues itself broad grants, or reads all mail of the tenant's mailboxes. | Members lose access; the tenant's mail is disclosed to that admin. | Team membership, team mail | Planned: authority only inside the signed chain (D2); no state but an erase leaves zero admins; every self-admission and removal is shown to admins (Q1 c); one activity log (`team-foundations-design.md` §2.7). | Reading mail is by design (D3); one admin can act alone. | Say it plainly in onboarding; ask team tenants for an admin recovery key; the reserved `policy-amendment` transition can later require two admins. | Activity entries for removals and role changes; notice on each removed person's other memberships. | Low | High | medium |
+| TM-024 | Thief of an agent grant key | The agent's private key (a local MCP/CLI agent's store, an outside agent's host). | Signs `Plainpost.NodeAgentRequest.v1` requests as that grant. | Reads, drafts, changes or sends within the grant's capabilities and mailboxes until it expires or is revoked. | Mail of the grant's person | Planned: grants are never chain members; their own signing domain; capabilities never above the person's and never trust, grants, erase of a tenant, export or credentials; 90-day cap; void when the issuer device or person leaves; `send` under the approval policy (#28) (`team-foundations-design.md` §2.5). | Acts until expiry or revocation. | Short default lifetimes; mailbox scope; revocation by the person, an admin or the key itself; per-grant sequence stream. | Activity entries with `grantID`; unusual-volume alerts per grant. | Medium | Medium | medium |
+| TM-025 | Newer writer or crafted chain | A chain with a record whose `kind` or `role` a verifier does not know. | Gets that verifier to treat the record as a signer, an authenticated member or a recovery key. | Authority the verifier cannot check. | Trust graph | Planned trust v2 rule: an unknown kind or role is kept, counted against the caps, and has no authority on that verifier; a transition it signs is rejected there; a new signing kind or role raises the protocol level (`team-foundations-design.md` §2.3, §3.2). Unknown platforms are ordinary devices. | Vectors pending (`trust-v2.json`, TF-2). | `unknown-kind-kept-no-authority`, `unknown-kind-signer-rejected`, `unknown-role-no-authority` on both sides. | Verifier rejection events naming the unknown value. | Low | High | medium |
 
 ### Recovery right after sign-in (2026-10-08)
 
@@ -355,12 +384,12 @@ key.
 | --- | --- | --- |
 | `Protocol/account-v1/` | Root manifests, request correlation, signed history, packages, metadata envelopes, bounds, and cross-language vectors. | TM-001-TM-009, TM-017-TM-020 |
 | `Sources/PlainpostAccountRuntime/` | Planned manifest high-water, device-only sessions/keys, paged trust verification, package/record crypto, and recovery. | TM-001-TM-007, TM-017-TM-020 |
-| `Services/PlainpostGo/internal/central/appleidentity/` | Planned Apple JWT/JWKS/nonce verifier. | TM-003, TM-006 |
-| `Services/PlainpostGo/internal/central/deviceauth/` | Planned refresh/lease/proof rotation and replay fencing. | TM-004, TM-005 |
-| `Services/PlainpostGo/internal/central/trust/` | Planned active state, transition/history pages, caps, package coverage, recovery, and monotonic persistence. | TM-001, TM-005-TM-009, TM-018, TM-019 |
-| `Services/PlainpostGo/internal/central/metadata/` | Planned opaque bounded record CRUD and monotonic signature checks. | TM-009, TM-020 |
-| `Services/PlainpostGo/internal/central/notification/` | Planned App Attest, APNs route, replay, key, and payload controls. | TM-011, TM-012 |
-| `Services/PlainpostGo/internal/central/postgres/` | Planned account, replay, deletion journal, and restore transactions. | TM-004-TM-009, TM-015 |
+| `Services/PlainpostHosted/internal/central/appleidentity/` | Planned Apple JWT/JWKS/nonce verifier. | TM-003, TM-006 |
+| `Services/PlainpostHosted/internal/central/deviceauth/` | Planned refresh/lease/proof rotation and replay fencing. | TM-004, TM-005 |
+| `Services/PlainpostHosted/internal/central/trust/` | Planned active state, transition/history pages, caps, package coverage, recovery, and monotonic persistence. | TM-001, TM-005-TM-009, TM-018, TM-019 |
+| `Services/PlainpostHosted/internal/central/metadata/` | Planned opaque bounded record CRUD and monotonic signature checks. | TM-009, TM-020 |
+| `Services/PlainpostHosted/internal/central/notification/` | Planned App Attest, APNs route, replay, key, and payload controls. | TM-011, TM-012 |
+| `Services/PlainpostHosted/internal/central/postgres/` | Planned account, replay, deletion journal, and restore transactions. | TM-004-TM-009, TM-015 |
 | `Sources/PlainpostProviderAuth/` | Planned provider token acquisition/storage across direct clients and node. | TM-010, TM-014 |
 | `Sources/PlainpostDirectMail/` | Planned provider authority, writer fencing, journals, and delivery uncertainty. | TM-013, TM-014 |
 | `Services/PlainpostGo/internal/node/` | Planned mail/attachment/secret/storage/tunnel trust boundary. | TM-010, TM-013-TM-016 |

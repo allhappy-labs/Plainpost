@@ -85,12 +85,12 @@ admission rather than weakening the adapter's outbound/credential boundary.
 Command bodies are limited to 256 KiB, connection bodies to 64 KiB, and each
 window response to 8 MiB. The signed TLS sender and retained replay use that same
 ceiling only for the authenticated `POST /v1/calendar/window` request class; other
-buffered routes retain their 1 MiB ceiling. Window `cursor` and `nextCursor` are required strings;
+buffered routes retain their 1 MiB ceiling (on the device: the core's lane, `core/nodeclient/transport`). Window `cursor` and `nextCursor` are required strings;
 empty starts/ends pagination. Cursors are bound to the account, trust epoch,
 window and snapshot. Changed snapshots return conflict, and oversized individual
 results return unavailable. Neither case becomes an empty successful window.
-The native client collects pages with duplicate-event, cycle and total-page
-bounds. Batch ID reads accept at most 200 distinct opaque IDs.
+The device's client (the core's `core/calendar/nodeclient`) collects pages with
+duplicate-event, cycle and total-page bounds. Batch ID reads accept at most 200 distinct opaque IDs.
 
 Edit/RSVP and invitation handlers remain explicitly unavailable until their
 later durable coordinators are supplied. Capability and HTTP/native route
@@ -98,9 +98,9 @@ forwarding are already installed; no placeholder acknowledges provider writes.
 
 ## Closed codec rules
 
-The Go Node and the native transport both embed an exact copy of
-`node-calendar.schema.json` (tests fail on drift) and validate every family they
-decode or emit against it before typed decoding. A value that fails is rejected
+The Go codec (`core/calendar/wire`, used by the Node and by the device's core)
+embeds an exact copy of `node-calendar.schema.json` (tests fail on drift) and
+validates every family it decodes or emits against it before typed decoding. A value that fails is rejected
 as a whole; the Node answers `unavailable` rather than emit a non-conformant
 success. Both codecs apply the same interpretation:
 
@@ -137,14 +137,58 @@ success. Both codecs apply the same interpretation:
   unescaped `/`, and the shared short escapes (`\b \f \n \r \t \" \\`), lowercase
   `\u00XX` for other controls and `\u2028`/`\u2029`.
 
+- A `command` carries exactly one of `edit`, `response` or `create`. A response
+  names its invitation, or no invitation (`invitationID` empty, no
+  `targetCalendarID`) when it is a provider attendee's own answer: a Google event
+  its `canRespond` attendee answers without the invitation email (Google delivers
+  the reply; any other provider's event still answers through its invitation).
+  A create
+  names no existing event: `eventID`, `invitationID` and `revision` are empty and
+  `scope` is `occurrence`. Its `start` and `end` are both `date` (with an exclusive
+  `end`) or both `date_time`, and always name their zone; `repeat` is a preset the
+  Node turns into an RRULE from `start`; `conference` is `none` or `google_meet`.
+  Guests are at most 100 unique addresses of at most 320 code points. The Node also
+  rejects a guest that is not a valid lowercase address, an empty interval, a start
+  outside 1970..2100, a duration over a year, a blank title and control characters
+  (any in the title and location; other than tab and line breaks in notes), all as
+  `invalid_request`.
+- A create is idempotent by construction. The Node derives the provider identity
+  from the account and `operationID`, `seed = sha256("plainpost-create\x00" +
+  accountID + "\x00" + operationID)`: the Google event `id` is the lowercase
+  base32hex of `seed[:16]`, and the CalDAV UID and resource name are `hex(seed[:16])`
+  + `@plainpost` and `hex(seed[:16])` + `.ics`, written create-if-absent. A retry, a
+  lost reply or a restart reads that identity back and never makes a second event.
+  The receipt's `eventID` is computed before the write and is the event's first
+  occurrence; `revision` is empty until the calendar step is confirmed.
+- A receipt `code` on a create may be `identity_required` (a basic CalDAV calendar
+  with guests and no mapped sending mailbox or attendee address; nothing was written)
+  or `meet_unavailable` (the calendar doesn't offer Google Meet, so nothing was
+  written; or, with `calendar` `confirmed`, Google could not add the conference and
+  the event stands without one).
+- Other create codes, with nothing written: `too_many_guests` (over 50, or the tenant's lower limit, after dropping
+  the organizer), `guest_address_unsupported` (Plainpost would mail a non-ASCII address)
+  and `invitation_limit` (500 invitation recipients an account in 24 hours, or the tenant's limit). With
+  `calendar` `confirmed`, `invitation_past_event` says a one-off event had ended when its
+  invitation could go, so none was sent and `delivery` is `not_needed`.
+  `invitation_already_sent` says a retried operation's first write found the event
+  already there, from its earlier, pruned life, so its guests aren't mailed again.
+  `recipient_limit` on `delivery` says frozen mail was over the tenant's limit and went
+  unsent.
+- An uncertain create is read back, and written again once repeated reads over minutes
+  find nothing; the derived identity keeps that from making a second event. A CalDAV
+  event deleted during that window is recreated. Edits and responses never re-send.
+- A catalog calendar's `meet` is true for a Google calendar that allows
+  `hangoutsMeet`, and false on CalDAV. A native event's `conferenceURL` is Google's
+  `hangoutLink` or first `video` entry point, and empty on CalDAV.
+
 ### Field bounds
 
 Identifiers (`$defs.identifier`) are 1..512 code points; opaque cursors
 0..4096; revisions, codes, addresses, disabled reasons, thread/message IDs and
 collection names 512; recurrence IDs 128 (512 on native events); stamps 128;
 methods 32; collection colors 64; calendar time values 64; timezones 255;
-endpoints, redirect URIs and provider links 2048; authorization codes 4096;
-passwords 16384; event titles and locations 65536; notes 1048576. Arrays: 200
+endpoints, redirect URIs, provider links and conference URLs 2048; authorization codes 4096;
+passwords 16384; event titles and locations 65536; notes 1048576 (a new event's title 1024, location 4096, notes 16000, which an iCalendar line can always carry). Arrays: 200
 batch IDs, receipts, invitations, connections and catalog calendars; 16
 approved redirect origins; 10000 window events. Window failure keys are
 identifiers and values at most 512.
@@ -186,8 +230,41 @@ ceiling. A within-bound catalog whose prepared journal still exceeds that ceilin
 (very long names or CalDAV hrefs) settles `failed` with `calendar_metadata_limit`
 under the same rules. A realistic 200-calendar Google catalog journals in about
 55 KB. Both failures record the redacted terminal result, so an exact retry
-returns the same code without a second exchange. `code` is a closed enum: `""`,
-`calendar_limit` or `calendar_metadata_limit`.
+returns the same code without a second exchange.
+
+A provider exchange or discovery that fails definitively also settles `failed`
+with a code that names the cause, so the apps can say what to do:
+`access_not_granted` (the Google grant lacks a Calendar permission, e.g. one
+left unticked on Google's consent screen), `authorization_rejected` (Google
+refused the authorization code), `client_rejected` (Google refused the Node's
+OAuth client ID or secret), `api_disabled` (the Google Calendar API is off for
+the Node's Google Cloud project), `access_denied` (the provider refused the
+credentials), `unreachable` (the provider could not be reached or is busy),
+`address_not_allowed` (the CalDAV address resolves to a non-public network),
+`no_calendars` (the CalDAV address is not a calendar server),
+`origin_approval_required` (the CalDAV server keeps the calendars on another
+origin, such as iCloud's principal naming a home on another host; see below) and
+`provider_error` (anything else). The Node logs each failure with the
+provider's bounded reason; no credential or provider body is logged. An
+`uncertain` setup carries `""`.
+
+`code` is a closed enum: `""`, `calendar_limit`, `calendar_metadata_limit`,
+`access_not_granted`, `authorization_rejected`, `client_rejected`,
+`api_disabled`, `access_denied`, `unreachable`, `address_not_allowed`,
+`no_calendars`, `provider_error` or `origin_approval_required`.
+
+Cross-origin CalDAV homes (CAL-5). Every href, redirect and request stays on the
+endpoint's origin, the origins in `approvedRedirectOrigins`, and, for the iCloud
+endpoint `https://caldav.icloud.com`, iCloud's partition hosts
+`https://pNN-caldav.icloud.com` (pre-approved). Discovery that meets any other
+origin stops before contacting it and settles `failed` with
+`origin_approval_required`; the result's `approvalOrigin` (present only then)
+names the origin as `https://host[:port]` (lowercase, no `:443`). The person
+approves it and the app retries the setup, under a new `operationID`, with that
+exact string in `approvedRedirectOrigins` (at most 16, https origins only, no
+path, query or userinfo). Approved origins go through the same checked dialer and
+address policy, and the Basic credentials go to no other origin. The stored
+credential keeps the list, so later syncs follow the same hrefs.
 
 ### Shared vectors
 
@@ -206,3 +283,13 @@ documents over 8 MiB. A case's `expand` list performs ordered byte substitutions
 (`unit` text with `{i}` as a five-digit index, or raw `unitHex`) so large inputs
 stay small in the fixture. `Scripts/test-calendar-contract.sh` compares the Go
 and native digest reports for every case and requires them to be identical.
+
+## Who speaks it (phase 7, P7-d)
+
+Only Go: the Sync Node's handlers (`internal/node/clientapi` over `core/calendar/wire`) and the device's core
+(`core/calendar/nodeclient`, sending over the core's Node lane). The apps never do: they ask the core
+(core-api-v1's `Calendar*` requests, `PlainpostCore+Calendar.swift`). The Swift client, codec and schema copy
+were deleted in P7-d; the core's `NodeProxyRequest` refuses `/v1/calendar` for either caller, and
+`CoreCalendarBoundarySourceTests` fails on any production Swift outside the bridge naming the routes.
+The vectors' Swift reader is `CoreNodeCalendarWireVectorTests`, through the core's `DebugCalendarWireCheck`;
+the codegen family `node-calendar-v1` generates Go constants only.

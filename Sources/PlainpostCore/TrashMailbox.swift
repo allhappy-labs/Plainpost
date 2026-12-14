@@ -34,8 +34,10 @@ public enum TrashMailbox {
     ]
 
     /// The account's Trash among its listed mailboxes: the `\Trash` mailbox,
-    /// else the best-named one. Nil when none is Trash.
-    public static func path(in mailboxes: [Mailbox]) -> String? {
+    /// else the best-named one. Nil when none is Trash. A mailbox that can't be
+    /// selected is never Trash, as on the Node.
+    public static func path(in listed: [Mailbox]) -> String? {
+        let mailboxes = listed.filter(\.isSelectable)
         if let special = mailboxes.first(where: { isTrashSpecialUse($0.specialUse) }) {
             return special.path
         }
@@ -57,7 +59,7 @@ public enum TrashMailbox {
     /// "Deleted Messages" is an ordinary folder).
     public static func isTrash(path: String, specialUse: String?, accountMailboxes: [Mailbox]) -> Bool {
         if isTrashSpecialUse(specialUse) { return true }
-        if accountMailboxes.contains(where: { isTrashSpecialUse($0.specialUse) }) { return false }
+        if accountMailboxes.contains(where: { $0.isSelectable && isTrashSpecialUse($0.specialUse) }) { return false }
         return isTrash(path: path, specialUse: specialUse)
     }
 

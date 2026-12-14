@@ -17,38 +17,27 @@ struct VerificationCodeBanner: View {
     @State private var copied = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "key.fill")
-                .foregroundStyle(MailDesign.accentTeal)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Verification code")
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
+        // The code doesn't fit a notice's message line: it sits, large and selectable, on
+        // the actions row with its Copy; where both don't fit whole on one line (large text,
+        // a long code), Copy goes under the code rather than the code breaking beside it.
+        PlainpostNotice(.info, message: "Verification code", systemImage: "key.fill", actionsPlacement: .below) {
+            ValueActionRow(spacing: PlainpostTokens.Spacing.s, stackedSpacing: PlainpostTokens.Spacing.s) {
                 Text(Self.grouped(code))
-                    .font(.title3.monospaced().weight(.semibold))
-                    .foregroundStyle(MailDesign.primaryText)
+                    .font(PlainpostTokens.Typography.sheetTitle.monospaced())
+                    .foregroundStyle(PlainpostTokens.Palette.primaryText)
                     .textSelection(.enabled)
+            } action: {
+                Button {
+                    MailClipboard.copy(code)
+                    copied = true
+                } label: {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                .buttonStyle(.plainpost(.primary, size: .small))
+                .accessibilityIdentifier("conversation.verificationCode.copy")
+                .accessibilityHint("Copies the code to the clipboard.")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Button {
-                MailClipboard.copy(code)
-                copied = true
-            } label: {
-                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .font(.callout.weight(.semibold))
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(copied ? MailDesign.accentTeal : .accentColor)
-            #if os(macOS)
-            .controlSize(.small)
-            #endif
-            .accessibilityIdentifier("conversation.verificationCode.copy")
-            .accessibilityHint("Copies the code to the clipboard.")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .mailControlBackground(cornerRadius: MailDesign.Radius.control)
-        .accessibilityElement(children: .contain)
         .accessibilityLabel("Verification code \(code)")
         .accessibilityIdentifier("conversation.verificationCode")
         .task(id: copied) {

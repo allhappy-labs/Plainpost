@@ -1,0 +1,14 @@
+From: Alice Example <alice@example.test>
+To: Me <me@example.test>
+Subject: Lunch on Friday?
+Date: Thu, 01 Oct 2026 10:00:00 +0200
+Message-ID: <plain-1@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+Hi,
+
+Are you free for lunch on Friday? The usual place at noon.
+
+Alice

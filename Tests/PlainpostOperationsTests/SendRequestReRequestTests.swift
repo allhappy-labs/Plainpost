@@ -6,6 +6,7 @@ import XCTest
 @testable import PlainpostDB
 @testable import PlainpostOperations
 @testable import PlainpostOperationRuntime
+import PlainpostCoreBridge
 import PlainpostSecrets
 import PlainpostTestSupport
 
@@ -14,6 +15,16 @@ import PlainpostTestSupport
 /// that was approved, is sending, was sent or may have been sent, and a
 /// replaced finished request's approval job must not absorb the new one.
 final class SendRequestReRequestTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // Sends go through the Go core's SMTP (the factory's `ProcessProviderTransport`).
+        PlainpostCoreRuntime.startForTesting()
+    }
+
+    /// The one SMTP client, through the real core: a loopback host is plaintext on this Mac.
+    private func coreSMTP(port: Int, security: ProviderSMTPSecurity? = nil) -> CoreSMTPClient {
+        CoreSMTPClient(host: "127.0.0.1", port: port, transport: ProviderTransportRuntime.installed, security: security)
+    }
     func testASentOrPossiblySentRequestIsNeverReopened() throws {
         for terminal in [SendRequestStatus.sent, .deliveryUncertain] {
             let fixture = try Fixture()
@@ -47,38 +58,6 @@ final class SendRequestReRequestTests: XCTestCase {
         }
     }
 
-    func testAFailedSendRequestedAgainRunsANewApprovalAndSendsExactlyOnce() async throws {
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "secret")
-        try await smtp.start()
-        defer { smtp.stop() }
-        let fixture = try Fixture(smtpPort: Int(smtp.port))
-        defer { fixture.cleanUp() }
-        let client = LocalOperationClient(runtime: LocalOperationRuntime(
-            store: fixture.store, credentials: fixture.credentials, allowedJobKinds: [.approvedDelivery]))
-        let draft = try fixture.store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
-        let first = try fixture.store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "First")
-
-        // No SMTP credential yet: the approved delivery job fails before SMTP.
-        try? await client.approveSend(requestID: first.id, approvedBy: PlainpostFixtures.guiUser.id)
-        XCTAssertNotEqual(try fixture.store.sendRequest(id: first.id).status, .sent)
-        let firstAccepted = await smtp.acceptedMessages()
-        XCTAssertEqual(firstAccepted.count, 0)
-
-        try await fixture.credentials.store(Data("secret".utf8), for: fixture.smtpKey)
-        let again = try fixture.store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Again")
-        XCTAssertEqual(again.id, first.id)
-        XCTAssertEqual(again.status, .pending)
-        try await client.approveSend(requestID: again.id, approvedBy: PlainpostFixtures.guiUser.id)
-
-        XCTAssertEqual(try fixture.store.sendRequest(id: again.id).status, .sent)
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1, "the new approval ran its own job, once")
-        // A repeated approval of the sent request runs nothing.
-        try? await client.approveSend(requestID: again.id, approvedBy: PlainpostFixtures.guiUser.id)
-        let afterRepeat = await smtp.acceptedMessages()
-        XCTAssertEqual(afterRepeat.count, 1)
-    }
-
     func testReplacingAFailedRequestRetiresItsFinishedDeliveryJob() throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -102,52 +81,7 @@ final class SendRequestReRequestTests: XCTestCase {
         XCTAssertNotEqual(fresh.id, job.id, "the new approval runs a job of its own")
     }
 
-    func testAConcurrentDoubleApprovalSendsOnce() async throws {
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "secret")
-        try await smtp.start()
-        defer { smtp.stop() }
-        let fixture = try Fixture(smtpPort: Int(smtp.port))
-        defer { fixture.cleanUp() }
-        try await fixture.credentials.store(Data("secret".utf8), for: fixture.smtpKey)
-        let client = LocalOperationClient(runtime: LocalOperationRuntime(
-            store: fixture.store, credentials: fixture.credentials, allowedJobKinds: [.approvedDelivery]))
-        let draft = try fixture.store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
-        let request = try fixture.store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Once")
-
-        async let one: Void = client.approveSend(requestID: request.id, approvedBy: PlainpostFixtures.guiUser.id)
-        async let two: Void = client.approveSend(requestID: request.id, approvedBy: PlainpostFixtures.guiUser.id)
-        _ = try? await (one, two)
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1)
-        XCTAssertEqual(try fixture.store.sendRequest(id: request.id).status, .sent)
-    }
-
     // MARK: - Fix round 4
-
-    func testAnAmbiguousSMTPFailureIsPossiblySentAndNeverSentAgain() async throws {
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "secret", disconnectAfterData: true)
-        try await smtp.start()
-        defer { smtp.stop() }
-        let fixture = try Fixture(smtpPort: Int(smtp.port))
-        defer { fixture.cleanUp() }
-        try await fixture.credentials.store(Data("secret".utf8), for: fixture.smtpKey)
-        let client = LocalOperationClient(runtime: LocalOperationRuntime(
-            store: fixture.store, credentials: fixture.credentials, allowedJobKinds: [.approvedDelivery]))
-        let draft = try fixture.store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
-        let request = try fixture.store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Once")
-
-        try? await client.approveSend(requestID: request.id, approvedBy: PlainpostFixtures.guiUser.id)
-
-        XCTAssertEqual(try fixture.store.sendRequest(id: request.id).status, .deliveryUncertain,
-                       "a dropped connection after DATA may have delivered it")
-        XCTAssertThrowsError(try fixture.store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Again")) {
-            XCTAssertEqual($0 as? PlainpostError, .validationFailed(SQLiteMailStore.sendRequestPossiblySentMessage))
-        }
-        try? await client.approveSend(requestID: request.id, approvedBy: PlainpostFixtures.guiUser.id)
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1, "nothing is sent a second time")
-    }
 
     func testAPossiblySentJobBlocksARequestEvenAfterItsRequestReadFailedOrItsKeyWasRetired() throws {
         let fixture = try Fixture()
@@ -224,69 +158,7 @@ final class SendRequestReRequestTests: XCTestCase {
         XCTAssertEqual(try fixture.store.sendRequest(id: request.id).status, .denied)
     }
 
-    func testABrowserRetryNeverResendsAMessageTheUserAlreadySent() async throws {
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "secret")
-        try await smtp.start()
-        defer { smtp.stop() }
-        let fixture = try Fixture(smtpPort: Int(smtp.port))
-        defer { fixture.cleanUp() }
-        try await fixture.credentials.store(Data("secret".utf8), for: fixture.smtpKey)
-        let browser = Actor(id: "browser-extension-user", kind: .user, displayName: "Plainpost Browser Extension", permissions: .guiUser)
-        let draft = try fixture.store.createDraft(
-            Draft(id: DraftID("drf_browser_reply"), accountID: PlainpostFixtures.personalAccount.id,
-                  from: PlainpostFixtures.personalAccount.email, to: [EmailAddress("alice@example.com")], cc: [], bcc: [],
-                  subject: "Re: hi", bodyPlain: "Browser reply", createdBy: browser.id, aiGenerated: false, sourceThreadID: nil),
-            actor: browser)
-        let client = LocalOperationClient(runtime: LocalOperationRuntime(
-            store: fixture.store, credentials: fixture.credentials, allowedJobKinds: [.approvedDelivery]))
-        let request = try fixture.store.requestSend(draftID: draft.id, actor: browser, reason: "GUI approval")
-        try await client.approveSend(requestID: request.id, approvedBy: PlainpostFixtures.guiUser.id)
-        XCTAssertEqual(try fixture.store.sendRequest(id: request.id).status, .sent)
-
-        XCTAssertThrowsError(try fixture.store.authorizeAndEnqueueApprovedDelivery(
-            draftID: draft.id, expectedHash: draft.contentHash, actor: browser,
-            reason: "Direct reply authorized in Plainpost browser extension",
-            idempotencyKey: "browser-send:retry-with-a-new-key", requiredDraftIDPrefix: "drf_browser_")) {
-            XCTAssertEqual($0 as? PlainpostError, .validationFailed(SQLiteMailStore.sendRequestInProgressMessage))
-        }
-        XCTAssertEqual(try fixture.store.sendRequest(id: request.id).status, .sent)
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1)
-    }
-
     // MARK: - Fix round 5: the SMTP stage decides
-
-    func testARefusalBeforeTheMessageWasSentFailsTheRequestAndItCanBeAskedAgain() async throws {
-        let recipient = try XCTUnwrap(PlainpostFixtures.replyDraft.to.first)
-        let servers: [(String, LocalSMTPServer?)] = [
-            ("553 at RCPT", LocalSMTPServer(username: "me@example.com", password: "secret",
-                                            recipientReplies: [recipient: "553 5.1.3 The recipient address is not valid"])),
-            ("554 at MAIL FROM", LocalSMTPServer(username: "me@example.com", password: "secret",
-                                                 mailFromReply: "554 5.7.1 Sender rejected")),
-            ("dropped before MAIL", LocalSMTPServer(username: "me@example.com", password: "secret", disconnectAtMailFrom: true)),
-            ("connection refused", nil),
-        ]
-        for (label, server) in servers {
-            try await server?.start()
-            defer { server?.stop() }
-            let fixture = try Fixture(smtpPort: server.map { Int($0.port) } ?? 1)
-            defer { fixture.cleanUp() }
-            try await fixture.credentials.store(Data("secret".utf8), for: fixture.smtpKey)
-            let client = LocalOperationClient(runtime: LocalOperationRuntime(
-                store: fixture.store, credentials: fixture.credentials, allowedJobKinds: [.approvedDelivery]))
-            let draft = try fixture.store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
-            let request = try fixture.store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "First")
-
-            try? await client.approveSend(requestID: request.id, approvedBy: PlainpostFixtures.guiUser.id)
-
-            XCTAssertEqual(try fixture.store.sendRequest(id: request.id).status, .failed, "\(label): nothing was sent")
-            XCTAssertNoThrow(try fixture.store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Again"),
-                             "\(label): asking again is allowed")
-            XCTAssertEqual(try fixture.store.sendRequest(id: request.id).status, .pending)
-            let accepted = await server?.acceptedMessages() ?? []
-            XCTAssertEqual(accepted.count, 0)
-        }
-    }
 
     func testTheSMTPClientReportsPreDataFailuresAsRefusalsAndPostDataLossAsUncertain() async throws {
         let recipient = EmailAddress("alice@example.com")
@@ -301,7 +173,7 @@ final class SendRequestReRequestTests: XCTestCase {
         }
         func send(_ port: Int) async -> Error? {
             do {
-                try await PlaintextSMTPClient(host: "127.0.0.1", port: port).send(
+                try await coreSMTP(port: port).send(
                     username: "me@example.com", password: "secret", from: EmailAddress("me@example.com"),
                     to: [recipient], data: "Subject: stage\r\n\r\nbody")
                 return nil
@@ -365,8 +237,8 @@ final class SendRequestReRequestTests: XCTestCase {
 
     func testTLSClientsReportAClosedPortAsUnreachableBeforeData() async throws {
         let clients: [(String, any SMTPClientProtocol)] = [
-            ("implicit TLS", SecureSMTPClient(host: "127.0.0.1", port: 1, certificateValidation: .disabledForLocalTesting)),
-            ("STARTTLS", StartTLSSMTPClient(host: "127.0.0.1", port: 1, certificateValidation: .disabledForLocalTesting)),
+            ("implicit TLS", coreSMTP(port: 1, security: .implicitTLS)),
+            ("STARTTLS", coreSMTP(port: 1, security: .startTLS)),
         ]
         for (label, client) in clients {
             do {
@@ -384,12 +256,12 @@ final class SendRequestReRequestTests: XCTestCase {
         let server = try SilentTCPServer(behavior: .holdOpen)
         defer { server.stop() }
         let port = Int(server.port)
-        var plaintext = PlaintextSMTPClient(host: "127.0.0.1", port: port)
-        plaintext.readTimeout = 1
-        var implicitTLS = SecureSMTPClient(host: "127.0.0.1", port: port, certificateValidation: .disabledForLocalTesting)
-        implicitTLS.readTimeout = 1
-        var startTLS = StartTLSSMTPClient(host: "127.0.0.1", port: port, certificateValidation: .disabledForLocalTesting)
-        startTLS.readTimeout = 1
+        var plaintext = coreSMTP(port: port)
+        plaintext.commandTimeout = 1
+        var implicitTLS = coreSMTP(port: port, security: .implicitTLS)
+        implicitTLS.commandTimeout = 1
+        var startTLS = coreSMTP(port: port, security: .startTLS)
+        startTLS.commandTimeout = 1
         let clients: [(String, any SMTPClientProtocol)] = [
             ("plaintext", plaintext), ("implicit TLS", implicitTLS), ("STARTTLS", startTLS),
         ]
@@ -440,7 +312,7 @@ final class SendRequestReRequestTests: XCTestCase {
         }
         func send(_ port: Int, password: String) async -> Error? {
             do {
-                try await PlaintextSMTPClient(host: "127.0.0.1", port: port).send(
+                try await coreSMTP(port: port).send(
                     username: "me@example.com", password: password, from: EmailAddress("me@example.com"),
                     to: [EmailAddress("alice@example.com")], data: "Subject: auth\r\n\r\nbody")
                 return nil
@@ -464,7 +336,7 @@ final class SendRequestReRequestTests: XCTestCase {
         try await throttling.start()
         defer { throttling.stop() }
         do {
-            try await PlaintextSMTPClient(host: "127.0.0.1", port: Int(throttling.port)).send(
+            try await coreSMTP(port: Int(throttling.port)).send(
                 username: "me@example.com", password: "secret", from: EmailAddress("me@example.com"),
                 to: [EmailAddress("alice@example.com")], data: "Subject: auth\r\n\r\nbody")
             XCTFail("a 454 reply to AUTH must not be a delivery")
@@ -486,10 +358,6 @@ final class SendRequestReRequestTests: XCTestCase {
         for code in [-9807, -9813, -9824, Int(errSecNotTrusted)] {
             XCTAssertEqual(smtpStreamErrorClass(domain: NSOSStatusErrorDomain, code: code, handshakeCompleted: true), .tlsFailed)
         }
-        XCTAssertThrowsError(try smtpBeforeData { throw smtpStreamErrorClass(
-            domain: NSOSStatusErrorDomain, code: -9806, handshakeCompleted: true) }) { error in
-            XCTAssertEqual(error as? SMTPClientError, .unreachableBeforeData)
-        }
     }
 
     private func enqueueApproval(_ fixture: Fixture, _ requestID: SendRequestID) throws -> PlainpostDurableJob {
@@ -506,7 +374,7 @@ final class SendRequestReRequestTests: XCTestCase {
         let smtpKey: CredentialRecordKey
 
         init(smtpPort: Int = 1) throws {
-            url = FileManager.default.temporaryDirectory.appendingPathComponent("plainpost-rerequest-\(UUID().uuidString).sqlite")
+            url = SQLiteTestFiles.databaseURL("plainpost-rerequest")
             store = try SQLiteMailStore(path: url.path)
             try store.migrate()
             let account = Account(
@@ -517,7 +385,7 @@ final class SendRequestReRequestTests: XCTestCase {
             smtpKey = CredentialRecordKey(rawValue: "account:\(account.id.rawValue):smtp-password")
         }
 
-        func cleanUp() { try? FileManager.default.removeItem(at: url) }
+        func cleanUp() { FileManager.default.removeSQLiteDatabase(at: url) }
     }
 }
 

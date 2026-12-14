@@ -27,9 +27,45 @@ public enum MailIntentKind: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// The refusal a Sync Node gives a change it won't make, as the app shows it.
+/// The refusal a Sync Node gives a change it won't make, as the app shows it: what happened
+/// and what to do. The Node doesn't say why; an older Node refuses what it doesn't know yet.
 public enum MailIntentRouterRefusal {
-    public static let genericMessage = "The Sync Node refused this change."
+    /// Plainpost Sync's users can't update their Node: they're told to try again later.
+    public static var genericMessage: String {
+        PlainpostNodeWording.process.isHosted
+            ? "Plainpost Sync didn’t make this change. Try again later."
+            : "Your server didn’t make this change. Try again; if it keeps happening, update your server."
+    }
+
+    /// A Send Later save the Node took but hasn't finished saving (the Mac service's and the shared bridge's words).
+    public static var sendLaterStillSavingMessage: String {
+        "\(PlainpostNodeWording.process.yourNameCapitalized) is still saving this message. Try again in a moment."
+    }
+}
+
+/// A hosted Sync Node's sending caps refuse a send or a scheduled send with the problem reason
+/// `sending_limit_reached`. These are the words the user sees for it (the apps read them as
+/// `PlainpostSyncCopy.sendingLimitMessage(reason:context:)`); they live here so the service, the
+/// Node mail authority and the apps say the same thing.
+public enum SendingLimitRefusal {
+    public static let reason = "sending_limit_reached"
+    /// Scheduling a send over the daily count.
+    public static let schedulingMessage = "You’ve scheduled as many messages as Plainpost Sync allows today. Try again tomorrow."
+    /// Sending a message over the recipient count.
+    public static let sendingMessage = "This message has more recipients than Plainpost Sync allows."
+}
+
+/// A Sync Node's mailbox cap refuses a new mail account with the problem reason
+/// `mailbox_limit_reached`. These are the words the user sees for it, on iPhone and Mac (the
+/// apps read them as `PlainpostSyncCopy.mailboxLimitReached(limit:)`).
+public enum MailboxLimitRefusal {
+    public static let reason = "mailbox_limit_reached"
+    /// `name` is the Node as the app calls it ("Plainpost Sync", "Your own server"); `limit` is
+    /// the Node's cap, nil when it doesn't say.
+    public static func message(name: String, limit: Int?) -> String {
+        guard let limit else { return "\(name) can’t hold any more email accounts." }
+        return "\(name) holds up to \(limit) email \(limit == 1 ? "account" : "accounts")."
+    }
 }
 
 public enum MailIntentRoute: String, Codable, Sendable, CaseIterable { case node, direct }
@@ -132,6 +168,15 @@ public struct MailIntentRecord: Equatable, Sendable {
     public let deferralDueAt: Date?
     /// A deferred row is not dispatched directly again before this.
     public let nextAttemptAt: Date?
+    /// A Send Later save (`save_draft` only): the Node revision a scheduled edit started from,
+    /// which every signing of this save expects (nil: the Node's current revision).
+    public let sendLaterBaseRevision: String?
+    /// A Send Later save carries the draft's Markdown source; journaled so a save redone
+    /// after a restart still carries it.
+    public let sendLaterCarriesMarkdown: Bool
+
+    /// Whether this row is a Send Later save.
+    public var isSendLaterSave: Bool { sendLaterBaseRevision != nil || sendLaterCarriesMarkdown }
 
     public init(
         operationID: String,
@@ -151,8 +196,12 @@ public struct MailIntentRecord: Equatable, Sendable {
         deferralReason: DirectDeferralReason? = nil,
         firstDeferredAt: Date? = nil,
         deferralDueAt: Date? = nil,
-        nextAttemptAt: Date? = nil
+        nextAttemptAt: Date? = nil,
+        sendLaterBaseRevision: String? = nil,
+        sendLaterCarriesMarkdown: Bool = false
     ) {
+        self.sendLaterBaseRevision = sendLaterBaseRevision
+        self.sendLaterCarriesMarkdown = sendLaterCarriesMarkdown
         self.deferralDueAt = deferralDueAt
         self.deferralCount = deferralCount
         self.deferralReason = deferralReason
@@ -269,4 +318,20 @@ public extension MailIntentRecord {
         ))
         return uuid.uuidString.lowercased()
     }
+}
+
+/// What the caller learns about one mail change.
+public enum MailIntentDispatchOutcome: Equatable, Sendable {
+    /// The Node applied it, or the direct provider write succeeded.
+    case confirmed
+    /// The Node admitted it and has not finished, or the Node could not be
+    /// reached yet and the intent is still unrouted (`pending`).
+    case waitingForNode
+    /// It may have taken effect: the acknowledgement was lost after dispatch,
+    /// the Node reported `delivery_uncertain`, or a direct write ended
+    /// ambiguously. Never resent automatically.
+    case uncertain
+    /// An authoritative refusal before any provider effect (or a Node
+    /// `rejected`/`conflicted` receipt). Only an explicit user action resends.
+    case failed(String)
 }

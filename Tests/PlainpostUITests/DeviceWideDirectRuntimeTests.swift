@@ -1,4 +1,5 @@
 import PlainpostCore
+import PlainpostCoreBridge
 @testable import PlainpostDB
 @testable import PlainpostUI
 import PlainpostRuntimeTestSupport
@@ -10,6 +11,7 @@ import PlainpostOperationRuntime
 import PlainpostAI
 import XCTest
 import CryptoKit
+import GRDB
 
 /// The iOS runtime built with Direct dependencies and no selected account: one runtime
 /// for every Direct account on the device.
@@ -43,21 +45,22 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         )
     }
 
-    func testOnlyTheDeviceWideIOSRuntimeDeliversNewMailAlerts() async throws {
+    func testOnlyTheWritableDeviceWideIOSRuntimeDeliversNewMailAlerts() async throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self)
         let runtime = try fixture.deviceWideRuntime()
         defer { Task { await runtime.shutdown() } }
         XCTAssertNotNil(runtime.macNewMailDelivery)
 
-        let selected = try PlainpostAppRuntime(
+        let cached = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: fixture.databaseURL, selectedAccountID: fixture.first.id,
+                databaseURL: fixture.databaseURL,
                 runtimeDependencies: InMemoryAppRuntimeDependencies(credentials: InMemoryCredentialVault())
             ),
-            notificationScheduler: NoopLocalNotificationScheduler()
+            notificationScheduler: NoopLocalNotificationScheduler(),
+            accountAccess: .cachedReadOnly
         )
-        defer { Task { await selected.shutdown() } }
-        XCTAssertNil(selected.macNewMailDelivery)
+        defer { Task { await cached.shutdown() } }
+        XCTAssertNil(cached.macNewMailDelivery)
     }
 
     // MARK: - Actions route to the owning account
@@ -71,10 +74,64 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         let handler = OwnerBoundInboxMailActionHandler(
             store: try fixture.store(),
             readGeneration: { [state = runtime.latestDeviceMailSources] _, owner in state?.generations[owner] },
-            underlying: recorder
+            underlying: recorder, nodeMailWriter: RefusingNodeHostMailWriter()
         )
         _ = try await handler.perform(.archive, messageID: MessageID("msg_second_1"), shownIn: "INBOX")
         XCTAssertEqual(recorder.performed, [MessageID("msg_second_1")])
+    }
+
+    /// Auto Done runs in the core on every device (its behaviour is core/ffi's auto_done_test.go); the runtime
+    /// installs the host's part, on the Mac and the iPhone alike, and every session gets it for its status line.
+    func testTheRuntimeInstallsAutoDonesHostPart() async throws {
+        let fixture = try TwoDirectAccountsFixture(testCase: self)
+        let runtime = try fixture.deviceWideRuntime()
+        defer { Task { await runtime.shutdown() } }
+        let session = runtime.makeMailSession(
+            composerPresentationPolicy: .embedded, commitDelay: .zero, deviceAccount: nil,
+            initialDestination: .allInboxes, initialSelectedMessageID: nil, onAccountSetupConnected: { _ in },
+            contactDirectory: nil
+        )
+        let host = try XCTUnwrap(runtime.autoDoneHost)
+        XCTAssertTrue(session.autoDone === host)
+        XCTAssertEqual(host.state.messageIDs, [], "nothing is open, so nothing is held")
+        XCTAssertEqual(host.state.conversationKeys, [])
+    }
+
+    /// iPhone: a Sync Node account's conversation goes to the Node message by message, with the
+    /// row's own message last; the Node's handler ignores which copy is named, so none is refused.
+    func testConversationRemovalsOnASyncNodeAccountReachTheNode() async throws {
+        let fixture = try TwoDirectAccountsFixture(testCase: self, withNodeAccount: true)
+        let store = try fixture.store()
+        let node = try XCTUnwrap(fixture.node)
+        try await store.databasePool.write { database in
+            try database.execute(
+                sql: """
+                    INSERT INTO messages(id, account_id, thread_id, from_email, subject, preview, smart_category,
+                        is_seen, is_flagged, is_deleted, sent_at, mailbox_path)
+                    VALUES ('msg_node_0', ?, 'thr_msg_node_1', 'sender@example.com', 'Hello', '', 'personal', 1, 0, 0, 3, 'INBOX')
+                    """,
+                arguments: [node.id.rawValue]
+            )
+            try database.execute(
+                sql: "INSERT INTO mailbox_messages(account_id, mailbox_path, uid_validity, uid, message_id) VALUES (?, 'INBOX', 1, 900, 'msg_node_0')",
+                arguments: [node.id.rawValue]
+            )
+        }
+        let bridge = RecordingDeviceNodeMailBridge()
+        let runtime = try fixture.deviceWideRuntime(nodeMail: bridge)
+        defer { Task { await runtime.shutdown() } }
+        _ = await runtime.makeInboxSelectionViewModelAsync(selectedMessageID: nil)
+        let session = runtime.makeMailSession(
+            composerPresentationPolicy: .embedded, commitDelay: .zero, deviceAccount: nil,
+            initialDestination: .allInboxes, initialSelectedMessageID: nil, onAccountSetupConnected: { _ in },
+            contactDirectory: nil
+        )
+        session.actions.perform(.delete, messageID: "msg_node_1", shownIn: "INBOX", scope: .threadedList)
+        await session.actions.waitForStartedActions()
+        let ids = await bridge.performedMessageIDs
+        let kinds = await bridge.performedKinds
+        XCTAssertEqual(ids.map(\.rawValue), ["msg_node_0", "msg_node_1"])
+        XCTAssertEqual(kinds, [.delete, .delete])
     }
 
     func testActionOnRowReadBeforeSourceSwitchIsRefused() async throws {
@@ -86,7 +143,8 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         XCTAssertEqual(read, [fixture.first.id: 1, fixture.second.id: 1])
         let recorder = RecordingActionHandler()
         let handler = OwnerBoundInboxMailActionHandler(
-            store: try fixture.store(), readGeneration: { _, owner in read?[owner] }, underlying: recorder
+            store: try fixture.store(), readGeneration: { _, owner in read?[owner] }, underlying: recorder,
+            nodeMailWriter: RefusingNodeHostMailWriter()
         )
         try fixture.switchToNode(fixture.second)
         do {
@@ -101,7 +159,8 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         let store = try fixture.store()
         let recorder = RecordingActionHandler()
         let handler = OwnerBoundInboxMailActionHandler(
-            store: store, readGeneration: { _, owner in [fixture.first.id: 1, fixture.second.id: 1][owner] }, underlying: recorder
+            store: store, readGeneration: { _, owner in [fixture.first.id: 1, fixture.second.id: 1][owner] }, underlying: recorder,
+            nodeMailWriter: RefusingNodeHostMailWriter()
         )
         try await store.deleteAccountData(accountID: fixture.second.id, credentials: InMemoryCredentialVault())
         do {
@@ -115,7 +174,8 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         let fixture = try TwoDirectAccountsFixture(testCase: self)
         let recorder = RecordingActionHandler()
         let handler = OwnerBoundInboxMailActionHandler(
-            store: try fixture.store(), readGeneration: { _, _ in nil }, underlying: recorder
+            store: try fixture.store(), readGeneration: { _, _ in nil }, underlying: recorder,
+            nodeMailWriter: RefusingNodeHostMailWriter()
         )
         do {
             _ = try await handler.perform(.archive, messageID: MessageID("msg_first_1"), shownIn: "INBOX")
@@ -182,7 +242,7 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         let runtime = try fixture.deviceWideRuntime()
         defer { Task { await runtime.shutdown() } }
         let session = runtime.makeMailSession(
-            composerPresentationPolicy: .embedded, commitDelay: .zero, providerOnboarding: nil, accountSessionModel: nil,
+            composerPresentationPolicy: .embedded, commitDelay: .zero, deviceAccount: nil,
             initialDestination: .allInboxes, initialSelectedMessageID: nil, onAccountSetupConnected: { _ in },
             contactDirectory: nil
         )
@@ -193,13 +253,16 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         XCTAssertTrue(row.isUnread, "the earlier message keeps the conversation unread")
 
         session.openMailboxMessage(
-            reply.rawValue, destination: .allInboxes, from: .mailbox(destination: .allInboxes, mode: .focusedList)
+            reply.rawValue, destination: .allInboxes, from: .mailbox(destination: .allInboxes)
         )
         var failed = false
-        await session.markOpenedMessageRead(reportFailure: { failed = true })
+        await session.markOpenedMessageRead(reportFailure: { _ in failed = true })
         XCTAssertFalse(failed)
         XCTAssertEqual(Set(session.inboxSnapshot.model.selectedThread.messages.map(\.id)), ["msg_second_1", reply.rawValue])
         XCTAssertEqual(try store.messageSummary(id: MessageID("msg_second_1"))?.isSeen, true)
+        // Any process's account change fences the open's own refresh. The app's follow-up
+        // (`MailSessionLifecycleTests`) comes from the attached activity, which this session has none of.
+        await session.inboxSnapshot.refresh(selectedMessageID: reply.rawValue)
         XCTAssertEqual(session.inboxSnapshot.model.classicRows.first { $0.id == reply.rawValue }?.isUnread, false)
     }
 
@@ -318,7 +381,7 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
                 for: "msg_node_1", accountID: fixture.node!.id.rawValue,
                 sourceKind: AccountMailSourceKind.nodeBacked.rawValue, sourceGeneration: nodeGeneration
             ),
-            "a Sync Node account's token names its Node source"
+            "your own server account's token names its Node source"
         )
         XCTAssertNotNil(runtime.notificationInboxScope(for: fixture.first.id.rawValue))
         XCTAssertNotNil(runtime.notificationInboxScope(for: fixture.second.id.rawValue))
@@ -467,19 +530,20 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         )
     }
 
-    func testAttachmentsOpenForEveryDirectAccountButNotANodeOne() async throws {
+    func testAttachmentsOpenForEveryServedAccountIncludingANodeOne() async throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self, withNodeAccount: true)
         let second = try seedAttachment(fixture.second, uid: 90, in: fixture)
         let node = try seedAttachment(fixture.node!, uid: 91, in: fixture)
         let runtime = try fixture.deviceWideRuntime()
         defer { Task { await runtime.shutdown() } }
         XCTAssertNoThrow(try runtime.saveDirectAttachmentArtifact(second))
-        XCTAssertThrowsError(try runtime.saveDirectAttachmentArtifact(node))
+        XCTAssertNoThrow(try runtime.saveDirectAttachmentArtifact(node))
     }
 
     // MARK: - Rules and labels
 
     func testRulesApplyToEveryDirectAccountsMailButNotANodeOnes() async throws {
+        PlainpostCoreRuntime.startForTesting() // rules evaluate in the Go core, as in the apps
         let fixture = try TwoDirectAccountsFixture(testCase: self, withNodeAccount: true)
         let store = try fixture.store()
         let rule = try MailRule.validated(
@@ -488,20 +552,26 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
             actions: [.markAsRead], labelIDs: []
         )
         try store.saveMailRule(rule)
-        let processor = MailRuleProcessor(store: store, requireDirectSourceGeneration: true, perAccountDirectSource: true)
+        let processor = MailRuleProcessor(store: store)
         let preview = try processor.previewExisting(rule: rule)
         XCTAssertEqual(Set(preview.matches.map(\.accountID)), [fixture.first.id, fixture.second.id])
-        let run = try processor.applyExisting(rule: rule, preview: preview)
+        // Held for an hour: the core's journal would otherwise run the jobs at once against servers this fixture
+        // doesn't have, and a failed job would count the item as failed.
+        let run = try processor.applyExisting(rule: rule, availableAt: Date().addingTimeInterval(3600))
         XCTAssertEqual(run.failedItemCount, 0)
+        XCTAssertEqual(run.enqueuedItemCount, 3)
         XCTAssertEqual(run.totalItemCount, 3)
     }
 
-    func testRulesAndLabelsOfferOnlyDirectAccounts() async throws {
+    /// Node accounts are listed (spec §4.2): their rules run on the Node, and the list says so.
+    /// Rules still never *run* on this device for a Node account (previous test).
+    func testRulesAndLabelsListNodeAccountsToo() async throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self, withNodeAccount: true)
         let runtime = try fixture.deviceWideRuntime()
         defer { Task { await runtime.shutdown() } }
-        XCTAssertEqual(Set(runtime.makeMailRulesViewModel().accounts.map(\.id)), [fixture.first.id, fixture.second.id])
-        XCTAssertEqual(Set(runtime.makeMailLabelsViewModel().accounts.map(\.id)), [fixture.first.id, fixture.second.id])
+        let everyAccount = Set([fixture.first.id, fixture.second.id, fixture.node!.id])
+        XCTAssertEqual(Set(runtime.makeMailRulesViewModel().accounts.map(\.id)), everyAccount)
+        XCTAssertEqual(Set(runtime.makeMailLabelsViewModel().accounts.map(\.id)), everyAccount)
     }
 
     /// Sent lists every Direct account's sent mail and none of a Sync Node account's, on both
@@ -572,7 +642,7 @@ final class DeviceWideDirectRuntimeTests: XCTestCase {
         let handler = OwnerBoundInboxMailActionHandler(
             store: try fixture.store(),
             readGeneration: { [runtime] messageID, owner in runtime.deviceDirectReadGeneration(for: messageID, owner: owner) },
-            underlying: recorder
+            underlying: recorder, nodeMailWriter: RefusingNodeHostMailWriter()
         )
         _ = try await handler.perform(.markRead, messageID: MessageID("msg_second_1"), shownIn: "INBOX")
         XCTAssertEqual(recorder.performed, [MessageID("msg_second_1")])

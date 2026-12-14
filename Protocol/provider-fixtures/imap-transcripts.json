@@ -133,7 +133,7 @@
       }
     },
     {
-      "id": "gmail-archive-removes-inbox-label-only",
+      "id": "gmail-archive-moves-inbox-to-all-mail",
       "input": {
         "action": "move",
         "provider": "gmail",
@@ -501,6 +501,614 @@
                     "id": "INBOX",
                     "epoch": 1
                   },
+                  "rawID": "3"
+                },
+                "message": {
+                  "rfcMessageID": "<semantic@example.invalid>",
+                  "providerStableID": "3e2ae9e44005ba4595866fa583f9f9534fb26a8c6867f5dcc4edf69515b8e141",
+                  "providerThreadID": "3e2ae9e44005ba4595866fa583f9f9534fb26a8c6867f5dcc4edf69515b8e141",
+                  "inReplyTo": [],
+                  "references": [],
+                  "from": [
+                    {
+                      "displayName": "Semantic",
+                      "mailbox": "Live@example.invalid"
+                    }
+                  ],
+                  "sender": null,
+                  "replyTo": [],
+                  "to": [],
+                  "cc": [],
+                  "bcc": [],
+                  "subject": "semantic",
+                  "receivedAt": "2026-08-10T12:34:56Z",
+                  "sentAt": "2026-08-10T12:34:56Z",
+                  "flags": [
+                    "seen"
+                  ],
+                  "labels": [],
+                  "textBody": {
+                    "state": "complete",
+                    "value": "abc"
+                  },
+                  "htmlBody": {
+                    "state": "absent",
+                    "value": ""
+                  },
+                  "parts": [
+                    {
+                      "path": "2",
+                      "filename": "file.bin",
+                      "mimeType": "application/octet-stream",
+                      "disposition": "attachment",
+                      "contentID": "",
+                      "declaredSize": 8
+                    }
+                  ]
+                }
+              }
+            ],
+            "nextCursor": {
+              "provider": "generic",
+              "mailboxID": "INBOX",
+              "epoch": 1,
+              "uidValidity": 7,
+              "lastUID": 3,
+              "scanUID": 3
+            },
+            "hasMore": true,
+            "observedUIDValidity": 7,
+            "epochReset": false
+          }
+        }
+      }
+    },
+    {
+      "id": "generic-duplicate-uids-keep-every-copy",
+      "input": {
+        "action": "sync",
+        "provider": "generic",
+        "transport": "loopback_fixture",
+        "authentication": "password",
+        "peer": {
+          "capabilities": [
+            "IMAP4REV1",
+            "AUTH=PLAIN",
+            "IDLE",
+            "MOVE",
+            "UIDPLUS",
+            "UIDEXPUNGE",
+            "CONDSTORE",
+            "QRESYNC"
+          ],
+          "mailboxes": [
+            {
+              "id": "INBOX",
+              "displayName": "INBOX",
+              "selectable": true,
+              "specialUse": "inbox"
+            }
+          ],
+          "uidValidity": 7,
+          "idleBehavior": "poll",
+          "appendResponses": [
+            "append_uid"
+          ],
+          "disconnect": "none",
+          "catalogBehavior": "normal",
+          "security": "verified",
+          "oauthBehavior": "none",
+          "metadataBehavior": "normal"
+        },
+        "mailbox": "INBOX",
+        "pageSize": 3,
+        "syncMode": "baseline"
+      },
+      "expected": {
+        "result": {
+          "kind": "page",
+          "page": {
+            "mailbox": {
+              "id": "INBOX",
+              "epoch": 1
+            },
+            "changes": [
+              {
+                "kind": "upsert",
+                "ref": {
+                  "mailbox": {
+                    "id": "INBOX",
+                    "epoch": 1
+                  },
+                  "rawID": "1"
+                },
+                "message": {
+                  "rfcMessageID": "<semantic@example.invalid>",
+                  "providerStableID": "661416998ef040d30243bfcf4f033f3d48c310390985f7560913cf0554831b3d",
+                  "providerThreadID": "661416998ef040d30243bfcf4f033f3d48c310390985f7560913cf0554831b3d",
+                  "inReplyTo": [],
+                  "references": [],
+                  "from": [
+                    {
+                      "displayName": "Semantic",
+                      "mailbox": "Live@example.invalid"
+                    }
+                  ],
+                  "sender": null,
+                  "replyTo": [],
+                  "to": [],
+                  "cc": [],
+                  "bcc": [],
+                  "subject": "semantic",
+                  "receivedAt": "2026-08-10T12:34:56Z",
+                  "sentAt": "2026-08-10T12:34:56Z",
+                  "flags": [
+                    "seen"
+                  ],
+                  "labels": [],
+                  "textBody": {
+                    "state": "complete",
+                    "value": "abc"
+                  },
+                  "htmlBody": {
+                    "state": "absent",
+                    "value": ""
+                  },
+                  "parts": [
+                    {
+                      "path": "2",
+                      "filename": "file.bin",
+                      "mimeType": "application/octet-stream",
+                      "disposition": "attachment",
+                      "contentID": "",
+                      "declaredSize": 8
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "upsert",
+                "ref": {
+                  "mailbox": {
+                    "id": "INBOX",
+                    "epoch": 1
+                  },
+                  "rawID": "2"
+                },
+                "message": {
+                  "rfcMessageID": "<semantic@example.invalid>",
+                  "providerStableID": "92d5d286ce66cbd8f9c015efe8a84d4e141f7a18bc64cd117b3628e4d53fd7ef",
+                  "providerThreadID": "92d5d286ce66cbd8f9c015efe8a84d4e141f7a18bc64cd117b3628e4d53fd7ef",
+                  "inReplyTo": [],
+                  "references": [],
+                  "from": [
+                    {
+                      "displayName": "Semantic",
+                      "mailbox": "Live@example.invalid"
+                    }
+                  ],
+                  "sender": null,
+                  "replyTo": [],
+                  "to": [],
+                  "cc": [],
+                  "bcc": [],
+                  "subject": "semantic",
+                  "receivedAt": "2026-08-10T12:34:56Z",
+                  "sentAt": "2026-08-10T12:34:56Z",
+                  "flags": [
+                    "seen"
+                  ],
+                  "labels": [],
+                  "textBody": {
+                    "state": "complete",
+                    "value": "abc"
+                  },
+                  "htmlBody": {
+                    "state": "absent",
+                    "value": ""
+                  },
+                  "parts": [
+                    {
+                      "path": "2",
+                      "filename": "file.bin",
+                      "mimeType": "application/octet-stream",
+                      "disposition": "attachment",
+                      "contentID": "",
+                      "declaredSize": 8
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "upsert",
+                "ref": {
+                  "mailbox": {
+                    "id": "INBOX",
+                    "epoch": 1
+                  },
+                  "rawID": "3"
+                },
+                "message": {
+                  "rfcMessageID": "<semantic@example.invalid>",
+                  "providerStableID": "3e2ae9e44005ba4595866fa583f9f9534fb26a8c6867f5dcc4edf69515b8e141",
+                  "providerThreadID": "3e2ae9e44005ba4595866fa583f9f9534fb26a8c6867f5dcc4edf69515b8e141",
+                  "inReplyTo": [],
+                  "references": [],
+                  "from": [
+                    {
+                      "displayName": "Semantic",
+                      "mailbox": "Live@example.invalid"
+                    }
+                  ],
+                  "sender": null,
+                  "replyTo": [],
+                  "to": [],
+                  "cc": [],
+                  "bcc": [],
+                  "subject": "semantic",
+                  "receivedAt": "2026-08-10T12:34:56Z",
+                  "sentAt": "2026-08-10T12:34:56Z",
+                  "flags": [
+                    "seen"
+                  ],
+                  "labels": [],
+                  "textBody": {
+                    "state": "complete",
+                    "value": "abc"
+                  },
+                  "htmlBody": {
+                    "state": "absent",
+                    "value": ""
+                  },
+                  "parts": [
+                    {
+                      "path": "2",
+                      "filename": "file.bin",
+                      "mimeType": "application/octet-stream",
+                      "disposition": "attachment",
+                      "contentID": "",
+                      "declaredSize": 8
+                    }
+                  ]
+                }
+              }
+            ],
+            "nextCursor": {
+              "provider": "generic",
+              "mailboxID": "INBOX",
+              "epoch": 1,
+              "uidValidity": 7,
+              "lastUID": 3,
+              "scanUID": 0
+            },
+            "hasMore": false,
+            "observedUIDValidity": 7,
+            "epochReset": false
+          }
+        }
+      }
+    },
+    {
+      "id": "generic-duplicate-uids-move-every-copy",
+      "input": {
+        "action": "move",
+        "provider": "generic",
+        "transport": "loopback_fixture",
+        "authentication": "password",
+        "peer": {
+          "capabilities": [
+            "IMAP4REV1",
+            "AUTH=PLAIN",
+            "IDLE",
+            "MOVE",
+            "UIDPLUS",
+            "UIDEXPUNGE",
+            "CONDSTORE",
+            "QRESYNC"
+          ],
+          "mailboxes": [
+            {
+              "id": "INBOX",
+              "displayName": "INBOX",
+              "selectable": true,
+              "specialUse": "inbox"
+            },
+            {
+              "id": "Archive",
+              "displayName": "Archive",
+              "selectable": true,
+              "specialUse": "archive"
+            },
+            {
+              "id": "Trash",
+              "displayName": "Trash",
+              "selectable": true,
+              "specialUse": "trash"
+            }
+          ],
+          "uidValidity": 7,
+          "idleBehavior": "poll",
+          "appendResponses": [
+            "append_uid"
+          ],
+          "disconnect": "none",
+          "catalogBehavior": "normal",
+          "security": "verified",
+          "oauthBehavior": "none",
+          "metadataBehavior": "normal"
+        },
+        "mailbox": "INBOX",
+        "rawID": "1",
+        "destination": "Archive",
+        "duplicateRawIDs": [
+          "2"
+        ]
+      },
+      "expected": {
+        "result": {
+          "kind": "mutation",
+          "mutation": {
+            "outcomes": [
+              {
+                "state": "applied",
+                "code": "applied",
+                "providerReference": "",
+                "destinationRawID": "",
+                "sentCopy": "not_applicable"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "generic-duplicate-uids-delete-every-copy",
+      "input": {
+        "action": "delete",
+        "provider": "generic",
+        "transport": "loopback_fixture",
+        "authentication": "password",
+        "peer": {
+          "capabilities": [
+            "IMAP4REV1",
+            "AUTH=PLAIN",
+            "IDLE",
+            "MOVE",
+            "UIDPLUS",
+            "UIDEXPUNGE",
+            "CONDSTORE",
+            "QRESYNC"
+          ],
+          "mailboxes": [
+            {
+              "id": "INBOX",
+              "displayName": "INBOX",
+              "selectable": true,
+              "specialUse": "inbox"
+            },
+            {
+              "id": "Archive",
+              "displayName": "Archive",
+              "selectable": true,
+              "specialUse": "archive"
+            },
+            {
+              "id": "Trash",
+              "displayName": "Trash",
+              "selectable": true,
+              "specialUse": "trash"
+            }
+          ],
+          "uidValidity": 7,
+          "idleBehavior": "poll",
+          "appendResponses": [
+            "append_uid"
+          ],
+          "disconnect": "none",
+          "catalogBehavior": "normal",
+          "security": "verified",
+          "oauthBehavior": "none",
+          "metadataBehavior": "normal"
+        },
+        "mailbox": "INBOX",
+        "rawID": "1",
+        "duplicateRawIDs": [
+          "2"
+        ]
+      },
+      "expected": {
+        "result": {
+          "kind": "mutation",
+          "mutation": {
+            "outcomes": [
+              {
+                "state": "applied",
+                "code": "applied",
+                "providerReference": "",
+                "destinationRawID": "",
+                "sentCopy": "not_applicable"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "generic-header-literal-first-field-is-the-sender",
+      "input": {
+        "action": "sync",
+        "provider": "generic",
+        "transport": "loopback_fixture",
+        "authentication": "password",
+        "peer": {
+          "capabilities": [
+            "IMAP4REV1",
+            "AUTH=PLAIN",
+            "IDLE",
+            "MOVE",
+            "UIDPLUS",
+            "UIDEXPUNGE",
+            "CONDSTORE",
+            "QRESYNC"
+          ],
+          "mailboxes": [
+            {
+              "id": "INBOX",
+              "displayName": "INBOX",
+              "selectable": true,
+              "specialUse": "inbox"
+            }
+          ],
+          "uidValidity": 7,
+          "idleBehavior": "poll",
+          "appendResponses": [
+            "append_uid"
+          ],
+          "disconnect": "none",
+          "catalogBehavior": "normal",
+          "security": "verified",
+          "oauthBehavior": "none",
+          "metadataBehavior": "normal"
+        },
+        "mailbox": "INBOX",
+        "pageSize": 1,
+        "syncMode": "baseline"
+      },
+      "expected": {
+        "result": {
+          "kind": "page",
+          "page": {
+            "mailbox": {
+              "id": "INBOX",
+              "epoch": 1
+            },
+            "changes": [
+              {
+                "kind": "upsert",
+                "ref": {
+                  "mailbox": {
+                    "id": "INBOX",
+                    "epoch": 1
+                  },
+                  "rawID": "1"
+                },
+                "message": {
+                  "rfcMessageID": "<semantic@example.invalid>",
+                  "providerStableID": "661416998ef040d30243bfcf4f033f3d48c310390985f7560913cf0554831b3d",
+                  "providerThreadID": "661416998ef040d30243bfcf4f033f3d48c310390985f7560913cf0554831b3d",
+                  "inReplyTo": [],
+                  "references": [],
+                  "from": [
+                    {
+                      "displayName": "Semantic",
+                      "mailbox": "Live@example.invalid"
+                    }
+                  ],
+                  "sender": null,
+                  "replyTo": [],
+                  "to": [],
+                  "cc": [],
+                  "bcc": [],
+                  "subject": "semantic",
+                  "receivedAt": "2026-08-10T12:34:56Z",
+                  "sentAt": "2026-08-10T12:34:56Z",
+                  "flags": [
+                    "seen"
+                  ],
+                  "labels": [],
+                  "textBody": {
+                    "state": "complete",
+                    "value": "abc"
+                  },
+                  "htmlBody": {
+                    "state": "absent",
+                    "value": ""
+                  },
+                  "parts": [
+                    {
+                      "path": "2",
+                      "filename": "file.bin",
+                      "mimeType": "application/octet-stream",
+                      "disposition": "attachment",
+                      "contentID": "",
+                      "declaredSize": 8
+                    }
+                  ]
+                }
+              }
+            ],
+            "nextCursor": {
+              "provider": "generic",
+              "mailboxID": "INBOX",
+              "epoch": 1,
+              "uidValidity": 7,
+              "lastUID": 1,
+              "scanUID": 1
+            },
+            "hasMore": true,
+            "observedUIDValidity": 7,
+            "epochReset": false
+          }
+        }
+      }
+    },
+    {
+      "id": "stray-expunge-during-flag-read-keeps-the-page",
+      "input": {
+        "action": "sync",
+        "provider": "generic",
+        "transport": "loopback_fixture",
+        "authentication": "password",
+        "peer": {
+          "capabilities": [
+            "IMAP4REV1",
+            "AUTH=PLAIN",
+            "IDLE",
+            "MOVE",
+            "UIDPLUS",
+            "UIDEXPUNGE",
+            "CONDSTORE",
+            "QRESYNC"
+          ],
+          "mailboxes": [
+            {
+              "id": "INBOX",
+              "displayName": "INBOX",
+              "selectable": true,
+              "specialUse": "inbox"
+            }
+          ],
+          "uidValidity": 7,
+          "idleBehavior": "poll",
+          "appendResponses": [
+            "append_uid"
+          ],
+          "disconnect": "none",
+          "catalogBehavior": "normal",
+          "security": "verified",
+          "oauthBehavior": "none",
+          "metadataBehavior": "stray_expunge"
+        },
+        "mailbox": "INBOX",
+        "pageSize": 1,
+        "syncMode": "baseline"
+      },
+      "expected": {
+        "result": {
+          "kind": "page",
+          "page": {
+            "mailbox": {
+              "id": "INBOX",
+              "epoch": 1
+            },
+            "changes": [
+              {
+                "kind": "upsert",
+                "ref": {
+                  "mailbox": {
+                    "id": "INBOX",
+                    "epoch": 1
+                  },
                   "rawID": "1"
                 },
                 "message": {
@@ -600,7 +1208,7 @@
           "metadataBehavior": "normal"
         },
         "mailbox": "INBOX",
-        "maximumWaitMilliseconds": 20
+        "maximumWaitMilliseconds": 5000
       },
       "expected": {
         "result": {
@@ -1211,7 +1819,7 @@
       }
     },
     {
-      "id": "gmail-archive-removes-inbox-label-only",
+      "id": "gmail-archive-moves-inbox-to-all-mail",
       "provider": "gmail",
       "transport": "loopback_fixture",
       "authentication": "oauth_bearer",
@@ -1545,6 +2153,336 @@
     },
     {
       "id": "generic-incremental-cursor-page",
+      "provider": "generic",
+      "transport": "loopback_fixture",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBPSyBmaXh0dXJlIHJlYWR5DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDEgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBBVVRIPVBMQUlOIFNUQVJUVExTDQpBMDAwMSBPSyBDQVBBQklMSVRZDQo="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDIgT0sgYXV0aGVudGljYXRlZA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDMgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBJRExFIFVJRFBMVVMgVUlERVhQVU5HRSBDT05EU1RPUkUNCkEwMDAzIE9LIENBUEFCSUxJVFkNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDQgU1lOQw0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDQgT0sgY29tcGxldGUNCg=="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "CONDSTORE",
+            "IDLE",
+            "IMAP4REV1",
+            "UIDEXPUNGE",
+            "UIDPLUS"
+          ],
+          "action": "sync",
+          "result": "applied"
+        }
+      }
+    },
+    {
+      "id": "generic-duplicate-uids-keep-every-copy",
+      "provider": "generic",
+      "transport": "loopback_fixture",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBPSyBmaXh0dXJlIHJlYWR5DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDEgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBBVVRIPVBMQUlOIFNUQVJUVExTDQpBMDAwMSBPSyBDQVBBQklMSVRZDQo="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDIgT0sgYXV0aGVudGljYXRlZA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDMgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBJRExFIFVJRFBMVVMgVUlERVhQVU5HRSBDT05EU1RPUkUNCkEwMDAzIE9LIENBUEFCSUxJVFkNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDQgU1lOQw0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDQgT0sgY29tcGxldGUNCg=="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "CONDSTORE",
+            "IDLE",
+            "IMAP4REV1",
+            "UIDEXPUNGE",
+            "UIDPLUS"
+          ],
+          "action": "sync",
+          "result": "applied"
+        }
+      }
+    },
+    {
+      "id": "generic-duplicate-uids-move-every-copy",
+      "provider": "generic",
+      "transport": "loopback_fixture",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBPSyBmaXh0dXJlIHJlYWR5DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDEgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBBVVRIPVBMQUlOIFNUQVJUVExTDQpBMDAwMSBPSyBDQVBBQklMSVRZDQo="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDIgT0sgYXV0aGVudGljYXRlZA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDMgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBJRExFIFVJRFBMVVMgVUlERVhQVU5HRSBDT05EU1RPUkUNCkEwMDAzIE9LIENBUEFCSUxJVFkNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDQgTU9WRQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDQgT0sgY29tcGxldGUNCg=="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "CONDSTORE",
+            "IDLE",
+            "IMAP4REV1",
+            "UIDEXPUNGE",
+            "UIDPLUS"
+          ],
+          "action": "move",
+          "result": "applied"
+        }
+      }
+    },
+    {
+      "id": "generic-duplicate-uids-delete-every-copy",
+      "provider": "generic",
+      "transport": "loopback_fixture",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBPSyBmaXh0dXJlIHJlYWR5DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDEgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBBVVRIPVBMQUlOIFNUQVJUVExTDQpBMDAwMSBPSyBDQVBBQklMSVRZDQo="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDIgT0sgYXV0aGVudGljYXRlZA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDMgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBJRExFIFVJRFBMVVMgVUlERVhQVU5HRSBDT05EU1RPUkUNCkEwMDAzIE9LIENBUEFCSUxJVFkNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDQgREVMRVRFDQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDQgT0sgY29tcGxldGUNCg=="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "CONDSTORE",
+            "IDLE",
+            "IMAP4REV1",
+            "UIDEXPUNGE",
+            "UIDPLUS"
+          ],
+          "action": "delete",
+          "result": "applied"
+        }
+      }
+    },
+    {
+      "id": "generic-header-literal-first-field-is-the-sender",
+      "provider": "generic",
+      "transport": "loopback_fixture",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBPSyBmaXh0dXJlIHJlYWR5DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDEgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBBVVRIPVBMQUlOIFNUQVJUVExTDQpBMDAwMSBPSyBDQVBBQklMSVRZDQo="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDIgT0sgYXV0aGVudGljYXRlZA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDMgQ0FQQUJJTElUWQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "KiBDQVBBQklMSVRZIElNQVA0cmV2MSBJRExFIFVJRFBMVVMgVUlERVhQVU5HRSBDT05EU1RPUkUNCkEwMDAzIE9LIENBUEFCSUxJVFkNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "QTAwMDQgU1lOQw0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "QTAwMDQgT0sgY29tcGxldGUNCg=="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "CONDSTORE",
+            "IDLE",
+            "IMAP4REV1",
+            "UIDEXPUNGE",
+            "UIDPLUS"
+          ],
+          "action": "sync",
+          "result": "applied"
+        }
+      }
+    },
+    {
+      "id": "stray-expunge-during-flag-read-keeps-the-page",
       "provider": "generic",
       "transport": "loopback_fixture",
       "authentication": "password",

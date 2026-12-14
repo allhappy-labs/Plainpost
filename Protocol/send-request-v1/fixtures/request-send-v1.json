@@ -1,0 +1,1281 @@
+{
+  "kind": "send-request-v1.vectors",
+  "schemaVersion": 1,
+  "description": "SendRequestPolicy.requestSend (Sources/PlainpostCore/SendPolicy.swift): the pending request a draft's send request starts as. Input: the draft in Swift's Draft encoding, the actor (id, kind, requestSend) and the reason. Expect: refused (permission_denied) or the request: its id (srq_<draft id>), draftID, requestedBy, status, requestedDraftHash (Draft.contentHash), riskFlags in order, riskScore, reason, expiresAfterSeconds (from now) and payloadKeys (the members Swift's JSONEncoder writes into send_requests.payload_json). Captured from Swift; readers: Tests/PlainpostCoreTests/SendRequestVectorTests.swift, Services/PlainpostGo/core/policy/sendrequest/vector_test.go and Services/PlainpostGo/core/store/sqlite/send_request_vector_test.go (the payload).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "user-plain",
+      "doc": "The user's own plain reply has no flags: score 0.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "e4b2c7058764f37b585bafc409beaaef844b2b93e22b346cfea41ffcfeb18e25",
+        "riskFlags": [],
+        "riskScore": 0,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "user-with-reason",
+      "doc": "The reason is kept as given.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        },
+        "reason": "Direct reply authorized in Plainpost browser extension"
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "reason",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "reason": "Direct reply authorized in Plainpost browser extension",
+        "requestedBy": "local-user",
+        "requestedDraftHash": "e4b2c7058764f37b585bafc409beaaef844b2b93e22b346cfea41ffcfeb18e25",
+        "riskFlags": [],
+        "riskScore": 0,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "agent",
+      "doc": "Anyone but the user is an agent's request.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "claude-desktop",
+          "kind": "mcpAgent",
+          "requestSend": true
+        },
+        "reason": "Reply drafted by the assistant"
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "reason",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "reason": "Reply drafted by the assistant",
+        "requestedBy": "claude-desktop",
+        "requestedDraftHash": "e4b2c7058764f37b585bafc409beaaef844b2b93e22b346cfea41ffcfeb18e25",
+        "riskFlags": [
+          "agent_requested_send"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "cli-actor",
+      "doc": "A CLI actor isn't the user.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "plainpost-cli",
+          "kind": "cli",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "plainpost-cli",
+        "requestedDraftHash": "e4b2c7058764f37b585bafc409beaaef844b2b93e22b346cfea41ffcfeb18e25",
+        "riskFlags": [
+          "agent_requested_send"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "system-actor",
+      "doc": "A system actor isn't the user.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "plainpost-service",
+          "kind": "system",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "plainpost-service",
+        "requestedDraftHash": "e4b2c7058764f37b585bafc409beaaef844b2b93e22b346cfea41ffcfeb18e25",
+        "riskFlags": [
+          "agent_requested_send"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "not-allowed",
+      "doc": "An actor without requestSend is refused.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "reader-agent",
+          "kind": "mcpAgent",
+          "requestSend": false
+        }
+      },
+      "expect": {
+        "refused": "permission_denied"
+      }
+    },
+    {
+      "id": "user-not-allowed",
+      "doc": "The permission decides, not the kind.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": false
+        }
+      },
+      "expect": {
+        "refused": "permission_denied"
+      }
+    },
+    {
+      "id": "ai-body",
+      "doc": "An AI-written body.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": true,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "73f86e53baae802e239ff85e95d803070f7eec981e6c4099be6bdba86ce3800a",
+        "riskFlags": [
+          "ai_generated_body"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "bcc",
+      "doc": "A Bcc recipient.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [
+            "hidden@example.com"
+          ],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "fd794987622fdddd198aad6d71fe6cb8afc48c799df7d311581f74d0fc78c724",
+        "riskFlags": [
+          "bcc_present"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "empty-subject",
+      "doc": "An empty subject.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "321b2fd134570bf5394006436325547658c4c15d75a1128d140ddc434058a8e0",
+        "riskFlags": [
+          "empty_subject"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "blank-subject",
+      "doc": "Whitespace and newlines only is empty.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": " \t\r\n ",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "92c92b412ab017360fe905d63ac7a230ae56c7001868e3bcf0aaee7b641fa592",
+        "riskFlags": [
+          "empty_subject"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "nbsp-subject",
+      "doc": "A no-break space is whitespace.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": " ",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "26ac5b6a7cdb46ed994a25d22bbf84d3578160094201c1fba8c9c67623bcf41f",
+        "riskFlags": [
+          "empty_subject"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "ideographic-space-subject",
+      "doc": "U+3000 is whitespace.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "　",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "5416905a96e6b0974ce7d5dd3dd5e7649529401d5152541f80ddf0f2a7c04d14",
+        "riskFlags": [
+          "empty_subject"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "zero-width-subject",
+      "doc": "Foundation counts U+200B as whitespace too: empty.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "​",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "88d2907317ec7cb1a7862aef789c682cf336beb23de5ea47a81b37cf00f431b6",
+        "riskFlags": [
+          "empty_subject"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "five-recipients",
+      "doc": "Five recipients aren't many.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "a@example.com",
+            "b@example.com",
+            "c@example.com"
+          ],
+          "cc": [
+            "d@example.com"
+          ],
+          "bcc": [
+            "e@example.com"
+          ],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "a5e347ad8aacb6697025e618d058f36bcec83b559f0b247c71d1c03cedaa226a",
+        "riskFlags": [
+          "bcc_present"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "six-recipients",
+      "doc": "Six are many, across To, Cc and Bcc.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "a@example.com",
+            "b@example.com",
+            "c@example.com"
+          ],
+          "cc": [
+            "d@example.com",
+            "f@example.com"
+          ],
+          "bcc": [
+            "e@example.com"
+          ],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "7ed03e0a33b3a711b2a2f1f59a1692d6cb08ed16c6ade3268e80a5cdb371d11e",
+        "riskFlags": [
+          "bcc_present",
+          "many_recipients"
+        ],
+        "riskScore": 30,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "attachment",
+      "doc": "An attachment.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": [
+            {
+              "id": "att1",
+              "filename": "notes.txt",
+              "mimeType": "text/plain",
+              "data": "aGk="
+            }
+          ]
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "34b9ba4a02957f8aef87e23fef0e204139540fce9de3c3e5f8c44236bfc5e069",
+        "riskFlags": [
+          "attachment_present"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "https-link",
+      "doc": "An https link is suspicious.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "See https://example.com/x",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "98eefe725881c6da7dda99b41cadfba013ba1133528812f2182dca3e24c4ad88",
+        "riskFlags": [
+          "suspicious_link"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "http-uppercase",
+      "doc": "Matching folds case.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Visit HTTP://EXAMPLE.COM",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "dafeeaf30e446706cd2653351ed0ddf1283306301c53e8774126d9bbe6b5b015",
+        "riskFlags": [
+          "suspicious_link"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "punycode",
+      "doc": "An xn-- label is suspicious.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Go to xn--80ak6aa92e.com",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "b70d148a53938013f789b01f67f2c61a10483515e4cfc4dd29cbca2b7fb27cd6",
+        "riskFlags": [
+          "suspicious_link"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "at-http",
+      "doc": "@http is suspicious.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "user@http",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "462d4756d6bf563f354585a61e3ab90ddd6f4e596f109b0fad6e40d47f417ee6",
+        "riskFlags": [
+          "suspicious_link"
+        ],
+        "riskScore": 15,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "bare-domain",
+      "doc": "A bare domain isn't a link.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "See example.com",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": []
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "47d56153609aad798a5fc6ef4da8c27f50b1f1f057c59f853b5001b8c68feda7",
+        "riskFlags": [],
+        "riskScore": 0,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "link-only-in-markdown",
+      "doc": "Only the plain body is read.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "See the page",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": [],
+          "bodyMarkdown": "See [the page](https://example.com)"
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "b9ee69300f1fd16dfabec3dc45653fd664d15a1bf4cf755f0f8f0d290420a4e0",
+        "riskFlags": [],
+        "riskScore": 0,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "everything",
+      "doc": "Every flag at once: 7 × 15 caps at 100.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "a@example.com",
+            "b@example.com",
+            "c@example.com",
+            "d@example.com",
+            "e@example.com"
+          ],
+          "cc": [],
+          "bcc": [
+            "f@example.com"
+          ],
+          "subject": " ",
+          "bodyPlain": "https://example.com",
+          "createdBy": "local-user",
+          "aiGenerated": true,
+          "attachments": [
+            {
+              "id": "att1",
+              "filename": "a.pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0="
+            }
+          ]
+        },
+        "actor": {
+          "id": "claude-desktop",
+          "kind": "mcpAgent",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "claude-desktop",
+        "requestedDraftHash": "82cf9c208d418241b8ee1c94b9bd1d08f8b8f347c0190e51ab43ec666d2cf88a",
+        "riskFlags": [
+          "agent_requested_send",
+          "ai_generated_body",
+          "bcc_present",
+          "empty_subject",
+          "many_recipients",
+          "attachment_present",
+          "suspicious_link"
+        ],
+        "riskScore": 100,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "six-flags",
+      "doc": "Six flags score 90.",
+      "input": {
+        "draft": {
+          "id": "drf_vector",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [
+            "f@example.com"
+          ],
+          "subject": "",
+          "bodyPlain": "https://example.com",
+          "createdBy": "local-user",
+          "aiGenerated": true,
+          "attachments": [
+            {
+              "id": "att1",
+              "filename": "a.pdf",
+              "mimeType": "application/pdf",
+              "data": "JVBERi0="
+            }
+          ]
+        },
+        "actor": {
+          "id": "claude-desktop",
+          "kind": "mcpAgent",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_vector",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_vector",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "claude-desktop",
+        "requestedDraftHash": "38ba78257ef30826ba35a6909492a721265f72b5a24e54c66de54e74bca4ee9f",
+        "riskFlags": [
+          "agent_requested_send",
+          "ai_generated_body",
+          "bcc_present",
+          "empty_subject",
+          "attachment_present",
+          "suspicious_link"
+        ],
+        "riskScore": 90,
+        "status": "pending"
+      }
+    },
+    {
+      "id": "reply-draft",
+      "doc": "A reply's threading fields go into the hash, not the flags.",
+      "input": {
+        "draft": {
+          "id": "drf_browser_1",
+          "accountID": "acc_vector",
+          "from": "me@example.com",
+          "to": [
+            "you@example.com"
+          ],
+          "cc": [],
+          "bcc": [],
+          "subject": "Lunch on Friday",
+          "bodyPlain": "Shall we meet at noon?",
+          "createdBy": "local-user",
+          "aiGenerated": false,
+          "attachments": [],
+          "sourceThreadID": "thr_1",
+          "inReplyTo": "<a@example.com>",
+          "references": [
+            "<z@example.com>",
+            "<a@example.com>"
+          ],
+          "recipientNames": {
+            "you@example.com": "You"
+          },
+          "bodyMarkdown": "Shall we *meet* at noon?"
+        },
+        "actor": {
+          "id": "local-user",
+          "kind": "user",
+          "requestSend": true
+        }
+      },
+      "expect": {
+        "draftID": "drf_browser_1",
+        "expiresAfterSeconds": 86400,
+        "id": "srq_drf_browser_1",
+        "payloadKeys": [
+          "draftID",
+          "expiresAt",
+          "id",
+          "requestedBy",
+          "requestedDraftHash",
+          "riskFlags",
+          "riskScore",
+          "status"
+        ],
+        "requestedBy": "local-user",
+        "requestedDraftHash": "31d8d9cae96091c59e034be1d1fb350f80fd88620c41a6374cf7f43ae3985511",
+        "riskFlags": [],
+        "riskScore": 0,
+        "status": "pending"
+      }
+    }
+  ]
+}

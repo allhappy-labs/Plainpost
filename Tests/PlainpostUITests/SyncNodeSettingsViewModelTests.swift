@@ -69,14 +69,4 @@ final class SyncNodeSettingsViewModelTests: XCTestCase {
         XCTAssertFalse(model.secretFreeDescription.contains("clientSecret"))
         XCTAssertFalse(model.secretFreeDescription.contains("authorizationCode"))
     }
-
-    @MainActor
-    func testNodeSettingsOwnsProviderOnboardingAction() {
-        var connectCount = 0
-        let model = SyncNodeSettingsViewModel(connectProvider: { connectCount += 1 })
-
-        XCTAssertTrue(model.canConnectProvider)
-        model.connectProvider()
-        XCTAssertEqual(connectCount, 1)
-    }
 }

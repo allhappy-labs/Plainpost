@@ -77,18 +77,6 @@ struct SiteIconFetcher: Sendable {
     }
 }
 
-private final class SiteIconRedirectBlockingDelegate: NSObject, URLSessionTaskDelegate {
-    func urlSession(
-        _ session: URLSession,
-        task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
-    }
-}
-
 private final class URLSessionSiteIconHTTPClient: NSObject, SiteIconHTTPClient, @unchecked Sendable {
     private let session: URLSession
 
@@ -96,7 +84,7 @@ private final class URLSessionSiteIconHTTPClient: NSObject, SiteIconHTTPClient, 
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: configuration, delegate: SiteIconRedirectBlockingDelegate(), delegateQueue: nil)
+        session = URLSession(configuration: configuration, delegate: RedirectBlockingDelegate(), delegateQueue: nil)
         super.init()
     }
 

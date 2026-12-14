@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import XCTest
 import PlainpostAI
@@ -20,24 +22,63 @@ final class PlainpostRootViewTests: XCTestCase {
         XCTAssertTrue(app.contains(".notificationPermission("))
     }
 
-    func testAskMailBatchArchiveKeepsUnrelatedSelection() {
-        XCTAssertFalse(MessageActionController.archiveClearsSelection(
-            origin: .askMailBatch, selectedMessageID: "open", mutatedMessageID: "other"))
-        XCTAssertFalse(MessageActionController.archiveClearsSelection(
-            origin: .askMailBatch, selectedMessageID: nil, mutatedMessageID: "other"))
-        XCTAssertTrue(MessageActionController.archiveClearsSelection(
-            origin: .askMailBatch, selectedMessageID: "open", mutatedMessageID: "open"))
-        XCTAssertTrue(MessageActionController.archiveClearsSelection(
-            origin: .mailbox, selectedMessageID: "open", mutatedMessageID: "other"))
-    }
+    #if os(macOS)
+    /// While onboarding shows its pages the window is onboarding, not the mail shell; when it
+    /// finishes, the shell appears.
+    func testRootShowsOnboardingInsteadOfShellWhilePages() async throws {
+        let suite = "root-onboarding-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var hasAccounts = false
+        let onboarding = OnboardingModel(defaults: defaults, hasAccounts: { hasAccounts })
+        onboarding.start()
+        var inputs = PlainpostRootView.Inputs(settingsSection: nil, destination: nil, viewModel: .designPreview())
+        inputs.onboarding = onboarding
+        let root = PlainpostRootView(session: MailSession.make(viewModel: .designPreview()), inputs: inputs)
+        let host = AcceptanceHost(root, size: NSSize(width: 1_200, height: 800))
+        defer { host.close() }
 
-    func testSecurityPrivacySettingsReceivesAccountSession() throws {
-        let session = AccountSessionViewModel(prepareSession: { _ in .active })
+        let welcome = await host.waitFor(seconds: 4) { $0.contains { HostedAX.identifier($0) == "onboarding.welcome.start" } }
+        XCTAssertTrue(welcome, host.axDump().joined(separator: "\n"))
+        XCTAssertNil(host.element(identifier: "shell.rail.mail"), "no mail shell behind onboarding")
+
+        try await host.press(identifier: "onboarding.welcome.start")
+        let addEmail = await host.waitFor(seconds: 4) { elements in
+            ["setup.provider.google", "setup.provider.microsoft", "setup.provider.other", "onboarding.back", "onboarding.dots"].allSatisfy { id in elements.contains { HostedAX.identifier($0) == id } }
+        }
+        XCTAssertTrue(addEmail, host.axDump().joined(separator: "\n"))
+        XCTAssertEqual(onboarding.step, .addEmail)
+        XCTAssertNil(host.element(identifier: "onboarding.skip"), "Add your email can't be skipped")
+        XCTAssertNil(host.element(identifier: "onboarding.addEmail.continue"), "no Continue without an account")
+
+        // An account appears (the store's account change reaches the gate).
+        hasAccounts = true
+        onboarding.accountsChanged()
+        try await host.press(identifier: "onboarding.back")
+        try await host.press(identifier: "onboarding.welcome.start")
+        let continues = await host.waitFor(seconds: 4) { $0.contains { HostedAX.identifier($0) == "onboarding.addEmail.continue" } }
+        XCTAssertTrue(continues, host.axDump().joined(separator: "\n"))
+        try await host.press(identifier: "onboarding.addEmail.continue")
+        XCTAssertEqual(onboarding.step, .ai)
+        let skip = await host.waitFor(seconds: 4) { $0.contains { HostedAX.identifier($0) == "onboarding.skip" } }
+        XCTAssertTrue(skip, host.axDump().joined(separator: "\n"))
+
+        onboarding.finish()
+        let shell = await host.waitFor(seconds: 6) { elements in
+            elements.contains { HostedAX.identifier($0) == "shell.rail.mail" }
+                && !elements.contains { HostedAX.identifier($0)?.hasPrefix("onboarding.") == true }
+        }
+        XCTAssertTrue(shell, host.axDump().joined(separator: "\n"))
+    }
+    #endif
+
+    func testSettingsReceivesTheDeviceAccount() throws {
+        let session = DeviceAccountModel()
         let root = PlainpostRootView(
             viewModel: .designPreview(),
-            accountSessionModel: session,
+            deviceAccount: session,
             initialDestination: .settings,
-            initialSettingsSection: .plainpostAccount
+            initialSettingsSection: .syncNode
         )
 
         let mailSession = try XCTUnwrap(
@@ -45,10 +86,11 @@ final class PlainpostRootViewTests: XCTestCase {
                 $0.label == "_session"
             }?.value as? StateObject<MailSession>
         ).wrappedValue
-        let stored = try XCTUnwrap(mailSession.accountSessionModel)
+        let stored = try XCTUnwrap(mailSession.deviceAccount)
         XCTAssertTrue(stored === session)
     }
 
+    #if os(macOS)
     func testSettingsWindowLanguageChangeImmediatelyResetsExistingReaderTranslation() async {
         let languageSettings = TranslationLanguageSettingsViewModel(
             options: [
@@ -104,6 +146,7 @@ final class PlainpostRootViewTests: XCTestCase {
             readerTranslationIdentity
         )
     }
+    #endif
 
     func testProviderAndLanguageChangesKeepTranslationConfigurationScoped() async {
         let message = ThreadMessageModel(
@@ -304,95 +347,6 @@ final class PlainpostRootViewTests: XCTestCase {
         )
     }
 
-    func testDesignPreviewForcesFocusedModeAndHonorsTypedBundleRoute() throws {
-        let defaults = UserDefaults.standard
-        let key = PlainpostMailboxInitialPresentation.persistedModeKey
-        let priorValue = defaults.object(forKey: key)
-        defer {
-            if let priorValue {
-                defaults.set(priorValue, forKey: key)
-            } else {
-                defaults.removeObject(forKey: key)
-            }
-        }
-
-        for persistedMode in [
-            InboxDisplayMode.simpleList,
-            .unreadCards,
-        ] {
-            defaults.set(
-                persistedMode.rawValue,
-                forKey: key
-            )
-            let presentation = PlainpostMailboxInitialPresentation.designPreview(
-                mode: .focusedList,
-                smartInboxBundle: .newsletters
-            )
-
-            XCTAssertEqual(presentation.mode, .focusedList)
-            XCTAssertEqual(
-                presentation.context,
-                .smartInboxBundle(.newsletters)
-            )
-            let root = PlainpostRootView(
-                viewModel: .designPreview(),
-                aiAssistant: .designPreview(),
-                initialInboxMode: .focusedList,
-                initialSmartInboxBundle: .newsletters,
-                designNow: Date(timeIntervalSince1970: 1)
-            )
-            XCTAssertEqual(
-                try selectedInboxMode(in: root),
-                .focusedList
-            )
-            XCTAssertEqual(
-                try mailboxNavigation(in: root).route,
-                .list(.smartInboxBundle(.newsletters))
-            )
-        }
-    }
-
-    func testProductionPresentationStillUsesPersistedInboxMode() throws {
-        let defaults = UserDefaults.standard
-        let key = PlainpostMailboxInitialPresentation.persistedModeKey
-        let priorValue = defaults.object(forKey: key)
-        defer {
-            if let priorValue {
-                defaults.set(priorValue, forKey: key)
-            } else {
-                defaults.removeObject(forKey: key)
-            }
-        }
-
-        for persistedMode in [
-            InboxDisplayMode.simpleList,
-            .unreadCards,
-        ] {
-            defaults.set(
-                persistedMode.rawValue,
-                forKey: key
-            )
-            let presentation = PlainpostMailboxInitialPresentation.production(
-                destination: .smartInbox,
-                requestedMode: nil,
-                persistedMode: defaults.string(forKey: key),
-                fallbackMode: .focusedList
-            )
-            let root = PlainpostRootView(viewModel: .designPreview())
-
-            XCTAssertEqual(presentation.mode, persistedMode)
-            XCTAssertEqual(
-                presentation.context,
-                .mailbox(destination: .smartInbox, mode: persistedMode)
-            )
-            XCTAssertEqual(try selectedInboxMode(in: root), persistedMode)
-            XCTAssertEqual(
-                try mailboxNavigation(in: root).route,
-                .list(.mailbox(destination: .smartInbox, mode: persistedMode))
-            )
-        }
-    }
-
     func testDesignPreviewCanSelectARealListRowWithoutOpeningTheReader() {
         let listSelection = PlainpostDesignPreviewMailboxSelection.resolve(
             initialReaderMessageID: nil,
@@ -431,6 +385,7 @@ final class PlainpostRootViewTests: XCTestCase {
         )
     }
 
+    #if os(macOS)
     func testMailMessageListRowConsumesTargetedPreviewHoverOverride() throws {
         let row = MessageRowModel(
             id: "message-hovered",
@@ -469,10 +424,87 @@ final class PlainpostRootViewTests: XCTestCase {
         XCTAssertNotEqual(
             targeted,
             untargeted,
-            "The actual row must consume the environment override and render quick actions only for its ID."
+            "The actual row must consume the environment override and render its Archive/Snooze/Star hover bar (MailboxRowHoverActionBar) only for its ID."
         )
     }
+    #endif
 
+    #if os(macOS)
+    /// Under ⌘K (or any palette) the hovered row shows no actions: the r2 capture had ✓ ⏱ ☆
+    /// on the Priya row behind the palette. A selected row shows its resting state anyway.
+    func testAPaletteOverTheListHidesTheHoveredRowsActions() throws {
+        let row = MessageRowModel(
+            id: "message-focused", sender: "sender@example.com", subject: "S", preview: "P",
+            category: .personal, categoryLabel: "Personal", isUnread: true, isPinned: false,
+            dateLabel: "10:24", actions: MessageRowActionModel.defaultActions(isUnread: true)
+        )
+        func pixels(_ overrides: MailAccessibilityPreviewOverrides, selected: Bool) throws -> NSBitmapImageRep {
+            let renderer = ImageRenderer(
+                content: MailMessageListRow(
+                    row: row, selected: selected, widthClass: .wide, mailActions: .preview(),
+                    performMessageAction: { _, _ in }
+                )
+                .environment(\.mailAccessibilityPreviewOverrides, overrides)
+                // Pinned, so no render reads the machine: the selected fill is a dynamic color.
+                .environment(\.colorScheme, .light)
+                .frame(width: 1_000, height: 36)
+            )
+            renderer.scale = 1
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        }
+        let covered = MailAccessibilityPreviewOverrides(hoveredMailboxRowID: row.id).suppressingRowHover()
+        XCTAssertTrue(covered.suppressesRowHover)
+        XCTAssertFalse(MailAccessibilityPreviewOverrides(hoveredMailboxRowID: row.id).suppressesRowHover)
+        let hovered = try pixels(MailAccessibilityPreviewOverrides(hoveredMailboxRowID: row.id), selected: true)
+        let underPalette = try pixels(covered, selected: true)
+        // At rest: the pointer on another row, stated rather than read from the live hover
+        // (`onHover`), which every other render here overrides.
+        let resting = try pixels(MailAccessibilityPreviewOverrides(hoveredMailboxRowID: "another-row"), selected: true)
+        let slot = Int(MailboxListMetrics.trailingActionSlotWidth)
+        let actions = (1_000 - 12 - slot)..<(1_000 - 12)
+        func differs(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Bool {
+            RenderedRowPixels.differ(a, b, columns: actions, rows: 0..<36)
+        }
+        // All three rows are selected (the same fill): only the actions come and go.
+        XCTAssertTrue(differs(hovered, underPalette), "the hovered row's actions go while a palette covers the list")
+        XCTAssertFalse(differs(resting, underPalette), "under the palette the row shows its resting state")
+    }
+
+    func testTargetedHoverShowsTheActionsInPlaceOfTheTime() throws {
+        let row = MessageRowModel(
+            id: "message-hovered", sender: "sender@example.com", subject: "S", preview: "P",
+            category: .personal, categoryLabel: "Personal", isUnread: true, isPinned: false,
+            dateLabel: "10:24", actions: MessageRowActionModel.defaultActions(isUnread: true)
+        )
+        func pixels(hovered: String) throws -> NSBitmapImageRep {
+            let renderer = ImageRenderer(
+                content: MailMessageListRow(
+                    // Selected in both: an unselected row under the pointer also gets the
+                    // hover fill across its width, which is meant to change; the selected fill
+                    // is the same either way, so only the slot's content can differ.
+                    row: row, selected: true, widthClass: .wide, mailActions: .preview(),
+                    performMessageAction: { _, _ in }
+                )
+                .mailAccessibilityPreview(hoveredMailboxRowID: hovered)
+                .frame(width: 1_000, height: 36)
+            )
+            renderer.scale = 1
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        }
+        let on = try pixels(hovered: row.id)
+        let off = try pixels(hovered: "another")
+        func differs(_ xs: Range<Int>) -> Bool {
+            RenderedRowPixels.differ(on, off, columns: xs, rows: 0..<36)
+        }
+        // The actions take the state slot (star and time) at the trailing edge; the count lane
+        // and everything left of it stay put.
+        let slot = Int(MailboxListMetrics.trailingActionSlotWidth)
+        XCTAssertTrue(differs((1_000 - 12 - slot)..<(1_000 - 12)), "MailboxRowHoverActionBar shows in the state slot")
+        XCTAssertFalse(differs(0..<(1_000 - 12 - slot - 2)), "nothing left of the state slot changes")
+    }
+    #endif
+
+    #if os(macOS)
     func testMailMessageListRowConsumesTargetedReadStateHoverOverride() throws {
         let row = MessageRowModel(
             id: "read-state-hovered",
@@ -494,7 +526,9 @@ final class PlainpostRootViewTests: XCTestCase {
                     selected: false,
                     widthClass: .wide,
                     mailActions: .preview(),
-                    performMessageAction: { _, _ in }
+                    performMessageAction: { _, _ in },
+                    // A row that shows the read state previews its toggle's hover.
+                    showsReadState: true
                 )
                 .mailAccessibilityPreview(
                     hoveredReadStateMessageID: hoveredReadStateMessageID
@@ -510,12 +544,17 @@ final class PlainpostRootViewTests: XCTestCase {
             hoveredReadStateMessageID: "another-message"
         )
 
-        XCTAssertNotEqual(
+        // The Mac row leads with a plain read dot (`MailboxUnreadDot`), not the read-state
+        // toggle: U and the row's menu mark read or unread, so a targeted read-state hover has
+        // no eye preview to draw and the row renders the same.
+        XCTAssertEqual(
             targeted,
             untargeted,
-            "Only the targeted read-state control should render its direct-hover eye preview."
+            "the Mac's read dot is not a hover control"
         )
+        XCTAssertTrue(MailboxListMetrics.showsReadDot, "the Mac's rows lead with the read dot's gutter; there is no avatar")
     }
+    #endif
 
     func testUnavailableAIGenerationSkipsAutomaticSmartInboxRefresh() {
         XCTAssertFalse(
@@ -548,6 +587,9 @@ final class PlainpostRootViewTests: XCTestCase {
     }
 
     func testMailboxUsesTwoColumnsWhileUtilitiesKeepThree() {
+        #if os(macOS)
+        XCTAssertEqual(PlainpostRootWorkspacePresentation.resolve(for: .scheduledMail), .sidebarAndWorkspace, "one list across the work area")
+        #endif
         XCTAssertEqual(
             PlainpostRootWorkspacePresentation.resolve(for: .mailbox),
             .sidebarAndWorkspace
@@ -556,17 +598,164 @@ final class PlainpostRootViewTests: XCTestCase {
             PlainpostRootWorkspacePresentation.resolve(for: .settings),
             .sidebarContentAndDetail
         )
+        #if os(macOS)
+        XCTAssertEqual(PlainpostRootWorkspacePresentation.resolve(for: .approvalQueue), .sidebarAndWorkspace,
+                       "the requests and the review in the mail shell's work area")
+        #else
         XCTAssertEqual(
             PlainpostRootWorkspacePresentation.resolve(for: .approvalQueue),
             .sidebarContentAndDetail
         )
+        #endif
+    }
+
+    /// On the Mac both layouts lead with the shell's rail-and-drawer column, and the floating
+    /// drawer opens over the mail (the workspace, or the utilities' content column).
+    func testMacSplitViewsLeadWithTheShellSidebar() throws {
+        let source = try rootViewSource()
+        let start = try XCTUnwrap(source.range(of: "private func mailboxSplitView(viewModel: InboxViewModel)"))
+        let end = try XCTUnwrap(source.range(of: "private var shellLayout: MailShellLayout", range: start.upperBound..<source.endIndex))
+        let split = String(source[start.upperBound..<end.lowerBound])
+        // The mailbox's stack draws the rail's chrome itself (`drawsChrome: true`); the
+        // utilities' split view leaves it to the sidebar column.
+        XCTAssertEqual(split.components(separatedBy: "shellSidebar(viewModel: viewModel, drawsChrome: true)").count - 1, 1,
+                       "the mailbox's stack starts with the shell sidebar")
+        XCTAssertEqual(split.components(separatedBy: "shellSidebar(viewModel: viewModel)").count - 1, 1,
+                       "the utilities' three columns start with the shell sidebar")
+        XCTAssertEqual(split.components(separatedBy: ".mailDrawerOverlay(isPresented: drawerOverlayPresentation").count - 1, 2,
+                       "the floating drawer opens over the mail in both layouts")
+        // The mailbox's window stack: the drawer lies over the rail and pushes the mail aside
+        // (narrowed, undimmed); the utilities' content column keeps the overlay drawer.
+        XCTAssertEqual(split.components(separatedBy: ".mailDrawerOverlay(isPresented: drawerOverlayPresentation, pushes: true").count - 1, 1)
+        XCTAssertEqual(split.components(separatedBy: ".mailDrawerOverlay(isPresented: drawerOverlayPresentation)").count - 1, 1)
+        XCTAssertEqual(split.components(separatedBy: ".modifier(shellTracking)").count - 1, 2)
+        XCTAssertEqual(split.components(separatedBy: ".modifier(accountScopeTracking)").count - 1, 2)
+        XCTAssertTrue(source.contains("""
+                MailDrawer(pinnedButTooNarrow: drawerPinned && !shellLayout.showsPinnedDrawer) {
+                    mailboxSidebar(viewModel: viewModel)
+                }
+        """), "the drawer holds the account directory's contents, fed by the scheduled and snoozed hosts")
+        let toggle = try XCTUnwrap(source.range(of: "private func toggleDrawer()"))
+        XCTAssertTrue(source[toggle.upperBound...].prefix(400).contains("MailShellLayout.drawerToggleAction("),
+                      "⌘⌥S follows MailShellLayout.drawerToggleAction")
+        // On the Mac the account directory fills the drawer with the switcher and the scope's
+        // sections; the iPad keeps PlainpostSidebar.
+        let directory = try XCTUnwrap(source.range(of: "private func accountSidebar(viewModel: InboxViewModel"))
+        let directoryBody = source[directory.upperBound...].prefix(500)
+        XCTAssertTrue(directoryBody.contains("""
+                    #if os(macOS)
+                    // The Mac shell's drawer: the account switcher and the scope's mailboxes.
+                    accountDrawer(viewModel: viewModel, scheduled: scheduled, accounts: sections)
+                    #else
+                    PlainpostSidebar(
+        """))
+        XCTAssertFalse(source.contains("inShellDrawer"))
+        XCTAssertTrue(source.contains("MailDrawerList("))
+    }
+
+    /// The rail's Mail returns to the last mail selection (folder and account Starred included)
+    /// through `MailDrawerModel.railMailReturn`, so an account scope survives a Calendar trip.
+    func testRailMailReturnsToTheLastSelectionInTheScope() throws {
+        let source = try rootViewSource()
+        let rail = try XCTUnwrap(source.range(of: "private func selectRailItem(_ item: MailRailItem)"))
+        let body = source[rail.upperBound...].prefix(1_200)
+        XCTAssertTrue(body.contains("MailDrawerModel.railMailReturn("))
+        XCTAssertTrue(body.contains("selectDrawerItem("))
+        XCTAssertFalse(source.contains("railMailDestination"))
+        let thread = try XCTUnwrap(source.range(of: "private func returnToThread(_ context: ThreadCalendarReturn)"))
+        XCTAssertTrue(source[thread.upperBound...].prefix(700).contains("mailbox.restoreRowsSource("))
+    }
+
+    /// ⌃0 to ⌃9 choose the account scope, which each window keeps; search looks in the scope's
+    /// account.
+    func testAccountShortcutsChooseTheWindowsScope() throws {
+        let source = try rootViewSource()
+        XCTAssertTrue(source.contains("@SceneStorage(\"Mail.accountScope\") private var accountScopeRawValue = MailAccountScope.all.rawValue"))
+        let start = try XCTUnwrap(source.range(of: "private func handleAppCommand(_ command: PlainpostAppCommand?)"))
+        let body = source[start.upperBound...].prefix(1_400)
+        XCTAssertTrue(body.contains("""
+                        if let index = command.accountShortcutIndex,
+                           let scope = MailAccountScope.forShortcut(index, accounts: session.directory.sections.map(\\.id)) {
+                            selectAccountScope(scope)
+                        }
+        """))
+        let select = try XCTUnwrap(source.range(of: "private func selectAccountScope(_ scope: MailAccountScope)"))
+        let selectBody = source[select.upperBound...].prefix(500)
+        XCTAssertTrue(selectBody.contains("accountScopeRawValue = scope.rawValue"))
+        XCTAssertTrue(selectBody.contains("notificationAccountInboxScope = nil"))
+        XCTAssertTrue(selectBody.contains("MailDrawerModel.inbox("))
+        let search = try XCTUnwrap(source.range(of: "private var searchAccountScope: [AccountID]"))
+        XCTAssertTrue(source[search.upperBound...].prefix(300).contains("if let accountID = currentAccountScope.accountID { return [accountID] }"))
+    }
+
+    /// The shell's commands act only in the key mailbox window, since every window receives them.
+    func testWindowScopedCommandsActOnlyInTheKeyMailboxWindow() throws {
+        let source = try rootViewSource()
+        let start = try XCTUnwrap(source.range(of: "private func handleAppCommand(_ command: PlainpostAppCommand?)"))
+        let body = source[start.upperBound...].prefix(1_200)
+        XCTAssertTrue(body.contains("if command.isWindowScoped {"))
+        XCTAssertTrue(body.contains("guard mailWindowRef.window?.isKeyWindow == true else { return }"))
+        for command: PlainpostAppCommand in [.toggleDrawer, .toggleRightPanel, .allAccounts, .account9] {
+            XCTAssertTrue(command.isWindowScoped, "\(command)")
+        }
+        for command: PlainpostAppCommand in [.compose, .commandCenter, .focusSearch, .smartInbox, .approvalQueue, .settings] {
+            XCTAssertFalse(command.isWindowScoped, "\(command)")
+        }
+    }
+
+    /// ⌘2 "Agent Approvals" leaves the menu bar; ⌘K still opens it.
+    func testApprovalsLeaveTheNavigateMenu() throws {
+        let app = try String(contentsOfFile: #filePath.replacingOccurrences(
+            of: "Tests/PlainpostUITests/PlainpostRootViewTests.swift",
+            with: "Sources/PlainpostApp/PlainpostApp.swift"))
+        XCTAssertFalse(app.contains(#".keyboardShortcut("2""#))
+        XCTAssertFalse(app.contains("PlainpostAppCommand.approvalQueue.post()"))
+        let source = try rootViewSource()
+        XCTAssertTrue(source.contains("""
+                case "open_approval_queue":
+                    handleAppCommand(.approvalQueue)
+        """))
+    }
+
+    func testMenusOfferTheShellShortcuts() throws {
+        let app = try String(contentsOfFile: #filePath.replacingOccurrences(
+            of: "Tests/PlainpostUITests/PlainpostRootViewTests.swift",
+            with: "Sources/PlainpostApp/PlainpostApp.swift"))
+        XCTAssertTrue(app.contains("""
+                        Button(MailShellMenuState.foldersTitle(shellMenuState), systemImage: "sidebar.left") {
+                            PlainpostAppCommand.toggleDrawer.post()
+                        }
+                        .keyboardShortcut("s", modifiers: [.command, .option])
+        """))
+        XCTAssertTrue(app.contains("ForEach(PlainpostAppCommand.accountShortcuts, id: \\.self)"))
+        XCTAssertTrue(app.contains(#"Button(index == 0 ? "All Accounts" : "Account \(index)")"#))
+        XCTAssertTrue(app.contains(".keyboardShortcut(KeyEquivalent(Character(\"\\(index)\")), modifiers: [.control])"))
+        XCTAssertTrue(app.contains("""
+                        Button(MailShellMenuState.rightPanelTitle(shellMenuState), systemImage: "sidebar.right") {
+                            PlainpostAppCommand.toggleRightPanel.post()
+                        }
+                        .keyboardShortcut("0", modifiers: [.command, .option])
+        """))
+        XCTAssertTrue(app.contains("@FocusedValue(\\.mailShellMenuState) private var shellMenuState"))
+        // The hint strip's setting is app-wide, so the menu sets it whichever window is key.
+        XCTAssertTrue(app.contains("Toggle(\"Show Shortcut Hints\", isOn: $hintStripVisible)"))
+        XCTAssertTrue(app.contains("@AppStorage(\"Plainpost.hintStrip.visible\") private var hintStripVisible = true"))
+        XCTAssertEqual(HintStripContent.visibleStorageKey, "Plainpost.hintStrip.visible")
+        let root = try rootViewSource()
+        XCTAssertEqual(root.components(separatedBy: ".focusedSceneValue(\\.mailShellMenuState, shellMenuState)").count - 1, 2,
+                       "both Mac layouts publish the menu state")
+    }
+
+    private func rootViewSource() throws -> String {
+        try String(contentsOfFile: #filePath.replacingOccurrences(
+            of: "Tests/PlainpostUITests/PlainpostRootViewTests.swift",
+            with: "Sources/PlainpostUI/PlainpostRootView.swift"))
     }
 
     func testLateFailureDoesNotRestorePriorReaderAfterInterveningNavigation() {
         let optimistic = MailboxNavigationIntent(
             destination: .smartInbox,
-            mode: .focusedList,
-            route: .list(.smartInboxOverview),
+            route: .list(.mailbox(destination: .smartInbox)),
             selectedMessageID: nil,
             revision: 12
         )
@@ -575,20 +764,15 @@ final class PlainpostRootViewTests: XCTestCase {
         )
         let openedAnotherMessage = MailboxNavigationIntent(
             destination: .allInboxes,
-            mode: .simpleList,
             route: .reader(
                 messageID: "message-2",
-                returnContext: .mailbox(
-                    destination: .allInboxes,
-                    mode: .simpleList
-                )
+                returnContext: .mailbox(destination: .allInboxes)
             ),
             selectedMessageID: "message-2",
             revision: 13
         )
         let returnedToSameAppearance = MailboxNavigationIntent(
             destination: optimistic.destination,
-            mode: optimistic.mode,
             route: optimistic.route,
             selectedMessageID: optimistic.selectedMessageID,
             revision: 14
@@ -605,8 +789,7 @@ final class PlainpostRootViewTests: XCTestCase {
     func testUnchangedOptimisticNavigationAllowsFailureRecovery() {
         let optimistic = MailboxNavigationIntent(
             destination: .smartInbox,
-            mode: .focusedList,
-            route: .list(.smartInboxOverview),
+            route: .list(.mailbox(destination: .smartInbox)),
             selectedMessageID: nil,
             revision: 12
         )
@@ -836,18 +1019,11 @@ final class PlainpostRootViewTests: XCTestCase {
         XCTAssertFalse(coordinator.isActionInFlight)
     }
 
-    func testEveryListPresentationUsesTheActualContextMenuActionOrder() {
-        for presentation in [
-            MailMessageListColumn.ContentPresentation.flatList,
-            .unreadCards,
-            .triage,
-        ] {
-            XCTAssertEqual(
-                MailMessageListColumn.rowActionSurface(for: presentation).contextMenuActions,
-                [.archive, .readState, .flag, .move, .labels, .separator, .delete],
-                "\(presentation)"
-            )
-        }
+    func testTheListUsesTheActualContextMenuActionOrder() {
+        XCTAssertEqual(
+            MailMessageListRow.actionSurface.contextMenuActions,
+            [.archive, .notDone, .readState, .flag, .snooze, .move, .labels, .spam, .separator, .delete]
+        )
     }
 
     func testActualNativeRowPersistentAccessibilityUsesOnlyMessageModelFields() {
@@ -886,36 +1062,6 @@ final class PlainpostRootViewTests: XCTestCase {
         XCTAssertFalse(actualModelFields.contains("mailLabels"))
     }
 
-    private func selectedInboxMode(
-        in root: PlainpostRootView
-    ) throws -> InboxDisplayMode {
-        try XCTUnwrap(InboxDisplayMode(rawValue: mailbox(in: root).selectedInboxMode))
-    }
-
-    private func mailboxNavigation(
-        in root: PlainpostRootView
-    ) throws -> MailboxWorkspaceNavigationState {
-        try mailbox(in: root).mailboxNavigation
-    }
-
-    private func mailbox(
-        in root: PlainpostRootView
-    ) throws -> MailboxController {
-        let state = try XCTUnwrap(
-            Mirror(reflecting: root).children.first {
-                $0.label == "_mailbox"
-            }?.value as? StateObject<MailboxController>
-        )
-        return state.wrappedValue
-    }
-
-    func testLabelsDestinationRoutesDirectlyToLabelsSettings() {
-        XCTAssertEqual(PlainpostDestination.labels.workAreaKind, .settings)
-        XCTAssertEqual(PlainpostDestination.labels.settingsSection, .rulesLabels)
-        XCTAssertFalse(PlainpostDestination.labels.usesMailboxList)
-        XCTAssertFalse(PlainpostDestination.labels.showsThreadReader)
-    }
-
     func testLabelActionSurfaceSessionTracksMailboxDestinationOnly() {
         XCTAssertEqual(
             PlainpostRootView.messageLabelSurfaceDestination(for: .smartInbox),
@@ -926,27 +1072,11 @@ final class PlainpostRootViewTests: XCTestCase {
             PlainpostDestination.sent.rawValue
         )
         XCTAssertNil(PlainpostRootView.messageLabelSurfaceDestination(for: .settings))
-        XCTAssertNil(PlainpostRootView.messageLabelSurfaceDestination(for: .labels))
     }
 
     func testExistingDestinationBehaviorRemainsUnchanged() {
         XCTAssertEqual(PlainpostDestination.smartInbox.workAreaKind, .mailbox)
         XCTAssertEqual(PlainpostDestination.settings.workAreaKind, .settings)
-        XCTAssertNil(PlainpostDestination.smartInbox.settingsSection)
-        XCTAssertNil(PlainpostDestination.settings.settingsSection)
-    }
-
-    func testSelectingLabelsUtilityTransitionsRootIntoLabelsSettings() {
-        let transition = PlainpostRootDestinationTransition.resolve(
-            selectedDestination: .labels,
-            currentSettingsSection: .accounts,
-            isAccountSetupRequired: false
-        )
-
-        XCTAssertEqual(transition.destination, .labels)
-        XCTAssertEqual(transition.workAreaKind, .settings)
-        XCTAssertEqual(transition.settingsSection, .rulesLabels)
-        XCTAssertTrue(transition.dismissesSearch)
     }
 
     func testDeterministicLabelManagerPreviewCoversAccountAndEmptyStates() async {
@@ -1022,7 +1152,7 @@ final class PlainpostRootViewTests: XCTestCase {
     func testAnOpenFolderOnlyCoversItsOwnInboxForNotifications() {
         let all: Set<String> = ["home-token", "work-token"]
         let token: (String) -> String = { "\($0)-token" }
-        let list = MailboxWorkspaceRoute.list(.mailbox(destination: .allInboxes, mode: .focusedList))
+        let list = MailboxWorkspaceRoute.list(.mailbox(destination: .allInboxes))
         XCTAssertEqual(PlainpostRootView.visibleAccountInboxTokens(
             destination: .allInboxes, route: list, scopeAccountID: nil, folder: nil,
             allTokens: all, token: token), all)
@@ -1105,3 +1235,26 @@ private final class RootTranslationHandler: ThreadTranslationHandling, @unchecke
     }
 
 }
+
+#if os(macOS)
+/// Whether two renders of a row differ in a region, by what the row draws rather than by the last bit of a glyph's
+/// antialiasing. Text rasterized into `ImageRenderer` can come out one step (1/255) apart between two renders of the
+/// same text in one process, depending on what the process drew before: a full-suite or whole-class run had 3 such
+/// pixels in the action slot in about one run in three (the test alone never did), while a row's actions coming or
+/// going changes about 2,000 of them by up to 255. A channel counts as different past `tolerance` steps.
+enum RenderedRowPixels {
+    static func differ(
+        _ a: NSBitmapImageRep, _ b: NSBitmapImageRep, columns: Range<Int>, rows: Range<Int>, tolerance: Int = 8
+    ) -> Bool {
+        var p = [Int](repeating: 0, count: max(a.samplesPerPixel, b.samplesPerPixel))
+        var q = p
+        return columns.contains { x in
+            rows.contains { y in
+                a.getPixel(&p, atX: x, y: y)
+                b.getPixel(&q, atX: x, y: y)
+                return zip(p, q).contains { abs($0 - $1) > tolerance }
+            }
+        }
+    }
+}
+#endif

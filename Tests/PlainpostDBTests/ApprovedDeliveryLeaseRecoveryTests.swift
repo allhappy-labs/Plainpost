@@ -191,7 +191,6 @@ final class ApprovedDeliveryLeaseRecoveryTests: XCTestCase {
 /// PlainpostOperationRuntime; the DB tests do not depend on that module.
 private enum PlainpostBackgroundAgentJobPolicyKinds {
     static let all: Set<PlainpostOperationKind> = [
-        .inboxSync, .historicalSync, .approvedDelivery, .denySend,
-        .aiOperation, .searchRebuild, .mailboxFlag, .mailboxArchive,
+        .approvedDelivery, .denySend, .aiOperation,
     ]
 }

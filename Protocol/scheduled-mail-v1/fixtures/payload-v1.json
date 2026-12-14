@@ -1,0 +1,906 @@
+{
+  "kind": "scheduled-mail-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Node scheduled-job payloads both sides exchange: the mail job kinds, the scheduled_send, follow_up and bulk_mail payloads (canonical encode, decode, the Node's parked follow_up payload) and the payload bounds. Swift: Tests/PlainpostCoreTests/ScheduledMailVectorTests.swift (kind, encode, park, size, and the decode cases the Node accepts; a payload the Node refuses is never listed, and the app has no bulk_mail decoder). Go: Services/PlainpostGo/internal/node/scheduledmail/payload_vector_test.go (every case). The job-list wire itself (node-sync.scheduled-jobs-result.v1, its states) is pinned by node-sync-v1/fixtures/platform-v1.json. Since #46 a bulk_mail payload may hold 163840 bytes (every other kind 16384) and take mark_read and mark_unread; a size case names its kind (none: the 16384 cap every kind keeps). The Swift reader checks the sweep it writes and each kind's cap; a bulk_mail payload that names messages, and the split of one, are the core's since #46 (Go only).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "kind-scheduled-send",
+      "doc": "Send Later (and an Undo Send handed to the Node) is a job kind both sides know.",
+      "input": {
+        "op": "kind",
+        "kind": "scheduled_send"
+      },
+      "expect": {
+        "known": true
+      }
+    },
+    {
+      "id": "kind-follow-up",
+      "doc": "A follow-up reminder is a job kind both sides know.",
+      "input": {
+        "op": "kind",
+        "kind": "follow_up"
+      },
+      "expect": {
+        "known": true
+      }
+    },
+    {
+      "id": "kind-snooze-return",
+      "doc": "A snooze's return is a job kind both sides know (its payload is snooze-v1's).",
+      "input": {
+        "op": "kind",
+        "kind": "snooze_return"
+      },
+      "expect": {
+        "known": true
+      }
+    },
+    {
+      "id": "kind-bulk-mail",
+      "doc": "A large Done/Trash/Move or Get Me To Zero sweep is a job kind both sides know.",
+      "input": {
+        "op": "kind",
+        "kind": "bulk_mail"
+      },
+      "expect": {
+        "known": true
+      }
+    },
+    {
+      "id": "kind-mystery-job-unknown",
+      "doc": "A kind neither side runs is not a mail job kind: the app drops it from a listing.",
+      "input": {
+        "op": "kind",
+        "kind": "mystery_job"
+      },
+      "expect": {
+        "known": false
+      }
+    },
+    {
+      "id": "kind-is-case-sensitive",
+      "doc": "Kinds are case-sensitive.",
+      "input": {
+        "op": "kind",
+        "kind": "Scheduled_Send"
+      },
+      "expect": {
+        "known": false
+      }
+    },
+    {
+      "id": "send-encode-send-later",
+      "doc": "A Send Later payload: sorted keys, no undo_send, To and Cc as display data.",
+      "input": {
+        "op": "encode",
+        "kind": "scheduled_send",
+        "fields": {
+          "draftID": "drf_a",
+          "to": [
+            "Ada Lovelace <ada@x.test>",
+            "grace@x.test"
+          ],
+          "subject": "Plans",
+          "undoSend": false
+        }
+      },
+      "expect": {
+        "json": "{\"draft_id\":\"drf_a\",\"subject\":\"Plans\",\"to\":[\"Ada Lovelace <ada@x.test>\",\"grace@x.test\"]}",
+        "fields": {
+          "draftID": "drf_a",
+          "to": [
+            "Ada Lovelace <ada@x.test>",
+            "grace@x.test"
+          ],
+          "subject": "Plans",
+          "undoSend": false
+        }
+      }
+    },
+    {
+      "id": "send-encode-undo-send-with-pin",
+      "doc": "An Undo Send handed to the Node carries undo_send and the content pin (digest + revision).",
+      "input": {
+        "op": "encode",
+        "kind": "scheduled_send",
+        "fields": {
+          "draftID": "drf_a",
+          "to": [
+            "ada@x.test"
+          ],
+          "subject": "Plans",
+          "undoSend": true,
+          "draftDigest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+          "draftRevision": "12"
+        }
+      },
+      "expect": {
+        "json": "{\"draft_digest\":\"47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU\",\"draft_id\":\"drf_a\",\"draft_revision\":\"12\",\"subject\":\"Plans\",\"to\":[\"ada@x.test\"],\"undo_send\":true}",
+        "fields": {
+          "draftID": "drf_a",
+          "to": [
+            "ada@x.test"
+          ],
+          "subject": "Plans",
+          "undoSend": true,
+          "draftDigest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+          "draftRevision": "12"
+        }
+      }
+    },
+    {
+      "id": "send-encode-keeps-slashes-and-unicode",
+      "doc": "Slashes stay unescaped and non-ASCII stays UTF-8.",
+      "input": {
+        "op": "encode",
+        "kind": "scheduled_send",
+        "fields": {
+          "draftID": "drf_a",
+          "to": [
+            "Zoë <zoe@x.test>"
+          ],
+          "subject": "Q3/Q4 plans — résumé",
+          "undoSend": false
+        }
+      },
+      "expect": {
+        "json": "{\"draft_id\":\"drf_a\",\"subject\":\"Q3/Q4 plans — résumé\",\"to\":[\"Zoë <zoe@x.test>\"]}",
+        "fields": {
+          "draftID": "drf_a",
+          "to": [
+            "Zoë <zoe@x.test>"
+          ],
+          "subject": "Q3/Q4 plans — résumé",
+          "undoSend": false
+        }
+      }
+    },
+    {
+      "id": "send-decode-draft-id-only",
+      "doc": "The Node takes a payload with only a draft ID; its display data reads as empty.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"draft_id\":\"drf_a\"}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "draftID": "drf_a",
+          "to": [],
+          "subject": "",
+          "undoSend": false
+        }
+      }
+    },
+    {
+      "id": "send-decode-null-display-data",
+      "doc": "Null To and subject read as empty on both sides.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"draft_id\":\"drf_a\",\"to\":null,\"subject\":null}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "draftID": "drf_a",
+          "to": [],
+          "subject": "",
+          "undoSend": false
+        }
+      }
+    },
+    {
+      "id": "send-decode-ignores-unknown-keys",
+      "doc": "Unknown keys are ignored on both sides.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"draft_id\":\"drf_a\",\"node\":{\"state\":\"due\"},\"subject\":\"Plans\",\"to\":[\"ada@x.test\"]}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "draftID": "drf_a",
+          "to": [
+            "ada@x.test"
+          ],
+          "subject": "Plans",
+          "undoSend": false
+        }
+      }
+    },
+    {
+      "id": "send-decode-undo-send-false",
+      "doc": "undo_send false is a Send Later.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"draft_id\":\"drf_a\",\"subject\":\"\",\"to\":[],\"undo_send\":false}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "draftID": "drf_a",
+          "to": [],
+          "subject": "",
+          "undoSend": false
+        }
+      }
+    },
+    {
+      "id": "send-decode-rejects-missing-draft-id",
+      "doc": "The Node refuses a payload naming no draft.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"subject\":\"Plans\",\"to\":[\"ada@x.test\"]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "send-decode-rejects-padded-revision",
+      "doc": "A draft revision is a canonical decimal.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"draft_id\":\"drf_a\",\"draft_revision\":\"012\",\"subject\":\"\",\"to\":[]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "send-decode-rejects-short-digest",
+      "doc": "A content pin is 32 bytes of unpadded base64url.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"draft_digest\":\"abc\",\"draft_id\":\"drf_a\",\"subject\":\"\",\"to\":[]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "send-decode-rejects-non-string-subject",
+      "doc": "A subject that isn't a string is refused.",
+      "input": {
+        "op": "decode",
+        "kind": "scheduled_send",
+        "json": "{\"draft_id\":\"drf_a\",\"subject\":5,\"to\":[]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "follow-up-encode-device",
+      "doc": "A device's reminder payload: sorted keys, due false, To and subject as display data.",
+      "input": {
+        "op": "encode",
+        "kind": "follow_up",
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": true,
+          "sent": false,
+          "to": [
+            "ada@x.test"
+          ],
+          "subject": "Plans",
+          "due": false
+        }
+      },
+      "expect": {
+        "json": "{\"alerts\":true,\"draft_id\":\"drf_a\",\"due\":false,\"follow_up_id\":\"f1\",\"sent\":false,\"subject\":\"Plans\",\"to\":[\"ada@x.test\"]}",
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": true,
+          "sent": false,
+          "to": [
+            "ada@x.test"
+          ],
+          "subject": "Plans",
+          "due": false
+        }
+      }
+    },
+    {
+      "id": "follow-up-encode-remind-again-empty-display",
+      "doc": "Remind Again of a sent message with no display data still writes every key.",
+      "input": {
+        "op": "encode",
+        "kind": "follow_up",
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": false,
+          "sent": true,
+          "to": [],
+          "subject": "",
+          "due": false
+        }
+      },
+      "expect": {
+        "json": "{\"alerts\":false,\"draft_id\":\"drf_a\",\"due\":false,\"follow_up_id\":\"f1\",\"sent\":true,\"subject\":\"\",\"to\":[]}",
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": false,
+          "sent": true,
+          "to": [],
+          "subject": "",
+          "due": false
+        }
+      }
+    },
+    {
+      "id": "follow-up-decode-ids-only",
+      "doc": "The Node takes a payload with only its IDs: alerts, sent and due read as false.",
+      "input": {
+        "op": "decode",
+        "kind": "follow_up",
+        "json": "{\"follow_up_id\":\"f1\",\"draft_id\":\"drf_a\"}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": false,
+          "sent": false,
+          "to": [],
+          "subject": "",
+          "due": false
+        }
+      }
+    },
+    {
+      "id": "follow-up-decode-parked-due",
+      "doc": "A parked job's payload says due.",
+      "input": {
+        "op": "decode",
+        "kind": "follow_up",
+        "json": "{\"alerts\":true,\"draft_id\":\"drf_a\",\"follow_up_id\":\"f1\",\"sent\":true,\"due\":true}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": true,
+          "sent": true,
+          "to": [],
+          "subject": "",
+          "due": true
+        }
+      }
+    },
+    {
+      "id": "follow-up-decode-id-at-limit",
+      "doc": "A follow-up ID of 64 bytes is taken.",
+      "input": {
+        "op": "decode",
+        "kind": "follow_up",
+        "json": "{\"follow_up_id\":\"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"draft_id\":\"drf_a\",\"alerts\":false,\"sent\":true}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "followUpID": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "draftID": "drf_a",
+          "alerts": false,
+          "sent": true,
+          "to": [],
+          "subject": "",
+          "due": false
+        }
+      }
+    },
+    {
+      "id": "follow-up-decode-rejects-long-id",
+      "doc": "A follow-up ID over 64 bytes is refused.",
+      "input": {
+        "op": "decode",
+        "kind": "follow_up",
+        "json": "{\"follow_up_id\":\"fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\",\"draft_id\":\"drf_a\",\"alerts\":false,\"sent\":true}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "follow-up-decode-rejects-empty-id",
+      "doc": "An empty follow-up ID is refused.",
+      "input": {
+        "op": "decode",
+        "kind": "follow_up",
+        "json": "{\"follow_up_id\":\"\",\"draft_id\":\"drf_a\",\"alerts\":false,\"sent\":true}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "follow-up-decode-rejects-missing-draft",
+      "doc": "A reminder names its draft.",
+      "input": {
+        "op": "decode",
+        "kind": "follow_up",
+        "json": "{\"follow_up_id\":\"f1\",\"alerts\":false,\"sent\":true}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "follow-up-park-due",
+      "doc": "The Node parks a due reminder under a new job: its payload in Go field order, HTML characters escaped, due true; the app reads it back.",
+      "input": {
+        "op": "park",
+        "json": "{\"alerts\":true,\"draft_id\":\"drf_a\",\"due\":false,\"follow_up_id\":\"f1\",\"sent\":true,\"subject\":\"Q&A\",\"to\":[\"Ada <ada@x.test>\"]}"
+      },
+      "expect": {
+        "json": "{\"follow_up_id\":\"f1\",\"draft_id\":\"drf_a\",\"alerts\":true,\"sent\":true,\"to\":[\"Ada \\u003cada@x.test\\u003e\"],\"subject\":\"Q\\u0026A\",\"due\":true}",
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": true,
+          "sent": true,
+          "to": [
+            "Ada <ada@x.test>"
+          ],
+          "subject": "Q&A",
+          "due": true
+        }
+      }
+    },
+    {
+      "id": "follow-up-park-drops-empty-display",
+      "doc": "A parked payload leaves out empty To and subject.",
+      "input": {
+        "op": "park",
+        "json": "{\"alerts\":false,\"draft_id\":\"drf_a\",\"due\":false,\"follow_up_id\":\"f1\",\"sent\":true,\"subject\":\"\",\"to\":[]}"
+      },
+      "expect": {
+        "json": "{\"follow_up_id\":\"f1\",\"draft_id\":\"drf_a\",\"alerts\":false,\"sent\":true,\"due\":true}",
+        "fields": {
+          "followUpID": "f1",
+          "draftID": "drf_a",
+          "alerts": false,
+          "sent": true,
+          "to": [],
+          "subject": "",
+          "due": true
+        }
+      }
+    },
+    {
+      "id": "bulk-encode-sweep",
+      "doc": "Get Me To Zero's sweep: settings, not IDs; the cutoff in whole UTC seconds (a fraction is dropped).",
+      "input": {
+        "op": "encode",
+        "kind": "bulk_mail",
+        "fields": {
+          "action": "archive",
+          "sweep": {
+            "cutoff": "2026-11-03T10:00:00.700Z",
+            "keepUnread": false,
+            "keepStarred": true
+          }
+        }
+      },
+      "expect": {
+        "json": "{\"action\":\"archive\",\"sweep\":{\"cutoff\":\"2026-11-03T10:00:00Z\",\"keep_starred\":true,\"keep_unread\":false}}",
+        "fields": {
+          "action": "archive",
+          "sweep": {
+            "cutoff": "2026-11-03T10:00:00Z",
+            "keepUnread": false,
+            "keepStarred": true
+          }
+        }
+      }
+    },
+    {
+      "id": "bulk-encode-move-with-path",
+      "doc": "A move (Spam and Not Spam are moves) names its destination; IDs keep their order.",
+      "input": {
+        "op": "encode",
+        "kind": "bulk_mail",
+        "fields": {
+          "action": "move",
+          "destinationPath": "INBOX/Projects",
+          "messageIDs": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "json": "{\"action\":\"move\",\"destination_path\":\"INBOX/Projects\",\"message_ids\":[\"b\",\"a\"]}",
+        "fields": {
+          "action": "move",
+          "destinationPath": "INBOX/Projects",
+          "messageIDs": [
+            "b",
+            "a"
+          ]
+        }
+      }
+    },
+    {
+      "id": "bulk-encode-delete",
+      "doc": "Trash of a large multi-select: the action and the IDs.",
+      "input": {
+        "op": "encode",
+        "kind": "bulk_mail",
+        "fields": {
+          "action": "delete",
+          "messageIDs": [
+            "m1",
+            "m2",
+            "m3"
+          ]
+        }
+      },
+      "expect": {
+        "json": "{\"action\":\"delete\",\"message_ids\":[\"m1\",\"m2\",\"m3\"]}",
+        "fields": {
+          "action": "delete",
+          "messageIDs": [
+            "m1",
+            "m2",
+            "m3"
+          ]
+        }
+      }
+    },
+    {
+      "id": "bulk-encode-archive-ids",
+      "doc": "Done of a large multi-select.",
+      "input": {
+        "op": "encode",
+        "kind": "bulk_mail",
+        "fields": {
+          "action": "archive",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "json": "{\"action\":\"archive\",\"message_ids\":[\"m1\"]}",
+        "fields": {
+          "action": "archive",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "bulk-decode-sweep-keep-unread",
+      "doc": "The Node reads a sweep's settings.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"sweep\":{\"cutoff\":\"2026-11-03T10:00:00Z\",\"keep_unread\":true,\"keep_starred\":false}}"
+      },
+      "expect": {
+        "nodeAccepts": true,
+        "fields": {
+          "action": "archive",
+          "sweep": {
+            "cutoff": "2026-11-03T10:00:00Z",
+            "keepUnread": true,
+            "keepStarred": false
+          }
+        }
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-delete-sweep",
+      "doc": "A sweep is archive only.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"delete\",\"sweep\":{\"cutoff\":\"2026-11-03T10:00:00Z\",\"keep_unread\":true,\"keep_starred\":true}}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-move-without-path",
+      "doc": "A move names its destination.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"move\",\"message_ids\":[\"a\"]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-archive-with-path",
+      "doc": "Only a move has a destination.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"destination_path\":\"Archive\",\"message_ids\":[\"a\"]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-no-target",
+      "doc": "Exactly one target: a sweep or IDs.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\"}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-two-targets",
+      "doc": "Exactly one target, never both.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"message_ids\":[\"a\"],\"sweep\":{\"cutoff\":\"2026-11-03T10:00:00Z\",\"keep_unread\":true,\"keep_starred\":true}}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-empty-ids",
+      "doc": "At least one message.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"message_ids\":[]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-duplicate-ids",
+      "doc": "Each message once.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"message_ids\":[\"a\",\"a\"]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-fractional-cutoff",
+      "doc": "The cutoff is whole UTC seconds.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"sweep\":{\"cutoff\":\"2026-11-03T10:00:00.5Z\",\"keep_unread\":true,\"keep_starred\":true}}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-offset-cutoff",
+      "doc": "The cutoff is spelled in UTC.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"sweep\":{\"cutoff\":\"2026-11-03T11:00:00+01:00\",\"keep_unread\":true,\"keep_starred\":true}}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-unknown-action",
+      "doc": "Only archive, delete and move.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"flag\",\"message_ids\":[\"a\"]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-unknown-key",
+      "doc": "The bulk payload is strict: no unknown keys.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"archive\",\"extra\":1,\"message_ids\":[\"a\"]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-encode-mark-read",
+      "doc": "A core bulk intent's Mark Read (#46, bulk_mail_intents.v1): the action and the Node message IDs, sorted.",
+      "input": {
+        "op": "encode",
+        "kind": "bulk_mail",
+        "fields": {
+          "action": "mark_read",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      },
+      "expect": {
+        "json": "{\"action\":\"mark_read\",\"message_ids\":[\"m1\",\"m2\"]}",
+        "fields": {
+          "action": "mark_read",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "bulk-encode-mark-unread",
+      "doc": "A core bulk intent's Mark Unread (#46).",
+      "input": {
+        "op": "encode",
+        "kind": "bulk_mail",
+        "fields": {
+          "action": "mark_unread",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "json": "{\"action\":\"mark_unread\",\"message_ids\":[\"m1\"]}",
+        "fields": {
+          "action": "mark_unread",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-mark-read-sweep",
+      "doc": "A sweep is archive only, so read state never takes one.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"mark_read\",\"sweep\":{\"cutoff\":\"2026-11-03T10:00:00Z\",\"keep_unread\":true,\"keep_starred\":true}}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bulk-decode-rejects-mark-unread-with-path",
+      "doc": "Only a move has a destination.",
+      "input": {
+        "op": "decode",
+        "kind": "bulk_mail",
+        "json": "{\"action\":\"mark_unread\",\"destination_path\":\"INBOX\",\"message_ids\":[\"a\"]}"
+      },
+      "expect": {
+        "nodeAccepts": false
+      }
+    },
+    {
+      "id": "bound-payload-at-cap",
+      "doc": "A job payload of 16384 bytes is within the Node's cap and the app's.",
+      "input": {
+        "op": "size",
+        "sizeBytes": 16384
+      },
+      "expect": {
+        "withinCap": true
+      }
+    },
+    {
+      "id": "bound-payload-over-cap",
+      "doc": "One byte more is refused.",
+      "input": {
+        "op": "size",
+        "sizeBytes": 16385
+      },
+      "expect": {
+        "withinCap": false
+      }
+    },
+    {
+      "id": "bound-bulk-payload-at-cap",
+      "doc": "A bulk_mail payload may hold 163840 bytes (#46: a core bulk intent's message IDs); every other kind keeps 16384.",
+      "input": {
+        "op": "size",
+        "kind": "bulk_mail",
+        "sizeBytes": 163840
+      },
+      "expect": {
+        "withinCap": true
+      }
+    },
+    {
+      "id": "bound-bulk-payload-over-cap",
+      "doc": "One byte more is refused.",
+      "input": {
+        "op": "size",
+        "kind": "bulk_mail",
+        "sizeBytes": 163841
+      },
+      "expect": {
+        "withinCap": false
+      }
+    },
+    {
+      "id": "bound-other-kind-keeps-its-cap",
+      "doc": "A scheduled_send payload over 16384 bytes is refused whatever the bulk cap.",
+      "input": {
+        "op": "size",
+        "kind": "scheduled_send",
+        "sizeBytes": 16385
+      },
+      "expect": {
+        "withinCap": false
+      }
+    },
+    {
+      "id": "split-large-trash-fits-node-cap",
+      "doc": "600 IDs split into parts the Node takes, each within the app's 15 KiB split limit.",
+      "input": {
+        "op": "split",
+        "action": "delete",
+        "count": 600,
+        "pad": 40
+      },
+      "expect": {
+        "partCounts": [
+          280,
+          278,
+          42
+        ],
+        "maxPartBytes": 15325
+      }
+    },
+    {
+      "id": "split-small-selection-one-part",
+      "doc": "A selection that fits stays one payload.",
+      "input": {
+        "op": "split",
+        "action": "archive",
+        "count": 20,
+        "pad": 10
+      },
+      "expect": {
+        "partCounts": [
+          20
+        ],
+        "maxPartBytes": 506
+      }
+    }
+  ]
+}

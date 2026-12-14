@@ -67,8 +67,10 @@ public struct SQLiteCredentialVaultAssembly: Sendable {
         try await recoverPendingAccountDeletions()
     }
 
+    /// After an unlock: the app DB's part of any account the registry dropped (`AccountJanitor`, CR-10). The core
+    /// resumes the deletions it recorded itself, once its secrets host can reach the vault.
     public func recoverPendingAccountDeletions() async throws {
-        try await store.recoverPendingAccountDeletions(credentials: vault)
+        await AccountJanitor(store: store).run()
     }
 }
 

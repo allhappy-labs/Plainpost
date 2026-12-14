@@ -10,14 +10,13 @@ struct MobileMailFailure: Equatable {
         MobileMailFailure(title: "Unable to update message", message: message)
     }
 
-    /// Marking the opened message read.
-    static let markRead = MobileMailFailure(
-        title: "Unable to mark as read",
-        message: "Plainpost couldn't mark this message as read. Open it again to retry."
-    )
+    /// Marking the opened message read was refused; `message` says why (`MailSessionLog.readFailureMessage`).
+    static func markRead(_ message: String) -> MobileMailFailure {
+        MobileMailFailure(title: "Unable to mark as read", message: message)
+    }
 
-    /// Saving an attachment to open it.
-    static func attachment(_ detail: String) -> MobileMailFailure {
-        MobileMailFailure(title: "Unable to open attachment", message: "Plainpost couldn't open the attachment: \(detail)")
+    /// Opening an attachment (downloading it first when it isn't on the device): the shared wording.
+    static func attachment(_ failure: PlainpostAttachmentFailure) -> MobileMailFailure {
+        MobileMailFailure(title: failure.title, message: failure.message)
     }
 }

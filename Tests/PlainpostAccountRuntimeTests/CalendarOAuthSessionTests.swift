@@ -16,12 +16,43 @@ final class CalendarOAuthSessionTests: XCTestCase {
         let marker = "reflected%3Cscript%3E"
         let response = try await LoopbackHTTP.send(port: port, request: LoopbackHTTP.get("/oauth/calendar/google?state=expected-state&code=\(marker)", port: port))
         XCTAssertTrue(response.hasPrefix("HTTP/1.1 200 "), response)
+        XCTAssertTrue(response.contains(OAuthReturnPage.signedIn.title), response)
         XCTAssertTrue(response.contains("You can return to Plainpost"), response)
+        XCTAssertTrue(response.contains("Content-Security-Policy: \(OAuthReturnPage.contentSecurityPolicy)\r\n"), response)
         XCTAssertFalse(response.contains("reflected"), "response reflected request input")
         XCTAssertFalse(response.contains("expected-state"), "response reflected state")
         let code = try await waiting.value
         XCTAssertEqual(code, "reflected<script>")
         try await LoopbackHTTP.waitUntilClosed(port: port)
+    }
+
+    func testReturnPagesAreStaticSelfContainedAndStyledByHashOnly() throws {
+        let titles = Set(OAuthReturnPage.allCases.map(\.title))
+        XCTAssertEqual(titles.count, OAuthReturnPage.allCases.count, "each state reads differently")
+        for page in OAuthReturnPage.allCases {
+            let html = page.html
+            XCTAssertTrue(html.hasPrefix("<!doctype html>"), html)
+            XCTAssertTrue(html.contains("<h1>\(page.title)</h1>"), html)
+            XCTAssertTrue(html.contains("<svg class=\"icon\""), "the inline app icon")
+            XCTAssertTrue(html.contains("prefers-color-scheme:dark"), "a dark appearance")
+            // Nothing loaded from anywhere: no script, no external URL beyond the SVG namespace.
+            XCTAssertFalse(html.lowercased().contains("<script"), html)
+            XCTAssertFalse(html.contains("src="), html)
+            XCTAssertFalse(html.contains("href="), html)
+            XCTAssertEqual(html.components(separatedBy: "http").count - 1, 1, "only the SVG namespace")
+        }
+        // The CSP allows exactly the page's one style block, by its hash.
+        let style = OAuthReturnPage.style
+        let digest = Data(SHA256.hash(data: Data(style.utf8))).base64EncodedString()
+        XCTAssertTrue(OAuthReturnPage.signedIn.html.contains("<style>\(style)</style>"))
+        XCTAssertEqual(
+            OAuthReturnPage.contentSecurityPolicy,
+            "default-src 'none'; style-src 'sha256-\(digest)'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        )
+        XCTAssertEqual(CalendarLoopbackReceiver.returnPage(for: .success("code")), .signedIn)
+        XCTAssertEqual(CalendarLoopbackReceiver.returnPage(for: .failure(.denied)), .notGranted)
+        XCTAssertEqual(CalendarLoopbackReceiver.returnPage(for: .failure(.consentBlocked(tenant: nil))), .notGranted)
+        XCTAssertEqual(CalendarLoopbackReceiver.returnPage(for: .failure(.invalidCallback)), .failed)
     }
 
     func testLoopbackReceiverRejectsWrongStateAndCloses() async throws {
@@ -30,6 +61,7 @@ final class CalendarOAuthSessionTests: XCTestCase {
         let waiting = Task { try await receiver.callback() }
         let response = try await LoopbackHTTP.send(port: port, request: LoopbackHTTP.get("/oauth/calendar/google?state=attacker-state&code=stolen", port: port))
         XCTAssertFalse(response.contains("attacker-state") || response.contains("stolen"), response)
+        XCTAssertTrue(response.contains(OAuthReturnPage.failed.title), response)
         do { _ = try await waiting.value; XCTFail("wrong state accepted") } catch { XCTAssertEqual(error as? CalendarLoopbackReceiver.Failure, .invalidCallback) }
         try await LoopbackHTTP.waitUntilClosed(port: port)
     }
@@ -49,7 +81,7 @@ final class CalendarOAuthSessionTests: XCTestCase {
         let port = try await receiver.start()
         let waiting = Task { try await receiver.callback() }
         let response = try await LoopbackHTTP.send(port: port, request: LoopbackHTTP.get("/oauth/calendar/google?error=access_denied&state=expected-state", port: port))
-        XCTAssertTrue(response.contains("You can return to Plainpost"), response)
+        XCTAssertTrue(response.contains(OAuthReturnPage.notGranted.title), response)
         XCTAssertFalse(response.contains("access_denied"), response)
         do { _ = try await waiting.value; XCTFail("denial returned a code") } catch { XCTAssertEqual(error as? CalendarLoopbackReceiver.Failure, .denied) }
     }
@@ -221,34 +253,6 @@ final class CalendarOAuthSessionTests: XCTestCase {
         }
         XCTFail("browser was never opened")
         throw URLError(.timedOut)
-    }
-
-    func testAuthorityRejectsLateResponseAndRevokedRequests() async throws {
-        let sender = CalendarAuthorityGateSender()
-        let authority = PlainpostCalendarAuthority(client: NodeCalendarClient(sender: sender), accountID: "account-a")
-        let pending = Task { try await authority.capabilities() }
-        await sender.waitForRequest()
-        await authority.invalidate()
-        await sender.finish()
-        do { _ = try await pending.value; XCTFail("late result escaped") } catch { XCTAssertTrue(error is CancellationError) }
-        do { _ = try await authority.capabilities(); XCTFail("revoked request escaped") } catch { XCTAssertTrue(error is CancellationError) }
-        let count = await sender.count
-        XCTAssertEqual(count, 1)
-    }
-}
-
-private actor CalendarAuthorityGateSender: NodeSessionRequestSending {
-    var count = 0
-    var continuation: CheckedContinuation<NodeHTTPResponse, Error>?
-    var observer: CheckedContinuation<Void, Never>?
-    func waitForRequest() async { if count == 0 { await withCheckedContinuation { observer = $0 } } }
-    func send(method: String, path: String, body: Data, maximumResponseBytes: Int) async throws -> NodeHTTPResponse {
-        count += 1; observer?.resume(); observer = nil
-        return try await withCheckedThrowingContinuation { continuation = $0 }
-    }
-    func finish() {
-        continuation?.resume(returning: .init(statusCode: 200, url: URL(string: "https://node.example")!, headers: [:], body: Data(#"{"enabled":true,"google":{"clientID":null,"configured":false},"kind":"node-calendar.capabilities.v1","providers":["google","caldav"],"version":1}"#.utf8)))
-        continuation = nil
     }
 }
 

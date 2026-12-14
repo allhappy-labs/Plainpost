@@ -3,6 +3,8 @@ import XCTest
 @testable import PlainpostCore
 @testable import PlainpostDB
 @testable import PlainpostUI
+import PlainpostNodeSeeding
+import GRDB
 
 final class WaitingForSyncNodeProjectionTests: XCTestCase {
     @MainActor
@@ -12,7 +14,8 @@ final class WaitingForSyncNodeProjectionTests: XCTestCase {
 
     @MainActor
     func testSourceSwitchDuringWaitingIntentReadRejectsOldResult() async throws {
-        try await assertSourceSwitchRejected(trigger: "from mail_intent_journal")
+        // Since P6-q the waiting-intent read is the core's `MailIntents` (waitingForNode) request.
+        try await assertSourceSwitchRejected(trigger: ProjectionSQLTrace.waitingIntentTrigger)
     }
 
     @MainActor
@@ -30,6 +33,10 @@ final class WaitingForSyncNodeProjectionTests: XCTestCase {
         let directory = URL(fileURLWithPath: "/tmp")
             .appendingPathComponent("pp-read-\(UUID().uuidString.prefix(8))")
         let databaseURL = directory.appendingPathComponent("plainpost.sqlite")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Split first, as the Mac service does before the app opens it (the app's runtime never splits): seeded
+        // sources are then the core's, where the store reads them (P5-r5).
+        try SQLiteMailStore(path: databaseURL.path).migrate()
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(databaseURL: databaseURL, selectedAccountID: AccountID("acc-badge")),
             notificationScheduler: NoopLocalNotificationScheduler()
@@ -61,7 +68,7 @@ final class WaitingForSyncNodeProjectionTests: XCTestCase {
             } catch { XCTFail("source fixture failed: \(error)") }
             switched.fulfill()
         }
-        try trace.install(on: runtime.store)
+        try await trace.install(on: runtime.store)
         let result = await runtime.makeInboxSelectionViewModelAsync(selectedMessageID: selectMessage ? id.rawValue : nil)
         await fulfillment(of: [switched], timeout: 1)
         XCTAssertFalse(result.classicRows.contains { $0.id == id.rawValue })
@@ -100,12 +107,12 @@ final class WaitingForSyncNodeProjectionTests: XCTestCase {
         let badged = rows[0].withWaitingForNode(true)
         XCTAssertTrue(badged.isWaitingForNode)
         XCTAssertFalse(rows[1].isWaitingForNode)
-        XCTAssertTrue(MessageListRow.accessibilityValue(for: badged, selected: false)
-            .contains("Waiting for Sync Node to confirm this change"))
-        XCTAssertFalse(MessageListRow.accessibilityValue(for: rows[1], selected: false).contains("Waiting for Sync Node"))
-        XCTAssertEqual(WaitingForSyncNodeBadge.title, "Waiting for Sync Node")
+        XCTAssertTrue(MailRowContent.conversation(badged, replyDraftKeys: [], autoDraftKeys: []).accessibilityValue(selected: false)
+            .contains("Waiting for Plainpost Sync to confirm this change"))
+        XCTAssertFalse(MailRowContent.conversation(rows[1], replyDraftKeys: [], autoDraftKeys: []).accessibilityValue(selected: false).contains("Waiting for Sync Node"))
+        XCTAssertEqual(WaitingForSyncNodeBadge.title, "Waiting for Plainpost Sync")
 
-        let repository = InboxProjectionRepository(source: SQLiteInboxProjectionSource(store: store, accountID: account.id))
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store, accountID: account.id))
         let page = try await repository.mailboxPage(limit: 200, query: "", forceReload: false)
         XCTAssertEqual(page.waitingMessageIDs, [admitted.rawValue])
         XCTAssertEqual(page.authority.source, .direct(account.id))
@@ -117,7 +124,7 @@ final class WaitingForSyncNodeProjectionTests: XCTestCase {
 
     private func commit(_ store: SQLiteMailStore, account: AccountID, uid: Int) throws -> MessageID {
         let rfcMessageID = "<badge-\(uid)@example.test>"
-        let id = MessageID(IMAPSyncService.canonicalMessageID(accountID: account, rfcMessageID: rfcMessageID))
+        let id = MessageID(MailMessageIdentity.canonicalMessageID(accountID: account, rfcMessageID: rfcMessageID))
         let message = MessageSummary(id: id, threadID: nil, from: EmailAddress("a@example.test"), subject: "Badge \(uid)",
                                      preview: "Badge", smartCategory: .personal, labels: [], isSeen: false, mailboxPath: "INBOX",
                                      isDeleted: false, body: "Badge", rfcMessageID: rfcMessageID)

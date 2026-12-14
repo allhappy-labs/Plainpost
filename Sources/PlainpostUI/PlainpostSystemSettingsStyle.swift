@@ -1,59 +1,8 @@
 import SwiftUI
 
 extension PlainpostSettingsSection {
-    var settingsTint: Color {
-        switch self {
-        case .accounts:
-            .blue
-        case .smartInbox:
-            .purple
-        case .rulesLabels:
-            .blue
-        case .notifications:
-            .red
-        case .privacy:
-            .indigo
-        case .plainpostAccount:
-            .indigo
-        case .syncNode:
-            .cyan
-        #if os(macOS)
-        case .calendars:
-            .blue
-        #endif
-        case .troubleshooting:
-            .gray
-        }
-    }
-}
-
-struct SystemSettingsSidebarLabel: View {
-    static let titleLeadingPadding: CGFloat = 4
-
-    let section: PlainpostSettingsSection
-    let isSelected: Bool
-
-    var body: some View {
-        Label {
-            Text(section.title)
-                .font(.body.weight(.medium))
-                .lineLimit(1)
-                .padding(.leading, Self.titleLeadingPadding)
-        } icon: {
-            Image(systemName: section.systemImage)
-                .symbolVariant(.fill)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 28, height: 28)
-                .background(
-                    isSelected ? Color.white.opacity(0.2) : section.settingsTint,
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                )
-                .accessibilityHidden(true)
-        }
-        .frame(minHeight: 34)
-        .contentShape(Rectangle())
-    }
+    /// Every section wears the one accent: no coloured tiles.
+    var settingsTint: Color { PlainpostTokens.Palette.accent }
 }
 
 struct SystemSettingsHero: View {
@@ -75,9 +24,9 @@ struct SystemSettingsHero: View {
 
     @ViewBuilder
     private var tileBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: PlainpostTokens.Radius.panel, style: .continuous)
         if reduceTransparency {
-            shape.fill(MailDesign.panelElevated)
+            shape.fill(PlainpostTokens.Palette.elevatedFill)
         } else {
             shape.fill(.regularMaterial)
         }
@@ -86,59 +35,51 @@ struct SystemSettingsHero: View {
     var body: some View {
         Group {
         #if os(iOS)
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: PlainpostTokens.Spacing.m) {
             Image(systemName: systemImage)
                 .symbolVariant(.fill)
-                .font(.system(size: 21, weight: .semibold))
+                .font(PlainpostTokens.Typography.glyph(PlainpostTokens.Metrics.Glyph.xl, weight: .semibold))
                 .foregroundStyle(tint)
                 .frame(width: 44, height: 44)
                 .background { tileBackground }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: PlainpostTokens.Radius.card, style: .continuous))
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xs) {
                 Text(title)
-                    .font(.title2.bold())
+                    .font(PlainpostTokens.Typography.sheetTitle)
                 Text(detail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(PlainpostTokens.Typography.callout)
+                    .foregroundStyle(PlainpostTokens.Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
+        .padding(.vertical, PlainpostTokens.Spacing.m)
         #else
-        VStack(spacing: 10) {
+        // One compact row: the sidebar already names the page.
+        HStack(spacing: PlainpostTokens.Spacing.m) {
             Image(systemName: systemImage)
-                .symbolVariant(.fill)
-                .font(.system(size: 36, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 72, height: 72)
-                .background { tileBackground }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(
-                            increasedContrast ? MailDesign.primaryText.opacity(0.55) : MailDesign.strokeStrong,
-                            lineWidth: increasedContrast ? 2 : (reduceTransparency ? 1 : 0.75)
-                        )
-                }
-                .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
+                .modifier(SystemSettingsHeroIcon(tint: tint))
                 .accessibilityHidden(true)
 
-            Text(title)
-                .font(.system(size: 28, weight: .bold))
-
-            if !detail.isEmpty {
-                Text(detail)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 620)
+            VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xxs) {
+                Text(title)
+                    .modifier(SystemSettingsHeroTitle())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(PlainpostTokens.Typography.body)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 26)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, PlainpostTokens.Spacing.xs + PlainpostTokens.Spacing.xxs)
         #endif
         }
         .accessibilityElement(children: .combine)
@@ -146,85 +87,67 @@ struct SystemSettingsHero: View {
     }
 }
 
-struct SystemSettingsGroup<Content: View>: View {
-    let title: String?
-    let content: Content
+/// The hero's parts, for a header that lays out its own text (a Sync Node account's). iOS keeps
+/// the compact row the account pages have always had there.
+struct SystemSettingsHeroLayout<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        #if os(iOS)
+        HStack(spacing: PlainpostTokens.Spacing.m) { content }
+        #else
+        HStack(spacing: PlainpostTokens.Spacing.m) { content; Spacer(minLength: 0) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, PlainpostTokens.Spacing.xs + PlainpostTokens.Spacing.xxs)
+        #endif
+    }
+}
+
+struct SystemSettingsHeroText<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xxs) { content }
+    }
+}
+
+struct SystemSettingsHeroTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.font(.headline)
+        #else
+        // The app's one page title.
+        content.font(PlainpostTokens.Typography.pageTitle)
+        #endif
+    }
+}
+
+struct SystemSettingsHeroIcon: ViewModifier {
+    let tint: Color
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.mailAccessibilityPreviewOverrides) private var previewOverrides
 
-    private var reduceTransparency: Bool {
-        previewOverrides.reduceTransparency ?? systemReduceTransparency
-    }
-
-    private var increasedContrast: Bool {
-        previewOverrides.increasedContrast ?? (systemContrast == .increased)
-    }
-
-    init(_ title: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let title {
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 14)
-            }
-
-            VStack(spacing: 0) {
-                content
-            }
-            .background(
-                reduceTransparency ? MailDesign.panelElevated : MailDesign.panel,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.font(.title).foregroundStyle(.tint)
+        #else
+        // The section's glyph in the accent on a wash of it, as the sidebar marks the chosen
+        // page and the iPhone list draws its glyphs: one branded tile (`IconTile`'s tinted look),
+        // 32 pt, so it sits under the page title rather than outweighing it (r6).
+        let increasedContrast = previewOverrides.increasedContrast ?? (systemContrast == .increased)
+        let look = IconTileLook.look(.tinted, tint: tint)
+        let shape = RoundedRectangle(cornerRadius: IconTileSize.large.radius, style: .continuous)
+        content
+            .font(PlainpostTokens.Typography.glyph(IconTileSize.large.glyphSize, weight: .medium))
+            .foregroundStyle(look.glyph)
+            .frame(width: IconTileSize.large.side, height: IconTileSize.large.side)
+            .background { shape.fill(look.fill ?? .clear) }
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(
-                        increasedContrast ? MailDesign.primaryText.opacity(0.55) : (reduceTransparency ? MailDesign.strokeStrong : MailDesign.stroke),
-                        lineWidth: increasedContrast ? 2 : 1
-                    )
+                if increasedContrast {
+                    shape.strokeBorder(PlainpostTokens.Palette.primaryText.opacity(0.55), lineWidth: 2)
+                }
             }
-        }
-    }
-}
-
-struct SystemSettingsValueRow: View {
-    let title: String
-    let systemImage: String
-    let tint: Color
-    let value: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            SettingsRowIcon(symbol: systemImage, tint: tint)
-                .accessibilityHidden(true)
-
-            Text(title)
-                .font(.callout.weight(.medium))
-
-            Spacer(minLength: 16)
-
-            Text(value)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.trailing)
-                .lineLimit(2)
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 50)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(title))
-        .accessibilityValue(Text(value))
-    }
-}
-
-struct SystemSettingsInsetSeparator: View {
-    var body: some View {
-        Divider()
-            .padding(.leading, 54)
+        #endif
     }
 }

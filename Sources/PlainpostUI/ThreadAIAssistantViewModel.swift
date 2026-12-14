@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostAI
 import PlainpostCore
@@ -89,80 +90,6 @@ public extension ThreadAIAssistantHandling {
     }
 }
 
-public final class LocalThreadAIAssistantService<Store: LocalAIStore>: ThreadAIAssistantHandling, @unchecked Sendable {
-    private let provider: AIProvider
-    private let service: LocalAIService<Store>
-    private let store: Store
-    private let actor: Actor
-
-    public init(provider: AIProvider, store: Store, actor: Actor) {
-        self.provider = provider
-        self.service = LocalAIService(provider: provider, store: store)
-        self.store = store
-        self.actor = actor
-    }
-
-    public func summarize(messageID: MessageID) async throws -> ThreadAIAssistantSummaryResult {
-        guard let selectedMessage = store.messages.first(where: { $0.id == messageID }) else {
-            throw PlainpostError.notFound("Message not found.")
-        }
-        let conversationKey = MailThreading.conversationKey(for: selectedMessage)
-        let threadMessages = store.messages
-            .filter { MailThreading.conversationKey(for: $0) == conversationKey }
-            .sorted {
-                let lhsDate = $0.sentAt ?? .distantPast
-                let rhsDate = $1.sentAt ?? .distantPast
-                return lhsDate == rhsDate ? $0.id.rawValue < $1.id.rawValue : lhsDate < rhsDate
-            }
-        let summary = try await service.summarizeThread(
-            SummarizeThreadInput(threadID: ThreadID(conversationKey), style: .short),
-            actor: actor
-        )
-        return ThreadAIAssistantSummaryResult(
-            summaryText: summary.summary,
-            providerName: provider.displayName,
-            modelID: summary.modelID,
-            localOnly: summary.localOnly,
-            contextMessageIDs: threadMessages.map(\.id.rawValue)
-        )
-    }
-
-    public func draftReply(messageID: MessageID, tone: DraftTone, instructions: String) async throws -> Draft {
-        guard let threadID = store.messages.first(where: { $0.id == messageID })?.threadID else {
-            throw PlainpostError.notFound("Thread not found.")
-        }
-        return try await service.draftReply(
-            DraftReplyInput(threadID: threadID, tone: tone, instructions: instructions, replyAll: false),
-            actor: actor
-        )
-    }
-
-    public func answerQuestion(
-        messageID: MessageID,
-        question: String,
-        priorTurns: [ThreadAIAssistantChatTurn]
-    ) async throws -> ThreadAIAssistantAnswerResult {
-        guard let selectedMessage = store.messages.first(where: { $0.id == messageID }) else {
-            throw PlainpostError.notFound("Message not found.")
-        }
-        let conversationKey = MailThreading.conversationKey(for: selectedMessage)
-        let result = try await service.answerThreadQuestion(
-            AskThreadQuestionInput(
-                threadID: ThreadID(conversationKey),
-                question: question,
-                priorTurns: priorTurns.map { ThreadQuestionTurn(question: $0.question, answer: $0.answer) }
-            ),
-            actor: actor
-        )
-        return ThreadAIAssistantAnswerResult(
-            answer: result.answer,
-            providerName: provider.displayName,
-            modelID: result.modelID,
-            localOnly: result.localOnly
-        )
-    }
-}
-
 @MainActor
 public final class ThreadAIAssistantViewModel: ObservableObject {
     @Published public private(set) var summaryText: String?
@@ -217,13 +144,14 @@ public final class ThreadAIAssistantViewModel: ObservableObject {
     }
 
     /// Where the AI runs, from the resolved provider: "On-device 🔒" for Apple's model (and the
-    /// local test provider), "Ollama" for Ollama, "OpenRouter" for OpenRouter, "AI off" when AI is disabled.
+    /// local test provider), "Ollama" for Ollama, the vendor's name for a remote vendor (Anthropic, OpenAI,
+    /// OpenRouter), "AI off" when AI is disabled.
     public var localityLabel: String { Self.localityLabel(providerID: providerID) }
 
     static func localityLabel(providerID: String) -> String {
-        switch providerID {
+        if let vendor = AIProviderSelection.remoteVendor(providerID) { return vendor.displayName }
+        return switch providerID {
         case "ollama": "Ollama"
-        case OpenRouterConfiguration.providerID: "OpenRouter"
         case "disabled": "AI off"
         default: "On-device 🔒"
         }
@@ -458,16 +386,7 @@ public final class ThreadAIAssistantViewModel: ObservableObject {
     }
 
     private static func failureMessage(_ error: Error, fallback: String) -> String {
-        switch error as? AIProviderError {
-        case .unsupportedLanguageOrLocale:
-            "This language is not supported by the selected AI provider. Try another language or provider."
-        case .guardrailViolation:
-            "The selected AI provider could not complete this request. Edit the request and try again."
-        case .remoteEndpointDisallowed:
-            "Remote AI is disabled. Choose a local AI provider."
-        default:
-            fallback
-        }
+        AIFailureText.message(for: error, fallback: fallback)
     }
 
     public static func preview() -> ThreadAIAssistantViewModel {

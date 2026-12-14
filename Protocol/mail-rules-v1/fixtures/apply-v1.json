@@ -1,0 +1,2514 @@
+{
+  "kind": "mail-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Apply to Existing and Block's existing mail run by the core (ApplyRuleToExisting, CancelRuleRun; issue #82, core-account-registry design CR-9/CR-10): the accounts (source, Node, Junk folder), the stored mail and the rule in, then steps (apply, Undo, the Node taking the request, a crash and the writer's resume, an edit of the rule, an account moving to a Node), each step's outcome out: the run's items and state, the accounts skipped with their route's reason, Undo's counts, and the core's mail_rule_apply.v1 outbox. Routing is routing-v1's (pass existingMail). A device-routed account's matches are recorded here (rule actions with their jobs held for the Undo window, and labels); a node-routed one's are the run's node items and go to its Node as one mail_rule_apply.v1 request (payload {kind, runID, ruleID, requestedAt}), held in the core's user-record outbox until the window ends. Runs are idempotent per rule revision (the stored record): an apply while a run of that revision isn't cancelled answers it. Go reads it in core/engine/device (TestVectorApplyRuleToExisting) over a seeded core store. Swift reads it in PlainpostOperationsTests MailRuleRoutingVectorTests through the store's ApplyRuleToExisting and CancelRuleRun over the C ABI; a crash part way and the Node's acknowledgement are the engine's, so those cases are pending for Swift.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "apply-direct-runs-on-device",
+      "doc": "A Direct account's existing mail: the core records each match's actions and labels on this device; the run is done when every item is.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "apply-again-is-the-same-run",
+      "doc": "Idempotent per rule revision: a second Apply to Existing of the same stored rule answers the run already there and writes nothing.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply"
+          },
+          {
+            "do": "apply",
+            "atSeconds": 30
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "outcome": "existing",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "apply-after-an-edit-is-a-new-run",
+      "doc": "A new revision of the rule is a new run: only what is still to do (here the labels; the moves and Mark as Read are done).",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply"
+          },
+          {
+            "do": "editRule",
+            "atSeconds": 30
+          },
+          {
+            "do": "apply",
+            "atSeconds": 31
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "outbox": []
+          },
+          {
+            "outcome": "started",
+            "run": "r2",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "completed",
+                "actions": [],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "completed",
+                "actions": [],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "apply-a-stale-rule-is-refused",
+      "doc": "The rule the host shows must be the one stored: after another device's edit it is refused, and nothing is written.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "editRule"
+          },
+          {
+            "do": "apply",
+            "stale": true,
+            "atSeconds": 1
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outbox": []
+          },
+          {
+            "outcome": "refused",
+            "refusal": "ruleChanged",
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "apply-held-moves-are-not-repeated",
+      "doc": "A move a rule already recorded on a message isn't recorded again; the rest of the rule still runs there.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false,
+            "held": [
+              "skipInbox"
+            ]
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "apply-junk-needs-a-folder",
+      "doc": "Move to Junk runs on a Direct account only where it has a Junk folder (and wins over Skip Inbox); elsewhere the rest of the rule runs.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          },
+          {
+            "accountID": "acc_e",
+            "source": "direct",
+            "junkFolder": false
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "e1",
+            "accountID": "acc_e",
+            "from": "news@example.test",
+            "subject": "Weekly e1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "moveToJunk",
+            "skipInbox"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "e1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead"
+                ],
+                "labelIDs": []
+              },
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "moveToJunk"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "apply-to-existing-leaves-node-accounts-to-their-node",
+      "doc": "Rules & Labels' Apply to Existing (nodeAccounts false) runs on this device's accounts only: a Node account's existing mail isn't touched and no request goes.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          },
+          {
+            "accountID": "acc_n",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "n1",
+            "accountID": "acc_n",
+            "from": "news@example.test",
+            "subject": "Weekly n1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply"
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "block-node-account-queues-a-held-request",
+      "doc": "Block's existing mail on a Node account: its matches are the run's node items (no labels: the Node applies none), and one mail_rule_apply.v1 request for its Node waits in the core's outbox for the Undo window.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_n",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "n1",
+            "accountID": "acc_n",
+            "from": "news@example.test",
+            "subject": "Weekly n1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true,
+            "undoSeconds": 10
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "n1",
+                "state": "node",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "skipped": [],
+            "outbox": [
+              {
+                "run": "r1",
+                "nodeID": "node-a",
+                "change": "put",
+                "held": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block-mixed-direct-and-node",
+      "doc": "Block over a Direct and a Node account: the Direct matches run here (their jobs held for the window), the Node's go in one held request.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          },
+          {
+            "accountID": "acc_n",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "n1",
+            "accountID": "acc_n",
+            "from": "news@example.test",
+            "subject": "Weekly n1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true,
+            "undoSeconds": 10
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "n1",
+                "state": "node",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "skipped": [],
+            "outbox": [
+              {
+                "run": "r1",
+                "nodeID": "node-a",
+                "change": "put",
+                "held": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "block-connecting-account-is-skipped",
+      "doc": "A Node account whose capabilities weren't read yet: nobody runs the rule on its existing mail now; the answer says connecting.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          },
+          {
+            "accountID": "acc_c",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": null
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "c1",
+            "accountID": "acc_c",
+            "from": "news@example.test",
+            "subject": "Weekly c1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [
+              {
+                "accountID": "acc_c",
+                "reason": "connecting"
+              }
+            ],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "block-older-node-account-is-skipped",
+      "doc": "An older Node (no rules.v1): its account's existing mail isn't moved anywhere; the answer says the server needs an update.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_o",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "o1",
+            "accountID": "acc_o",
+            "from": "news@example.test",
+            "subject": "Weekly o1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [],
+            "skipped": [
+              {
+                "accountID": "acc_o",
+                "reason": "nodeLacksFeature"
+              }
+            ],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "block-two-nodes-is-refused",
+      "doc": "One request per run goes to one Node: matches on accounts of two Nodes are refused and nothing is written.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_n",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          },
+          {
+            "accountID": "acc_m",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-b",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "n1",
+            "accountID": "acc_n",
+            "from": "news@example.test",
+            "subject": "Weekly n1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "b1",
+            "accountID": "acc_m",
+            "from": "news@example.test",
+            "subject": "Weekly b1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true,
+            "undoSeconds": 10
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "refused",
+            "refusal": "differentNodes",
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "undo-inside-the-window-withdraws-the-request",
+      "doc": "Undo while the request is held: it never leaves this device; the Node's messages count as restored.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_n",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "n1",
+            "accountID": "acc_n",
+            "from": "news@example.test",
+            "subject": "Weekly n1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true,
+            "undoSeconds": 10
+          },
+          {
+            "do": "undo",
+            "run": "r1",
+            "atSeconds": 5
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "n1",
+                "state": "node",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "skipped": [],
+            "outbox": [
+              {
+                "run": "r1",
+                "nodeID": "node-a",
+                "change": "put",
+                "held": true
+              }
+            ]
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "items": [
+              {
+                "messageID": "n1",
+                "state": "cancelled",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "restored": 1,
+            "alreadyMoved": 0,
+            "mayHaveMoved": 0,
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "undo-after-the-window-deletes-it-on-the-node",
+      "doc": "Undo once the window ended: the request may be on its way, so its delete goes to the Node (which waits before acting); mail still in the Inbox here may or may not move.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_n",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "n1",
+            "accountID": "acc_n",
+            "from": "news@example.test",
+            "subject": "Weekly n1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true,
+            "undoSeconds": 10
+          },
+          {
+            "do": "undo",
+            "run": "r1",
+            "atSeconds": 15
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "n1",
+                "state": "node",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "skipped": [],
+            "outbox": [
+              {
+                "run": "r1",
+                "nodeID": "node-a",
+                "change": "put",
+                "held": true
+              }
+            ]
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "items": [
+              {
+                "messageID": "n1",
+                "state": "cancelled",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "restored": 0,
+            "alreadyMoved": 0,
+            "mayHaveMoved": 1,
+            "outbox": [
+              {
+                "run": "r1",
+                "nodeID": "node-a",
+                "change": "delete",
+                "held": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "undo-after-the-node-took-it",
+      "doc": "The Node accepted the request (its put acknowledged): Undo sends its delete.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_n",
+            "source": "nodeBacked",
+            "junkFolder": false,
+            "mode": "node",
+            "nodeID": "node-a",
+            "nodeCapabilities": [
+              "mail.v1",
+              "rules.v1"
+            ]
+          }
+        ],
+        "messages": [
+          {
+            "id": "n1",
+            "accountID": "acc_n",
+            "from": "news@example.test",
+            "subject": "Weekly n1",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "nodeAccounts": true,
+            "undoSeconds": 10
+          },
+          {
+            "do": "nodeTakes",
+            "run": "r1",
+            "atSeconds": 12
+          },
+          {
+            "do": "undo",
+            "run": "r1",
+            "atSeconds": 20
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "n1",
+                "state": "node",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "skipped": [],
+            "outbox": [
+              {
+                "run": "r1",
+                "nodeID": "node-a",
+                "change": "put",
+                "held": true
+              }
+            ]
+          },
+          {
+            "run": "r1",
+            "runState": "applied",
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "items": [
+              {
+                "messageID": "n1",
+                "state": "cancelled",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": []
+              }
+            ],
+            "restored": 0,
+            "alreadyMoved": 0,
+            "mayHaveMoved": 1,
+            "outbox": [
+              {
+                "run": "r1",
+                "nodeID": "node-a",
+                "change": "delete",
+                "held": false
+              }
+            ]
+          }
+        ]
+      },
+      "pending": {
+        "swift": "engine-only steps: a crash part way (maxItems, resume) or the Node taking the request; Go reads it"
+      }
+    },
+    {
+      "id": "undo-direct-inside-the-window-restores",
+      "doc": "Undo of a Direct run inside its window: each item's held jobs are cancelled and its messages show in the Inbox again.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "undoSeconds": 10
+          },
+          {
+            "do": "undo",
+            "run": "r1",
+            "atSeconds": 5
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "cancelled",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "cancelled",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "restored": 2,
+            "alreadyMoved": 0,
+            "mayHaveMoved": 0,
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "undo-direct-after-the-window-already-moved",
+      "doc": "Undo after the window: the jobs are due (or ran), so nothing is restored; the run is cancelled all the same.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "undoSeconds": 10
+          },
+          {
+            "do": "undo",
+            "run": "r1",
+            "atSeconds": 15
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "restored": 0,
+            "alreadyMoved": 2,
+            "mayHaveMoved": 0,
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "apply-after-undo-is-a-new-run",
+      "doc": "A cancelled run doesn't hold the revision: applying again starts a new run over what Undo restored.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "undoSeconds": 10
+          },
+          {
+            "do": "undo",
+            "run": "r1",
+            "atSeconds": 5
+          },
+          {
+            "do": "apply",
+            "atSeconds": 6
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "restored": 2,
+            "alreadyMoved": 0,
+            "mayHaveMoved": 0,
+            "outbox": []
+          },
+          {
+            "outcome": "started",
+            "run": "r2",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "resume-after-a-crash",
+      "doc": "A run the process left part done (its items written first, then run in batches) is finished by the writer's next open.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "maxItems": 1
+          },
+          {
+            "do": "resume",
+            "atSeconds": 60
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applying",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "pending",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "enqueued",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "outbox": []
+          }
+        ]
+      },
+      "pending": {
+        "swift": "engine-only steps: a crash part way (maxItems, resume) or the Node taking the request; Go reads it"
+      }
+    },
+    {
+      "id": "resume-after-the-account-left-direct",
+      "doc": "The source fence: an item whose account isn't the Direct source the run started on fails instead of acting on a Node account's mail.",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "maxItems": 1
+          },
+          {
+            "do": "moveToNode",
+            "accountID": "acc_d",
+            "nodeID": "node-a",
+            "atSeconds": 30
+          },
+          {
+            "do": "resume",
+            "atSeconds": 60
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applying",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "pending",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "applied",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "failed",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "outbox": []
+          }
+        ]
+      },
+      "pending": {
+        "swift": "engine-only steps: a crash part way (maxItems, resume) or the Node taking the request; Go reads it"
+      }
+    },
+    {
+      "id": "undo-a-part-done-run-cancels-the-rest",
+      "doc": "Undo before a crashed run was resumed: its pending items are cancelled and never run (counted in neither number: nothing of theirs moved).",
+      "input": {
+        "now": "2026-11-22T10:00:00Z",
+        "accounts": [
+          {
+            "accountID": "acc_d",
+            "source": "direct",
+            "junkFolder": true
+          }
+        ],
+        "messages": [
+          {
+            "id": "m1",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m1",
+            "inInbox": true,
+            "seen": false
+          },
+          {
+            "id": "m2",
+            "accountID": "acc_d",
+            "from": "news@example.test",
+            "subject": "Weekly m2",
+            "inInbox": true,
+            "seen": true
+          },
+          {
+            "id": "m3",
+            "accountID": "acc_d",
+            "from": "other@example.test",
+            "subject": "Weekly m3",
+            "inInbox": true,
+            "seen": false
+          }
+        ],
+        "rule": {
+          "kind": "mail_rule.v1",
+          "id": "tidy",
+          "name": "Tidy",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "emailIs",
+              "value": "news@example.test"
+            }
+          ],
+          "actions": [
+            "markAsRead",
+            "skipInbox"
+          ],
+          "labelIDs": [
+            "lbl_news"
+          ],
+          "createdAt": "2026-11-01T10:00:00Z",
+          "updatedAt": "2026-11-01T10:00:00Z"
+        },
+        "steps": [
+          {
+            "do": "apply",
+            "undoSeconds": 10,
+            "maxItems": 1
+          },
+          {
+            "do": "undo",
+            "run": "r1",
+            "atSeconds": 5
+          },
+          {
+            "do": "resume",
+            "atSeconds": 60
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "outcome": "started",
+            "run": "r1",
+            "runState": "applying",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "enqueued",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "pending",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "skipped": [],
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "cancelled",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "cancelled",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "restored": 1,
+            "alreadyMoved": 0,
+            "mayHaveMoved": 0,
+            "outbox": []
+          },
+          {
+            "run": "r1",
+            "runState": "cancelled",
+            "items": [
+              {
+                "messageID": "m1",
+                "state": "cancelled",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              },
+              {
+                "messageID": "m2",
+                "state": "cancelled",
+                "actions": [
+                  "skipInbox"
+                ],
+                "labelIDs": [
+                  "lbl_news"
+                ]
+              }
+            ],
+            "outbox": []
+          }
+        ]
+      },
+      "pending": {
+        "swift": "engine-only steps: a crash part way (maxItems, resume) or the Node taking the request; Go reads it"
+      }
+    }
+  ]
+}

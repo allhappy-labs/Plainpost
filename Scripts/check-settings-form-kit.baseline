@@ -1,0 +1,3 @@
+# Bare controls Scripts/check-settings-form-kit.sh may count per Settings view file: "<count> <path>".
+# Only ever lowered: a change that moves a page onto the form kit runs `Scripts/check-settings-form-kit.sh --lower`
+# and commits this file. A file not listed may have none.

@@ -6,6 +6,7 @@ import PlainpostOperations
 @testable import PlainpostSecrets
 @testable import PlainpostServiceIPC
 @testable import PlainpostServiceRuntime
+import CryptoKit
 
 final class PlainpostServiceRuntimeTests: XCTestCase {
     func testVaultFailuresRemainDistinctAcrossXPC() {
@@ -54,13 +55,6 @@ final class PlainpostServiceRuntimeTests: XCTestCase {
                     operationError: PlainpostServiceClientError.operationFailed
                 ),
                 .accountDeletionCleanupPending
-            ),
-            (
-                AccountDeletionCompensationError(
-                    operationError: PlainpostServiceClientError.operationFailed,
-                    compensationError: CredentialVaultError.locked
-                ),
-                .accountDeletionCompensationFailed
             ),
         ]
 
@@ -186,6 +180,37 @@ final class PlainpostServiceRuntimeTests: XCTestCase {
         let state = await session.state
         XCTAssertEqual(recordedEvents, ["prepare", "recover"])
         XCTAssertEqual(state, .locked)
+    }
+
+    /// A post-unlock recovery failing on the store (an account read, say: issue #2's kept deletion intent) is
+    /// logged and tried again at the next unlock; the vault stays unlocked and the runtime reopens, so the
+    /// person isn't locked out of their mail. Only the vault's own errors relock (the test above).
+    func testPostUnlockRecoveryStoreFailureStillUnlocksAndReopensRuntime() async throws {
+        struct StoreReadFailed: Error {}
+        let provider = LifecycleVaultKeyProvider(
+            matchingItemCount: 1,
+            loadBehavior: .value(Data(repeating: 0x32, count: 32))
+        )
+        let session = VaultSession(provider: provider)
+        let events = LifecycleHookRecorder()
+        let coordinator = PlainpostServiceLifecycleCoordinator(
+            vaultSession: session,
+            prepareForegroundUnlock: { await events.record("prepare") },
+            beginVaultLockdown: {},
+            confirmVaultLocked: {},
+            recoverAfterUnlock: {
+                await events.record("recover")
+                throw StoreReadFailed()
+            },
+            reopenRuntimeConstruction: { await events.record("reopen") }
+        )
+
+        try await coordinator.unlock(prompt: "Unlock Plainpost", capability: .app)
+
+        let recordedEvents = await events.events
+        let state = await session.state
+        XCTAssertEqual(recordedEvents, ["prepare", "recover", "reopen"])
+        XCTAssertEqual(state, .unlocked)
     }
 
     func testQuietCapabilitiesCannotTriggerForegroundUnlock() async {
@@ -813,7 +838,7 @@ final class PlainpostServiceRuntimeTests: XCTestCase {
         XCTAssertEqual(calls.countMatchingItems, 4)
     }
 
-    func testQuietAgentAndBrowserOperationsStayLockedWithoutAuthorization()
+    func testQuietAgentOperationsStayLockedWithoutAuthorization()
         async throws
     {
         let provider = LifecycleVaultKeyProvider(
@@ -836,129 +861,19 @@ final class PlainpostServiceRuntimeTests: XCTestCase {
                     recoveredJobCount: 0,
                     processedJobCount: 1
                 )
-            },
-            sendBrowserApprovedReply: { jobID in
-                await calls.recordBrowser(jobID)
-                return PlainpostBrowserApprovedReplyResult(
-                    requestID: "request-1",
-                    jobID: jobID,
-                    state: "sent"
-                )
             }
         )
 
         let agent = await serviceProcessBackgroundJobs(
             listener.exportedService(for: .agent)
         )
-        let browser = await serviceSendBrowserApprovedReply(
-            listener.exportedService(for: .browserHost),
-            jobID: "job-1"
-        )
 
         XCTAssertNil(agent.result)
         XCTAssertEqual(agent.error?.code, .vaultLocked)
-        XCTAssertNil(browser.result)
-        XCTAssertEqual(browser.error?.code, .vaultLocked)
         let providerCalls = await provider.calls
         XCTAssertEqual(providerCalls.interactiveLoads, 0)
         let handlerCalls = await calls.calls
         XCTAssertEqual(handlerCalls.agent, 0)
-        XCTAssertEqual(handlerCalls.browserJobIDs, [])
-    }
-
-    func testSmartInboxBatchIsCLIOnlyBoundedAndQuietUntilExplicitUnlock()
-        async throws
-    {
-        let provider = LifecycleVaultKeyProvider(
-            matchingItemCount: 1,
-            loadBehavior: .value(Data(repeating: 0x5A, count: 32))
-        )
-        let coordinator = PlainpostServiceLifecycleCoordinator(
-            vaultSession: VaultSession(provider: provider),
-            prepareForegroundUnlock: {},
-            beginVaultLockdown: {},
-            confirmVaultLocked: {},
-            reopenRuntimeConstruction: {}
-        )
-        let calls = SmartInboxBatchHandlerRecorder()
-        let listener = PlainpostServiceListener(
-            lifecycleCoordinator: coordinator,
-            performSmartInboxBatch: { request in
-                await calls.record(request)
-                return PlainpostSmartInboxBatchResult(
-                    accountID: request.accountID,
-                    category: request.category,
-                    action: request.action,
-                    affectedMessageIDs: ["message-1"],
-                    archiveMailbox: request.archiveMailbox
-                )
-            }
-        )
-        let request = try PlainpostSmartInboxBatchRequest(
-            accountID: "account-1",
-            category: "seen",
-            action: "archive_read",
-            archiveMailbox: "Archive"
-        ).dto()
-
-        let locked = await servicePerformSmartInboxBatch(
-            listener.exportedService(for: .cli),
-            request: request
-        )
-        let unauthorized = await servicePerformSmartInboxBatch(
-            listener.exportedService(for: .app),
-            request: request
-        )
-
-        XCTAssertNil(locked.result)
-        XCTAssertEqual(locked.error?.code, .vaultLocked)
-        XCTAssertNil(unauthorized.result)
-        XCTAssertEqual(unauthorized.error?.code, .clientUnauthorized)
-        let lockedRequests = await calls.requests
-        let lockedProviderCalls = await provider.calls
-        XCTAssertEqual(lockedRequests, [])
-        XCTAssertEqual(lockedProviderCalls.interactiveLoads, 0)
-
-        let cli = listener.exportedService(for: .cli)
-        let unlockError = await serviceUnlock(
-            cli,
-            reason: "Explicit CLI unlock"
-        )
-        XCTAssertNil(unlockError)
-        let malformed = try XCTUnwrap(
-            PlainpostSmartInboxBatchRequestDTO(
-                schemaVersion: 1,
-                accountID: "account-1",
-                category: "everything",
-                action: "archive_read",
-                archiveMailbox: "Archive"
-            )
-        )
-        let malformedResult = await servicePerformSmartInboxBatch(
-            cli,
-            request: malformed
-        )
-        let success = await servicePerformSmartInboxBatch(
-            cli,
-            request: request
-        )
-
-        XCTAssertNil(malformedResult.result)
-        XCTAssertEqual(malformedResult.error?.code, .invalidRequest)
-        XCTAssertNil(success.error)
-        XCTAssertEqual(success.result?.affectedMessageIDs, ["message-1"])
-        let successfulRequests = await calls.requests
-        XCTAssertEqual(
-            successfulRequests,
-            [
-                PlainpostSmartInboxBatchRequest(
-                    accountID: "account-1",
-                    category: "seen",
-                    action: "archive_read",
-                    archiveMailbox: "Archive"
-                ),
-            ]
-        )
     }
 
     func testListenerPreservesAuthorizationFailure() async {
@@ -1175,7 +1090,6 @@ private actor ForegroundOperationHandlerRecorder {
 private actor QuietOperationHandlerRecorder {
     struct Calls: Equatable {
         var agent = 0
-        var browserJobIDs: [String] = []
     }
 
     private(set) var calls = Calls()
@@ -1184,17 +1098,6 @@ private actor QuietOperationHandlerRecorder {
         calls.agent += 1
     }
 
-    func recordBrowser(_ jobID: String) {
-        calls.browserJobIDs.append(jobID)
-    }
-}
-
-private actor SmartInboxBatchHandlerRecorder {
-    private(set) var requests: [PlainpostSmartInboxBatchRequest] = []
-
-    func record(_ request: PlainpostSmartInboxBatchRequest) {
-        requests.append(request)
-    }
 }
 
 private func XCTAssertCredentialVaultError<T>(
@@ -1286,34 +1189,3 @@ private func serviceProcessBackgroundJobs(
     }
 }
 
-private func servicePerformSmartInboxBatch(
-    _ service: PlainpostServiceXPCProtocol,
-    request: PlainpostSmartInboxBatchRequestDTO
-) async -> (
-    result: PlainpostSmartInboxBatchResultDTO?,
-    error: PlainpostXPCErrorDTO?
-) {
-    await withCheckedContinuation { continuation in
-        service.performSmartInboxBatch(request) { result, error in
-            continuation.resume(returning: (result, error))
-        }
-    }
-}
-
-private func serviceSendBrowserApprovedReply(
-    _ service: PlainpostServiceXPCProtocol,
-    jobID: String
-) async -> (
-    result: PlainpostBrowserApprovedReplyResultDTO?,
-    error: PlainpostXPCErrorDTO?
-) {
-    let request = PlainpostBrowserApprovedReplyRequestDTO(
-        schemaVersion: 1,
-        jobID: jobID
-    )!
-    return await withCheckedContinuation { continuation in
-        service.sendBrowserApprovedReply(request) { result, error in
-            continuation.resume(returning: (result, error))
-        }
-    }
-}

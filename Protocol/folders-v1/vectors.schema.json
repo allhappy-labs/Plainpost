@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/folders-v1/vectors.schema.json",
+  "title": "folders-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. A mailbox is one LIST response: its raw (modified UTF-7) path and its attributes in the order the server lists them. Cases give a mailbox at most one role attribute (\\Inbox, \\Sent, \\Drafts, \\Trash, \\Junk, \\Archive, \\All), so the apps (the first role attribute) and the Node (a fixed precedence) read the same role.",
+  "$defs": {
+    "path": { "type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[\\u0020-\\u007e]+$" },
+    "folder": { "anyOf": [{ "$ref": "#/$defs/path" }, { "type": "null" }] },
+    "mailbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "flags": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "pattern": "^\\\\[A-Za-z]+$" } }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "delimiter", "mailboxes"],
+      "properties": {
+        "provider": { "enum": ["gmail", "icloud", "generic"] },
+        "delimiter": { "enum": ["/", "."] },
+        "mailboxes": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/mailbox" } }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sent", "trash", "junk", "archive"],
+      "properties": {
+        "sent": { "$ref": "#/$defs/folder" },
+        "trash": { "$ref": "#/$defs/folder" },
+        "junk": { "$ref": "#/$defs/folder" },
+        "archive": { "$ref": "#/$defs/folder" }
+      }
+    }
+  }
+}

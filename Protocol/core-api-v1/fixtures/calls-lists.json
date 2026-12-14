@@ -1,0 +1,700 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The Lists requests through pp_core_call / pp_core_submit (Spec A phase 5, P5-r2): MailboxPage's label, muted, contact and smartInbox lists, MailboxMessageIDs, InboxOlderThan, Correspondents, ConversationSiblings, UnsubscribeCandidates and MessagesQuery's attachmentsFrom filter, on a fresh core: roles, transports and refusals (members a list, copies or filter doesn't read, or needs). The SQL over stored mail is pinned by core/store/sqlite's query-fixture-lists (Swift's capture). Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "lists-label-call",
+      "doc": "P5-r2: MailboxPage's label list is a read call; a fresh store has none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "label",
+              "labelID": "lbl",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-label-submit",
+      "doc": "A submitted label list answers the same, in a CallResult event.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "label",
+              "labelID": "lbl",
+              "accounts": {
+                "all": false,
+                "ids": [
+                  "acc"
+                ]
+              },
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-label-without-label",
+      "doc": "A label list needs labelID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "label",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-muted-call",
+      "doc": "The muted list reads the roots.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "muted",
+              "roots": [
+                "root@x"
+              ],
+              "accounts": {
+                "all": false,
+                "ids": [
+                  "acc"
+                ]
+              },
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-muted-without-roots",
+      "doc": "A muted list needs roots.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "muted",
+              "accounts": {
+                "all": false,
+                "ids": [
+                  "acc"
+                ]
+              },
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-contact-call",
+      "doc": "The contact list reads the person and the user's addresses.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "contact",
+              "address": "p@example.com",
+              "ownAddresses": [
+                "me@example.com"
+              ],
+              "accounts": {
+                "all": false,
+                "ids": [
+                  "acc"
+                ]
+              },
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-contact-own-on-another-list",
+      "doc": "Only the contact list reads ownAddresses.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "mailbox",
+              "path": "INBOX",
+              "ownAddresses": [
+                "me@example.com"
+              ],
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-smart-inbox-call",
+      "doc": "The Smart Inbox list reads every account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "smartInbox",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 100000
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-smart-inbox-some-accounts",
+      "doc": "The Smart Inbox list refuses an account filter.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "smartInbox",
+              "accounts": {
+                "all": false,
+                "ids": [
+                  "acc"
+                ]
+              },
+              "limit": 10
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-label-count",
+      "doc": "MailboxCount counts no label list.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxCount",
+            "query": {
+              "list": "label",
+              "labelID": "lbl",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 0
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-message-ids-call",
+      "doc": "MailboxMessageIDs is a read call.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxMessageIDs",
+            "path": "INBOX"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxMessageIDsResult",
+          "messageIDs": []
+        }
+      }
+    },
+    {
+      "id": "lists-message-ids-account-submit",
+      "doc": "With an account, submitted.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxMessageIDs",
+            "path": "Archive",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxMessageIDsResult",
+          "messageIDs": []
+        }
+      }
+    },
+    {
+      "id": "lists-message-ids-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxMessageIDs",
+            "path": "INBOX"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "lists-older-than-call",
+      "doc": "InboxOlderThan is a read call.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "InboxOlderThan",
+            "cutoff": 1700000000,
+            "keepUnread": true,
+            "keepStarred": false,
+            "accounts": {
+              "all": true,
+              "ids": []
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "InboxOlderThanResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-correspondents-call",
+      "doc": "Correspondents is a read call.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Correspondents",
+            "accountID": "acc",
+            "scanLimit": 2000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CorrespondentsResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-correspondents-scan-too-long",
+      "doc": "scanLimit is at most 100000.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Correspondents",
+            "accountID": "acc",
+            "scanLimit": 100001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-siblings-mailbox",
+      "doc": "ConversationSiblings over one mailbox; nothing stored, nothing taken along.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ConversationSiblings",
+            "messageIDs": [
+              "m1"
+            ],
+            "copies": {
+              "kind": "mailbox",
+              "path": "INBOX",
+              "requireMember": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ConversationSiblingsResult",
+          "conversations": []
+        }
+      }
+    },
+    {
+      "id": "lists-siblings-done-submit",
+      "doc": "Over the Done folders, with what is left out, submitted.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ConversationSiblings",
+            "messageIDs": [
+              "m1",
+              "m2"
+            ],
+            "copies": {
+              "kind": "done",
+              "done": [
+                {
+                  "accountID": "acc",
+                  "archive": "Archive",
+                  "excluded": [
+                    "INBOX"
+                  ],
+                  "sent": "Sent"
+                }
+              ],
+              "includingSent": false
+            },
+            "leftOut": {
+              "folders": [
+                {
+                  "accountID": "acc",
+                  "paths": [
+                    "Drafts"
+                  ]
+                }
+              ],
+              "ownAddresses": [
+                "me@example.com"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ConversationSiblingsResult",
+          "conversations": []
+        }
+      }
+    },
+    {
+      "id": "lists-siblings-own-mailbox-with-path",
+      "doc": "ownMailbox reads no path.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ConversationSiblings",
+            "messageIDs": [
+              "m1"
+            ],
+            "copies": {
+              "kind": "ownMailbox",
+              "path": "INBOX"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-siblings-mailbox-without-require-member",
+      "doc": "mailbox needs requireMember.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ConversationSiblings",
+            "messageIDs": [
+              "m1"
+            ],
+            "copies": {
+              "kind": "mailbox",
+              "path": "INBOX"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-unsubscribe-call",
+      "doc": "UnsubscribeCandidates is a read call.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UnsubscribeCandidates",
+            "address": "news@example.com",
+            "accountIDs": [
+              "acc"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "UnsubscribeCandidatesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-attachments-from-call",
+      "doc": "MessagesQuery's attachmentsFrom filter.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "attachmentsFrom",
+              "sender": "p@example.com",
+              "accountIDs": [
+                "acc"
+              ]
+            },
+            "order": "newestFirst",
+            "limit": 10
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessagesResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "lists-attachments-from-without-accounts",
+      "doc": "attachmentsFrom needs accountIDs.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "attachmentsFrom",
+              "sender": "p@example.com"
+            },
+            "order": "newestFirst",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "lists-sender-on-another-filter",
+      "doc": "Only attachmentsFrom reads sender.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "all",
+              "sender": "p@example.com"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostAI
 @testable import PlainpostCore
 @testable import PlainpostDB
@@ -11,9 +12,8 @@ import PlainpostSecrets
 
 final class LocalAIDraftRouteTests: XCTestCase {
     func testDurableAIDraftsForSameSourceKeepDistinctOperationOutputs() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-distinct-outputs-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-ai-distinct-outputs")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -76,9 +76,8 @@ final class LocalAIDraftRouteTests: XCTestCase {
     }
 
     func testDurableRuntimePassesAIReplyInstructionIntoPrompt() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-instruction-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-ai-instruction")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -126,9 +125,8 @@ final class LocalAIDraftRouteTests: XCTestCase {
     }
 
     func testDurableRuntimePassesTheChosenDraftToneIntoPrompt() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-tone-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-ai-tone")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -179,9 +177,8 @@ final class LocalAIDraftRouteTests: XCTestCase {
     }
 
     func testDurableRuntimeDraftsReplyForThreadlessMessageID() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-threadless-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-ai-threadless")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -255,9 +252,8 @@ final class LocalAIDraftRouteTests: XCTestCase {
     }
 
     func testDurableRuntimeUsesMailboxMembershipForThreadlessMultiAccountDraft() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-threadless-account-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-ai-threadless-account")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let firstAccount = Account(
@@ -358,6 +354,27 @@ final class LocalAIDraftRouteTests: XCTestCase {
             harness.store.auditEntries.filter { $0.targetID == draft.id }.map(\.action),
             ["draft.create"]
         )
+    }
+
+    /// A message filed in Sent from an alias no account lists is still the user's own.
+    func testReplyBeginToAnAliasMessageFiledInSentAddressesWhomItWasSentTo() async throws {
+        let harness = try DraftRouteHarness.make()
+        try harness.store.cacheMailboxes([
+            Mailbox(id: MailboxID("mbx_sent"), accountID: AccountID("account-1"), name: "Sent", path: "Sent", specialUse: "\\Sent"),
+        ])
+        try harness.store.cacheMessageReliably(MessageSummary(
+            id: MessageID("m-sent"), threadID: ThreadID("thread-1"), from: EmailAddress("alias@other.example"),
+            subject: "Plan", preview: "Hi", smartCategory: .personal, labels: [], isSeen: true,
+            mailboxPath: "Sent", isDeleted: false, body: "Hi", rfcMessageID: "<sent@example.com>",
+            to: [EmailAddress("maria@example.org")]
+        ))
+        try harness.store.recordCachedUID(
+            accountID: AccountID("account-1"), mailboxPath: "Sent", uidValidity: 1, uid: 2, messageID: MessageID("m-sent")
+        )
+
+        let draft = try await harness.beginReply(messageID: "m-sent")
+
+        XCTAssertEqual(draft.to, ["maria@example.org"])
     }
 
     func testDraftReadReturnsPersistedDraft() async throws {
@@ -673,7 +690,7 @@ private final class DraftRouteHarness: @unchecked Sendable {
     private let databaseURL: URL
 
     deinit {
-        try? FileManager.default.removeItem(at: databaseURL)
+        FileManager.default.removeSQLiteDatabase(at: databaseURL)
     }
 
     static func make(
@@ -683,8 +700,7 @@ private final class DraftRouteHarness: @unchecked Sendable {
         rfcMessageID: String? = "<source@example.com>",
         aiFailure: Bool = false
     ) throws -> DraftRouteHarness {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-local-ai-draft-\(UUID().uuidString).sqlite")
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-local-ai-draft")
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(

@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/oauth-v1/vectors.schema.json",
+  "title": "oauth-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. A field named app… is the apps' answer where it deliberately differs from the Node's; readers of the apps use it when present, the Node's reader never does.",
+  "$defs": {
+    "scope": { "type": "string", "minLength": 1, "pattern": "^[!-~]+$" },
+    "sortedScopes": { "type": "array", "items": { "$ref": "#/$defs/scope" } },
+    "failureClass": {
+      "$comment": "transient: retried later, the account stays signed in. reauthorize: the provider refused the user's grant; the user signs in again. client-rejected: the provider refused the OAuth client itself (the build's on the apps, the operator's on the Node), not the user's grant.",
+      "enum": ["transient", "reauthorize", "client-rejected"]
+    },
+    "scopes-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "request"],
+      "properties": {
+        "provider": { "enum": ["google", "microsoft"] },
+        "request": { "enum": ["consent", "code-exchange", "refresh", "graph-refresh"] },
+        "consent": {
+          "$comment": "Which Google consent (request consent only): a new sign-in, a sign-in again, or the calendar-only consent of the calendar's own grant (SPEC-H 8.1).",
+          "enum": ["new-sign-in", "sign-in-again", "calendar"]
+        }
+      }
+    },
+    "scopes-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scopes"],
+      "properties": {
+        "scopes": { "$ref": "#/$defs/sortedScopes" },
+        "appScopes": { "$ref": "#/$defs/sortedScopes" },
+        "includeGrantedScopes": { "type": "boolean" }
+      }
+    },
+    "redirect-uri-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check"],
+      "properties": {
+        "check": { "enum": ["microsoft", "google-loopback", "microsoft-ios-client", "google-ios-client"] },
+        "uri": { "type": "string", "maxLength": 4096 },
+        "clientID": { "type": "string", "maxLength": 512 },
+        "registeredSchemes": { "type": "array", "items": { "type": "string" } }
+      },
+      "oneOf": [
+        { "properties": { "check": { "enum": ["microsoft", "google-loopback"] } }, "required": ["uri"] },
+        { "properties": { "check": { "const": "microsoft-ios-client" } }, "required": ["uri", "registeredSchemes"] },
+        { "properties": { "check": { "const": "google-ios-client" } }, "required": ["clientID", "registeredSchemes"] }
+      ]
+    },
+    "redirect-uri-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "redirectURI": { "type": "string", "minLength": 1 }
+      }
+    },
+    "granted-scopes-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token", "scope"],
+      "properties": {
+        "token": { "enum": ["google", "google-calendar", "microsoft-exchange", "microsoft-graph"] },
+        "scope": {
+          "$comment": "The token answer's scope field, or null when the answer has none.",
+          "oneOf": [{ "type": "string", "maxLength": 4096 }, { "type": "null" }]
+        }
+      }
+    },
+    "granted-scopes-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "appAccepted": { "type": "boolean" },
+        "readsIdentity": { "type": "boolean" },
+        "mailSend": { "enum": ["granted", "missing", "unknown"] },
+        "calendar": {
+          "$comment": "Google only: whether the account's calendar may run on the grant (both narrow calendar scopes named).",
+          "enum": ["granted", "missing"]
+        }
+      }
+    },
+    "credential-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document"],
+      "properties": {
+        "document": { "type": "string", "minLength": 1, "maxLength": 32768 },
+        "refresh": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["answerScope"],
+          "properties": {
+            "answerScope": {
+              "$comment": "The refresh answer's scope field, or null when the answer has none.",
+              "oneOf": [{ "type": "string", "maxLength": 4096 }, { "type": "null" }]
+            }
+          }
+        }
+      }
+    },
+    "credential-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "scopes": { "$ref": "#/$defs/sortedScopes" },
+        "rewritten": { "type": "boolean" },
+        "refreshed": { "type": "boolean" },
+        "refreshRequestScopes": { "$ref": "#/$defs/sortedScopes" }
+      }
+    },
+    "credentialSubject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issuer", "id", "address"],
+      "properties": {
+        "issuer": { "enum": ["microsoft"] },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[!-~]+$" },
+        "address": { "type": "string", "minLength": 3, "maxLength": 320 }
+      }
+    },
+    "credential-v2.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document"],
+      "properties": {
+        "document": { "type": "string", "minLength": 1, "maxLength": 32768 },
+        "refresh": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["answerScope"],
+          "properties": {
+            "answerScope": {
+              "$comment": "The refresh answer's scope field, or null when the answer has none.",
+              "oneOf": [{ "type": "string", "maxLength": 4096 }, { "type": "null" }]
+            }
+          }
+        }
+      }
+    },
+    "credential-v2.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "subject": { "$ref": "#/$defs/credentialSubject" },
+        "mailbox": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "grant": { "enum": ["delegated"] },
+        "sharedMailbox": { "type": "boolean" },
+        "rewritten": { "type": "boolean" },
+        "refreshed": { "type": "boolean" }
+      }
+    },
+    "credential-subject-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "grant", "subjectAddress", "mailbox", "sharedMailboxPolicy"],
+      "properties": {
+        "provider": { "enum": ["gmail", "microsoft", "imap"] },
+        "grant": { "enum": ["delegated", "admin_consented", "password"] },
+        "subjectAddress": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "mailbox": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "sharedMailboxPolicy": {
+          "$comment": "Whether the tenant holds shared_mailbox.v1.",
+          "type": "boolean"
+        }
+      }
+    },
+    "credential-subject-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed"],
+      "properties": {
+        "allowed": { "type": "boolean" },
+        "sharedMailbox": { "type": "boolean" },
+        "refusal": { "enum": ["sign_in_mismatch", "grant_unavailable"] }
+      },
+      "oneOf": [
+        { "properties": { "allowed": { "const": true } }, "required": ["sharedMailbox"] },
+        { "properties": { "allowed": { "const": false } }, "required": ["refusal"] }
+      ]
+    },
+    "token-errors-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "status"],
+      "properties": {
+        "provider": { "enum": ["google", "microsoft"] },
+        "status": {
+          "$comment": "The token endpoint's HTTP status, or null when no answer arrived (the connection failed or dropped).",
+          "oneOf": [{ "type": "integer", "minimum": 100, "maximum": 599 }, { "type": "null" }]
+        },
+        "contentType": { "type": "string", "minLength": 1 },
+        "body": { "type": "string" }
+      }
+    },
+    "token-errors-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class"],
+      "properties": {
+        "class": { "$ref": "#/$defs/failureClass" },
+        "appClass": { "$ref": "#/$defs/failureClass" }
+      }
+    }
+  }
+}

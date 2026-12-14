@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import PlainpostCore
+import PlainpostProtocolTypes
 
 enum SQLiteMailSearchSchemaError: Error, Equatable {
     case incompleteV22Schema
@@ -244,10 +245,12 @@ package enum SQLiteMailSearchSchema {
         ]
         let hasRequiredTables = try requiredTables.allSatisfy { try database.tableExists($0) }
         let hasLegacyTables = try !legacyStructuresAreAbsent(database)
+        // On a split store (P4-f0) the search tables, their indexes and triggers are the core's.
+        let master = try SQLiteMailStore.isSplit(database) ? "\(SQLiteMailStore.coreSchemaName).sqlite_master" : "sqlite_master"
         let indexes = try Set(String.fetchAll(
             database,
             sql: """
-                SELECT name FROM sqlite_master
+                SELECT name FROM \(master)
                 WHERE type = 'index'
                   AND tbl_name = 'mail_search_documents'
                   AND sql IS NOT NULL
@@ -256,7 +259,7 @@ package enum SQLiteMailSearchSchema {
         let triggers = try Set(String.fetchAll(
             database,
             sql: """
-                SELECT name FROM sqlite_master
+                SELECT name FROM \(master)
                 WHERE type = 'trigger' AND tbl_name = 'mail_search_documents'
                 """
         ))
@@ -307,21 +310,51 @@ package enum SQLiteMailSearchSchema {
         try rebuildMarked(database)
     }
 
-    package static func prepareDatabase(_ database: Database) throws {
-        try database.execute(sql: "PRAGMA optimize=0x10002")
+    /// Records that messages stored before search read HTML text (Build A, 2026-10-10) need
+    /// their search text. Cheap: `SQLiteMailStore.backfillHTMLBodySearchText` renders it later, off
+    /// the main thread.
+    package static func scheduleHTMLOnlyBodiesBackfill(_ database: Database) throws {
+        try database.execute(sql: """
+            CREATE TABLE IF NOT EXISTS mail_search_html_backfill (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                last_message_id TEXT NOT NULL DEFAULT '',
+                completed_at REAL
+            );
+            INSERT INTO mail_search_html_backfill(singleton, last_message_id, completed_at) VALUES (1, '', NULL)
+            ON CONFLICT(singleton) DO UPDATE SET last_message_id = '', completed_at = NULL;
+            """)
     }
 
+    /// Adds the record of which HTML each saved search text was derived from. Rows from before
+    /// keep NULL: their text is of unknown origin, and is rendered once more when next refreshed.
+    /// Not FTS content, and it changes no row, so the triggers stay and no revision moves.
+    package static func addBodySourceFingerprint(_ database: Database) throws {
+        let columns = try Set(database.columns(in: "mail_search_documents").map(\.name))
+        guard !columns.contains("body_source_fingerprint") else { return }
+        try database.execute(sql: "ALTER TABLE mail_search_documents ADD COLUMN body_source_fingerprint TEXT")
+    }
+
+    package static func prepareDatabase(_ database: Database) throws {
+        try database.plainpostOptimize(mask: "0x10002")
+    }
+
+    /// Test seeding only (DEBUG): production leaves search to the core, which writes it with the
+    /// mail (P4-f1b, P4-f2); release builds do nothing here (P4-f3).
     package static func markRebuilding(_ database: Database, now: Date) throws {
+        #if DEBUG
         let alreadyRebuilding = try Bool.fetchOne(
             database,
             sql: "SELECT EXISTS(SELECT 1 FROM mail_search_state WHERE state = 'rebuilding')"
         ) ?? false
         guard !alreadyRebuilding else { throw MailSearchError.rebuilding }
         let timestamp = now.timeIntervalSince1970
+        let accountIDs = String(
+            decoding: try JSONEncoder().encode(SQLiteMailStore.registryAccountIDs(in: database).sorted()), as: UTF8.self
+        )
         try database.execute(
             sql: """
                 INSERT INTO mail_search_state(account_id, revision, state, updated_at)
-                SELECT id, 0, 'rebuilding', ? FROM accounts WHERE 1
+                SELECT value, 0, 'rebuilding', ? FROM json_each(?) WHERE 1
                 ON CONFLICT(account_id) DO UPDATE SET
                     state = 'rebuilding',
                     updated_at = excluded.updated_at;
@@ -329,11 +362,15 @@ package enum SQLiteMailSearchSchema {
                 UPDATE mail_search_state
                 SET state = 'rebuilding', updated_at = ?;
                 """,
-            arguments: [timestamp, timestamp]
+            arguments: [timestamp, accountIDs, timestamp]
         )
+        #endif
     }
 
+    /// Test seeding only (DEBUG): production leaves search to the core, which writes it with the
+    /// mail (P4-f1b, P4-f2); release builds do nothing here (P4-f3).
     package static func markUnavailable(_ database: Database, now: Date) throws {
+        #if DEBUG
         try database.execute(
             sql: """
                 UPDATE mail_search_state
@@ -342,55 +379,16 @@ package enum SQLiteMailSearchSchema {
                 """,
             arguments: [now.timeIntervalSince1970]
         )
+        #endif
     }
 
-    package static func performMaintenanceIfDue(
-        _ database: Database,
-        now: Date,
-        minimumInterval: TimeInterval = 24 * 60 * 60,
-        optimize: (Database) throws -> Void = { database in
-            try database.execute(sql: "PRAGMA optimize")
-        }
-    ) throws {
-        let timestamp = now.timeIntervalSince1970
-        guard timestamp.isFinite, timestamp >= 0 else { return }
-        let guardRow = try Row.fetchOne(
-            database,
-            sql: """
-                SELECT typeof(last_optimized_at) AS storage_class, last_optimized_at
-                FROM mail_search_maintenance WHERE singleton = 1
-                """
-        )
-        if let guardRow {
-            let storageClass: String = guardRow["storage_class"]
-            if storageClass == "integer" || storageClass == "real" {
-                let last: Double? = guardRow["last_optimized_at"]
-                if let last,
-                   last.isFinite,
-                   last >= 0,
-                   last <= timestamp,
-                   timestamp - last < minimumInterval {
-                    return
-                }
-            }
-        }
-
-        try optimize(database)
-        try database.execute(
-            sql: """
-                INSERT INTO mail_search_maintenance(singleton, last_optimized_at)
-                VALUES (1, ?)
-                ON CONFLICT(singleton) DO UPDATE SET
-                    last_optimized_at = excluded.last_optimized_at
-                """,
-            arguments: [timestamp]
-        )
-    }
-
+    /// Test seeding only (DEBUG): production leaves search to the core, which writes it with the
+    /// mail (P4-f1b, P4-f2); release builds do nothing here (P4-f3).
     package static func rebuildMarked(
         _ database: Database,
         beforeReadyPublication: @Sendable () -> Void = {}
     ) throws {
+        #if DEBUG
         try Task.checkCancellation()
         var affectedAccountIDs = try Set(String.fetchAll(
             database,
@@ -398,10 +396,8 @@ package enum SQLiteMailSearchSchema {
                 SELECT account_id FROM mail_search_state
                 UNION
                 SELECT account_id FROM mail_search_documents
-                UNION
-                SELECT id FROM accounts
                 """
-        ))
+        )).union(SQLiteMailStore.registryAccountIDs(in: database))
         try dropSynchronizationTriggers(database)
         try Task.checkCancellation()
         try database.execute(sql: """
@@ -437,6 +433,7 @@ package enum SQLiteMailSearchSchema {
                 arguments: [accountID]
             )
         }
+        #endif
     }
 
     private static func createTablesAndIndexes(_ database: Database) throws {
@@ -540,17 +537,23 @@ package enum SQLiteMailSearchSchema {
         }
     }
 
+    #if DEBUG
+    /// `rebuildMarked`'s projection pass: DEBUG only, as its caller is (P4-f3).
     private static func refreshProjectionForRebuild(_ database: Database) throws {
         let messageIDs = try String.fetchAll(database, sql: "SELECT id FROM messages ORDER BY id")
         for messageID in messageIDs {
             try Task.checkCancellation()
-            try SQLiteMailSearchProjectionWriter.upsert(
-                messageID: MessageID(messageID),
-                metadata: nil,
-                database: database
-            )
+            // One message at a time, each in its own pool: a rebuild renders every HTML-only
+            // body, and nothing else would drain what a render autoreleases before it ends.
+            try autoreleasepool {
+                try SQLiteMailSearchProjectionWriter.refreshForRebuild(
+                    messageID: MessageID(messageID),
+                    database: database
+                )
+            }
         }
     }
+    #endif
 
     private static func readLegacySearchMetadata(
         _ database: Database
@@ -583,8 +586,10 @@ package enum SQLiteMailSearchSchema {
     }
 
     private static func createSynchronizationTriggers(_ database: Database) throws {
+        // On a split store (P4-f0) the search tables are the core's: so are their triggers.
+        let schema = try SQLiteMailStore.isSplit(database) ? "\(SQLiteMailStore.coreSchemaName)." : ""
         try database.execute(sql: """
-            CREATE TRIGGER mail_search_documents_after_insert
+            CREATE TRIGGER \(schema)mail_search_documents_after_insert
             AFTER INSERT ON mail_search_documents BEGIN
                 INSERT INTO mail_search_fts(
                     rowid, sender, to_value, cc_value, bcc_value, subject, filenames,
@@ -601,7 +606,7 @@ package enum SQLiteMailSearchSchema {
                     updated_at = excluded.updated_at;
             END;
 
-            CREATE TRIGGER mail_search_documents_after_delete
+            CREATE TRIGGER \(schema)mail_search_documents_after_delete
             AFTER DELETE ON mail_search_documents BEGIN
                 INSERT INTO mail_search_fts(
                     mail_search_fts, rowid, sender, to_value, cc_value, bcc_value, subject,
@@ -618,7 +623,7 @@ package enum SQLiteMailSearchSchema {
                     updated_at = excluded.updated_at;
             END;
 
-            CREATE TRIGGER mail_search_documents_after_update
+            CREATE TRIGGER \(schema)mail_search_documents_after_update
             AFTER UPDATE ON mail_search_documents BEGIN
                 INSERT INTO mail_search_fts(
                     mail_search_fts, rowid, sender, to_value, cc_value, bcc_value, subject,

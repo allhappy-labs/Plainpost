@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Debug simulator builds only: Plainpost.entitlements plus get-task-allow. Simulator builds are
+     ad-hoc signed with no provisioning profile, so nothing else adds it. Without it the simulator's
+     storekitd says the app "is not installed for development" and refuses SKTestSession (Code=3),
+     so HostedStoreKitTests loads no products. Keep the other keys the same as Plainpost.entitlements. It also carries the sender-photo keys
+     (PlainpostAvatars.entitlements), whatever PLAINPOST_NOTIFICATION_AVATARS_ENTITLED says. -->
+<plist version="1.0">
+<dict>
+    <key>aps-environment</key><string>$(PLAINPOST_APS_ENVIRONMENT)</string>
+    <key>keychain-access-groups</key>
+    <array><string>$(AppIdentifierPrefix)com.marynavdovenko.Plainpost.notifications</string></array>
+    <key>com.apple.developer.applesignin</key>
+    <array><string>Default</string></array>
+    <key>com.apple.developer.associated-domains</key>
+    <array><string>applinks:$(PLAINPOST_GOOGLE_REDIRECT_HOST)</string><string>webcredentials:$(PLAINPOST_PASSKEY_RP_ID)</string></array>
+    <key>get-task-allow</key><true/>
+    <key>com.apple.developer.usernotifications.communication</key><true/>
+    <key>com.apple.security.application-groups</key>
+    <array><string>group.com.marynavdovenko.Plainpost</string></array>
+</dict>
+</plist>

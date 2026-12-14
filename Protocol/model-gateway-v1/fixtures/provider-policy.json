@@ -1,0 +1,564 @@
+{
+  "kind": "model-gateway-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Provider policy: a policy, a call and a provider → allow, or deny with a reason. `ProviderPolicy.standalone` (every field empty, plainpostOnly false) is today's behaviour. Swift reader: Tests/PlainpostAITests/ModelGatewayVectorTests.swift (ProviderPolicy.decide). Go reader: Services/PlainpostHosted/internal/central/modelgateway/vectors_test.go (ProviderPolicy.Decide), which the Central model proxy applies to an organisation's calls.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "standalone-anthropic-reads-mail",
+      "doc": "Standalone: a vendor the user connected with their own key may read mail.",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "anthropic",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "standalone-openai-reads-mail",
+      "doc": "Standalone: OpenAI with the user's key may read mail.",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "openai",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "standalone-openrouter-sorts-mail",
+      "doc": "Standalone: OpenRouter with the user's key may sort mail in bulk.",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "smartInbox",
+          "dataClass": "mailContent",
+          "actor": "system",
+          "priority": "bulk"
+        },
+        "provider": {
+          "id": "openrouter",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "standalone-on-device-reads-mail",
+      "doc": "Standalone: the on-device model may read mail.",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "foundation",
+          "runsLocally": true
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "standalone-local-provider-reads-mail",
+      "doc": "Standalone: any provider that runs locally may read mail.",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "smartInbox",
+          "dataClass": "mailContent",
+          "actor": "system",
+          "priority": "bulk"
+        },
+        "provider": {
+          "id": "ollama",
+          "runsLocally": true
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "standalone-unknown-remote-denied-mail",
+      "doc": "Standalone: a remote provider that isn't a BYOK vendor may not read mail (isPermittedMailProcessor).",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "example-cloud",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "mailContentNotAllowed"
+      }
+    },
+    {
+      "id": "standalone-unknown-remote-without-mail",
+      "doc": "Standalone: isPermittedMailProcessor gates mail only; a call without mail is allowed.",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "connectionCheck",
+          "dataClass": "none",
+          "actor": "person",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "example-cloud",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "standalone-plainpost-without-mail",
+      "doc": "Standalone: the Plainpost provider ID is not refused by policy for a call without mail (the gateway can't reach it yet).",
+      "input": {
+        "policy": {
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "generate",
+          "dataClass": "userText",
+          "actor": "person",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "plainpost",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "allowed-providers-excludes",
+      "doc": "A provider outside allowedProviders is refused for any call.",
+      "input": {
+        "policy": {
+          "allowedProviders": [
+            "openai"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "connectionCheck",
+          "dataClass": "none",
+          "actor": "person",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "anthropic",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "providerNotAllowed"
+      }
+    },
+    {
+      "id": "allowed-providers-includes",
+      "doc": "A provider in allowedProviders keeps today's mail rule.",
+      "input": {
+        "policy": {
+          "allowedProviders": [
+            "anthropic",
+            "foundation"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "anthropic",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "allowed-providers-empty-refuses-on-device",
+      "doc": "An empty allowedProviders refuses every provider, the on-device model too.",
+      "input": {
+        "policy": {
+          "allowedProviders": [],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "foundation",
+          "runsLocally": true
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "providerNotAllowed"
+      }
+    },
+    {
+      "id": "allowed-providers-null-is-any",
+      "doc": "A null allowedProviders allows every provider.",
+      "input": {
+        "policy": {
+          "allowedProviders": null,
+          "mailContentProviders": null,
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "openrouter",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "mail-content-providers-excludes-mail",
+      "doc": "A provider outside mailContentProviders may not read mail.",
+      "input": {
+        "policy": {
+          "mailContentProviders": [
+            "foundation"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "anthropic",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "mailContentNotAllowed"
+      }
+    },
+    {
+      "id": "mail-content-providers-allows-user-text",
+      "doc": "mailContentProviders doesn't limit calls without mail.",
+      "input": {
+        "policy": {
+          "mailContentProviders": [
+            "foundation"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "generate",
+          "dataClass": "userText",
+          "actor": "person",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "anthropic",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "mail-content-providers-includes",
+      "doc": "A provider in mailContentProviders reads mail.",
+      "input": {
+        "policy": {
+          "mailContentProviders": [
+            "openai"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "smartInbox",
+          "dataClass": "mailContent",
+          "actor": "system",
+          "priority": "bulk"
+        },
+        "provider": {
+          "id": "openai",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "mail-content-providers-cannot-widen",
+      "doc": "mailContentProviders can't let a provider isPermittedMailProcessor refuses read mail.",
+      "input": {
+        "policy": {
+          "mailContentProviders": [
+            "example-cloud"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "example-cloud",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "mailContentNotAllowed"
+      }
+    },
+    {
+      "id": "plainpost-only-refuses-byok",
+      "doc": "Plainpost-only refuses a BYOK vendor.",
+      "input": {
+        "policy": {
+          "plainpostOnly": true
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "anthropic",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "plainpostOnly"
+      }
+    },
+    {
+      "id": "plainpost-only-allows-on-device",
+      "doc": "Plainpost-only still allows the on-device model, which sends nothing anywhere.",
+      "input": {
+        "policy": {
+          "plainpostOnly": true
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "foundation",
+          "runsLocally": true
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "plainpost-only-allows-plainpost",
+      "doc": "Plainpost-only allows the Plainpost provider for a call without mail.",
+      "input": {
+        "policy": {
+          "plainpostOnly": true
+        },
+        "call": {
+          "feature": "generate",
+          "dataClass": "userText",
+          "actor": "person",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "plainpost",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      }
+    },
+    {
+      "id": "plainpost-only-before-allowed-providers",
+      "doc": "Plainpost-only is decided first: its reason wins over allowedProviders'.",
+      "input": {
+        "policy": {
+          "allowedProviders": [
+            "openai"
+          ],
+          "plainpostOnly": true
+        },
+        "call": {
+          "feature": "connectionCheck",
+          "dataClass": "none",
+          "actor": "person",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "anthropic",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "plainpostOnly"
+      }
+    },
+    {
+      "id": "allowed-providers-before-mail",
+      "doc": "allowedProviders is decided before the mail rule.",
+      "input": {
+        "policy": {
+          "allowedProviders": [
+            "openai"
+          ],
+          "mailContentProviders": [
+            "openai"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "example-cloud",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "providerNotAllowed"
+      }
+    },
+    {
+      "id": "plainpost-reads-mail",
+      "doc": "Plainpost-provided models may read mail: the Central proxy keeps no content. Swift waits on its plainpost vendor (design §7 slice 13, the Mac's half).",
+      "input": {
+        "policy": {
+          "plainpostOnly": true
+        },
+        "call": {
+          "feature": "summary",
+          "dataClass": "mailContent",
+          "actor": "system",
+          "priority": "direct"
+        },
+        "provider": {
+          "id": "plainpost",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "allow"
+      },
+      "pending": {
+        "swift": "plainpost-vendor"
+      }
+    },
+    {
+      "id": "mail-content-providers-excludes-plainpost",
+      "doc": "An organisation can keep mail away from Plainpost-provided models while still allowing them for other calls.",
+      "input": {
+        "policy": {
+          "allowedProviders": [
+            "plainpost",
+            "foundation"
+          ],
+          "mailContentProviders": [
+            "foundation"
+          ],
+          "plainpostOnly": false
+        },
+        "call": {
+          "feature": "askMail",
+          "dataClass": "mailContent",
+          "actor": "agent",
+          "priority": "interactive"
+        },
+        "provider": {
+          "id": "plainpost",
+          "runsLocally": false
+        }
+      },
+      "expect": {
+        "verdict": "deny",
+        "reason": "mailContentNotAllowed"
+      }
+    }
+  ]
+}

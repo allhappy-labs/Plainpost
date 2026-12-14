@@ -28,13 +28,45 @@ struct MessageLabelCommandCenterPanel: View {
         return labelActions.menuContent(for: context.messageID)
     }
 
+    /// Every conversation the palette labels.
+    private var messageIDs: [String] { context?.messageIDs ?? [] }
+
+    /// Over several conversations: whether every one has the label, as the iPhone's sheet reads it.
+    private var onEvery: ((String) -> Bool)? {
+        let ids = messageIDs
+        guard ids.count > 1 else { return nil }
+        let labels = labelActions
+        return { labelID in MailLabelBatch.isOnEvery(labelID, labels, messageIDs: ids) }
+    }
+
+    /// Taps wait until every conversation's labels have loaded and none is mid-change.
+    private var isBusy: Bool {
+        MailLabelBatch.isBusy(labelActions, messageIDs: messageIDs)
+    }
+
     private var presentation: MessageLabelCommandPresentation {
         switch content {
         case .items(let items):
-            viewModel.presentation(items: items)
+            viewModel.presentation(items: items, onEvery: onEvery)
         case .loading, .loadFailed, .empty:
             viewModel.presentation(items: [])
         }
+    }
+
+    /// The most the list takes; it shows whole rows only, so it is often a little shorter.
+    static let maxListHeight: CGFloat = 368
+
+    /// The list's height: whole rows up to `maxListHeight`; the loading, failed and empty
+    /// states take all of it.
+    private var listHeight: CGFloat {
+        let presentation = presentation
+        guard case .items = content, !(presentation.assigned.isEmpty && presentation.available.isEmpty) else {
+            return Self.maxListHeight
+        }
+        let items: [PlainpostPaletteMetrics.ListItem] = [presentation.assigned, presentation.available]
+            .filter { !$0.isEmpty }
+            .flatMap { [.header] + Array(repeating: .row, count: $0.count) }
+        return PlainpostPaletteMetrics.listHeight(for: items, maxHeight: Self.maxListHeight)
     }
 
     private var searchDisabled: Bool {
@@ -46,32 +78,46 @@ struct MessageLabelCommandCenterPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            searchField
-            results
-                #if os(iOS)
-                .frame(maxHeight: 240)
-                #else
-                .frame(height: 394)
-                #endif
-            footer
+        PlainpostPaletteSurface(width: 560) {
+            VStack(spacing: 0) {
+                SearchField(
+                    "Add or remove labels…",
+                    text: $viewModel.query,
+                    isFocused: $searchFocused,
+                    isDisabled: searchDisabled,
+                    accessibilityIdentifier: "labelCommandCenter.search",
+                    onSubmit: submitSelected
+                )
+                results
+                    #if os(iOS)
+                    .frame(maxHeight: 240)
+                    #else
+                    .frame(height: listHeight)
+                    #endif
+                PlainpostPaletteCaption(text: captionText, hints: [PlainpostPaletteHint(key: "↩", title: "Toggle"), .close])
+            }
         }
-        .padding(16)
         #if os(iOS)
-        .frame(maxWidth: 560)
+        .padding(.horizontal, PlainpostTokens.Spacing.l)
         #else
-        .frame(width: 560)
+        // The field stays put while the list sizes itself to whole rows: the panel hangs from
+        // the top of a frame its tallest list fills.
+        .frame(height: PlainpostPaletteMetrics.fieldHeight + Self.maxListHeight + PlainpostPaletteCaption.height,
+               alignment: .top)
         #endif
-        .liquidGlassPanel(cornerRadius: MailDesign.Radius.window)
-        #if os(iOS)
-        .padding(.horizontal, 16)
-        #endif
-        .shadow(color: Color.black.opacity(0.28), radius: 30, x: 0, y: 16)
-        .foregroundStyle(MailDesign.primaryText)
-        #if os(macOS)
-        .onMoveCommand(perform: moveSelection)
-        #endif
+        .paletteKeys { key in
+            switch key {
+            #if os(macOS)
+            case .up: moveSelection(.up)
+            case .down: moveSelection(.down)
+            #else
+            case .up, .down: break
+            #endif
+            case .submit: submitSelected()
+            case .close: close()
+            }
+            return true
+        }
         .onKeyPress(.escape) {
             close()
             return .handled
@@ -82,6 +128,7 @@ struct MessageLabelCommandCenterPanel: View {
         #endif
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+        .accessibilityLabel(Text("Labels"))
         .animation(
             reduceMotion ? nil : .easeInOut(duration: 0.16),
             value: labelActions.revision
@@ -98,149 +145,54 @@ struct MessageLabelCommandCenterPanel: View {
         }
         .task(id: appearanceKey) {
             guard let context else { return }
-            await labelActions.runAppearanceTask(messageID: context.messageID)
+            await labelActions.runAppearanceTasks(messageIDs: context.messageIDs)
         }
     }
 
-    private var appearanceKey: MessageLabelRowRefreshKey? {
+    private var appearanceKey: MessageLabelPaletteRefreshKey? {
         context.map {
-            MessageLabelRowRefreshKey(
-                messageID: $0.messageID,
+            MessageLabelPaletteRefreshKey(
+                messageIDs: $0.messageIDs,
                 revision: labelActions.revision
             )
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "tag")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(MailDesign.labelCommandTint)
-                .frame(width: 34, height: 34)
-                .background(
-                    MailDesign.labelCommandTint.opacity(0.13),
-                    in: RoundedRectangle(cornerRadius: 9)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9)
-                        .stroke(MailDesign.labelCommandTint.opacity(0.24))
-                )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Labels")
-                    .font(.system(size: 16, weight: .semibold))
-                Text(contextLine)
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .background(
-                MailDesign.control.opacity(0.78),
-                in: RoundedRectangle(cornerRadius: 7)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(MailDesign.stroke)
-            )
-            .help("Close Labels (Esc)")
-            .accessibilityLabel(Text("Close Labels"))
-        }
-        .padding(.horizontal, 2)
+    /// Under the rows: how many labels the email has, then which email it is.
+    private var captionText: String {
+        [effectiveLabelCountText, contextLine].filter { !$0.isEmpty }.joined(separator: "  ·  ")
     }
 
     private var contextLine: String {
-        guard let context else { return "" }
-        return "\(context.sender) · \(context.subject)"
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(MailDesign.secondaryText)
-
-            TextField("Search labels", text: $viewModel.query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 17, weight: .medium))
-                .focused($searchFocused)
-                .disabled(searchDisabled)
-                .onSubmit(submitSelected)
-
-            Spacer(minLength: 12)
-
-            Text(resultLabel)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(MailDesign.secondaryText)
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(MailDesign.control.opacity(0.78), in: Capsule())
-                .overlay(Capsule().stroke(MailDesign.stroke))
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 50)
-        .background(
-            MailDesign.controlHover.opacity(0.76),
-            in: RoundedRectangle(cornerRadius: 11)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11)
-                .stroke(MailDesign.accentBlue.opacity(0.26))
-        )
-    }
-
-    private var resultLabel: String {
-        let count = presentation.assigned.count + presentation.available.count
-        return count == 1 ? "1 label" : "\(count) labels"
+        context?.line ?? ""
     }
 
     @ViewBuilder
     private var results: some View {
         switch content {
         case .loading:
-            VStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("Loading labels…")
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel(Text("Loading labels"))
         case .loadFailed:
-            VStack(spacing: 12) {
-                EmptyState(
-                    title: "Unable to load labels",
-                    detail: "Try loading the labels for this email again."
-                )
-                Button("Retry", systemImage: "arrow.clockwise") {
-                    retry()
-                }
+            VStack(spacing: 10) {
+                Text("Labels couldn’t be loaded.")
+                    .font(PlainpostTokens.Typography.callout)
+                    .foregroundStyle(.secondary)
+                Button("Retry", action: retry)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .empty:
-            EmptyState(
-                title: "No labels available",
-                detail: "There are no labels available for this email account."
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PlainpostPaletteEmpty(title: "This account has no labels.")
         case .items:
             if presentation.assigned.isEmpty,
                presentation.available.isEmpty {
-                EmptyState(
-                    title: "No matching labels",
-                    detail: "Try a different label search."
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PlainpostPaletteEmpty(title: "No matching labels")
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         if !presentation.assigned.isEmpty {
                             section(
                                 title: "Assigned",
@@ -254,63 +206,35 @@ struct MessageLabelCommandCenterPanel: View {
                             )
                         }
                     }
-                    .padding(.bottom, 8)
+                    // The list opens with a group title (Assigned or Available).
+                    .padding(PlainpostPaletteMetrics.listPadding(startsWithHeader: true))
+                }
+                // ↑/↓ keep the highlighted label in view.
+                .onChange(of: viewModel.selectedLabelID) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id)
+                }
                 }
             }
         }
     }
 
+    @ViewBuilder
     private func section(
         title: String,
         commands: [MessageLabelCommand]
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(MailDesign.labelCommandTint)
-                    .frame(width: 5, height: 5)
-                Text(title.uppercased())
-                    .font(.system(size: 11, weight: .semibold))
-                Text("\(commands.count)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(MailDesign.tertiaryText)
-                    .padding(.horizontal, 6)
-                    .frame(height: 18)
-                    .background(MailDesign.control.opacity(0.52), in: Capsule())
+        PlainpostPaletteSectionHeader(title: title)
+        ForEach(commands) { command in
+            MessageLabelCommandRow(
+                command: command,
+                highlighted: command.labelID == viewModel.selectedLabelID,
+                pending: isBusy
+            ) {
+                Task { await execute(command) }
             }
-            .foregroundStyle(MailDesign.tertiaryText)
-            .padding(.horizontal, 8)
-
-            ForEach(commands) { command in
-                MessageLabelCommandRow(
-                    command: command,
-                    highlighted: command.labelID == viewModel.selectedLabelID,
-                    pending: context.map {
-                        labelActions.isPending(messageID: $0.messageID)
-                    } ?? false
-                ) {
-                    Task { await execute(command) }
-                }
-            }
+            .id(command.labelID)
         }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            CommandCenterKeycap("↑↓")
-            Text("navigate")
-            CommandCenterKeycap("Return")
-            Text("toggle label")
-            CommandCenterKeycap("Esc")
-            Text("close")
-            Spacer()
-            Text(effectiveLabelCountText)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(MailDesign.labelCommandTint)
-        }
-        .font(.caption)
-        .foregroundStyle(MailDesign.secondaryText)
-        .padding(.horizontal, 2)
     }
 
     private var effectiveLabelCountText: String {
@@ -344,26 +268,28 @@ struct MessageLabelCommandCenterPanel: View {
     }
 
     private func retry() {
-        guard let context else { return }
-        Task { await labelActions.retry(messageID: context.messageID) }
+        let ids = messageIDs
+        Task { for id in ids { await labelActions.retry(messageID: id) } }
     }
 
     func execute(_ command: MessageLabelCommand) async {
-        guard command.isActionable, let context else { return }
-        let selected: Bool
+        // Over several conversations, only once every one's labels are known.
+        guard command.isActionable, let context, context.messageIDs.count < 2 || !isBusy else { return }
+        let on: Bool
         switch command.kind {
         case .add:
-            selected = true
+            on = true
         case .remove:
-            selected = false
+            on = false
         case .ruleOwned:
             return
         }
-        await labelActions.setLabel(
-            command.labelID,
-            on: context.messageID,
-            selected: selected
-        )
+        // Only a change that took leaves an Undo, for the conversations it changed.
+        if let change = await labelActions.toggle(
+            labelID: command.labelID, title: command.labelTitle, on: on, messageIDs: context.messageIDs
+        ) {
+            viewModel.record(change, labels: labelActions)
+        }
         viewModel.reconcileSelection(in: presentation)
     }
 
@@ -400,72 +326,34 @@ private struct MessageLabelCommandRow: View {
     }
 
     private var content: some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(highlighted ? Color.white : MailDesign.labelCommandTint)
-                .frame(width: 32, height: 32)
-                .background(
-                    highlighted
-                        ? MailDesign.accentBlue
-                        : MailDesign.labelCommandTint.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 8)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(MailDesign.labelCommandTint.opacity(0.22))
-                )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(command.title)
-                    .font(.system(size: 14, weight: highlighted ? .semibold : .medium))
-                if let ownershipHelp = command.ownershipHelp {
-                    Text(ownershipHelp)
-                        .font(.caption)
-                        .foregroundStyle(MailDesign.secondaryText)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-
+        PlainpostRow(
+            systemImage: systemImage,
+            title: command.title,
+            subtitle: command.ownershipHelp,
+            style: .palette, isSelected: highlighted
+        ) {
             if pending, command.isActionable {
                 ProgressView().controlSize(.small)
             } else if highlighted, command.isActionable {
-                CommandCenterKeycap("Return", highlighted: true)
+                Keycap("↩", on: .overlay)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 54)
-        .background(
-            highlighted
-                ? MailDesign.controlHover.opacity(0.76)
-                : MailDesign.control.opacity(0.16),
-            in: RoundedRectangle(cornerRadius: MailDesign.Radius.row)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: MailDesign.Radius.row)
-                .stroke(
-                    highlighted
-                        ? MailDesign.accentBlue.opacity(0.28)
-                        : MailDesign.stroke.opacity(0.50)
-                )
-        )
-        .contentShape(RoundedRectangle(cornerRadius: MailDesign.Radius.row))
     }
 
     private var systemImage: String {
         switch command.kind {
         case .add:
-            "tag.badge.plus"
+            "tag"
         case .remove:
             "tag.slash"
         case .ruleOwned:
-            "checkmark.tag"
+            "tag.fill"
         }
     }
 }
 
-private extension MailDesign {
-    static let labelCommandTint = Color(hex: 0xFFD166)
+/// What the palette's label loading follows: its conversations and the labels' revision.
+struct MessageLabelPaletteRefreshKey: Equatable, Hashable, Sendable {
+    let messageIDs: [String]
+    let revision: UInt64
 }

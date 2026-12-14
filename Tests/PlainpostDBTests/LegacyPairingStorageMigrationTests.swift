@@ -62,7 +62,9 @@ final class LegacyPairingStorageMigrationTests: XCTestCase {
             ),
             (
                 "    private static func migrateLegacyRecoveryCredentialAssociationsV46(",
-                "    private static func accountDeletionOwnership(",
+                // P5-s moved `accountDeletionOwnership` and its helpers to `+OwnershipReads`: the next
+                // member left in this file closes the range. The bytes between are unchanged.
+                "    private static func deleteAccountData(\n        plan: LocalAccountDeletion.Plan,",
                 "25bb8a17338a0408265a22956265bfb104da82b3be98c7ab59e90ac3b2f840e3"
             ),
         ]
@@ -109,9 +111,8 @@ final class LegacyPairingStorageMigrationTests: XCTestCase {
     }
 
     func testV57RemovesLegacyWakeOutboxFromExistingStores() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-v57-wake-outbox-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-v57-wake-outbox")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         var store: SQLiteMailStore? = try SQLiteMailStore(path: url.path)
         try store?.migrate()

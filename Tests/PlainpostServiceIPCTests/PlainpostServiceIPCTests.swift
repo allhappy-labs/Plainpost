@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import XCTest
 import PlainpostCore
+import PlainpostProtocolTypes
 import PlainpostOperations
 import PlainpostDB
 import PlainpostSecrets
@@ -148,10 +149,10 @@ final class PlainpostServiceIPCTests: XCTestCase {
         XCTAssertEqual(service.statusCallCount, 1)
     }
 
-    func testAllFourPreCancelledReadsDoNotRegisterScheduleOrSend() async throws {
+    func testEveryPreCancelledReadDoesNotRegisterScheduleOrSend() async throws {
         let operations: [@Sendable (PlainpostServiceClient) async throws -> Void] = [
-            { _ = try await $0.status() }, { _ = try await $0.nodeSessionIdentityReadiness() },
-            { _ = try await $0.nodeMailModeStatus() }, { _ = try await $0.serviceIdentity() },
+            { _ = try await $0.status() },
+            { _ = try await $0.serviceIdentity() },
         ]
         for operation in operations {
             let service = ClientServiceProbe()
@@ -350,6 +351,31 @@ final class PlainpostServiceIPCTests: XCTestCase {
         }
     }
 
+    /// Issue #18: the Local API's socket peer is validated by its audit token, through the same requirements.
+    func testUnixSocketPeerIsValidatedByItsAuditTokenAgainstTheSameRequirements() throws {
+        var pair: [Int32] = [-1, -1]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair), 0)
+        defer { pair.forEach { close($0) } }
+        let browserHost = PlainpostClientValidator.requirement(for: "com.marynavdovenko.Plainpost.BrowserHost")
+
+        let matching = AuditVerifierRecorder(matchingRequirements: [browserHost])
+        XCTAssertEqual(
+            PlainpostClientValidator(verifier: matching.verifier).capability(forUnixSocketDescriptor: pair[0]),
+            .browserHost
+        )
+        XCTAssertEqual(matching.auditTokens.map(\.count), [MemoryLayout<audit_token_t>.size])
+
+        XCTAssertNil(PlainpostClientValidator(verifier: AuditVerifierRecorder().verifier)
+            .capability(forUnixSocketDescriptor: pair[0]))
+        // The test process isn't signed by Plainpost's team: the live check refuses it.
+        XCTAssertNil(PlainpostClientValidator().capability(forUnixSocketDescriptor: pair[0]))
+
+        // A descriptor that isn't a connected socket has no peer token and never reaches guest code lookup.
+        let notASocket = AuditVerifierRecorder(matchingRequirements: [browserHost])
+        XCTAssertNil(PlainpostClientValidator(verifier: notASocket.verifier).capability(forUnixSocketDescriptor: -1))
+        XCTAssertEqual(notASocket.guestCodeLookupCount, 0)
+    }
+
     func testRequirementCreationFailureRejectsAuditToken() {
         let recorder = AuditVerifierRecorder(failedRequirementIndex: 2)
         let validator = PlainpostClientValidator(verifier: recorder.verifier)
@@ -515,50 +541,7 @@ final class PlainpostServiceIPCTests: XCTestCase {
         XCTAssertNil(try decodeError(invalidArchive))
     }
 
-    func testBrowserAndDraftDTOsRejectMalformedAndOversizedPayloads() {
-        XCTAssertNil(
-            PlainpostSmartInboxBatchRequestDTO(
-                schemaVersion: 1,
-                accountID: "account-1",
-                category: "seen",
-                action: "archive_read",
-                archiveMailbox: String(repeating: "x", count: 1_025)
-            )
-        )
-        XCTAssertNil(
-            PlainpostSmartInboxBatchResultDTO(
-                schemaVersion: 1,
-                accountID: "account-1",
-                category: "seen",
-                action: "archive_read",
-                affectedMessageIDs: Array(
-                    repeating: "message-1",
-                    count:
-                        PlainpostSmartInboxBatchContract
-                            .maximumAffectedMessageCount + 1
-                ),
-                archiveMailbox: "Archive"
-            )
-        )
-        XCTAssertNil(
-            PlainpostBrowserApprovedReplyRequestDTO(
-                schemaVersion: 2,
-                jobID: "job-1"
-            )
-        )
-        for invalidJobID in [
-            "",
-            " job-1",
-            "job-\u{0000}",
-            String(repeating: "x", count: 1_025),
-        ] {
-            XCTAssertNil(
-                PlainpostBrowserApprovedReplyRequestDTO(
-                    schemaVersion: 1,
-                    jobID: invalidJobID
-                )
-            )
-        }
+    func testDraftDTOsRejectMalformedAndOversizedPayloads() {
         XCTAssertNil(
             PlainpostDraftSyncRequestDTO(
                 schemaVersion: 1,
@@ -793,50 +776,22 @@ final class PlainpostServiceIPCTests: XCTestCase {
     func testNodeSessionIsAppOnlyAtClientBoundaryAndDecodesReplies() async throws {
         let service = ClientServiceProbe()
         service.nodeSessionReply = (try PlainpostNodeSessionResponse(statusCode: 200, headers: ["Content-Type": "application/json"], body: Data("{}".utf8)).dto(), nil)
-        service.nodeSessionReadinessReply = ("ready", nil)
         let factory: @Sendable () -> PlainpostServiceClientConnection = { ClientConnectionProbe(service: service) }
         let request = try PlainpostNodeSessionRequest(method: "GET", path: "/v1/status", body: Data())
 
         let app = PlainpostServiceClient(connectionFactory: factory, capability: .app)
         let response = try await app.performNodeSessionRequest(request)
         XCTAssertEqual(response.body, Data("{}".utf8))
-        try await app.invalidateNodeSession()
-        let readiness = try await app.nodeSessionIdentityReadiness()
-        XCTAssertEqual(readiness, .ready)
         XCTAssertEqual(service.nodeSessionRequests.map(\.path), ["/v1/status"])
-        XCTAssertEqual(service.nodeSessionInvalidations, 1)
 
-        service.nodeSessionReadinessReply = ("future_value", nil)
-        await XCTAssertThrowsErrorAsync(try await app.nodeSessionIdentityReadiness(), equalTo: .operationFailed)
         service.nodeSessionReply = (nil, PlainpostXPCErrorDTO(schemaVersion: 1, code: .nodeSessionFailed, detail: PlainpostNodeSessionFailure.pathNotAllowed.rawValue))
         await XCTAssertThrowsErrorAsync(try await app.performNodeSessionRequest(request), equalTo: .nodeSession(.pathNotAllowed))
 
         for capability in [PlainpostClientCapability.cli, .agent, .browserHost] {
             let client = PlainpostServiceClient(connectionFactory: factory, capability: capability)
             await XCTAssertThrowsErrorAsync(try await client.performNodeSessionRequest(request), equalTo: .clientUnauthorized)
-            await XCTAssertThrowsErrorAsync(try await client.invalidateNodeSession(), equalTo: .clientUnauthorized)
-            await XCTAssertThrowsErrorAsync(try await client.nodeSessionIdentityReadiness(), equalTo: .clientUnauthorized)
         }
         XCTAssertEqual(service.nodeSessionRequests.count, 2, "other clients never reach the service")
-        XCTAssertEqual(service.nodeSessionInvalidations, 1)
-    }
-
-    func testNodeMailModeStatusIsAppOnlyAtClientBoundaryAndDecodesReplies() async throws {
-        let service = ClientServiceProbe()
-        service.nodeMailModeStatusReply = (
-            try PlainpostNodeMailModeStatus(state: .connectedDirectly, nodeBackedAccountCount: 1, waitingIntentCount: 4).dto(), nil
-        )
-        let factory: @Sendable () -> PlainpostServiceClientConnection = { ClientConnectionProbe(service: service) }
-        let app = PlainpostServiceClient(connectionFactory: factory, capability: .app)
-        let status = try await app.nodeMailModeStatus()
-        XCTAssertEqual(status, PlainpostNodeMailModeStatus(state: .connectedDirectly, nodeBackedAccountCount: 1, waitingIntentCount: 4))
-
-        service.nodeMailModeStatusReply = (nil, PlainpostXPCErrorDTO(schemaVersion: 1, code: .clientUnauthorized, detail: 0))
-        await XCTAssertThrowsErrorAsync(try await app.nodeMailModeStatus(), equalTo: .clientUnauthorized)
-        for capability in [PlainpostClientCapability.cli, .agent, .browserHost] {
-            let client = PlainpostServiceClient(connectionFactory: factory, capability: capability)
-            await XCTAssertThrowsErrorAsync(try await client.nodeMailModeStatus(), equalTo: .clientUnauthorized)
-        }
     }
 
     func testServiceIdentityIsAppOnlyAtClientBoundaryAndDecodesReplies() async throws {
@@ -896,7 +851,7 @@ final class PlainpostServiceIPCTests: XCTestCase {
             .requestDTO()
         let mismatched = try XCTUnwrap(
             PlainpostForegroundOperationRequestDTO(
-                schemaVersion: replacement.schemaVersion, kind: .markRead,
+                schemaVersion: replacement.schemaVersion, kind: .delete,
                 archivedPayload: replacement.archivedPayload))
 
         XCTAssertThrowsError(try PlainpostForegroundOperation(requestDTO: mismatched)) {
@@ -905,68 +860,24 @@ final class PlainpostServiceIPCTests: XCTestCase {
         }
     }
 
-    func testArchivePayloadBoundsAndRoundTripsNonDefaultMailbox() throws {
-        let operation = PlainpostForegroundOperation.archive(
-            PlainpostMailActionPayload(
-                messageID: "message-1",
-                archiveMailbox: "Processed/2026"
-            )
-        )
-
-        try operation.validate()
-        let decoded = try PlainpostForegroundOperation(
-            requestDTO: operation.requestDTO()
-        )
-        guard case .archive(let payload) = decoded else {
-            return XCTFail("Expected archive operation.")
+    /// The CLI's Done and labels are the person's `PerformAction`s (agent-actions slice 8), and so are the Mac's open
+    /// and the browser extension's read state (section 16): their typed kinds are retired, and a request or reply of
+    /// one is refused when decoded, as A5's and slice 9's are.
+    func testRetiredMailActionKindsAreRefusedWhenDecoded() throws {
+        let payload = Data(#"{"messageID":"message-1","archiveMailbox":"Archive"}"#.utf8)
+        let label = Data(#"{"labelID":"l","messageID":"message-1","selected":true}"#.utf8)
+        let seen = Data(#"{"messageID":"message-1","permanent":false}"#.utf8)
+        for (kind, bytes) in [(PlainpostForegroundOperationKind.archive, payload), (.addLabel, label), (.removeLabel, label),
+                              (.markRead, seen), (.markUnread, seen)] {
+            let request = try XCTUnwrap(PlainpostForegroundOperationRequestDTO(schemaVersion: 1, kind: kind, archivedPayload: bytes))
+            XCTAssertThrowsError(try PlainpostForegroundOperation(requestDTO: request)) {
+                XCTAssertEqual($0 as? PlainpostForegroundOperationError, .invalidEnvelope)
+            }
+            let reply = try XCTUnwrap(PlainpostForegroundOperationResultDTO(schemaVersion: 1, kind: kind, archivedPayload: Data("{}".utf8)))
+            XCTAssertThrowsError(try PlainpostForegroundOperationResult(responseDTO: reply)) {
+                XCTAssertEqual($0 as? PlainpostForegroundOperationError, .invalidEnvelope)
+            }
         }
-        XCTAssertEqual(payload.messageID, "message-1")
-        XCTAssertEqual(payload.archiveMailbox, "Processed/2026")
-
-        XCTAssertThrowsError(
-            try PlainpostForegroundOperation.archive(
-                PlainpostMailActionPayload(
-                    messageID: "message-1",
-                    archiveMailbox: String(repeating: "x", count: 1_025)
-                )
-            ).validate()
-        ) {
-            XCTAssertEqual(
-                $0 as? PlainpostForegroundOperationError,
-                .invalidEnvelope
-            )
-        }
-    }
-
-    func testClientRejectsArchiveReplyForDifferentMailbox() async throws {
-        let response = try PlainpostForegroundOperationResult.archive(
-            PlainpostMailActionSemanticResult(
-                messageID: "message-1",
-                mailboxPath: "Archive",
-                isDeleted: false
-            )
-        ).responseDTO()
-        let service = ClientServiceProbe(
-            foregroundReply: (response, nil)
-        )
-        let client = PlainpostServiceClient(
-            connectionFactory: {
-                ClientConnectionProbe(service: service)
-            },
-            capability: .cli
-        )
-
-        await XCTAssertThrowsErrorAsync(
-            try await client.perform(
-                .archive(
-                    PlainpostMailActionPayload(
-                        messageID: "message-1",
-                        archiveMailbox: "Processed/2026"
-                    )
-                )
-            ),
-            equalTo: .serviceUnavailable
-        )
     }
 
     func testSemanticEnvelopeEnforcesOperationSpecificAIStableIDs() throws {
@@ -1035,30 +946,30 @@ final class PlainpostServiceIPCTests: XCTestCase {
             XCTAssertEqual($0 as? PlainpostForegroundOperationError, .invalidEnvelope)
         }
 
-        let oversizedOptionalRebuildID = PlainpostForegroundOperation.ai(
-            input(.rebuildIndex, recordID: String(repeating: "a", count: 1_025))
-        )
-        XCTAssertThrowsError(
-            try PlainpostForegroundOperation(
-                requestDTO: oversizedOptionalRebuildID.requestDTO()
-            )
-        ) {
-            XCTAssertEqual($0 as? PlainpostForegroundOperationError, .invalidEnvelope)
-        }
-
         for operation in [
             PlainpostForegroundOperation.translateMessage(
                 input(.translateMessage, recordID: "message-1")
             ),
             .ai(input(.answerMailboxQuestion, recordID: "mailbox")),
             .ai(input(.recategorizeInbox, recordID: "")),
-            .ai(input(.rebuildIndex, recordID: "")),
-            .ai(input(.rebuildIndex, recordID: "account-1")),
         ] {
             let decoded = try PlainpostForegroundOperation(
                 requestDTO: operation.requestDTO()
             )
             XCTAssertEqual(decoded.kind, operation.kind)
+        }
+    }
+
+    func testLearnWritingStyleValidatesOnlyTheDefaultRecordAndMayBeEnqueuedOnly() throws {
+        let valid = PlainpostForegroundOperation.ai(PlainpostAIOperationInput(
+            operation: .learnWritingStyle, recordID: "default", providerID: "openrouter", enqueueOnly: true
+        ))
+        XCTAssertEqual(try PlainpostForegroundOperation(requestDTO: valid.requestDTO()).kind, valid.kind)
+        let other = PlainpostForegroundOperation.ai(PlainpostAIOperationInput(
+            operation: .learnWritingStyle, recordID: "message-1", providerID: "openrouter", enqueueOnly: true
+        ))
+        XCTAssertThrowsError(try PlainpostForegroundOperation(requestDTO: other.requestDTO())) {
+            XCTAssertEqual($0 as? PlainpostForegroundOperationError, .invalidEnvelope)
         }
     }
 
@@ -1096,24 +1007,6 @@ final class PlainpostServiceIPCTests: XCTestCase {
                 processedJobCount: 3
             )
         )
-        let browserDTO = try XCTUnwrap(
-            PlainpostBrowserApprovedReplyResultDTO(
-                schemaVersion: 1,
-                requestID: "request-1",
-                jobID: "job-1",
-                state: "sent"
-            )
-        )
-        let smartInboxBatchDTO = try XCTUnwrap(
-            PlainpostSmartInboxBatchResultDTO(
-                schemaVersion: 1,
-                accountID: "account-1",
-                category: "seen",
-                action: "archive_read",
-                affectedMessageIDs: ["message-1"],
-                archiveMailbox: "Archive"
-            )
-        )
         let draftDTO = try XCTUnwrap(
             PlainpostDraftSyncResultDTO(
                 schemaVersion: 1,
@@ -1124,8 +1017,6 @@ final class PlainpostServiceIPCTests: XCTestCase {
         )
         let service = ClientServiceProbe(
             backgroundReply: (backgroundDTO, nil),
-            smartInboxBatchReply: (smartInboxBatchDTO, nil),
-            browserReply: (browserDTO, nil),
             draftReply: (draftDTO, nil)
         )
         let factory: @Sendable () -> PlainpostServiceClientConnection = {
@@ -1152,17 +1043,6 @@ final class PlainpostServiceIPCTests: XCTestCase {
                 processedJobCount: 3
             )
         )
-        let browserResult = try await browser.sendBrowserApprovedReply(
-            jobID: "job-1"
-        )
-        XCTAssertEqual(
-            browserResult,
-            PlainpostBrowserApprovedReplyResult(
-                requestID: "request-1",
-                jobID: "job-1",
-                state: "sent"
-            )
-        )
         let draftResult = try await cli.syncDraftToServer(
             draftID: "draft-1",
             mailbox: "Drafts"
@@ -1175,33 +1055,8 @@ final class PlainpostServiceIPCTests: XCTestCase {
                 serverDraftUID: 42
             )
         )
-        let smartInboxBatchRequest = PlainpostSmartInboxBatchRequest(
-            accountID: "account-1",
-            category: "seen",
-            action: "archive_read",
-            archiveMailbox: "Archive"
-        )
-        let smartInboxBatchResult =
-            try await cli.performSmartInboxBatch(
-                smartInboxBatchRequest
-            )
-        XCTAssertEqual(
-            smartInboxBatchResult,
-            PlainpostSmartInboxBatchResult(
-                accountID: "account-1",
-                category: "seen",
-                action: "archive_read",
-                affectedMessageIDs: ["message-1"],
-                archiveMailbox: "Archive"
-            )
-        )
-
         await XCTAssertThrowsErrorAsync(
             try await cli.processBackgroundJobs(),
-            equalTo: .clientUnauthorized
-        )
-        await XCTAssertThrowsErrorAsync(
-            try await agent.sendBrowserApprovedReply(jobID: "job-1"),
             equalTo: .clientUnauthorized
         )
         await XCTAssertThrowsErrorAsync(
@@ -1211,17 +1066,6 @@ final class PlainpostServiceIPCTests: XCTestCase {
             ),
             equalTo: .clientUnauthorized
         )
-        await XCTAssertThrowsErrorAsync(
-            try await agent.performSmartInboxBatch(
-                smartInboxBatchRequest
-            ),
-            equalTo: .clientUnauthorized
-        )
-        XCTAssertEqual(
-            service.smartInboxBatchRequests.map(\.accountID),
-            ["account-1"]
-        )
-        XCTAssertEqual(service.browserJobIDs, ["job-1"])
         XCTAssertEqual(
             service.draftRequests.map { [$0.draftID, $0.mailbox] },
             [["draft-1", "Drafts"]]
@@ -1824,10 +1668,6 @@ private final class ClientServiceProbe: NSObject, PlainpostServiceXPCProtocol, @
     private let holdsLockReply: Bool
     private let backgroundReply:
         (PlainpostBackgroundJobResultDTO?, PlainpostXPCErrorDTO?)
-    private let smartInboxBatchReply:
-        (PlainpostSmartInboxBatchResultDTO?, PlainpostXPCErrorDTO?)
-    private let browserReply:
-        (PlainpostBrowserApprovedReplyResultDTO?, PlainpostXPCErrorDTO?)
     private let draftReply:
         (PlainpostDraftSyncResultDTO?, PlainpostXPCErrorDTO?)
     private let foregroundReply:
@@ -1842,18 +1682,18 @@ private final class ClientServiceProbe: NSObject, PlainpostServiceXPCProtocol, @
         ((@Sendable (PlainpostXPCErrorDTO?) -> Void)?)
     private(set) var statusCallCount = 0
     private(set) var lockCallCount = 0
-    private(set) var smartInboxBatchRequests:
-        [PlainpostSmartInboxBatchRequestDTO] = []
-    private(set) var browserJobIDs: [String] = []
     private(set) var draftRequests: [PlainpostDraftSyncRequestDTO] = []
     var nodeSessionReply: (PlainpostNodeSessionResponseDTO?, PlainpostXPCErrorDTO?) = (nil, nil)
-    var nodeSessionReadinessReply: (String?, PlainpostXPCErrorDTO?) = (nil, nil)
-    var nodeMailModeStatusReply: (PlainpostNodeMailModeStatusDTO?, PlainpostXPCErrorDTO?) = (nil, nil)
     var serviceIdentityReply: (String?, String?, PlainpostXPCErrorDTO?) = (nil, nil, nil)
+    var nodeAccountCommandReply: (Data?, PlainpostXPCErrorDTO?) = (nil, nil)
+    private(set) var nodeAccountCommands: [Data] = []
+    var nodeTrustCommandReply: (Data?, PlainpostXPCErrorDTO?) = (nil, nil)
+    /// An older service: the trust message never answers.
+    var holdsNodeTrustReply = false
+    private(set) var nodeTrustCommands: [Data] = []
     var startOverReply: PlainpostXPCErrorDTO?
     private(set) var startOverReasons: [String] = []
     private(set) var nodeSessionRequests: [PlainpostNodeSessionRequestDTO] = []
-    private(set) var nodeSessionInvalidations = 0
 
     init(
         statusReply: (PlainpostVaultStatusDTO?, PlainpostXPCErrorDTO?) = (nil, nil),
@@ -1865,16 +1705,6 @@ private final class ClientServiceProbe: NSObject, PlainpostServiceXPCProtocol, @
         backgroundReply:
             (PlainpostBackgroundJobResultDTO?, PlainpostXPCErrorDTO?) =
                 (nil, nil),
-        smartInboxBatchReply:
-            (
-                PlainpostSmartInboxBatchResultDTO?,
-                PlainpostXPCErrorDTO?
-            ) = (nil, nil),
-        browserReply:
-            (
-                PlainpostBrowserApprovedReplyResultDTO?,
-                PlainpostXPCErrorDTO?
-            ) = (nil, nil),
         draftReply:
             (PlainpostDraftSyncResultDTO?, PlainpostXPCErrorDTO?) =
                 (nil, nil),
@@ -1891,8 +1721,6 @@ private final class ClientServiceProbe: NSObject, PlainpostServiceXPCProtocol, @
         self.lockReply = lockReply
         self.holdsLockReply = holdsLockReply
         self.backgroundReply = backgroundReply
-        self.smartInboxBatchReply = smartInboxBatchReply
-        self.browserReply = browserReply
         self.draftReply = draftReply
         self.foregroundReply = foregroundReply
     }
@@ -1948,32 +1776,6 @@ private final class ClientServiceProbe: NSObject, PlainpostServiceXPCProtocol, @
         reply(backgroundReply.0, backgroundReply.1)
     }
 
-    func performSmartInboxBatch(
-        _ request: PlainpostSmartInboxBatchRequestDTO,
-        reply: @escaping @Sendable (
-            PlainpostSmartInboxBatchResultDTO?,
-            PlainpostXPCErrorDTO?
-        ) -> Void
-    ) {
-        lock.withLock {
-            smartInboxBatchRequests.append(request)
-        }
-        reply(smartInboxBatchReply.0, smartInboxBatchReply.1)
-    }
-
-    func sendBrowserApprovedReply(
-        _ request: PlainpostBrowserApprovedReplyRequestDTO,
-        reply: @escaping @Sendable (
-            PlainpostBrowserApprovedReplyResultDTO?,
-            PlainpostXPCErrorDTO?
-        ) -> Void
-    ) {
-        lock.withLock {
-            browserJobIDs.append(request.jobID)
-        }
-        reply(browserReply.0, browserReply.1)
-    }
-
     func syncDraftToServer(
         _ request: PlainpostDraftSyncRequestDTO,
         reply: @escaping @Sendable (
@@ -2008,19 +1810,64 @@ private final class ClientServiceProbe: NSObject, PlainpostServiceXPCProtocol, @
         reply(response.0, response.1)
     }
 
-    func invalidateNodeSession(reply: @escaping @Sendable (PlainpostXPCErrorDTO?) -> Void) {
-        lock.withLock { nodeSessionInvalidations += 1 }
+    func performNodeAccountCommand(_ command: Data, reply: @escaping @Sendable (Data?, PlainpostXPCErrorDTO?) -> Void) {
+        let response = lock.withLock { () -> (Data?, PlainpostXPCErrorDTO?) in
+            nodeAccountCommands.append(command)
+            return nodeAccountCommandReply
+        }
+        reply(response.0, response.1)
+    }
+
+    func performNodeTrustCommand(_ command: Data, reply: @escaping @Sendable (Data?, PlainpostXPCErrorDTO?) -> Void) {
+        let response = lock.withLock { () -> (Data?, PlainpostXPCErrorDTO?) in
+            nodeTrustCommands.append(command)
+            return nodeTrustCommandReply
+        }
+        guard !lock.withLock({ holdsNodeTrustReply }) else { return }
+        reply(response.0, response.1)
+    }
+
+    func performCoreRequest(_ envelope: Data, submit: Bool, reply: @escaping @Sendable (Data?, PlainpostXPCErrorDTO?) -> Void) {
+        reply(nil, PlainpostXPCErrorDTO(schemaVersion: 1, code: .operationFailed, detail: 0))
+    }
+
+    /// Tagged core requests (P6-u4): recorded, never answered (a page the service is still running).
+    private(set) var coreOperationIDs: [UInt64] = []
+    private(set) var cancelledCoreOperationIDs: [UInt64] = []
+    let coreOperationSent: XCTestExpectation = {
+        let sent = XCTestExpectation(description: "tagged core request sent")
+        sent.assertForOverFulfill = false
+        return sent
+    }()
+    let coreOperationCancelled: XCTestExpectation = {
+        let cancelled = XCTestExpectation(description: "tagged core request cancelled")
+        cancelled.assertForOverFulfill = false
+        return cancelled
+    }()
+
+    func performCoreRequest(
+        _ envelope: Data, submit: Bool, operationID: UInt64,
+        reply: @escaping @Sendable (Data?, PlainpostXPCErrorDTO?) -> Void
+    ) {
+        lock.withLock { coreOperationIDs.append(operationID) }
+        coreOperationSent.fulfill()
+    }
+
+    func cancelCoreRequest(operationID: UInt64) {
+        lock.withLock { cancelledCoreOperationIDs.append(operationID) }
+        coreOperationCancelled.fulfill()
+    }
+
+    var resetMailStorageCalls = 0
+    func resetMailStorage(reply: @escaping @Sendable (PlainpostXPCErrorDTO?) -> Void) {
+        lock.withLock { resetMailStorageCalls += 1 }
         reply(nil)
     }
 
-    func nodeSessionIdentityReadiness(reply: @escaping @Sendable (String?, PlainpostXPCErrorDTO?) -> Void) {
-        let response = lock.withLock { nodeSessionReadinessReply }
-        reply(response.0, response.1)
-    }
-
-    func nodeMailModeStatus(reply: @escaping @Sendable (PlainpostNodeMailModeStatusDTO?, PlainpostXPCErrorDTO?) -> Void) {
-        let response = lock.withLock { nodeMailModeStatusReply }
-        reply(response.0, response.1)
+    var resetMailStorageAnywayCalls = 0
+    func resetMailStorageAnyway(reply: @escaping @Sendable (PlainpostXPCErrorDTO?) -> Void) {
+        lock.withLock { resetMailStorageAnywayCalls += 1 }
+        reply(nil)
     }
 
     func serviceIdentity(reply: @escaping @Sendable (String?, String?, PlainpostXPCErrorDTO?) -> Void) {
@@ -2238,4 +2085,142 @@ private actor IPCDurableWriteOwner {
         return .denySend
     }
     func release() async { await gate.release() }
+}
+
+/// The Mac app's Node-account trust actions reach the service over XPC: the client encodes
+/// the versioned command, the service's reply decodes, and only the app may call it.
+final class NodeTrustCommandClientTests: XCTestCase {
+    func testClientSendsTheCommandAndDecodesTheReply() async throws {
+        let service = ClientServiceProbe()
+        let state = PlainpostNodeAccountState(membership: .member, hasSession: true, host: "node.example.ts.net", devices: [.init(id: "d1", platform: "ios", label: "Olha's iPhone", isThisDevice: false)])
+        service.nodeTrustCommandReply = (try PlainpostNodeTrustReply(state: state, outcome: .removed(deviceID: "d1")).encoded(), nil)
+        let client = PlainpostServiceClient(connectionFactory: { ClientConnectionProbe(service: service) }, capability: .app)
+
+        let reply = try await client.performNodeTrustCommand(.removeDevice(deviceID: "d1", authenticated: true))
+
+        XCTAssertEqual(reply.state, state)
+        XCTAssertEqual(reply.outcome, .removed(deviceID: "d1"))
+        XCTAssertEqual(try service.nodeTrustCommands.map(PlainpostNodeTrustCommand.decode), [.removeDevice(deviceID: "d1", authenticated: true)])
+    }
+
+    func testOtherClientsNeverSendIt() async {
+        let service = ClientServiceProbe()
+        for capability in PlainpostClientCapability.allCases where capability != .app {
+            let client = PlainpostServiceClient(connectionFactory: { ClientConnectionProbe(service: service) }, capability: capability)
+            await XCTAssertThrowsErrorAsync(try await client.performNodeTrustCommand(.state), equalTo: .clientUnauthorized)
+        }
+        XCTAssertEqual(service.nodeTrustCommands, [])
+    }
+
+    /// S3: a service that never answers the trust message (an older one) times out that call
+    /// alone, sooner than other semantic calls, and the connection keeps working.
+    func testATrustCallTimesOutAloneAndKeepsTheConnection() async throws {
+        let service = ClientServiceProbe()
+        service.holdsNodeTrustReply = true
+        let connection = ClientConnectionProbe(service: service)
+        let scheduler = ManualTimeoutScheduler()
+        let client = PlainpostServiceClient(connectionFactory: { connection }, timeouts: .init(), timeoutScheduler: scheduler, capability: .app)
+        let call = Task { try await client.performNodeTrustCommand(.state) }
+        while scheduler.scheduledDelays.isEmpty { await Task.yield() }
+        XCTAssertEqual(scheduler.scheduledDelays, [60])
+        XCTAssertTrue(scheduler.fireNext())
+        do {
+            _ = try await call.value
+            XCTFail("timed out")
+        } catch {
+            XCTAssertEqual(error as? PlainpostServiceClientError, .timedOut)
+        }
+        XCTAssertEqual(connection.invalidationCount, 0, "the connection stays")
+        try await client.lock()
+        XCTAssertEqual(connection.invalidationCount, 0)
+    }
+
+    func testAnUnreadableReplyIsAFailureNotAState() async {
+        let service = ClientServiceProbe()
+        service.nodeTrustCommandReply = (Data("{\"version\":2}".utf8), nil)
+        let client = PlainpostServiceClient(connectionFactory: { ClientConnectionProbe(service: service) }, capability: .app)
+        await XCTAssertThrowsErrorAsync(try await client.performNodeTrustCommand(.state), equalTo: .operationFailed)
+    }
+}
+
+/// The Mac's search page over XPC is cancellable (P6-u4): the client tags it with an operation ID and, when the
+/// calling task is cancelled, returns `CancellationError` at once and sends the cancel with that ID.
+final class CoreRequestCancellationClientTests: XCTestCase {
+    private static func envelope(_ request: CoreAPIV1.Request) throws -> Data {
+        try JSONEncoder().encode(CoreAPIV1.RequestEnvelope(request: request))
+    }
+
+    private static let search = CoreAPIV1.Request.nodeSearch(.init(
+        nodeAccountID: "member-1", query: "lighthouse", scope: .init(accountIDs: ["acc-1"], mailboxIDs: []),
+        mode: .conversations, limit: 50, cursor: nil))
+
+    func testCancellingTheSearchSendsItsCancelAndThrowsCancellationError() async throws {
+        let service = ClientServiceProbe()
+        let connection = ClientConnectionProbe(service: service)
+        let client = PlainpostServiceClient(connectionFactory: { connection }, capability: .app)
+        let payload = try Self.envelope(Self.search)
+
+        let search = Task { try await client.performCoreRequest(payload, submit: true) }
+        await fulfillment(of: [service.coreOperationSent], timeout: 5)
+        let started = ContinuousClock.now
+        search.cancel()
+        do {
+            _ = try await search.value
+            XCTFail("cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(1), "the wait ends at once")
+        await fulfillment(of: [service.coreOperationCancelled], timeout: 5)
+        XCTAssertEqual(service.coreOperationIDs.count, 1)
+        XCTAssertEqual(service.cancelledCoreOperationIDs, service.coreOperationIDs, "the cancel names the search's ID")
+
+        // The next search has its own ID.
+        let next = Task { try await client.performCoreRequest(payload, submit: true) }
+        while service.coreOperationIDs.count < 2 { await Task.yield() }
+        next.cancel()
+        _ = try? await next.value
+        XCTAssertNotEqual(service.coreOperationIDs[0], service.coreOperationIDs[1])
+        XCTAssertEqual(connection.invalidationCount, 0, "a cancel keeps the connection")
+    }
+
+    /// A search cancelled before it goes out never reaches the service, and no cancel is sent.
+    func testASearchCancelledBeforeItIsSentSendsNothing() async throws {
+        let service = ClientServiceProbe()
+        let client = PlainpostServiceClient(connectionFactory: { ClientConnectionProbe(service: service) }, capability: .app)
+        let payload = try Self.envelope(Self.search)
+        let search = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await client.performCoreRequest(payload, submit: true)
+        }
+        do {
+            _ = try await search.value
+            XCTFail("cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(service.coreOperationIDs, [])
+        XCTAssertEqual(service.cancelledCoreOperationIDs, [])
+    }
+
+    /// Writes stay untagged (a delivery runs to its end), and so does the CLI, which may not cancel.
+    func testWritesAndTheCLIUseTheUntaggedRequest() async throws {
+        let service = ClientServiceProbe()
+        let app = PlainpostServiceClient(connectionFactory: { ClientConnectionProbe(service: service) }, capability: .app)
+        let delivery = try Self.envelope(.deliverApprovedSend(.init(requestID: "req", actorID: "user")))
+        await XCTAssertThrowsErrorAsync(try await app.performCoreRequest(delivery, submit: true), equalTo: .operationFailed)
+        let cli = PlainpostServiceClient(connectionFactory: { ClientConnectionProbe(service: service) }, capability: .cli)
+        // The CLI's one submit (security review S1): an MCP client's signed PerformAction.
+        let signed = try Self.envelope(.performAction(.init(
+            action: .mailArchive(.init(messageIDs: ["m"])), actor: .init(origin: .agent, surface: .mcp),
+            context: .init(attended: false, tainted: true), idempotencyKey: "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            grantID: "13d72948-17a8-51a7-bc6d-8898957ba049",
+            signature: .init(sequence: 7, issuedAt: "2026-11-21T10:00:00Z", value: String(repeating: "A", count: 86)))))
+        await XCTAssertThrowsErrorAsync(try await cli.performCoreRequest(signed, submit: true), equalTo: .operationFailed)
+        // A search is the app's: the CLI reads on a reader core of its own.
+        await XCTAssertThrowsErrorAsync(try await cli.performCoreRequest(try Self.envelope(Self.search), submit: true), equalTo: .invalidRequest)
+        XCTAssertEqual(service.coreOperationIDs, [])
+        XCTAssertFalse(PlainpostClientValidator.permits(.cancelCoreRequest, for: .cli))
+        XCTAssertTrue(PlainpostClientValidator.permits(.cancelCoreRequest, for: .app))
+    }
 }

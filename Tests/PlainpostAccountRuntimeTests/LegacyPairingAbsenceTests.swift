@@ -110,7 +110,7 @@ final class LegacyPairingAbsenceTests: XCTestCase {
             ),
             (
                 "    static func registerLegacyPairingRemovalV51(on migrator: inout DatabaseMigrator) {",
-                "    private static func repairCredentialBlockedSyncJobs("
+                "    static func ensureApprovedDeliveryRequestIndex("
             ),
             (
                 "    private static func sanitizeLegacyDeviceComposeMutationReceipts(",
@@ -118,7 +118,8 @@ final class LegacyPairingAbsenceTests: XCTestCase {
             ),
             (
                 "    private static func reconcileOwnershipV46(",
-                "    private static func accountDeletionOwnership("
+                // P5-s moved `accountDeletionOwnership` to `+OwnershipReads`; the next member left here closes it.
+                "    private static func deleteAccountData(\n        plan: LocalAccountDeletion.Plan,"
             ),
         ]
         for (startMarker, endMarker) in regions {

@@ -1,0 +1,476 @@
+{
+  "kind": "hosted-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Email and passkey sign-in documents (email-passkey sign-in design §7): a request Central decodes strictly or an answer it encodes, with whether the exact bytes are accepted. Readers: Go TestVectorHostedSessionDocuments (Services/PlainpostHosted/internal/hostedwire); Swift HostedSessionWireVectorTests (Tests/PlainpostUITests, macOS and iOS).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "email-begin",
+      "doc": "An email begin: platform and address.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-begin.v1",
+        "wire": "{\"address\":\"person@example.com\",\"kind\":\"hosted.email-sign-in-begin.v1\",\"platform\":\"ios\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "email-begin-unknown-member",
+      "doc": "An unknown member is refused.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-begin.v1",
+        "wire": "{\"address\":\"person@example.com\",\"extra\":1,\"kind\":\"hosted.email-sign-in-begin.v1\",\"platform\":\"ios\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-begin-unknown-platform",
+      "doc": "A platform outside ios and macos is refused (another app adds its own).",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-begin.v1",
+        "wire": "{\"address\":\"person@example.com\",\"kind\":\"hosted.email-sign-in-begin.v1\",\"platform\":\"android\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-begin-address-oversized",
+      "doc": "An address over 1024 bytes is refused on the wire; a shorter invalid one is the service's email_invalid.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-begin.v1",
+        "wire": "{\"address\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com\",\"kind\":\"hosted.email-sign-in-begin.v1\",\"platform\":\"ios\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-begin-keys-out-of-order",
+      "doc": "Members out of byte order are not canonical.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-begin.v1",
+        "wire": "{\"kind\":\"hosted.email-sign-in-begin.v1\",\"address\":\"person@example.com\",\"platform\":\"ios\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-finalize",
+      "doc": "An email finalize: the challenge and the code, digits only.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-finalize.v1",
+        "wire": "{\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"code\":\"12345678\",\"kind\":\"hosted.email-sign-in-finalize.v1\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "email-finalize-create",
+      "doc": "A finalize that creates the account carries the no-account answer's ticket.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-finalize.v1",
+        "wire": "{\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"code\":\"12345678\",\"create\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"kind\":\"hosted.email-sign-in-finalize.v1\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "email-finalize-code-with-space",
+      "doc": "The app sends the code normalised (code-input.json): a space is refused.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-finalize.v1",
+        "wire": "{\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"code\":\"1234 5678\",\"kind\":\"hosted.email-sign-in-finalize.v1\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-finalize-create-padded",
+      "doc": "A ticket is base64url without padding.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-finalize.v1",
+        "wire": "{\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"code\":\"12345678\",\"create\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=\",\"kind\":\"hosted.email-sign-in-finalize.v1\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-finalize-challenge-upper-case",
+      "doc": "A challenge ID is the lower-case canonical UUID.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.email-sign-in-finalize.v1",
+        "wire": "{\"challengeID\":\"0B7E2A51-3C4D-4E5F-8A9B-0C1D2E3F4A5B\",\"code\":\"12345678\",\"kind\":\"hosted.email-sign-in-finalize.v1\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-begin",
+      "doc": "A passkey begin: the platform.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-sign-in-begin.v1",
+        "wire": "{\"kind\":\"hosted.passkey-sign-in-begin.v1\",\"platform\":\"macos\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "passkey-assertion",
+      "doc": "A passkey assertion: every byte field base64url without padding.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-assertion.v1",
+        "wire": "{\"authenticatorData\":\"AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJg\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0\",\"credentialID\":\"AQIDBAUGBwgJCgsMDQ4PEA\",\"kind\":\"hosted.passkey-assertion.v1\",\"signature\":\"AwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSA\",\"userHandle\":\"BAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiM\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "passkey-assertion-credential-short",
+      "doc": "A credential ID is 16 to 1023 bytes.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-assertion.v1",
+        "wire": "{\"authenticatorData\":\"AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJg\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0\",\"credentialID\":\"AQIDBAUGBwgJCgsMDQ4P\",\"kind\":\"hosted.passkey-assertion.v1\",\"signature\":\"AwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSA\",\"userHandle\":\"BAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiM\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-assertion-standard-base64",
+      "doc": "Standard base64 (with + or /) is refused: base64url only.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-assertion.v1",
+        "wire": "{\"authenticatorData\":\"AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJg\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0\",\"credentialID\":\"AQIDBAUGBwgJCgsMDQ4PEA\",\"kind\":\"hosted.passkey-assertion.v1\",\"signature\":\"ab+/cd\",\"userHandle\":\"BAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiM\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-assertion-client-data-oversized",
+      "doc": "clientDataJSON is at most 4096 bytes.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-assertion.v1",
+        "wire": "{\"authenticatorData\":\"AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJg\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE\",\"credentialID\":\"AQIDBAUGBwgJCgsMDQ4PEA\",\"kind\":\"hosted.passkey-assertion.v1\",\"signature\":\"AwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSA\",\"userHandle\":\"BAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiM\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-assertion-no-user-handle",
+      "doc": "A discoverable assertion carries its user handle.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-assertion.v1",
+        "wire": "{\"authenticatorData\":\"AgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJg\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uZ2V0In0\",\"credentialID\":\"AQIDBAUGBwgJCgsMDQ4PEA\",\"kind\":\"hosted.passkey-assertion.v1\",\"signature\":\"AwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERUZHSA\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-registration-begin",
+      "doc": "A registration begin is its kind alone.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-registration-begin.v1",
+        "wire": "{\"kind\":\"hosted.passkey-registration-begin.v1\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "passkey-registration-begin-member",
+      "doc": "A registration begin carries nothing else.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-registration-begin.v1",
+        "wire": "{\"kind\":\"hosted.passkey-registration-begin.v1\",\"name\":\"Mac\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-registration",
+      "doc": "A registration: the new credential and its transport hints, sorted.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-registration.v1",
+        "wire": "{\"attestationObject\":\"BgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERQ\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0\",\"credentialID\":\"BQYHCAkKCwwNDg8QERITFA\",\"kind\":\"hosted.passkey-registration.v1\",\"transports\":[\"hybrid\",\"internal\"]}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "passkey-registration-transports-unsorted",
+      "doc": "Transport hints are sorted and unique.",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-registration.v1",
+        "wire": "{\"attestationObject\":\"BgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERQ\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0\",\"credentialID\":\"BQYHCAkKCwwNDg8QERITFA\",\"kind\":\"hosted.passkey-registration.v1\",\"transports\":[\"internal\",\"hybrid\"]}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-registration-no-transports",
+      "doc": "No transport hints encode as [].",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-registration.v1",
+        "wire": "{\"attestationObject\":\"BgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERQ\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0\",\"credentialID\":\"BQYHCAkKCwwNDg8QERITFA\",\"kind\":\"hosted.passkey-registration.v1\",\"transports\":[]}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "passkey-registration-transports-null",
+      "doc": "Null is not [].",
+      "input": {
+        "direction": "request",
+        "kind": "hosted.passkey-registration.v1",
+        "wire": "{\"attestationObject\":\"BgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0BBQkNERQ\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"clientDataJSON\":\"eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIn0\",\"credentialID\":\"BQYHCAkKCwwNDg8QERITFA\",\"kind\":\"hosted.passkey-registration.v1\",\"transports\":null}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-challenge",
+      "doc": "The email begin's answer: the challenge ID, its expiry and the code's length.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.email-sign-in-challenge.v1",
+        "wire": "{\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"codeLength\":8,\"expiresAt\":\"2026-11-22T10:10:00Z\",\"kind\":\"hosted.email-sign-in-challenge.v1\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "email-challenge-fractional-time",
+      "doc": "Times are whole UTC seconds.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.email-sign-in-challenge.v1",
+        "wire": "{\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"codeLength\":8,\"expiresAt\":\"2026-11-22T10:10:00.5Z\",\"kind\":\"hosted.email-sign-in-challenge.v1\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "email-no-account",
+      "doc": "A proven address no account uses: a one-use ticket to create one.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.email-sign-in-no-account.v1",
+        "wire": "{\"expiresAt\":\"2026-11-22T10:10:00Z\",\"kind\":\"hosted.email-sign-in-no-account.v1\",\"ticket\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "session-strong-created",
+      "doc": "A session that created its account (the app offers a passkey).",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.session.v1",
+        "wire": "{\"accountCreated\":true,\"accountID\":\"2d3e4f5a-6b7c-4d8e-9fa0-b1c2d3e4f5a6\",\"assurance\":\"strong\",\"expiresAt\":\"2026-11-22T11:00:00Z\",\"kind\":\"hosted.session.v1\",\"provider\":\"email\",\"refreshExpiresAt\":\"2026-12-22T10:00:00Z\",\"refreshToken\":\"BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY\",\"sessionToken\":\"CAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJic\",\"strongAuthAt\":\"2026-11-22T10:00:00Z\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "session-standard",
+      "doc": "An email code alone on an account with a passkey or Apple: a standard session; strongAuthAt is its sign-in for older readers.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.session.v1",
+        "wire": "{\"accountID\":\"2d3e4f5a-6b7c-4d8e-9fa0-b1c2d3e4f5a6\",\"assurance\":\"standard\",\"expiresAt\":\"2026-11-22T11:00:00Z\",\"kind\":\"hosted.session.v1\",\"provider\":\"email\",\"refreshExpiresAt\":\"2026-12-22T10:00:00Z\",\"refreshToken\":\"BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY\",\"sessionToken\":\"CAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJic\",\"strongAuthAt\":\"2026-11-22T10:00:00Z\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "session-assurance-unknown",
+      "doc": "Assurance is strong or standard.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.session.v1",
+        "wire": "{\"accountID\":\"2d3e4f5a-6b7c-4d8e-9fa0-b1c2d3e4f5a6\",\"assurance\":\"weak\",\"expiresAt\":\"2026-11-22T11:00:00Z\",\"kind\":\"hosted.session.v1\",\"provider\":\"email\",\"refreshExpiresAt\":\"2026-12-22T10:00:00Z\",\"refreshToken\":\"BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY\",\"sessionToken\":\"CAkKCwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJic\",\"strongAuthAt\":\"2026-11-22T10:00:00Z\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-request-options",
+      "doc": "A passkey begin's answer: a discoverable assertion request for plainpost.dev.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.passkey-request-options.v1",
+        "wire": "{\"challenge\":\"CQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJyg\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"kind\":\"hosted.passkey-request-options.v1\",\"rpID\":\"plainpost.dev\",\"timeoutMs\":300000}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "passkey-request-options-rp-upper-case",
+      "doc": "An RP ID is a lower-case DNS name.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.passkey-request-options.v1",
+        "wire": "{\"challenge\":\"CQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJyg\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"kind\":\"hosted.passkey-request-options.v1\",\"rpID\":\"Plainpost.dev\",\"timeoutMs\":300000}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "passkey-creation-options",
+      "doc": "A registration begin's answer: the account's user handle and its passkeys to exclude.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.passkey-creation-options.v1",
+        "wire": "{\"challenge\":\"CgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCk\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"excludeCredentials\":[\"DA0ODxAREhMUFRYXGBkaGw\"],\"kind\":\"hosted.passkey-creation-options.v1\",\"rpID\":\"plainpost.dev\",\"timeoutMs\":300000,\"userHandle\":\"CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo\",\"userName\":\"person@example.com\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "passkey-creation-options-short-challenge",
+      "doc": "A challenge is 32 bytes.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.passkey-creation-options.v1",
+        "wire": "{\"challenge\":\"CgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKA\",\"challengeID\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"excludeCredentials\":[\"DA0ODxAREhMUFRYXGBkaGw\"],\"kind\":\"hosted.passkey-creation-options.v1\",\"rpID\":\"plainpost.dev\",\"timeoutMs\":300000,\"userHandle\":\"CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo\",\"userName\":\"person@example.com\"}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "sign-in-methods",
+      "doc": "Identities (email labelled with a masked address, Apple without one), passkeys (one synced, one on a recovery hold) and events, newest first.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.sign-in-methods.v1",
+        "wire": "{\"events\":[{\"at\":\"2026-11-22T10:00:00Z\",\"kind\":\"recovery_hold\",\"platform\":\"ios\"},{\"at\":\"2026-11-21T10:00:00Z\",\"kind\":\"passkey_added\",\"platform\":\"macos\"}],\"identities\":[{\"addedAt\":\"2026-11-20T10:00:00Z\",\"id\":\"1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5\",\"label\":\"p•••@example.com\",\"lastUsedAt\":\"2026-11-22T10:00:00Z\",\"provider\":\"email\"},{\"addedAt\":\"2026-11-19T10:00:00Z\",\"id\":\"2d3e4f5a-6b7c-4d8e-9fa0-b1c2d3e4f5a6\",\"lastUsedAt\":\"2026-11-21T10:00:00Z\",\"provider\":\"apple\"}],\"kind\":\"hosted.sign-in-methods.v1\",\"passkeys\":[{\"addedAt\":\"2026-11-21T10:00:00Z\",\"id\":\"6f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0\",\"lastUsedAt\":\"2026-11-22T09:00:00Z\",\"name\":\"Passkey from Mac\",\"synced\":true},{\"addedAt\":\"2026-11-22T10:00:00Z\",\"holdUntil\":\"2026-11-23T10:00:00Z\",\"id\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"name\":\"Passkey from iPhone\",\"synced\":false}]}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "sign-in-methods-empty",
+      "doc": "Every list encodes as [] when empty.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.sign-in-methods.v1",
+        "wire": "{\"events\":[],\"identities\":[],\"kind\":\"hosted.sign-in-methods.v1\",\"passkeys\":[]}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "sign-in-methods-past-the-cap",
+      "doc": "An account past the 20-passkey cap (two registrations that raced before the cap held) still lists every passkey, up to 64, so each can be removed.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.sign-in-methods.v1",
+        "wire": "{\"events\":[],\"identities\":[],\"kind\":\"hosted.sign-in-methods.v1\",\"passkeys\":[{\"addedAt\":\"2026-11-01T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000001\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-02T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000002\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-03T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000003\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-04T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000004\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-05T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000005\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-06T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000006\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-07T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000007\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-08T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000008\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-09T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000009\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-10T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000010\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-11T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000011\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-12T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000012\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-13T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000013\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-14T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000014\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-15T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000015\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-16T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000016\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-17T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000017\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-18T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000018\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-19T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000019\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-20T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000020\",\"name\":\"Passkey\",\"synced\":true},{\"addedAt\":\"2026-11-21T10:00:00Z\",\"id\":\"00000000-0000-4000-8000-000000000021\",\"name\":\"Passkey\",\"synced\":true}]}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "sign-in-methods-bad-id",
+      "doc": "A method's ID is a lower-case canonical UUID.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.sign-in-methods.v1",
+        "wire": "{\"events\":[{\"at\":\"2026-11-22T10:00:00Z\",\"kind\":\"recovery_hold\",\"platform\":\"ios\"},{\"at\":\"2026-11-21T10:00:00Z\",\"kind\":\"passkey_added\",\"platform\":\"macos\"}],\"identities\":[{\"addedAt\":\"2026-11-20T10:00:00Z\",\"id\":\"1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5\",\"label\":\"p•••@example.com\",\"lastUsedAt\":\"2026-11-22T10:00:00Z\",\"provider\":\"email\"},{\"addedAt\":\"2026-11-19T10:00:00Z\",\"id\":\"2d3e4f5a-6b7c-4d8e-9fa0-b1c2d3e4f5a6\",\"lastUsedAt\":\"2026-11-21T10:00:00Z\",\"provider\":\"apple\"}],\"kind\":\"hosted.sign-in-methods.v1\",\"passkeys\":[{\"addedAt\":\"2026-11-21T10:00:00Z\",\"id\":\"passkey-1\",\"lastUsedAt\":\"2026-11-22T09:00:00Z\",\"name\":\"Passkey from Mac\",\"synced\":true},{\"addedAt\":\"2026-11-22T10:00:00Z\",\"holdUntil\":\"2026-11-23T10:00:00Z\",\"id\":\"0b7e2a51-3c4d-4e5f-8a9b-0c1d2e3f4a5b\",\"name\":\"Passkey from iPhone\",\"synced\":false}]}"
+      },
+      "expect": {
+        "accepted": false
+      }
+    },
+    {
+      "id": "problem-sign-in-refused",
+      "doc": "The new problem code sign_in_refused and its HTTP status.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.problem.v1",
+        "wire": "{\"code\":\"sign_in_refused\",\"kind\":\"hosted.problem.v1\",\"status\":401,\"title\":\"Unauthorized\",\"type\":\"urn:plainpost:hosted:sign_in_refused\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "problem-identity-in-use",
+      "doc": "The new problem code identity_in_use and its HTTP status.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.problem.v1",
+        "wire": "{\"code\":\"identity_in_use\",\"kind\":\"hosted.problem.v1\",\"status\":409,\"title\":\"Conflict\",\"type\":\"urn:plainpost:hosted:identity_in_use\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "id": "problem-last-sign-in-method",
+      "doc": "The new problem code last_sign_in_method and its HTTP status.",
+      "input": {
+        "direction": "answer",
+        "kind": "hosted.problem.v1",
+        "wire": "{\"code\":\"last_sign_in_method\",\"kind\":\"hosted.problem.v1\",\"status\":409,\"title\":\"Conflict\",\"type\":\"urn:plainpost:hosted:last_sign_in_method\"}"
+      },
+      "expect": {
+        "accepted": true
+      }
+    }
+  ]
+}

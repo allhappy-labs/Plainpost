@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostAI
 import PlainpostCore
@@ -16,6 +17,30 @@ public protocol ThreadTranslationHandling: Sendable {
         targetLanguageID: String,
         targetLanguageName: String
     ) async throws -> MessageTranslationResult
+
+    /// Translates like `translate(messageID:targetLanguageID:targetLanguageName:)` and, where
+    /// the translation runs in this process, reports the partly translated body on the way.
+    func translate(
+        messageID: MessageID,
+        targetLanguageID: String,
+        targetLanguageName: String,
+        onProgress: @escaping @Sendable (MailTranslationProgress) -> Void
+    ) async throws -> MessageTranslationResult
+}
+
+public extension ThreadTranslationHandling {
+    func translate(
+        messageID: MessageID,
+        targetLanguageID: String,
+        targetLanguageName: String,
+        onProgress _: @escaping @Sendable (MailTranslationProgress) -> Void
+    ) async throws -> MessageTranslationResult {
+        try await translate(
+            messageID: messageID,
+            targetLanguageID: targetLanguageID,
+            targetLanguageName: targetLanguageName
+        )
+    }
 }
 
 public struct ThreadTranslationConfiguration: Equatable, Sendable {
@@ -49,6 +74,11 @@ public final class ThreadTranslationViewModel: ObservableObject {
     private var activeRequest: RequestIdentity?
     private var translationTask: Task<Void, Never>?
     private var translatedSourceFingerprints: [String: String] = [:]
+    /// How much of the message now translating has arrived, from 0 to 1. Nil until this
+    /// request's first live report, and for good where translation runs in another process.
+    private var translatingMessageFraction: Double?
+    /// The message now translating and how many of its segments the body on screen has.
+    private var liveMessage: (id: String, translatedSegmentCount: Int)?
 
     public init(
         handler: any ThreadTranslationHandling,
@@ -66,17 +96,29 @@ public final class ThreadTranslationViewModel: ObservableObject {
     }
 
     public var actionTitle: String {
+        if isTranslating {
+            return "Translate"
+        }
         if displayMode == .translated {
             return "Show Original"
         }
         return hasCompleteTranslation ? "Show Translation" : "Translate"
     }
 
+    /// How far the translation is while it runs: a percentage across the conversation once
+    /// pieces arrive live, otherwise how many messages are done.
     public var progressText: String? {
         guard isTranslating else { return nil }
-        return "\(completedMessageCount) of \(totalMessageCount)"
+        guard let translatingMessageFraction, totalMessageCount > 0 else {
+            return "\(completedMessageCount) of \(totalMessageCount)"
+        }
+        let done = (Double(completedMessageCount) + translatingMessageFraction) / Double(totalMessageCount)
+        return "\(Int((done * 100).rounded(.down)))%"
     }
 
+    /// The body to show for `message`. While translating, the reader already shows the
+    /// translation: a finished message in full, the one in progress with the pieces that
+    /// have arrived and its source text elsewhere, and the rest still in the original.
     public func displayedBody(for message: ThreadMessageModel) -> RenderedEmailBody {
         if displayMode == .translated,
            translatedSourceFingerprints[message.id] == message.translationSourceFingerprint,
@@ -157,6 +199,9 @@ public final class ThreadTranslationViewModel: ObservableObject {
         }
 
         isTranslating = true
+        translatedBodies = cached
+        translatedSourceFingerprints = sourceFingerprints(for: messages)
+        displayMode = .translated
         let currentHandler = handler
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -211,7 +256,8 @@ public final class ThreadTranslationViewModel: ObservableObject {
     }
 
     private var hasCompleteTranslation: Bool {
-        totalMessageCount > 0
+        !isTranslating
+            && totalMessageCount > 0
             && translatedBodies.count == totalMessageCount
             && translatedSourceFingerprints.count == totalMessageCount
     }
@@ -238,6 +284,8 @@ public final class ThreadTranslationViewModel: ObservableObject {
         completedMessageCount = 0
         totalMessageCount = messages.count
         isTranslating = false
+        liveMessage = nil
+        translatingMessageFraction = nil
         statusMessage = nil
         return request
     }
@@ -253,6 +301,8 @@ public final class ThreadTranslationViewModel: ObservableObject {
         completedMessageCount = 0
         totalMessageCount = 0
         isTranslating = false
+        liveMessage = nil
+        translatingMessageFraction = nil
         statusMessage = nil
     }
 
@@ -290,10 +340,16 @@ public final class ThreadTranslationViewModel: ObservableObject {
         do {
             for message in messages where bodies[message.id] == nil {
                 try Task.checkCancellation()
+                liveMessage = (message.id, 0)
                 let result = try await handler.translate(
                     messageID: MessageID(message.id),
                     targetLanguageID: configuration.targetLanguageID,
-                    targetLanguageName: configuration.targetLanguageName
+                    targetLanguageName: configuration.targetLanguageName,
+                    onProgress: { [weak self] progress in
+                        Task { @MainActor [weak self] in
+                            self?.show(progress, request: request)
+                        }
+                    }
                 )
                 try Task.checkCancellation()
                 try validate(
@@ -305,13 +361,19 @@ public final class ThreadTranslationViewModel: ObservableObject {
                 )
                 guard isCurrent(request) else { return }
                 bodies[message.id] = result.renderedBody
+                liveMessage = nil
+                translatedBodies[message.id] = result.renderedBody
                 completedMessageCount = bodies.count
+                if translatingMessageFraction != nil {
+                    translatingMessageFraction = 0
+                }
             }
             guard isCurrent(request), bodies.count == messages.count else { return }
             translatedBodies = bodies
             translatedSourceFingerprints = sourceFingerprints(for: messages)
             displayMode = .translated
             isTranslating = false
+            translatingMessageFraction = nil
             statusMessage = nil
             translationTask = nil
         } catch is CancellationError {
@@ -320,6 +382,8 @@ public final class ThreadTranslationViewModel: ObservableObject {
             translatedSourceFingerprints = [:]
             displayMode = .original
             isTranslating = false
+            liveMessage = nil
+            translatingMessageFraction = nil
             statusMessage = nil
             translationTask = nil
         } catch {
@@ -328,9 +392,31 @@ public final class ThreadTranslationViewModel: ObservableObject {
             translatedSourceFingerprints = [:]
             displayMode = .original
             isTranslating = false
-            statusMessage = "Translation unavailable. Try again."
+            liveMessage = nil
+            translatingMessageFraction = nil
+            statusMessage = AIFailureText.message(for: error, fallback: "Translation unavailable. Try again.")
             translationTask = nil
         }
+    }
+
+    /// Puts a partly translated body on screen. A report is dropped when it belongs to
+    /// another request, language, message or source body than the one translating now, or
+    /// is behind what is already shown; reports cross to the main actor one by one and may
+    /// arrive late.
+    private func show(_ progress: MailTranslationProgress, request: RequestIdentity) {
+        guard isCurrent(request), isTranslating,
+              let liveMessage,
+              progress.messageID == MessageID(liveMessage.id),
+              progress.targetLanguageID == request.targetLanguageID,
+              progress.sourceFingerprint == translatedSourceFingerprints[liveMessage.id],
+              progress.translatedSegmentCount > liveMessage.translatedSegmentCount else {
+            return
+        }
+        self.liveMessage = (liveMessage.id, progress.translatedSegmentCount)
+        translatedBodies[liveMessage.id] = progress.renderedBody
+        translatingMessageFraction = progress.totalSegmentCount > 0
+            ? min(1, Double(progress.translatedSegmentCount) / Double(progress.totalSegmentCount))
+            : 0
     }
 
     private func validate(

@@ -72,7 +72,8 @@ public struct PlainpostVaultReadinessGate: Sendable {
         case .clientUnauthorized, .serviceUnavailable, .timedOut: return .serviceUnavailable
         case .invalidRequest, .operationFailed,
             .accountDeletionCleanupPending,
-            .accountDeletionCompensationFailed, .nodeSession, .mailActionRefused:
+            .accountDeletionCompensationFailed, .nodeSession, .mailActionRefused, .aiProviderFailed,
+             .microsoftSetupFailed, .appPasswordSwitchFailed, .deliveryUncertain, .calendarBusy, .storeCorrupt:
             return nil
         }
     }

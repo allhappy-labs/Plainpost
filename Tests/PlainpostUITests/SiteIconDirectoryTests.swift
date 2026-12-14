@@ -1,4 +1,7 @@
+#if os(macOS)
 import AppKit
+#endif
+import PlainpostNotificationAvatar
 import SwiftUI
 import XCTest
 @testable import PlainpostUI
@@ -43,6 +46,60 @@ final class SiteIconDirectoryTests: XCTestCase {
         XCTAssertNotNil(model.data(for: "three@example.com"))
     }
 
+    /// New-mail notifications find site icons in the avatar cache (issue #5): each icon the
+    /// directory resolves while Load Site Icons is on; turning it off, or clearing, removes them.
+    func testResolvedIconsReachTheNotificationAvatarCacheUntilCleared() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("site-avatars-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = NotificationAvatarCache(directory: directory)
+        let model = try await makeDirectory(client: CountingSiteIconHTTPClient(response: makePNG()), enabled: true, avatarCache: cache)
+
+        model.resolveIfNeeded(sender: "one@example.com")
+        await model.waitForIdleForTesting()
+        await model.waitForAvatarWritesForTesting()
+        XCTAssertNotNil(cache.avatar(forSender: "anyone@example.com"), "the domain's icon, for every sender there")
+
+        // Load Site Icons turned off (the Privacy page's toggle): gone at once, and new ones are
+        // kept out; back on, they are written again.
+        model.siteIconPreferenceChanged(enabled: false)
+        XCTAssertNil(cache.avatar(forSender: "anyone@example.com"))
+        XCTAssertFalse(cache.siteIconsEnabled)
+        cache.storeSiteIcon(makePNG(), forSender: "anyone@example.com")
+        XCTAssertNil(cache.avatar(forSender: "anyone@example.com"))
+        model.siteIconPreferenceChanged(enabled: true)
+
+        cache.storeSiteIcon(makePNG(), forSender: "anyone@example.com")
+        XCTAssertNotNil(cache.avatar(forSender: "anyone@example.com"))
+        await model.clear()
+        XCTAssertNil(cache.avatar(forSender: "anyone@example.com"), "Clear Site Icon Cache removes them too")
+    }
+
+    /// At launch the directory mirrors Load Site Icons into the cache, so the extension (which
+    /// can't read the app's settings) honours an Off set before this cache existed.
+    func testLaunchMirrorsTheSettingIntoTheNotificationAvatarCache() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("site-avatars-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = NotificationAvatarCache(directory: directory)
+        cache.storeSiteIcon(makePNG(), forSender: "one@example.com")
+        _ = try await makeDirectory(client: CountingSiteIconHTTPClient(response: makePNG()), enabled: false, avatarCache: cache)
+        XCTAssertFalse(cache.siteIconsEnabled)
+        XCTAssertNil(cache.avatar(forSender: "one@example.com"), "what the extension reads: no site icon")
+        _ = try await makeDirectory(client: CountingSiteIconHTTPClient(response: makePNG()), enabled: true, avatarCache: cache)
+        XCTAssertTrue(cache.siteIconsEnabled)
+    }
+
+    func testIconsAreNotCachedForNotificationsWhenDisabled() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("site-avatars-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = NotificationAvatarCache(directory: directory)
+        let model = try await makeDirectory(client: CountingSiteIconHTTPClient(response: makePNG()), enabled: false, avatarCache: cache)
+
+        model.resolveIfNeeded(sender: "one@example.com")
+        await model.waitForIdleForTesting()
+        await model.waitForAvatarWritesForTesting()
+        XCTAssertNil(cache.avatar(forSender: "one@example.com"))
+    }
+
     func testDirectoryDoesNotFetchWhenDisabled() async throws {
         let client = CountingSiteIconHTTPClient(response: makePNG())
         let model = try await makeDirectory(client: client, enabled: false)
@@ -54,6 +111,7 @@ final class SiteIconDirectoryTests: XCTestCase {
         XCTAssertEqual(requestCount, 0)
     }
 
+    #if os(macOS)
     func testVisibleSenderAvatarUpdatesAfterIconFetch() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let suite = "SiteIconAvatarTests.\(UUID().uuidString)"
@@ -93,8 +151,10 @@ final class SiteIconDirectoryTests: XCTestCase {
 
         XCTAssertNotEqual(try renderedPNG(of: view), before, "The visible avatar must redraw when the icon arrives")
     }
+    #endif
 }
 
+#if os(macOS)
 @MainActor
 private func renderedPNG(of view: NSView) throws -> Data {
     view.layoutSubtreeIfNeeded()
@@ -102,6 +162,7 @@ private func renderedPNG(of view: NSView) throws -> Data {
     view.cacheDisplay(in: view.bounds, to: bitmap)
     return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
 }
+#endif
 
 private actor CountingSiteIconHTTPClient: SiteIconHTTPClient {
     private let response: Data; private var requests = 0
@@ -111,12 +172,12 @@ private actor CountingSiteIconHTTPClient: SiteIconHTTPClient {
 }
 
 @MainActor
-private func makeDirectory(client: any SiteIconHTTPClient, enabled: Bool) async throws -> SiteIconDirectoryModel {
+private func makeDirectory(client: any SiteIconHTTPClient, enabled: Bool, avatarCache: NotificationAvatarCache? = nil) async throws -> SiteIconDirectoryModel {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     let suite = "SiteIconDirectoryTests.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defaults.set(enabled, forKey: SiteIconPreference.fetchEnabledKey)
-    return try SiteIconDirectoryModel(cache: SiteIconCache(rootURL: root), fetcher: SiteIconFetcher(client: client), defaults: defaults)
+    return try SiteIconDirectoryModel(cache: SiteIconCache(rootURL: root), fetcher: SiteIconFetcher(client: client), defaults: defaults, avatarCache: avatarCache)
 }
 
-private func makePNG() -> Data { NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.representation(using: .png, properties: [:])! }
+private func makePNG() -> Data { onePixelPNG() }

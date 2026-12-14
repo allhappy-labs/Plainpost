@@ -16,7 +16,7 @@ final class ApprovalQueueViewModelTests: XCTestCase {
             try await viewModel.refresh()
             XCTFail("the first refresh fails")
         } catch {}
-        XCTAssertEqual(viewModel.refreshFailure, "Unable to refresh approval queue.")
+        XCTAssertEqual(viewModel.refreshFailure, "Couldn't refresh requests. The list may be out of date.")
 
         try? await viewModel.refresh()
         XCTAssertNil(viewModel.refreshFailure, "a later successful refresh clears the earlier failure")
@@ -72,13 +72,7 @@ final class ApprovalQueueViewModelTests: XCTestCase {
         let store = InMemoryMailStore()
         let draft = try store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
         let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "User asked me to reply")
-        let smtp = RecordingSMTPClient()
-        let viewModel = ApprovalQueueViewModel(
-            queue: ApprovalQueueService(
-                store: store,
-                smtpClient: smtp
-            )
-        )
+        let viewModel = ApprovalQueueViewModel(queue: StoreMappedApprovalQueue(store: store))
 
         try await viewModel.refresh()
 
@@ -102,55 +96,6 @@ final class ApprovalQueueViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testApproveSendsDraftThroughLocalSMTPHarnessAndRefreshesStatus() async throws {
-        let server = LocalSMTPServer(username: "me@example.com", password: "secret")
-        try await server.start()
-        defer { server.stop() }
-
-        let store = InMemoryMailStore()
-        let draft = try store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
-        let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "User asked me to reply")
-        let viewModel = ApprovalQueueViewModel(
-            queue: ApprovalQueueService(
-                store: store,
-                smtpClient: PlaintextSMTPClient(host: "127.0.0.1", port: server.port)
-            )
-        )
-
-        try await viewModel.approve(
-            requestID: request.id.rawValue,
-            username: "me@example.com",
-            password: "secret"
-        )
-
-        let accepted = await server.acceptedMessages()
-        XCTAssertEqual(accepted.count, 1)
-        XCTAssertTrue(accepted[0].data.contains("Subject: Re: Availability"))
-        XCTAssertFalse(accepted[0].data.contains("Bcc:"))
-        XCTAssertEqual(try store.sendRequest(id: request.id).status, .sent)
-        XCTAssertEqual(viewModel.items.first?.status, "sent")
-        XCTAssertEqual(viewModel.statusMessage, "Sent Re: Availability")
-    }
-
-    @MainActor
-    func testDenyDoesNotSendSMTPAndRefreshesStatus() async throws {
-        let smtp = RecordingSMTPClient()
-        let store = InMemoryMailStore()
-        let draft = try store.createDraft(PlainpostFixtures.replyDraft, actor: PlainpostFixtures.codexActor)
-        let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: nil)
-        let viewModel = ApprovalQueueViewModel(
-            queue: ApprovalQueueService(store: store, smtpClient: smtp)
-        )
-
-        try await viewModel.deny(requestID: request.id.rawValue, reason: "Needs edit")
-
-        XCTAssertEqual(smtp.sentMessages.count, 0)
-        XCTAssertEqual(try store.sendRequest(id: request.id).status, .denied)
-        XCTAssertEqual(viewModel.items.first?.status, "denied")
-        XCTAssertEqual(viewModel.statusMessage, "Denied Re: Availability")
-    }
-
-    @MainActor
     func testSuccessfulDenialLeavesPendingStateEvenWhenProjectionRefreshFails() async throws {
         let request = ApprovalQueueItemModel(
             id: "request",
@@ -170,75 +115,7 @@ final class ApprovalQueueViewModelTests: XCTestCase {
 
         XCTAssertEqual(viewModel.items.first?.status, "denied")
         XCTAssertEqual(viewModel.pendingItemCount, 0)
-        XCTAssertEqual(viewModel.statusMessage, "Denied Needs review")
-    }
-
-    @MainActor
-    func testHighRiskApprovalRequiresLocalAuthenticationBeforeSMTP() async throws {
-        let server = LocalSMTPServer(username: "me@example.com", password: "secret")
-        try await server.start()
-        defer { server.stop() }
-
-        let store = InMemoryMailStore()
-        let draft = try store.createDraft(highRiskDraft(), actor: PlainpostFixtures.codexActor)
-        let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Please send this")
-        let authenticator = RecordingApprovalAuthenticator(result: .success(()))
-        let viewModel = ApprovalQueueViewModel(
-            queue: ApprovalQueueService(
-                store: store,
-                smtpClient: PlaintextSMTPClient(host: "127.0.0.1", port: server.port),
-                authenticator: authenticator
-            )
-        )
-
-        try await viewModel.refresh()
-
-        XCTAssertEqual(viewModel.items[0].requiresAuthentication, true)
-
-        try await viewModel.approve(
-            requestID: request.id.rawValue,
-            username: "me@example.com",
-            password: "secret"
-        )
-
-        let accepted = await server.acceptedMessages()
-        XCTAssertEqual(authenticator.reasons, ["Authenticate to approve high-risk send \"Quarterly wire details\"."])
-        XCTAssertEqual(accepted.count, 1)
-        XCTAssertEqual(try store.sendRequest(id: request.id).status, .sent)
-        XCTAssertEqual(viewModel.statusMessage, "Sent Quarterly wire details")
-    }
-
-    @MainActor
-    func testDeniedHighRiskAuthenticationDoesNotSendSMTP() async throws {
-        let smtp = RecordingSMTPClient()
-        let store = InMemoryMailStore()
-        let draft = try store.createDraft(highRiskDraft(), actor: PlainpostFixtures.codexActor)
-        let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: nil)
-        let authenticator = RecordingApprovalAuthenticator(result: .failure(LocalApprovalAuthenticationError.denied))
-        let viewModel = ApprovalQueueViewModel(
-            queue: ApprovalQueueService(
-                store: store,
-                smtpClient: smtp,
-                authenticator: authenticator
-            )
-        )
-
-        do {
-            try await viewModel.approve(
-                requestID: request.id.rawValue,
-                username: "me@example.com",
-                password: "secret"
-            )
-            XCTFail("Expected authentication denial")
-        } catch {
-            XCTAssertEqual(error as? LocalApprovalAuthenticationError, .denied)
-        }
-
-        XCTAssertEqual(authenticator.reasons, ["Authenticate to approve high-risk send \"Quarterly wire details\"."])
-        XCTAssertEqual(smtp.sentMessages.count, 0)
-        XCTAssertEqual(try store.sendRequest(id: request.id).status, .pending)
-        XCTAssertEqual(viewModel.statusMessage, "Approval cancelled. Local authentication was not completed.")
-        XCTAssertFalse(viewModel.isWorking)
+        XCTAssertEqual(viewModel.statusMessage, "Declined “Needs review”. It won't be sent.")
     }
 
     @MainActor
@@ -267,7 +144,7 @@ final class ApprovalQueueViewModelTests: XCTestCase {
             XCTAssertEqual(error as? PlainpostError, .notFound("fixture failure"))
         }
 
-        XCTAssertEqual(viewModel.statusMessage, "Unable to refresh approval queue.")
+        XCTAssertEqual(viewModel.statusMessage, "Couldn't refresh requests. The list may be out of date.")
         XCTAssertFalse(viewModel.isWorking)
     }
 
@@ -277,7 +154,7 @@ final class ApprovalQueueViewModelTests: XCTestCase {
         let draft = try store.createDraft(highRiskDraft(), actor: PlainpostFixtures.codexActor)
         let request = try store.requestSend(draftID: draft.id, actor: PlainpostFixtures.codexActor, reason: "Please send this")
         let viewModel = ApprovalQueueViewModel(
-            queue: ApprovalQueueService(store: store, smtpClient: RecordingSMTPClient())
+            queue: StoreMappedApprovalQueue(store: store)
         )
 
         try await viewModel.refresh()
@@ -380,42 +257,6 @@ private struct CompletedActionWithFailingRefreshQueue: ApprovalQueueHandling {
     func deny(requestID: String, reason: String?) async throws {}
 }
 
-private final class RecordingSMTPClient: SMTPClientProtocol, @unchecked Sendable {
-    private let lock = NSLock()
-    private var messages: [(username: String, password: String, from: EmailAddress, to: [EmailAddress], data: String)] = []
-
-    var sentMessages: [(username: String, password: String, from: EmailAddress, to: [EmailAddress], data: String)] {
-        lock.withLock { messages }
-    }
-
-    func send(username: String, password: String, from: EmailAddress, to: [EmailAddress], data: String) async throws {
-        lock.withLock {
-            messages.append((username, password, from, to, data))
-        }
-    }
-}
-
-private final class RecordingApprovalAuthenticator: LocalApprovalAuthenticating, @unchecked Sendable {
-    private let lock = NSLock()
-    private let result: Result<Void, Error>
-    private var recordedReasons: [String] = []
-
-    init(result: Result<Void, Error>) {
-        self.result = result
-    }
-
-    var reasons: [String] {
-        lock.withLock { recordedReasons }
-    }
-
-    func authenticate(reason: String) async throws {
-        lock.withLock {
-            recordedReasons.append(reason)
-        }
-        try result.get()
-    }
-}
-
 /// Cancellation happens synchronously at the admitted dependency's return boundary;
 /// it deliberately does not pretend that cancellation interrupts the underlying read.
 private struct CancellingReadApprovalQueue: ApprovalQueueHandling {
@@ -427,4 +268,21 @@ private struct CancellingReadApprovalQueue: ApprovalQueueHandling {
     }
     func approve(requestID: String, username: String, password: String) async throws {}
     func deny(requestID: String, reason: String?) async throws {}
+}
+
+/// Maps a store's send requests the way the apps' queue does (`ApprovalQueueItemModel.make`,
+/// authentication at `ApprovalQueueAuthentication.riskScoreThreshold`); approving and denying
+/// run through the mail core, not here.
+private struct StoreMappedApprovalQueue: ApprovalQueueHandling, @unchecked Sendable {
+    let store: InMemoryMailStore
+    func items() throws -> [ApprovalQueueItemModel] {
+        try store.approvalQueueRequests.map { request in
+            ApprovalQueueItemModel.make(
+                request: request, draft: try store.draft(id: request.draftID),
+                requiresAuthentication: request.riskScore >= ApprovalQueueAuthentication.riskScoreThreshold
+            )
+        }
+    }
+    func approve(requestID _: String, username _: String, password _: String) async throws {}
+    func deny(requestID _: String, reason _: String?) async throws {}
 }

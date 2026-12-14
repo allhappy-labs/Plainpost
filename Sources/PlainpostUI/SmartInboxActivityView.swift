@@ -1,5 +1,6 @@
 import SwiftUI
 import PlainpostOperations
+import Combine
 
 #if os(macOS)
 import AppKit
@@ -53,12 +54,15 @@ final class SmartInboxActivityCoordinator: ObservableObject {
 
     func refresh(locale: Locale = .current, clearActionMessage: Bool = true) {
         job = jobProvider()
-        presentation = SmartInboxActivityPresentation(
+        let presentation = SmartInboxActivityPresentation(
             job: job,
             lowPowerAllowsWork: lowPowerAllowsWork(),
             locale: locale
         )
-        if clearActionMessage {
+        // Only a change publishes: every directory refresh (each mail change) calls this, and each publish updated
+        // the whole window (#47).
+        if presentation != self.presentation { self.presentation = presentation }
+        if clearActionMessage, actionMessage != nil {
             actionMessage = nil
         }
     }
@@ -197,7 +201,7 @@ struct SmartInboxActivitySection: View {
                         if let displayedError {
                             Text(displayedError)
                                 .font(.caption2)
-                                .foregroundStyle(.red)
+                                .foregroundStyle(StatusMessageLook.look(.error, size: .compact).text)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
                         }
@@ -243,7 +247,7 @@ struct SmartInboxActivitySection: View {
     private var progressIndicator: some View {
         if presentation.errorDetail != nil {
             Image(systemName: "exclamationmark.circle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(PlainpostTokens.Palette.statusError)
                 .accessibilityHidden(true)
         } else if let fraction = presentation.fraction {
             ProgressView(value: fraction)

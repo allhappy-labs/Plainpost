@@ -6,43 +6,32 @@ import PlainpostDB
 import PlainpostOperations
 import PlainpostOperationRuntime
 
+/// A sync through the operation client: on the Mac, the service's foreground `.inboxSync` (its
+/// core's `SyncNow`/`HistoricalSync`, P4-f2). The iPhone syncs through its device engine
+/// (`DeviceMailEngineInboxSyncer`).
 final class LocalOperationAccountInboxSyncer: AccountInboxSyncOrchestrating, @unchecked Sendable {
     private let client: any PlainpostOperationClientProtocol
     private let notificationScheduler: any LocalNotificationScheduling
     private let didCompleteSync: @Sendable () async -> Void
-    private let directSourceProvider: @Sendable () throws -> (AccountID, Int64)?
     /// The device-wide runtime's per-account generation: each account's sync carries its
-    /// own Direct generation. When set, it replaces the single selected source.
+    /// own Direct generation.
     private let accountGenerationProvider: (@Sendable (Account) throws -> Int64?)?
 
     init(
         client: any PlainpostOperationClientProtocol,
         notificationScheduler: any LocalNotificationScheduling,
         didCompleteSync: @escaping @Sendable () async -> Void = {},
-        directSourceProvider: @escaping @Sendable () throws -> (AccountID, Int64)? = { nil },
         accountGenerationProvider: (@Sendable (Account) throws -> Int64?)? = nil
     ) {
         self.client = client
         self.notificationScheduler = notificationScheduler
         self.didCompleteSync = didCompleteSync
-        self.directSourceProvider = directSourceProvider
         self.accountGenerationProvider = accountGenerationProvider
     }
 
     func syncInbox(for account: Account, reason: AccountInboxSyncReason) async throws -> IMAPSyncResult {
-        // Generic/service clients retain their existing result semantics. The
-        // concrete local client can distinguish executing from observing a job.
-        var ownsTerminalEffects = !(client is LocalOperationClient)
         do {
-            let directSource: (AccountID, Int64)?
-            if let accountGenerationProvider {
-                directSource = try accountGenerationProvider(account).map { (account.id, $0) }
-            } else {
-                directSource = try directSourceProvider()
-            }
-            if let directSource, directSource.0 != account.id {
-                throw PlainpostError.permissionDenied("This sync requires the selected Direct account.")
-            }
+            let directSource = try accountGenerationProvider?(account).map { (account.id, $0) }
             let input: PlainpostInboxSyncInput
             switch reason {
             case .accountSetup:
@@ -61,15 +50,8 @@ final class LocalOperationAccountInboxSyncer: AccountInboxSyncOrchestrating, @un
                     expectedDirectSourceGeneration: directSource?.1
                 )
             }
-            let result: PlainpostInboxSyncResult
-            if let local = client as? LocalOperationClient {
-                let outcome = await local.executeInboxSyncWithTerminalOwnership(input)
-                ownsTerminalEffects = outcome.ownsTerminalEffects
-                result = try outcome.result.get()
-            } else {
-                result = try await client.executeInboxSync(input)
-            }
-            if ownsTerminalEffects, reason != .accountSetup {
+            let result = try await client.executeInboxSync(input)
+            if reason != .accountSetup {
                 try? await notificationScheduler.schedule(
                     .syncCompleted(account: account, newMessageCount: result.newlyDiscoveredMessageCount)
                 )
@@ -79,31 +61,16 @@ final class LocalOperationAccountInboxSyncer: AccountInboxSyncOrchestrating, @un
                 newlyDiscoveredMessageCount: result.newlyDiscoveredMessageCount,
                 source: result.source
             )
-            if ownsTerminalEffects { await didCompleteSync() }
+            await didCompleteSync()
             return syncResult
         } catch {
-            if ownsTerminalEffects, reason != .accountSetup {
-                try? await notificationScheduler.schedule(.syncFailed(account: account))
-            }
+            // No notification per failed pass: the service's core answers a transient failure it
+            // retries quietly as a success, and a failure to show reaches the user through the
+            // account's sync health (`SyncFailureAlerts`: one alert per failure, withdrawn on recovery).
             throw error
         }
     }
 
-    /// Kept at durable terminal completion, never at a foreground checkpoint.
-    func didFinishForegroundOwnedSync(
-        account: Account, result: Result<PlainpostInboxSyncResult, Error>
-    ) async {
-        switch result {
-        case .success(let result):
-            try? await notificationScheduler.schedule(
-                .syncCompleted(account: account, newMessageCount: result.newlyDiscoveredMessageCount)
-            )
-            await didCompleteSync()
-        case .failure(let error):
-            guard !(error is CancellationError) else { return }
-            try? await notificationScheduler.schedule(.syncFailed(account: account))
-        }
-    }
 }
 
 /// Schedules background classification after cached mail changes without
@@ -114,35 +81,24 @@ actor SmartInboxSyncCompletionOrganizer {
     private let aiGenerationAvailable: @Sendable () -> Bool
     private let smartInboxEnabled: @Sendable () -> Bool
     private let scopeProvider: @Sendable () throws -> PlainpostSmartInboxRunScope
-    private let directSourceProvider: @Sendable () throws -> (AccountID, Int64)?
 
     init(
         client: any PlainpostOperationClientProtocol,
         selectedAIProviderID: @escaping @Sendable () -> String,
         aiGenerationAvailable: @escaping @Sendable () -> Bool = { true },
         smartInboxEnabled: @escaping @Sendable () -> Bool = { true },
-        scopeProvider: @escaping @Sendable () throws -> PlainpostSmartInboxRunScope = { .allAccounts },
-        directSourceProvider: @escaping @Sendable () throws -> (AccountID, Int64)? = { nil }
+        scopeProvider: @escaping @Sendable () throws -> PlainpostSmartInboxRunScope = { .allAccounts }
     ) {
         self.client = client
         self.selectedAIProviderID = selectedAIProviderID
         self.aiGenerationAvailable = aiGenerationAvailable
         self.smartInboxEnabled = smartInboxEnabled
         self.scopeProvider = scopeProvider
-        self.directSourceProvider = directSourceProvider
     }
 
     func requestIncrementalOrganization() async {
         guard aiGenerationAvailable(), smartInboxEnabled() else { return }
-        let scope: PlainpostSmartInboxRunScope
-        let directSource: (AccountID, Int64)?
-        do {
-            scope = try scopeProvider()
-            directSource = try directSourceProvider()
-        } catch {
-            return
-        }
-        if let directSource, scope != .account(directSource.0) { return }
+        guard let scope = try? scopeProvider() else { return }
         let providerID = selectedAIProviderID()
         let classifierIdentity = SmartInboxClassifierIdentity.resolve(
             providerID: providerID,
@@ -151,8 +107,8 @@ actor SmartInboxSyncCompletionOrganizer {
         let input = PlainpostAIOperationInput(
             operation: .recategorizeInbox,
             recordID: "",
-            accountID: directSource?.0,
-            expectedDirectSourceGeneration: directSource?.1,
+            accountID: nil,
+            expectedDirectSourceGeneration: nil,
             providerID: providerID,
             modelID: classifierIdentity.modelID,
             smartInboxRunRequest: PlainpostSmartInboxRunRequest(
@@ -256,14 +212,23 @@ final class LocalOperationThreadAIAssistantService: ThreadAIAssistantHandling, @
     }
 
     func summarize(messageID: MessageID) async throws -> ThreadAIAssistantSummaryResult {
+        try await summarize(messageID: messageID, style: nil)
+    }
+
+    /// `style` nil makes the full summary with action points. It's written in `language`, the
+    /// reader's translation language, so it reads like the conversation's translation.
+    func summarize(
+        messageID: MessageID, style: SummaryStyle?, language: TranslationLanguageOption = .saved()
+    ) async throws -> ThreadAIAssistantSummaryResult {
         let (accountID, generation) = try scope(for: messageID)
-        guard let selectedMessage = store.messages.first(where: { $0.id == messageID }) else {
+        guard let selectedMessage = try store.messageSummary(id: messageID) else {
             throw PlainpostError.notFound("Message not found.")
         }
-        let conversationKey = MailThreading.conversationKey(for: selectedMessage)
+        let conversationKey = MailThreading.listGroupKey(for: selectedMessage)
         let operationReference = try operationReference(for: selectedMessage, accountID: accountID)
-        let threadMessages = store.messages(accountID: isDeviceWide ? accountID : selectedAccountID)
-            .filter { MailThreading.conversationKey(for: $0) == conversationKey }
+        let threadMessages = try store.conversationMessages(
+            conversationKey: conversationKey, accountID: isDeviceWide ? accountID : selectedAccountID
+        )
             .sorted {
                 let lhsDate = $0.sentAt ?? .distantPast
                 let rhsDate = $1.sentAt ?? .distantPast
@@ -277,7 +242,10 @@ final class LocalOperationThreadAIAssistantService: ThreadAIAssistantHandling, @
                 conversationReferenceKind: operationReference.kind,
                 accountID: accountID,
                 expectedDirectSourceGeneration: generation,
-                providerID: providerID
+                providerID: providerID,
+                targetLanguageIdentifier: language.id,
+                targetLanguageName: language.englishName,
+                summaryStyle: style?.rawValue
             )
         )
         try requireCurrent(accountID, generation)
@@ -297,7 +265,7 @@ final class LocalOperationThreadAIAssistantService: ThreadAIAssistantHandling, @
 
     func draftReply(messageID: MessageID, tone: DraftTone, instructions: String) async throws -> Draft {
         let (accountID, generation) = try scope(for: messageID)
-        guard let source = store.messages.first(where: { $0.id == messageID }) else {
+        guard let source = store.message(id: messageID) else {
             throw PlainpostError.notFound("Message not found.")
         }
         let operationReference = try operationReference(for: source, accountID: accountID)
@@ -336,7 +304,7 @@ final class LocalOperationThreadAIAssistantService: ThreadAIAssistantHandling, @
         priorTurns: [ThreadAIAssistantChatTurn]
     ) async throws -> ThreadAIAssistantAnswerResult {
         let (accountID, generation) = try scope(for: messageID)
-        guard let selectedMessage = store.messages.first(where: { $0.id == messageID }) else {
+        guard let selectedMessage = store.message(id: messageID) else {
             throw PlainpostError.notFound("Message not found.")
         }
         let operationReference = try operationReference(for: selectedMessage, accountID: accountID)
@@ -383,6 +351,8 @@ final class LocalOperationThreadTranslationService: ThreadTranslationHandling, @
     private let selectedAccountID: AccountID?
     private let requiresAccountScope: Bool
     private let expectedDirectSourceGeneration: Int64?
+    /// Where the translating code in this process reports its progress.
+    private let progressHub: MailTranslationProgressHub
 
     init(
         client: any PlainpostOperationClientProtocol,
@@ -390,9 +360,11 @@ final class LocalOperationThreadTranslationService: ThreadTranslationHandling, @
         provider: any AIProvider,
         selectedAccountID: AccountID? = nil,
         requiresAccountScope: Bool = false,
-        isDeviceWide: Bool = false
+        isDeviceWide: Bool = false,
+        progressHub: MailTranslationProgressHub = .shared
     ) {
         self.isDeviceWide = isDeviceWide
+        self.progressHub = progressHub
         self.client = client
         self.store = store
         self.provider = provider
@@ -479,6 +451,22 @@ final class LocalOperationThreadTranslationService: ThreadTranslationHandling, @
         targetLanguageID: String,
         targetLanguageName: String
     ) async throws -> MessageTranslationResult {
+        try await translate(
+            messageID: messageID,
+            targetLanguageID: targetLanguageID,
+            targetLanguageName: targetLanguageName,
+            onProgress: { _ in }
+        )
+    }
+
+    /// Progress arrives only when the operation runs in this process, as it does on iOS. On
+    /// macOS the background service translates and the result shows when it is done.
+    func translate(
+        messageID: MessageID,
+        targetLanguageID: String,
+        targetLanguageName: String,
+        onProgress: @escaping @Sendable (MailTranslationProgress) -> Void
+    ) async throws -> MessageTranslationResult {
         let (accountID, generation) = try scope(for: messageID)
         if let cached = try cachedTranslation(
             messageID: messageID,
@@ -488,18 +476,24 @@ final class LocalOperationThreadTranslationService: ThreadTranslationHandling, @
         }
 
         try requireCurrent(accountID, generation)
-        let operation = try await client.executeAI(
-            PlainpostAIOperationInput(
-                operation: .translateMessage,
-                recordID: messageID.rawValue,
-                accountID: accountID,
-                expectedDirectSourceGeneration: generation,
-                providerID: providerID,
-                modelID: modelID,
-                targetLanguageIdentifier: targetLanguageID,
-                targetLanguageName: targetLanguageName
+        let operation = try await progressHub.listening(
+            messageID: messageID,
+            targetLanguageID: targetLanguageID,
+            onProgress: onProgress
+        ) {
+            try await client.executeAI(
+                PlainpostAIOperationInput(
+                    operation: .translateMessage,
+                    recordID: messageID.rawValue,
+                    accountID: accountID,
+                    expectedDirectSourceGeneration: generation,
+                    providerID: providerID,
+                    modelID: modelID,
+                    targetLanguageIdentifier: targetLanguageID,
+                    targetLanguageName: targetLanguageName
+                )
             )
-        )
+        }
         try requireCurrent(accountID, generation)
         let artifact = try selectedAccountID == nil && !isDeviceWide
             ? store.durableOperationArtifact(id: operation.artifactID)
@@ -508,6 +502,9 @@ final class LocalOperationThreadTranslationService: ThreadTranslationHandling, @
             PlainpostLocalAIArtifactPayload.self,
             from: Data(artifact.payloadJSON.utf8)
         )
+        if payload.translationIncomplete == true {
+            return try incompleteTranslation(payload, messageID: messageID, targetLanguageID: targetLanguageID)
+        }
         guard payload.resultRecordID == messageID.rawValue,
               payload.modelID == modelID,
               let translatedBodyKind = payload.translatedBodyKind,
@@ -525,6 +522,35 @@ final class LocalOperationThreadTranslationService: ThreadTranslationHandling, @
             )
         }
         return cached
+    }
+
+    /// A translation that left some text untranslated is never cached, so it is read from
+    /// the operation's own artifact. The caller checks its fingerprint against the message
+    /// on screen.
+    private func incompleteTranslation(
+        _ payload: PlainpostLocalAIArtifactPayload,
+        messageID: MessageID,
+        targetLanguageID: String
+    ) throws -> MessageTranslationResult {
+        guard payload.resultRecordID == messageID.rawValue,
+              payload.modelID == modelID,
+              let bodyKind = payload.translatedBodyKind.flatMap(EmailBodyKind.init(rawValue:)),
+              let translatedBody = payload.translatedBody,
+              let sourceFingerprint = payload.sourceFingerprint else {
+            throw PlainpostError.validationFailed(
+                "Translation operation did not produce a valid translation."
+            )
+        }
+        return MessageTranslationResult(
+            messageID: messageID,
+            renderedBody: MailTranslationDocument.renderTranslatedBody(translatedBody, kind: bodyKind),
+            sourceFingerprint: sourceFingerprint,
+            providerID: providerID,
+            modelID: modelID,
+            targetLanguageID: targetLanguageID,
+            wasCached: false,
+            isComplete: false
+        )
     }
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 import PlainpostTestSupport
 @testable import PlainpostAI
@@ -70,6 +71,22 @@ final class MailTranslationProviderTests: XCTestCase {
         XCTAssertEqual(response.segments, [.init(id: "s0", translation: "Hello")])
         XCTAssertEqual(response.modelID, "fenced-model")
         XCTAssertTrue(response.localOnly)
+    }
+
+    func testProviderWithoutItsOwnStreamReportsEverySegmentOnceTheReplyIsIn() async throws {
+        let request = AITranslationRequest(
+            targetLanguageID: "en",
+            targetLanguageName: "English",
+            segments: [AITranslationSegment(id: "s0", text: "Hallo")]
+        )
+        let reported = OSAllocatedUnfairLock(initialState: [AITranslatedSegment]())
+
+        let response = try await FencedTranslationProvider().translate(request) { segment in
+            reported.withLock { $0.append(segment) }
+        }
+
+        XCTAssertEqual(response.segments, [AITranslatedSegment(id: "s0", translation: "Hello")])
+        XCTAssertEqual(reported.withLock { $0 }, response.segments)
     }
 
     func testOrderedFoundationTranslationsUseTrustedRequestIDs() throws {

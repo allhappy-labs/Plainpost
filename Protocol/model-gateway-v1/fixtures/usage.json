@@ -1,0 +1,771 @@
+{
+  "kind": "model-gateway-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A vendor's final response or stream events → the usage record's token counts (inputTokens leaves out cache reads and writes, so the three input fields add up to the whole prompt). Swift reader: Tests/PlainpostAITests/ModelGatewayVectorTests.swift (ModelTokenUsage.parse, ModelUsageStreamReader). Go reader: Services/PlainpostHosted/internal/central/modelgateway/vectors_test.go (ParseUsage, StreamReader), which the Central model proxy meters with.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "anthropic-response",
+      "doc": "A Messages API reply: input_tokens already leaves the cache out.",
+      "input": {
+        "vendor": "anthropic",
+        "response": {
+          "id": "msg_01",
+          "type": "message",
+          "role": "assistant",
+          "model": "claude-haiku-5-5",
+          "content": [
+            {
+              "type": "text",
+              "text": "OK"
+            }
+          ],
+          "stop_reason": "end_turn",
+          "usage": {
+            "input_tokens": 12,
+            "output_tokens": 5
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 12,
+          "outputTokens": 5,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "anthropic-response-cache",
+      "doc": "Cache reads and writes are reported apart from input_tokens.",
+      "input": {
+        "vendor": "anthropic",
+        "response": {
+          "id": "msg_02",
+          "type": "message",
+          "role": "assistant",
+          "model": "claude-sonnet-5-5",
+          "content": [
+            {
+              "type": "text",
+              "text": "Done."
+            }
+          ],
+          "stop_reason": "end_turn",
+          "usage": {
+            "input_tokens": 30,
+            "cache_creation_input_tokens": 2048,
+            "cache_read_input_tokens": 4096,
+            "output_tokens": 210
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 30,
+          "outputTokens": 210,
+          "cacheReadTokens": 4096,
+          "cacheWriteTokens": 2048
+        }
+      }
+    },
+    {
+      "id": "anthropic-response-without-usage",
+      "doc": "A reply without a usage object records no tokens.",
+      "input": {
+        "vendor": "anthropic",
+        "response": {
+          "id": "msg_03",
+          "type": "message",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "OK"
+            }
+          ],
+          "stop_reason": "end_turn"
+        }
+      },
+      "expect": {
+        "usage": null
+      }
+    },
+    {
+      "id": "anthropic-error-response",
+      "doc": "An error body has no usage.",
+      "input": {
+        "vendor": "anthropic",
+        "response": {
+          "type": "error",
+          "error": {
+            "type": "overloaded_error",
+            "message": "Overloaded"
+          }
+        }
+      },
+      "expect": {
+        "usage": null
+      }
+    },
+    {
+      "id": "anthropic-stream",
+      "doc": "message_start reports the prompt, message_delta the cumulative output.",
+      "input": {
+        "vendor": "anthropic",
+        "stream": [
+          "event: message_start",
+          "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_04\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-opus-5-5\",\"stop_reason\":null,\"usage\":{\"input_tokens\":25,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":1000,\"output_tokens\":1}}}",
+          "",
+          "event: content_block_start",
+          "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+          "",
+          "event: ping",
+          "data: {\"type\":\"ping\"}",
+          "",
+          "event: content_block_delta",
+          "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}",
+          "",
+          "event: content_block_stop",
+          "data: {\"type\":\"content_block_stop\",\"index\":0}",
+          "",
+          "event: message_delta",
+          "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":87}}",
+          "",
+          "event: message_stop",
+          "data: {\"type\":\"message_stop\"}",
+          ""
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 25,
+          "outputTokens": 87,
+          "cacheReadTokens": 1000,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "anthropic-stream-delta-replaces-fields",
+      "doc": "message_delta's usage is cumulative: every field it carries replaces message_start's.",
+      "input": {
+        "vendor": "anthropic",
+        "stream": [
+          "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_05\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}",
+          "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"input_tokens\":14,\"cache_creation_input_tokens\":512,\"cache_read_input_tokens\":0,\"output_tokens\":40}}"
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 14,
+          "outputTokens": 40,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 512
+        }
+      }
+    },
+    {
+      "id": "anthropic-stream-text-saying-usage",
+      "doc": "A text delta that mentions usage is text, not usage.",
+      "input": {
+        "vendor": "anthropic",
+        "stream": [
+          "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_06\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":8,\"output_tokens\":1}}}",
+          "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Your usage: {\\\"usage\\\": 999}\"}}",
+          "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}"
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 8,
+          "outputTokens": 9,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "anthropic-stream-without-usage",
+      "doc": "A stream cut off before any usage event records no tokens.",
+      "input": {
+        "vendor": "anthropic",
+        "stream": [
+          "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hi\"}}",
+          "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"
+        ]
+      },
+      "expect": {
+        "usage": null
+      }
+    },
+    {
+      "id": "openai-response",
+      "doc": "A Responses API reply without cached input.",
+      "input": {
+        "vendor": "openai",
+        "response": {
+          "id": "resp_01",
+          "object": "response",
+          "status": "completed",
+          "model": "gpt-6-luna",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "OK"
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 328,
+            "input_tokens_details": {
+              "cached_tokens": 0
+            },
+            "output_tokens": 52,
+            "output_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "total_tokens": 380
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 328,
+          "outputTokens": 52,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "openai-response-cached",
+      "doc": "input_tokens includes the cached part, which is taken out; OpenAI charges no cache writes.",
+      "input": {
+        "vendor": "openai",
+        "response": {
+          "id": "resp_02",
+          "object": "response",
+          "status": "completed",
+          "output": [],
+          "usage": {
+            "input_tokens": 2006,
+            "input_tokens_details": {
+              "cached_tokens": 1920
+            },
+            "output_tokens": 300,
+            "output_tokens_details": {
+              "reasoning_tokens": 256
+            },
+            "total_tokens": 2306
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 86,
+          "outputTokens": 300,
+          "cacheReadTokens": 1920,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "openai-response-cached-over-input",
+      "doc": "A cached count above input_tokens leaves no negative input.",
+      "input": {
+        "vendor": "openai",
+        "response": {
+          "id": "resp_03",
+          "object": "response",
+          "status": "completed",
+          "output": [],
+          "usage": {
+            "input_tokens": 10,
+            "input_tokens_details": {
+              "cached_tokens": 20
+            },
+            "output_tokens": 1
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 0,
+          "outputTokens": 1,
+          "cacheReadTokens": 20,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "openai-stream-completed",
+      "doc": "Only response.completed's usage counts; response.created's null usage is ignored.",
+      "input": {
+        "vendor": "openai",
+        "stream": [
+          "event: response.created",
+          "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_04\",\"object\":\"response\",\"status\":\"in_progress\",\"output\":[],\"usage\":null}}",
+          "",
+          "event: response.output_text.delta",
+          "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hello\"}",
+          "",
+          "event: response.completed",
+          "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_04\",\"object\":\"response\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":1200,\"input_tokens_details\":{\"cached_tokens\":1024},\"output_tokens\":64,\"output_tokens_details\":{\"reasoning_tokens\":0},\"total_tokens\":1264}}}",
+          ""
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 176,
+          "outputTokens": 64,
+          "cacheReadTokens": 1024,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "openai-stream-incomplete",
+      "doc": "A reply stopped at its token limit still reports usage.",
+      "input": {
+        "vendor": "openai",
+        "stream": [
+          "data: {\"type\":\"response.incomplete\",\"response\":{\"id\":\"resp_05\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"output\":[],\"usage\":{\"input_tokens\":500,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens\":4096}}}"
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 500,
+          "outputTokens": 4096,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "openai-stream-without-usage",
+      "doc": "A stream that ends before its final event records no tokens.",
+      "input": {
+        "vendor": "openai",
+        "stream": [
+          "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_06\",\"status\":\"in_progress\",\"output\":[],\"usage\":null}}",
+          "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}"
+        ]
+      },
+      "expect": {
+        "usage": null
+      }
+    },
+    {
+      "id": "openrouter-response",
+      "doc": "A Chat Completions reply.",
+      "input": {
+        "vendor": "openrouter",
+        "response": {
+          "id": "gen-01",
+          "object": "chat.completion",
+          "model": "test/model",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "OK"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 120,
+            "completion_tokens": 40,
+            "total_tokens": 160
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 120,
+          "outputTokens": 40,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "openrouter-response-cache",
+      "doc": "prompt_tokens includes both cache parts, which are taken out.",
+      "input": {
+        "vendor": "openrouter",
+        "response": {
+          "id": "gen-02",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "OK"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 5000,
+            "completion_tokens": 100,
+            "total_tokens": 5100,
+            "cost": 0.0042,
+            "prompt_tokens_details": {
+              "cached_tokens": 4000,
+              "cache_write_tokens": 500
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 30
+            }
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 500,
+          "outputTokens": 100,
+          "cacheReadTokens": 4000,
+          "cacheWriteTokens": 500
+        }
+      }
+    },
+    {
+      "id": "openrouter-response-documented-shape",
+      "doc": "OpenRouter returns usage on every Chat Completions reply with no request parameter (`usage: {include: true}` is deprecated and does nothing). The documented object also carries cost fields and audio and reasoning details, which are not tokens of the record and are ignored.",
+      "input": {
+        "vendor": "openrouter",
+        "response": {
+          "id": "gen-04",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "OK"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "completion_tokens": 2,
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            },
+            "cost": 0.95,
+            "cost_details": {
+              "upstream_inference_cost": 19
+            },
+            "prompt_tokens": 194,
+            "prompt_tokens_details": {
+              "cached_tokens": 0,
+              "cache_write_tokens": 100,
+              "audio_tokens": 0
+            },
+            "total_tokens": 196
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 94,
+          "outputTokens": 2,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 100
+        }
+      }
+    },
+    {
+      "id": "openrouter-error-in-200",
+      "doc": "OpenRouter's error inside a 200 has no usage.",
+      "input": {
+        "vendor": "openrouter",
+        "response": {
+          "error": {
+            "code": 502,
+            "message": "Upstream error"
+          }
+        }
+      },
+      "expect": {
+        "usage": null
+      }
+    },
+    {
+      "id": "openrouter-stream",
+      "doc": "The last chunk, with empty choices, carries the usage.",
+      "input": {
+        "vendor": "openrouter",
+        "stream": [
+          ": OPENROUTER PROCESSING",
+          "",
+          "data: {\"id\":\"gen-03\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"},\"finish_reason\":null}]}",
+          "",
+          "data: {\"id\":\"gen-03\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}",
+          "",
+          "data: {\"id\":\"gen-03\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":900,\"completion_tokens\":12,\"total_tokens\":912,\"prompt_tokens_details\":{\"cached_tokens\":800}}}",
+          "",
+          "data: [DONE]"
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 100,
+          "outputTokens": 12,
+          "cacheReadTokens": 800,
+          "cacheWriteTokens": 0
+        }
+      }
+    },
+    {
+      "id": "openrouter-stream-without-usage",
+      "doc": "A stream without a usage chunk records no tokens.",
+      "input": {
+        "vendor": "openrouter",
+        "stream": [
+          "data: {\"id\":\"gen-04\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}",
+          "data: [DONE]"
+        ]
+      },
+      "expect": {
+        "usage": null
+      }
+    },
+    {
+      "id": "anthropic-response-web-search",
+      "doc": "usage.server_tool_use.web_search_requests counts the searches the web search tool ran; they are billed apart from tokens.",
+      "input": {
+        "vendor": "anthropic",
+        "response": {
+          "id": "msg_10",
+          "type": "message",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "Found it."
+            }
+          ],
+          "stop_reason": "end_turn",
+          "usage": {
+            "input_tokens": 2100,
+            "output_tokens": 120,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 3
+            }
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 2100,
+          "outputTokens": 120,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "webSearchRequests": 3
+      },
+      "pending": {
+        "swift": "server-tool-metering"
+      }
+    },
+    {
+      "id": "anthropic-stream-web-search",
+      "doc": "message_delta's cumulative usage carries server_tool_use; its count replaces any earlier one.",
+      "input": {
+        "vendor": "anthropic",
+        "stream": [
+          "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_11\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"usage\":{\"input_tokens\":40,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}}",
+          "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"input_tokens\":1800,\"output_tokens\":64,\"server_tool_use\":{\"web_search_requests\":2}}}"
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 1800,
+          "outputTokens": 64,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "webSearchRequests": 2
+      },
+      "pending": {
+        "swift": "server-tool-metering"
+      }
+    },
+    {
+      "id": "openai-response-web-search",
+      "doc": "OpenAI's usage doesn't count searches: each web_search_call output item is one.",
+      "input": {
+        "vendor": "openai",
+        "response": {
+          "id": "resp_10",
+          "object": "response",
+          "status": "completed",
+          "output": [
+            {
+              "type": "web_search_call",
+              "id": "ws_1",
+              "status": "completed",
+              "action": {
+                "type": "search",
+                "query": "q"
+              }
+            },
+            {
+              "type": "web_search_call",
+              "id": "ws_2",
+              "status": "completed",
+              "action": {
+                "type": "search",
+                "query": "q2"
+              }
+            },
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Done."
+                }
+              ]
+            }
+          ],
+          "usage": {
+            "input_tokens": 900,
+            "input_tokens_details": {
+              "cached_tokens": 0
+            },
+            "output_tokens": 80
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 900,
+          "outputTokens": 80,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "webSearchRequests": 2
+      },
+      "pending": {
+        "swift": "server-tool-metering"
+      }
+    },
+    {
+      "id": "openai-stream-web-search",
+      "doc": "response.completed's response carries the output items, web_search_call among them.",
+      "input": {
+        "vendor": "openai",
+        "stream": [
+          "event: response.output_item.done",
+          "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"web_search_call\",\"id\":\"ws_3\",\"status\":\"completed\"}}",
+          "",
+          "event: response.completed",
+          "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_11\",\"status\":\"completed\",\"output\":[{\"type\":\"web_search_call\",\"id\":\"ws_3\",\"status\":\"completed\"},{\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}],\"usage\":{\"input_tokens\":500,\"input_tokens_details\":{\"cached_tokens\":100},\"output_tokens\":20}}}",
+          ""
+        ]
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 400,
+          "outputTokens": 20,
+          "cacheReadTokens": 100,
+          "cacheWriteTokens": 0
+        },
+        "webSearchRequests": 1
+      },
+      "pending": {
+        "swift": "server-tool-metering"
+      }
+    },
+    {
+      "id": "openrouter-response-web-search",
+      "doc": "OpenRouter's openrouter:web_search server tool reports usage.server_tool_use.web_search_requests.",
+      "input": {
+        "vendor": "openrouter",
+        "response": {
+          "id": "gen-10",
+          "object": "chat.completion",
+          "choices": [
+            {
+              "index": 0,
+              "message": {
+                "role": "assistant",
+                "content": "Done."
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 300,
+            "completion_tokens": 30,
+            "total_tokens": 330,
+            "server_tool_use": {
+              "web_search_requests": 4,
+              "tool_calls_requested": 4
+            }
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 300,
+          "outputTokens": 30,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "webSearchRequests": 4
+      },
+      "pending": {
+        "swift": "server-tool-metering"
+      }
+    },
+    {
+      "id": "openrouter-response-web-search-details",
+      "doc": "Its Responses-shaped replies name the object server_tool_use_details; tool_calls_requested is not added to it.",
+      "input": {
+        "vendor": "openrouter",
+        "response": {
+          "id": "gen-11",
+          "object": "chat.completion",
+          "choices": [],
+          "usage": {
+            "prompt_tokens": 105,
+            "completion_tokens": 250,
+            "server_tool_use_details": {
+              "web_search_requests": 2,
+              "tool_calls_requested": 2,
+              "tool_calls_executed": 2
+            }
+          }
+        }
+      },
+      "expect": {
+        "usage": {
+          "inputTokens": 105,
+          "outputTokens": 250,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        "webSearchRequests": 2
+      },
+      "pending": {
+        "swift": "server-tool-metering"
+      }
+    }
+  ]
+}

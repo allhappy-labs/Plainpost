@@ -7,7 +7,6 @@ import PlainpostNodeTransport
 public protocol SyncNodeOperationsClient: Sendable {
     func status() async throws -> SyncNodeStatus
     func backup() async throws -> SyncNodeStatus
-    func erase() async throws -> SyncNodeStatus
 }
 
 /// Restore is deliberately a local process boundary. No Node API client is
@@ -37,9 +36,6 @@ public struct SyncNodeOperationStatus: Equatable, Sendable {
     public var backupSucceeded: Bool {
         operationState == .verified && operationBackup == .verified && operationUpgradeStatus == .ready
     }
-    public var eraseSucceeded: Bool {
-        operationState == .erased && operationBackup == .unchanged && operationUpgradeStatus == .blocked
-    }
 
 	init(node: SyncNodeStatus, completedAt: String? = nil) {
 		state = node.state; operationState = NodeSyncOperationState(rawValue: node.state); operationBackup = NodeSyncBackupState(rawValue: node.backup); operationUpgradeStatus = NodeSyncUpgradeStatus(rawValue: node.updateStatus); backup = node.backup; updateStatus = node.updateStatus; self.completedAt = completedAt ?? node.completedAt
@@ -51,7 +47,6 @@ public struct SyncNodeOperationStatus: Equatable, Sendable {
 }
 
 public final class SyncNodeOperationsController: Sendable {
-    public static let eraseConfirmation = "ERASE SYNC NODE"
 
     public enum Error: Swift.Error, Equatable, Sendable {
         case confirmationMismatch
@@ -61,6 +56,8 @@ public final class SyncNodeOperationsController: Sendable {
         case operationUnavailable
         case failed
         case uncertain
+        /// The Node refused the operation for this device's role (403): on-demand backup is admin only.
+        case notAdmin
     }
 
     private let client: any SyncNodeOperationsClient
@@ -85,7 +82,7 @@ public final class SyncNodeOperationsController: Sendable {
     }
 
     public func backup() async throws -> SyncNodeOperationStatus {
-        try await authenticate(reason: "Back up this Sync Node")
+        try await authenticate(reason: "Back up your server")
         do {
             let status = try await client.backup()
             // Project the legacy DTO into its typed operation vocabulary
@@ -94,13 +91,6 @@ public final class SyncNodeOperationsController: Sendable {
             if projected.operationState == .uncertain || projected.operationState == .recoveryRequired || projected.operationState == .operatorActionRequired { throw Error.uncertain }
             return projected
         }
-        catch { throw Self.mapOperationError(error) }
-    }
-
-    public func erase(confirmation: String) async throws -> SyncNodeOperationStatus {
-        guard confirmation == Self.eraseConfirmation else { throw Error.confirmationMismatch }
-        try await authenticate(reason: "Erase this Sync Node")
-        do { return SyncNodeOperationStatus(node: try await client.erase()) }
         catch { throw Self.mapOperationError(error) }
     }
 
@@ -123,11 +113,15 @@ public final class SyncNodeOperationsController: Sendable {
             return .uncertain
         }
         switch clientError {
-        case .problem(.invalidRequest), .problem(.unauthorized):
+        case .problem(.unauthorized, _):
+            // The Node's 403 to a trusted session: this device's person isn't an admin (backup is admin only).
+            return .notAdmin
+        case .problem(.invalidRequest, _), .updateRequired:
             return .failed
-        case .cancelled, .conflict, .invalidResponse, .notFound, .problem(.conflict), .problem(.staleCursor), .problem(.unavailable), .transport, .transportAfterDispatch, .cancelledAfterDispatch:
+        case .cancelled, .conflict, .invalidResponse, .notFound, .problem(.conflict, _), .problem(.staleCursor, _), .problem(.unavailable, _), .problem(.unknown, _), .transport, .transportAfterDispatch, .cancelledAfterDispatch:
             // A response may have arrived after the Node performed the
-            // operation, and malformed/5xx responses are equally ambiguous.
+            // operation, and malformed/5xx responses and a problem a newer Node
+            // added are equally ambiguous.
             return .uncertain
         }
     }
@@ -175,11 +169,6 @@ private struct NodeSyncOperationsTransportAdapter: SyncNodeOperationsClient {
 
     func backup() async throws -> SyncNodeStatus {
         let result = try await client.backup()
-        return Self.operationStatus(result)
-    }
-
-    func erase() async throws -> SyncNodeStatus {
-        let result = try await client.erase(confirmation: SyncNodeOperationsController.eraseConfirmation)
         return Self.operationStatus(result)
     }
 

@@ -2,8 +2,11 @@ import Foundation
 import XCTest
 import PlainpostCore
 import PlainpostDB
+import PlainpostCoreTestSupport
 import PlainpostSecrets
 import PlainpostUI
+import PlainpostTestSupport
+import PlainpostNodeSeeding
 
 /// Two Direct accounts (and optionally a node-backed third) in one store, as the
 /// device-wide iOS runtime sees them.
@@ -19,8 +22,7 @@ public struct TwoDirectAccountsFixture: Sendable {
     public let node: Account?
 
     public init(testCase: XCTestCase, withNodeAccount: Bool = false) throws {
-        databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("two-direct-\(UUID().uuidString).sqlite")
+        databaseURL = SQLiteTestFiles.databaseURL("two-direct")
         let url = databaseURL
         testCase.addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         first = Self.account("acc_two_first", "first")
@@ -89,12 +91,15 @@ public struct TwoDirectAccountsFixture: Sendable {
     @MainActor
     public func deviceWideRuntime(
         credentials: InMemoryCredentialVault = InMemoryCredentialVault(),
-        nodeMail: (any DeviceNodeMailBridging)? = nil
+        nodeMail: (any DeviceNodeMailBridging)? = nil,
+        inboxMailActionHandler: (any InboxMailActionHandling)? = nil
     ) throws -> PlainpostAppRuntime {
-        try PlainpostAppRuntime(
+        let dependencies = InMemoryAppRuntimeDependencies(credentials: credentials, deviceNodeMail: nodeMail)
+        dependencies.inboxMailActionHandler = inboxMailActionHandler
+        return try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
                 databaseURL: databaseURL,
-                runtimeDependencies: InMemoryAppRuntimeDependencies(credentials: credentials, deviceNodeMail: nodeMail)
+                runtimeDependencies: dependencies
             ),
             notificationScheduler: NoopLocalNotificationScheduler()
         )

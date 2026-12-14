@@ -1,0 +1,2668 @@
+{
+  "kind": "smart-inbox-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "InboxSplitPlan: a message's split tab (returned reminder, sender overrides, written-in, then the splits in order) and whether Important shows it; a split this build can't read is absent (P5-T2a, the assign-unreadable cases, written by hand). Captured from Swift; since P5-T2a the core's: read by Services/PlainpostGo/core/policy/triage (NewPlan with ReferenceFacts), core/store/sqlite (the split SQL) and, through a store's reader core, Tests/PlainpostDBTests/CoreSplitAssignmentVectorTests.swift.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "assign-personal-important",
+      "doc": "Personal mail no split claims stays in Important.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-notification",
+      "doc": "A notification goes to Notifications.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "notification",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "notifications",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-security",
+      "doc": "Security is in the Notifications bundle.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "security",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "notifications",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-newsletter",
+      "doc": "A newsletter goes to Newsletters.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "newsletters",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-receipt",
+      "doc": "A receipt is in the Updates bundle.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "receipt",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-unknown",
+      "doc": "unknown is in the Updates bundle.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "unknown",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-future-category",
+      "doc": "A category this build doesn't know reads as unknown.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "future_kind",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-invitation",
+      "doc": "No default split claims invitations.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "invitation",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-no-splits",
+      "doc": "With no splits there's only Important.",
+      "input": {
+        "splits": [],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important"
+        ]
+      }
+    },
+    {
+      "id": "assign-written-in",
+      "doc": "A conversation the account wrote in stays in Important.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": true,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-returned-reminder",
+      "doc": "A returned reminder goes to Important, over everything.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "anna@example.test",
+            "target": "newsletters"
+          }
+        ],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": true
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-override-to-split",
+      "doc": "A sender override pins the sender to a split.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "anna@example.test",
+            "target": "updates"
+          }
+        ],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-override-to-important",
+      "doc": "An override to Important beats the category.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "anna@example.test",
+            "target": "important"
+          }
+        ],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-override-normalised",
+      "doc": "Overrides and senders compare trimmed and lowercased.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "moved@shop.test",
+            "target": "newsletters"
+          }
+        ],
+        "message": {
+          "sender": " Moved@Shop.TEST\t",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "newsletters",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-override-display-name",
+      "doc": "An override's 'Name <address>' is the address.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "Shop <Moved@Shop.test>",
+            "target": "newsletters"
+          }
+        ],
+        "message": {
+          "sender": "moved@shop.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "newsletters",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-override-to-removed-split",
+      "doc": "An override naming a split that no longer exists is ignored.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "anna@example.test",
+            "target": "removed"
+          }
+        ],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "newsletters",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-override-beats-written-in",
+      "doc": "An override comes before written-in.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "anna@example.test",
+            "target": "updates"
+          }
+        ],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": true,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-label-split",
+      "doc": "A label split claims mail with the label.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "label.trips",
+            "title": "Trips",
+            "source": {
+              "kind": "label",
+              "labelID": "trips"
+            },
+            "position": 0.5,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "travel",
+          "labelIDs": [
+            "trips"
+          ],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "label.trips",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "label.trips",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-label-split-without-label",
+      "doc": "Without the label the category decides.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "label.trips",
+            "title": "Trips",
+            "source": {
+              "kind": "label",
+              "labelID": "trips"
+            },
+            "position": 0.5,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "travel",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "label.trips",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-all-criteria",
+      "doc": "A filter needs every criterion.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "work-budget",
+            "title": "Work budget",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "domain",
+                  "value": "work.test"
+                },
+                {
+                  "field": "subjectContains",
+                  "value": "budget"
+                }
+              ]
+            },
+            "position": 0.25,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "x@work.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Q3 BUDGET review",
+          "category": "unknown",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "work-budget",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "work-budget",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-one-criterion-fails",
+      "doc": "One failing criterion leaves the message to the next split.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "work-budget",
+            "title": "Work budget",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "domain",
+                  "value": "work.test"
+                },
+                {
+                  "field": "subjectContains",
+                  "value": "budget"
+                }
+              ]
+            },
+            "position": 0.25,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "x@work.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Lunch",
+          "category": "unknown",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "work-budget",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-domain-not-subdomain",
+      "doc": "A domain criterion doesn't catch a subdomain.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "work-budget",
+            "title": "Work budget",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "domain",
+                  "value": "work.test"
+                },
+                {
+                  "field": "subjectContains",
+                  "value": "budget"
+                }
+              ]
+            },
+            "position": 0.25,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "x@mail.work.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Budget",
+          "category": "unknown",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "work-budget",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-domain-case",
+      "doc": "The sender's case doesn't matter.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "work-budget",
+            "title": "Work budget",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "domain",
+                  "value": "work.test"
+                },
+                {
+                  "field": "subjectContains",
+                  "value": "budget"
+                }
+              ]
+            },
+            "position": 0.25,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "X@Work.Test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "budget",
+          "category": "unknown",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "work-budget",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "work-budget",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-recipient-cc",
+      "doc": "A recipient criterion matches a Cc address.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "team",
+            "title": "Team",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "recipient",
+                  "value": "team@list.test"
+                }
+              ]
+            },
+            "position": 2.25,
+            "alsoShowInImportant": true
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [
+            "Team@List.test"
+          ],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "team",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "team",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-recipient-whole-address",
+      "doc": "A recipient matches a whole address, not a suffix.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "team",
+            "title": "Team",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "recipient",
+                  "value": "team@list.test"
+                }
+              ]
+            },
+            "position": 2.25,
+            "alsoShowInImportant": true
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "ateam@list.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "team",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-also-show-in-important",
+      "doc": "A split that also shows in Important says so.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "team",
+            "title": "Team",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "recipient",
+                  "value": "team@list.test"
+                }
+              ]
+            },
+            "position": 2.25,
+            "alsoShowInImportant": true
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "team@list.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "team",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "team",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-sender",
+      "doc": "A sender criterion.",
+      "input": {
+        "splits": [
+          {
+            "id": "vip",
+            "title": "Vip",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "sender",
+                  "value": "boss@work.test"
+                }
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "Boss@Work.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "vip",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "vip"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-subject-literal",
+      "doc": "Subject text matches literally: % and _ are plain characters.",
+      "input": {
+        "splits": [
+          {
+            "id": "sale",
+            "title": "Sale",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "subjectContains",
+                  "value": "50%_off"
+                }
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Now 50%_OFF everything",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "sale",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "sale"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-subject-wildcard-not-special",
+      "doc": "A % in the criterion isn't a wildcard.",
+      "input": {
+        "splits": [
+          {
+            "id": "sale",
+            "title": "Sale",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "subjectContains",
+                  "value": "50%off"
+                }
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Now 50 percent off",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "sale"
+        ]
+      }
+    },
+    {
+      "id": "assign-filter-label",
+      "doc": "A label criterion.",
+      "input": {
+        "splits": [
+          {
+            "id": "l",
+            "title": "L",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "label",
+                  "value": "trips"
+                }
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [
+            "trips",
+            "x"
+          ],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "l",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "l"
+        ]
+      }
+    },
+    {
+      "id": "assign-empty-filter",
+      "doc": "An empty filter (only from an unvalidated record) matches nothing.",
+      "input": {
+        "splits": [
+          {
+            "id": "empty",
+            "title": "Empty",
+            "source": {
+              "kind": "filter",
+              "criteria": []
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "important",
+        "shownInImportant": true,
+        "tabs": [
+          "important",
+          "empty"
+        ]
+      }
+    },
+    {
+      "id": "assign-equal-positions-by-id",
+      "doc": "Equal positions order by id, so the same split wins on every device.",
+      "input": {
+        "splits": [
+          {
+            "id": "zeta",
+            "title": "Zeta",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "alpha",
+            "title": "Alpha",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "alpha",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "alpha",
+          "zeta"
+        ]
+      }
+    },
+    {
+      "id": "assign-overlap-first-wins",
+      "doc": "Overlapping categories: the first split in order wins.",
+      "input": {
+        "splits": [
+          {
+            "id": "all-mail",
+            "title": "All-Mail",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter",
+                "personal"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "news",
+            "title": "News",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "news",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "news",
+          "all-mail"
+        ]
+      }
+    },
+    {
+      "id": "assign-negative-position",
+      "doc": "Positions may be negative; tabs follow them.",
+      "input": {
+        "splits": [
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "first",
+            "title": "First",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "personal"
+              ]
+            },
+            "position": -1,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [],
+        "message": {
+          "sender": "anna@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Hello",
+          "category": "personal",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "first",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "first",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-unreadable-category-split-absent",
+      "doc": "A split naming a category this build doesn't know is unreadable and absent: no tab, and the sender pinned to it isn't pinned, so the receipt goes to Updates (P5-T2a; Swift leaves out a stored split whose payload doesn't decode).",
+      "input": {
+        "splits": [
+          {
+            "id": "shipping",
+            "title": "Shipping",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "shipment"
+              ]
+            },
+            "position": 0.5,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "shop@example.test",
+            "target": "shipping"
+          }
+        ],
+        "message": {
+          "sender": "shop@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Your order",
+          "category": "receipt",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "updates",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    },
+    {
+      "id": "assign-unreadable-kind-split-absent",
+      "doc": "A split of a source kind this build doesn't know (a newer device's) is absent: a sender pinned to it falls through to the splits it can read.",
+      "input": {
+        "splits": [
+          {
+            "id": "smart-folder",
+            "title": "Folder",
+            "source": {
+              "kind": "smartFolder"
+            },
+            "position": 0,
+            "alsoShowInImportant": true
+          },
+          {
+            "id": "notifications",
+            "title": "Notifications",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "notification",
+                "security",
+                "system"
+              ]
+            },
+            "position": 1,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "newsletters",
+            "title": "Newsletters",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "newsletter"
+              ]
+            },
+            "position": 2,
+            "alsoShowInImportant": false
+          },
+          {
+            "id": "updates",
+            "title": "Updates",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "receipt",
+                "finance",
+                "travel",
+                "support",
+                "social",
+                "unknown"
+              ]
+            },
+            "position": 3,
+            "alsoShowInImportant": false
+          }
+        ],
+        "overrides": [
+          {
+            "address": "news@example.test",
+            "target": "smart-folder"
+          }
+        ],
+        "message": {
+          "sender": "news@example.test",
+          "to": [
+            "me@example.test"
+          ],
+          "cc": [],
+          "subject": "Weekly",
+          "category": "newsletter",
+          "labelIDs": [],
+          "writtenIn": false,
+          "returnedReminder": false
+        }
+      },
+      "expect": {
+        "assignment": "newsletters",
+        "shownInImportant": false,
+        "tabs": [
+          "important",
+          "notifications",
+          "newsletters",
+          "updates"
+        ]
+      }
+    }
+  ]
+}

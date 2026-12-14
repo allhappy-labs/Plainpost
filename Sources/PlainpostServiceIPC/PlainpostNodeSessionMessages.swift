@@ -7,7 +7,7 @@ public enum PlainpostNodeSessionLimits {
     public static let maximumMethodBytes = 16
     public static let maximumPathBytes = 2_048
     public static let maximumRequestBodyBytes = 1_048_576
-    /// The largest buffered Node response (the calendar window class).
+    /// The largest buffered Node response (a trust chain page, the data export).
     public static let maximumResponseBodyBytes = 8 * 1_048_576
     public static let maximumResponseHeaderCount = 64
     public static let maximumResponseHeaderFieldBytes = 8_192
@@ -102,23 +102,6 @@ public struct PlainpostNodeSessionResponse: Equatable, Sendable, CustomStringCon
     }
 }
 
-/// Whether the service can read this Mac's account session and device
-/// identity from the shared Keychain group. Branch S (Task 1 `KEY_OUTCOME=shared`)
-/// only produces `ready` and `noSession`; the other values stay in the wire
-/// contract for the migration and re-enrollment branches.
-public enum PlainpostNodeSessionIdentityReadiness: String, Codable, Sendable, CaseIterable {
-    case ready
-    case noSession = "no_session"
-    case needsMigration = "needs_migration"
-    case needsReenrollment = "needs_reenrollment"
-
-    /// Decodes the XPC reply string; an unknown value is a service failure.
-    public init(dtoString: String) throws {
-        guard let value = Self(rawValue: dtoString) else { throw PlainpostServiceClientError.operationFailed }
-        self = value
-    }
-}
-
 /// A Node session failure carried across XPC as `PlainpostXPCErrorCodeNodeSessionFailed`
 /// with this raw value as its detail. The broker failures come first; the
 /// transport failures mirror `NodeSessionError` so an app-side sender can
@@ -134,23 +117,32 @@ public enum PlainpostNodeSessionFailure: Int, Equatable, Sendable, CaseIterable 
     case transportFailureAfterDispatch = 8
     case transportCancellationAfterDispatch = 9
     case applicationResultUncertain = 10
-    /// The session is not admitted (expired token without a verified lease,
-    /// Central refusal, suspension or deletion).
+    /// The session is not admitted: this device left the Node account, or
+    /// the verified trust head doesn't hold it with its own keys.
     case notAdmitted = 11
-    /// Lease-only admission is read-only; the request would change state.
-    case readOnly = 12
+    // 12 was `readOnly` (lease-only admission under a Central account). It
+    // stays reserved: a peer that sends it is read as `.unavailable`.
 }
 
 /// The service methods whose callers the validator restricts beyond the
 /// connection-level identity check.
 public enum PlainpostServiceMethod: String, CaseIterable, Equatable, Sendable {
     case performNodeSessionRequest
-    case invalidateNodeSession
-    case nodeSessionIdentityReadiness
-    case nodeMailModeStatus
+    /// The Mac's accounts on its Sync Node: move, pending switches, release.
+    case performNodeAccountCommand
+    /// The Mac's Node-account trust actions: setup, join, add and remove devices, erase.
+    case performNodeTrustCommand
     case serviceIdentity
     /// "Start Over with Saved Sign-ins" after the vault key is lost for good.
     case startOverAfterVaultKeyLoss
+    /// Reset Mail Storage from the app's "Mail can't start" screen (R4-F4).
+    case resetMailStorage
+    /// Its "Reset anyway", after calendar writes were still under way (phase 7 decision 6).
+    case resetMailStorageAnyway
+    /// The core channel: a write for the service's writer core (P4-f2).
+    case performCoreRequest
+    /// Cancelling one of the connection's tagged core requests, a search's Node page (P6-u4).
+    case cancelCoreRequest
 }
 
 extension PlainpostNodeSessionRequestDTO: @retroactive @unchecked Sendable {}

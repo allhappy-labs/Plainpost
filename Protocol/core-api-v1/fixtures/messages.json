@@ -1,0 +1,4232 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Round trips through the types protocol-codegen generates from core-api.schema.json: decode input.json as input.type, re-encode, compare with expect.json (as JSON values), or expect the decode to fail. Read by Services/PlainpostGo/core/api/vectors_test.go (TestVectorCoreAPIMessages) and Tests/PlainpostProtocolTypesTests/CoreAPIV1VectorTests.swift.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "config-required-only",
+      "doc": "A config with only its required members.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data"
+        }
+      },
+      "expect": {
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data"
+        }
+      }
+    },
+    {
+      "id": "config-every-member",
+      "doc": "Every config member round-trips.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "/data",
+          "platform": "macos",
+          "memoryLimitBytes": 157286400,
+          "hostTimeoutMs": 5000,
+          "debugHooks": false
+        }
+      },
+      "expect": {
+        "json": {
+          "apiVersion": 1,
+          "role": "reader",
+          "dataDir": "/data",
+          "platform": "macos",
+          "memoryLimitBytes": 157286400,
+          "hostTimeoutMs": 5000,
+          "debugHooks": false
+        }
+      }
+    },
+    {
+      "id": "config-unknown-platform-kept",
+      "doc": "platform is forward-compatible: an unknown one decodes and re-encodes unchanged.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "platform": "visionos"
+        }
+      },
+      "expect": {
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "platform": "visionos"
+        }
+      }
+    },
+    {
+      "id": "config-unknown-role-rejected",
+      "doc": "role is closed: an unknown role is a decode error.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "observer",
+          "dataDir": "/data"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "config-missing-role-rejected",
+      "doc": "role is required.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "dataDir": "/data"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "config-unknown-member-rejected",
+      "doc": "Config is closed: an unknown member is a decode error.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "dataDirectory": "/x"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "config-key-case-exact",
+      "doc": "Keys are exact on both sides: DataDir isn't dataDir.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "DataDir": "/data"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-ping",
+      "doc": "The ping request.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      }
+    },
+    {
+      "id": "request-trace-id",
+      "doc": "A trace ID round-trips.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "Ping"
+          },
+          "traceID": "t-1"
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "Ping"
+          },
+          "traceID": "t-1"
+        }
+      }
+    },
+    {
+      "id": "request-evaluate-rules",
+      "doc": "EvaluateRules carries mail_rule.v1 records and rule messages.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "EvaluateRules",
+            "rules": [
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-news",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "markAsRead"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-mute",
+                "name": "Mute: Lunch",
+                "isEnabled": true,
+                "scope": {
+                  "type": "account",
+                  "accountID": "acc_a"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "thread",
+                    "operator": "threadIs",
+                    "value": "root@x.example"
+                  }
+                ],
+                "actions": [
+                  "suppressNotification"
+                ],
+                "labelIDs": [
+                  "label-1"
+                ],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              }
+            ],
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc_a",
+                "from": "Letters@News.Example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": []
+              },
+              {
+                "id": "m2",
+                "accountID": "acc_a",
+                "from": "Letters@News.Example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": [
+                  "<root@x.example>"
+                ],
+                "rfcMessageID": "<Reply@x.example>",
+                "inReplyTo": "<root@x.example>"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "EvaluateRules",
+            "rules": [
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-news",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "markAsRead"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-mute",
+                "name": "Mute: Lunch",
+                "isEnabled": true,
+                "scope": {
+                  "type": "account",
+                  "accountID": "acc_a"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "thread",
+                    "operator": "threadIs",
+                    "value": "root@x.example"
+                  }
+                ],
+                "actions": [
+                  "suppressNotification"
+                ],
+                "labelIDs": [
+                  "label-1"
+                ],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              }
+            ],
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc_a",
+                "from": "Letters@News.Example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": []
+              },
+              {
+                "id": "m2",
+                "accountID": "acc_a",
+                "from": "Letters@News.Example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": [
+                  "<root@x.example>"
+                ],
+                "rfcMessageID": "<Reply@x.example>",
+                "inReplyTo": "<root@x.example>"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "request-debug-fatal",
+      "doc": "A debug request with its optional member.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "DebugFatalError",
+            "delayMs": 10
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "DebugFatalError",
+            "delayMs": 10
+          }
+        }
+      }
+    },
+    {
+      "id": "request-unknown-kind-rejected",
+      "doc": "An unknown request kind is a decode error.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "SyncEverything"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-missing-kind-rejected",
+      "doc": "A request without a kind is a decode error.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {}
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "rule-message-closed",
+      "doc": "A rule message is closed: an unknown member is a decode error.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "EvaluateRules",
+            "rules": [],
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc_a",
+                "from": "Letters@News.Example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": [],
+                "extra": 1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "record-all-accounts",
+      "doc": "A mail_rule.v1 record for every account.",
+      "input": {
+        "type": "MailRuleRecord",
+        "json": {
+          "kind": "mail_rule.v1",
+          "id": "rule-news",
+          "name": "Newsletters",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "domainIs",
+              "value": "news.example"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "markAsRead"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-07T10:00:00Z",
+          "updatedAt": "2026-11-07T10:00:00Z"
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "mail_rule.v1",
+          "id": "rule-news",
+          "name": "Newsletters",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "domainIs",
+              "value": "news.example"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "markAsRead"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-07T10:00:00Z",
+          "updatedAt": "2026-11-07T10:00:00Z"
+        }
+      }
+    },
+    {
+      "id": "record-unknown-member-dropped",
+      "doc": "A mail_rule.v1 record ignores unknown members, as every mail_rule.v1 reader does.",
+      "input": {
+        "type": "MailRuleRecord",
+        "json": {
+          "kind": "mail_rule.v1",
+          "id": "rule-news",
+          "name": "Newsletters",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "domainIs",
+              "value": "news.example"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "markAsRead"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-07T10:00:00Z",
+          "updatedAt": "2026-11-07T10:00:00Z",
+          "futureKey": true
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "mail_rule.v1",
+          "id": "rule-news",
+          "name": "Newsletters",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "domainIs",
+              "value": "news.example"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "markAsRead"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-07T10:00:00Z",
+          "updatedAt": "2026-11-07T10:00:00Z"
+        }
+      }
+    },
+    {
+      "id": "record-unknown-action-kept",
+      "doc": "Record enums are forward-compatible here: the core rejects the rule alone (rejectedRules).",
+      "input": {
+        "type": "MailRuleRecord",
+        "json": {
+          "kind": "mail_rule.v1",
+          "id": "rule-news",
+          "name": "Newsletters",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "domainIs",
+              "value": "news.example"
+            }
+          ],
+          "actions": [
+            "archiveForever"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-07T10:00:00Z",
+          "updatedAt": "2026-11-07T10:00:00Z"
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "mail_rule.v1",
+          "id": "rule-news",
+          "name": "Newsletters",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "domainIs",
+              "value": "news.example"
+            }
+          ],
+          "actions": [
+            "archiveForever"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-07T10:00:00Z",
+          "updatedAt": "2026-11-07T10:00:00Z"
+        }
+      }
+    },
+    {
+      "id": "record-wrong-kind-rejected",
+      "doc": "The record kind is fixed.",
+      "input": {
+        "type": "MailRuleRecord",
+        "json": {
+          "kind": "mail_rule.v2",
+          "id": "rule-news",
+          "name": "Newsletters",
+          "isEnabled": true,
+          "scope": {
+            "type": "allAccounts"
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "field": "from",
+              "operator": "domainIs",
+              "value": "news.example"
+            }
+          ],
+          "actions": [
+            "skipInbox",
+            "markAsRead"
+          ],
+          "labelIDs": [],
+          "createdAt": "2026-11-07T10:00:00Z",
+          "updatedAt": "2026-11-07T10:00:00Z"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-pong",
+      "doc": "A successful response.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "Pong",
+            "apiVersion": 1,
+            "role": "writer"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "Pong",
+            "apiVersion": 1,
+            "role": "writer"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-evaluate-rules",
+      "doc": "An EvaluateRules result.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "EvaluateRulesResult",
+            "results": [
+              {
+                "id": "m1",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "matchedRuleIDs": [
+                  "rule-news"
+                ]
+              }
+            ],
+            "rejectedRules": [
+              {
+                "index": 2,
+                "id": "bad"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "EvaluateRulesResult",
+            "results": [
+              {
+                "id": "m1",
+                "actions": [
+                  "markAsRead",
+                  "skipInbox"
+                ],
+                "matchedRuleIDs": [
+                  "rule-news"
+                ]
+              }
+            ],
+            "rejectedRules": [
+              {
+                "index": 2,
+                "id": "bad"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-error",
+      "doc": "A failed response.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "invalid_request",
+            "message": "not a request"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "invalid_request",
+            "message": "not a request"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-unknown-error-code-kept",
+      "doc": "Error codes are forward-compatible: a newer core's code decodes unchanged.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "quota_exceeded",
+            "message": "later"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "quota_exceeded",
+            "message": "later"
+          }
+        }
+      }
+    },
+    {
+      "id": "event-call-result",
+      "doc": "A submitted request's answer.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 3,
+          "event": {
+            "kind": "CallResult",
+            "callID": 7,
+            "response": {
+              "ok": true,
+              "result": {
+                "kind": "Accepted"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "seq": 3,
+          "event": {
+            "kind": "CallResult",
+            "callID": 7,
+            "response": {
+              "ok": true,
+              "result": {
+                "kind": "Accepted"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "event-core-fault",
+      "doc": "A recovered panic with its Go stack.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 1,
+          "event": {
+            "kind": "CoreFault",
+            "site": "pp_core_call",
+            "message": "assignment to entry in nil map",
+            "stack": "goroutine 1 [running]:\n…",
+            "traceID": "t-1"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "seq": 1,
+          "event": {
+            "kind": "CoreFault",
+            "site": "pp_core_call",
+            "message": "assignment to entry in nil map",
+            "stack": "goroutine 1 [running]:\n…",
+            "traceID": "t-1"
+          }
+        }
+      }
+    },
+    {
+      "id": "event-log",
+      "doc": "A log line.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 2,
+          "event": {
+            "kind": "Log",
+            "level": "debug",
+            "message": "lifecycle: background"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "seq": 2,
+          "event": {
+            "kind": "Log",
+            "level": "debug",
+            "message": "lifecycle: background"
+          }
+        }
+      }
+    },
+    {
+      "id": "event-unknown-kind-rejected",
+      "doc": "An event kind this build doesn't know is a decode error: the bridge logs and drops it.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 2,
+          "event": {
+            "kind": "MailboxChanged"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "host-request-echo",
+      "doc": "The debug host request.",
+      "input": {
+        "type": "HostRequest",
+        "json": {
+          "kind": "DebugEcho",
+          "text": "hi"
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "DebugEcho",
+          "text": "hi"
+        }
+      }
+    },
+    {
+      "id": "host-response-echo",
+      "doc": "The host's answer.",
+      "input": {
+        "type": "HostResponse",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "DebugEchoResult",
+            "text": "hi"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "DebugEchoResult",
+            "text": "hi"
+          }
+        }
+      }
+    },
+    {
+      "id": "host-response-timeout",
+      "doc": "A host port that timed out.",
+      "input": {
+        "type": "HostResponse",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "host_timeout",
+            "message": "no answer in 2 s"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "host_timeout",
+            "message": "no answer in 2 s"
+          }
+        }
+      }
+    },
+    {
+      "id": "config-allow-test-anchors",
+      "doc": "allowTestAnchors round-trips.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "allowTestAnchors": true
+        }
+      },
+      "expect": {
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "allowTestAnchors": true
+        }
+      }
+    },
+    {
+      "id": "request-send-smtp-every-member",
+      "doc": "A SendSMTP with every member round-trips (auth is a kind-discriminated union).",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "127.0.0.1",
+              "port": 1025,
+              "security": "onThisMac"
+            },
+            "auth": {
+              "kind": "xoauth2",
+              "username": "user@example.invalid",
+              "accessToken": "synthetic-token"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "a@example.invalid",
+                "b@example.invalid"
+              ]
+            },
+            "message": {
+              "path": "/data/tmp/writer-0.eml"
+            },
+            "smtpUTF8Required": true,
+            "timeouts": {
+              "commandSeconds": 300,
+              "finalReplySeconds": 600
+            },
+            "trustAnchorsDER": [
+              "MAo="
+            ],
+            "timeoutSeconds": 1800
+          },
+          "traceID": "t-1"
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "127.0.0.1",
+              "port": 1025,
+              "security": "onThisMac"
+            },
+            "auth": {
+              "kind": "xoauth2",
+              "username": "user@example.invalid",
+              "accessToken": "synthetic-token"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "a@example.invalid",
+                "b@example.invalid"
+              ]
+            },
+            "message": {
+              "path": "/data/tmp/writer-0.eml"
+            },
+            "smtpUTF8Required": true,
+            "timeouts": {
+              "commandSeconds": 300,
+              "finalReplySeconds": 600
+            },
+            "trustAnchorsDER": [
+              "MAo="
+            ],
+            "timeoutSeconds": 1800
+          },
+          "traceID": "t-1"
+        }
+      }
+    },
+    {
+      "id": "request-send-smtp-unknown-auth-kind",
+      "doc": "An auth kind the core doesn't know is rejected.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "h",
+              "port": 1,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "login",
+              "username": "u",
+              "password": "p"
+            },
+            "envelope": {
+              "from": "a",
+              "to": [
+                "b"
+              ]
+            },
+            "message": {
+              "inlineBase64": "aGk="
+            }
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-oauth-refresh-graph",
+      "doc": "An OAuthRefresh naming its Microsoft resource round-trips.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "OAuthRefresh",
+            "provider": "microsoft",
+            "refreshToken": "synthetic-refresh",
+            "clientID": "00000000-0000-0000-0000-000000000000",
+            "resource": "graph",
+            "timeoutSeconds": 40
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "OAuthRefresh",
+            "provider": "microsoft",
+            "refreshToken": "synthetic-refresh",
+            "clientID": "00000000-0000-0000-0000-000000000000",
+            "resource": "graph",
+            "timeoutSeconds": 40
+          }
+        }
+      }
+    },
+    {
+      "id": "response-provider-failure",
+      "doc": "A provider_failure error carries its facts.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "provider_failure",
+            "message": "provider failure: recipientRejected at rcpt",
+            "providerFailure": {
+              "kind": "recipientRejected",
+              "phase": "rcpt",
+              "smtpCode": 550,
+              "enhancedCode": "5.1.1",
+              "address": "recipient@example.invalid",
+              "message": "550 5.1.1 No such user"
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "provider_failure",
+            "message": "provider failure: recipientRejected at rcpt",
+            "providerFailure": {
+              "kind": "recipientRejected",
+              "phase": "rcpt",
+              "smtpCode": 550,
+              "enhancedCode": "5.1.1",
+              "address": "recipient@example.invalid",
+              "message": "550 5.1.1 No such user"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "response-provider-failure-unknown-kind",
+      "doc": "ProviderFailure.kind is closed: an unknown kind is rejected.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "provider_failure",
+            "message": "x",
+            "providerFailure": {
+              "kind": "exploded"
+            }
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-oauth-tokens",
+      "doc": "OAuthTokens with a rotated refresh token round-trips.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "OAuthTokens",
+            "accessToken": "synthetic-access",
+            "tokenType": "Bearer",
+            "expiresAtUnixSeconds": 1790000000,
+            "refreshToken": "synthetic-rotated",
+            "scopes": [
+              "https://mail.google.com/"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "OAuthTokens",
+            "accessToken": "synthetic-access",
+            "tokenType": "Bearer",
+            "expiresAtUnixSeconds": 1790000000,
+            "refreshToken": "synthetic-rotated",
+            "scopes": [
+              "https://mail.google.com/"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-send-graph-result",
+      "doc": "SendGraphResult round-trips.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SendGraphResult",
+            "status": 429,
+            "requestWritten": true,
+            "retryAfterSeconds": 120
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SendGraphResult",
+            "status": 429,
+            "requestWritten": true,
+            "retryAfterSeconds": 120
+          }
+        }
+      }
+    },
+    {
+      "id": "response-detect-provider-unknown-route-kept",
+      "doc": "A route this build doesn't know is forward-compatible.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "DetectProviderResult",
+            "found": true,
+            "profile": {
+              "route": "passkey",
+              "settings": {
+                "imap": {
+                  "host": "imap.example.invalid",
+                  "port": 993,
+                  "security": "ssl"
+                },
+                "smtp": {
+                  "host": "smtp.example.invalid",
+                  "port": 465,
+                  "security": "ssl"
+                },
+                "username": "localPart"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "DetectProviderResult",
+            "found": true,
+            "profile": {
+              "route": "passkey",
+              "settings": {
+                "imap": {
+                  "host": "imap.example.invalid",
+                  "port": 993,
+                  "security": "ssl"
+                },
+                "smtp": {
+                  "host": "smtp.example.invalid",
+                  "port": 465,
+                  "security": "ssl"
+                },
+                "username": "localPart"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "request-register-account",
+      "doc": "RegisterAccount of a Google OAuth account round-trips (P4-b).",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "RegisterAccount",
+            "accountID": "acc_me_example_com",
+            "email": "me@example.com",
+            "username": "me@example.com",
+            "provider": "gmail",
+            "servers": {
+              "imap": {
+                "host": "imap.gmail.com",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "smtp.gmail.com",
+                "port": 465,
+                "security": "implicitTLS"
+              }
+            },
+            "authKind": "oauthGoogle",
+            "secretRefs": {
+              "refreshToken": {
+                "accountID": "acc_me_example_com",
+                "kind": "googleRefreshToken"
+              }
+            },
+            "oauthClient": {
+              "clientID": "synthetic-client"
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "RegisterAccount",
+            "accountID": "acc_me_example_com",
+            "email": "me@example.com",
+            "username": "me@example.com",
+            "provider": "gmail",
+            "servers": {
+              "imap": {
+                "host": "imap.gmail.com",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "smtp.gmail.com",
+                "port": 465,
+                "security": "implicitTLS"
+              }
+            },
+            "authKind": "oauthGoogle",
+            "secretRefs": {
+              "refreshToken": {
+                "accountID": "acc_me_example_com",
+                "kind": "googleRefreshToken"
+              }
+            },
+            "oauthClient": {
+              "clientID": "synthetic-client"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "request-register-account-unknown-auth-kind",
+      "doc": "accountAuthKind is closed.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "RegisterAccount",
+            "accountID": "a",
+            "email": "e",
+            "username": "u",
+            "servers": {
+              "imap": {
+                "host": "h",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "h",
+                "port": 465,
+                "security": "implicitTLS"
+              }
+            },
+            "authKind": "passkey",
+            "secretRefs": {}
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-send-smtp-account-form",
+      "doc": "SendSMTP naming an accountID instead of endpoint and auth round-trips.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "SendSMTP",
+            "envelope": {
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ]
+            },
+            "message": {
+              "inlineBase64": "aGk="
+            },
+            "accountID": "acc_me_example_com"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "SendSMTP",
+            "envelope": {
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ]
+            },
+            "message": {
+              "inlineBase64": "aGk="
+            },
+            "accountID": "acc_me_example_com"
+          }
+        }
+      }
+    },
+    {
+      "id": "event-account-state",
+      "doc": "AccountState round-trips.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 7,
+          "event": {
+            "kind": "AccountState",
+            "accountID": "acc_me_example_com",
+            "state": "needsSignIn",
+            "detail": "the provider refused the account's grant (invalid_grant)"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "seq": 7,
+          "event": {
+            "kind": "AccountState",
+            "accountID": "acc_me_example_com",
+            "state": "needsSignIn",
+            "detail": "the provider refused the account's grant (invalid_grant)"
+          }
+        }
+      }
+    },
+    {
+      "id": "event-account-state-unknown-state",
+      "doc": "AccountState.state is closed.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 7,
+          "event": {
+            "kind": "AccountState",
+            "accountID": "a",
+            "state": "sleepy"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "host-request-secret-put",
+      "doc": "SecretPut with a compare-and-swap revision round-trips.",
+      "input": {
+        "type": "HostRequest",
+        "json": {
+          "kind": "SecretPut",
+          "ref": {
+            "accountID": "acc_me_example_com",
+            "kind": "googleRefreshToken"
+          },
+          "value": "synthetic-rotated",
+          "revision": 123456789
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "SecretPut",
+          "ref": {
+            "accountID": "acc_me_example_com",
+            "kind": "googleRefreshToken"
+          },
+          "value": "synthetic-rotated",
+          "revision": 123456789
+        }
+      }
+    },
+    {
+      "id": "host-request-secret-get-unknown-kind",
+      "doc": "secretKind is closed: a ref the vault doesn't know is rejected.",
+      "input": {
+        "type": "HostRequest",
+        "json": {
+          "kind": "SecretGet",
+          "ref": {
+            "accountID": "a",
+            "kind": "draftContentKey"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "host-response-secret-get-found",
+      "doc": "SecretGetResult with a value round-trips.",
+      "input": {
+        "type": "HostResponse",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SecretGetResult",
+            "found": true,
+            "value": "synthetic-refresh",
+            "revision": 42
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SecretGetResult",
+            "found": true,
+            "value": "synthetic-refresh",
+            "revision": 42
+          }
+        }
+      }
+    },
+    {
+      "id": "host-response-secret-get-missing",
+      "doc": "A missing secret is found false, not an error.",
+      "input": {
+        "type": "HostResponse",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SecretGetResult",
+            "found": false
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SecretGetResult",
+            "found": false
+          }
+        }
+      }
+    },
+    {
+      "id": "request-mailbox-action",
+      "doc": "P4-d2: A mailbox action with every member.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc",
+            "messageID": "msg",
+            "action": "move",
+            "destination": "Projects",
+            "shownIn": "INBOX",
+            "shownUID": 42,
+            "expectedSourceGeneration": 3
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc",
+            "messageID": "msg",
+            "action": "move",
+            "destination": "Projects",
+            "shownIn": "INBOX",
+            "shownUID": 42,
+            "expectedSourceGeneration": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "request-mailbox-action-unknown-action",
+      "doc": "P4-d2: The action set is closed.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc",
+            "messageID": "msg",
+            "action": "snooze"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-save-draft",
+      "doc": "P4-d2: A draft with attachments, names and dates (Swift's Draft).",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf",
+              "accountID": "acc",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "cc": [],
+              "bcc": [],
+              "subject": "s",
+              "bodyPlain": "b",
+              "bodyMarkdown": "**b**",
+              "createdBy": "user",
+              "aiGenerated": true,
+              "sourceThreadID": "thr",
+              "inReplyTo": "<p@x>",
+              "references": [
+                "<p@x>"
+              ],
+              "attachments": [
+                {
+                  "id": "a1",
+                  "filename": "a.txt",
+                  "mimeType": "text/plain",
+                  "data": "aGk="
+                }
+              ],
+              "scheduledSendAt": 815000000.5,
+              "recipientNames": [
+                {
+                  "address": "you@example.com",
+                  "name": "You"
+                }
+              ],
+              "repliesToAll": true
+            },
+            "expectedHash": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf",
+              "accountID": "acc",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "cc": [],
+              "bcc": [],
+              "subject": "s",
+              "bodyPlain": "b",
+              "bodyMarkdown": "**b**",
+              "createdBy": "user",
+              "aiGenerated": true,
+              "sourceThreadID": "thr",
+              "inReplyTo": "<p@x>",
+              "references": [
+                "<p@x>"
+              ],
+              "attachments": [
+                {
+                  "id": "a1",
+                  "filename": "a.txt",
+                  "mimeType": "text/plain",
+                  "data": "aGk="
+                }
+              ],
+              "scheduledSendAt": 815000000.5,
+              "recipientNames": [
+                {
+                  "address": "you@example.com",
+                  "name": "You"
+                }
+              ],
+              "repliesToAll": true
+            },
+            "expectedHash": "0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mailbox-action-result",
+      "doc": "P4-d2: A delete that moved the message to Trash.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailboxActionResult",
+            "messageID": "msg",
+            "mailboxPath": "Trash",
+            "deleted": false,
+            "deleteOutcome": "moved_to_trash",
+            "alreadyArchived": false
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailboxActionResult",
+            "messageID": "msg",
+            "mailboxPath": "Trash",
+            "deleted": false,
+            "deleteOutcome": "moved_to_trash",
+            "alreadyArchived": false
+          }
+        }
+      }
+    },
+    {
+      "id": "response-draft-sent",
+      "doc": "P4-d2: A sent draft.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "DraftSent",
+            "messageID": "msg_rfc_x",
+            "remoteSentCopyAppended": true,
+            "viaGraph": false
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "DraftSent",
+            "messageID": "msg_rfc_x",
+            "remoteSentCopyAppended": true,
+            "viaGraph": false
+          }
+        }
+      }
+    },
+    {
+      "id": "response-send-uncertain",
+      "doc": "P4-d2: A send lost after DATA.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "send_uncertain",
+            "message": "may have gone out"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "send_uncertain",
+            "message": "may have gone out"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-reply-too-large",
+      "doc": "A reply over the core's reply bound (Config.maxReplyBytes).",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "reply_too_large",
+            "message": "MessagesQuery answered 501866974 bytes, over the 268435456-byte reply bound: ask for less (a limit, bodies false, a page)"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "reply_too_large",
+            "message": "MessagesQuery answered 501866974 bytes, over the 268435456-byte reply bound: ask for less (a limit, bodies false, a page)"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mailbox-page",
+      "doc": "P4-e1: list rows round-trip, every member set and the optional ones absent.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailboxPageResult",
+            "messages": [
+              {
+                "id": "msg_1",
+                "threadID": "thr_1",
+                "from": "alice@example.com",
+                "fromDisplayName": "Alice",
+                "subject": "Lunch",
+                "preview": "See you",
+                "smartCategory": "primary",
+                "smartPriority": "high",
+                "smartRequiresAction": true,
+                "smartConfidence": 0.75,
+                "labels": [
+                  "Work"
+                ],
+                "isSeen": false,
+                "isFlagged": true,
+                "mailboxPath": "INBOX",
+                "isDeleted": false,
+                "sentAt": 1700000000.5,
+                "accountID": "acc-a"
+              },
+              {
+                "id": "msg_2",
+                "from": "b@example.com",
+                "subject": "",
+                "preview": "",
+                "smartCategory": "unknown",
+                "smartPriority": "normal",
+                "smartRequiresAction": false,
+                "labels": [],
+                "isSeen": true,
+                "isFlagged": false,
+                "mailboxPath": "Sent",
+                "isDeleted": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailboxPageResult",
+            "messages": [
+              {
+                "id": "msg_1",
+                "threadID": "thr_1",
+                "from": "alice@example.com",
+                "fromDisplayName": "Alice",
+                "subject": "Lunch",
+                "preview": "See you",
+                "smartCategory": "primary",
+                "smartPriority": "high",
+                "smartRequiresAction": true,
+                "smartConfidence": 0.75,
+                "labels": [
+                  "Work"
+                ],
+                "isSeen": false,
+                "isFlagged": true,
+                "mailboxPath": "INBOX",
+                "isDeleted": false,
+                "sentAt": 1700000000.5,
+                "accountID": "acc-a"
+              },
+              {
+                "id": "msg_2",
+                "from": "b@example.com",
+                "subject": "",
+                "preview": "",
+                "smartCategory": "unknown",
+                "smartPriority": "normal",
+                "smartRequiresAction": false,
+                "labels": [],
+                "isSeen": true,
+                "isFlagged": false,
+                "mailboxPath": "Sent",
+                "isDeleted": false
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-thread-detail",
+      "doc": "P4-e1: a conversation's message with its body, links and recipients round-trips.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ThreadDetailResult",
+            "messages": [
+              {
+                "id": "msg_1",
+                "threadID": "thr_1",
+                "from": "alice@example.com",
+                "fromDisplayName": "Alice",
+                "subject": "Lunch",
+                "preview": "See you",
+                "body": "See you at noon",
+                "bodyHTML": "<p>See you at noon</p>",
+                "smartCategory": "primary",
+                "labels": [],
+                "isSeen": true,
+                "isFlagged": false,
+                "bcc": [
+                  "c@example.com"
+                ],
+                "listUnsubscribe": {
+                  "httpsURL": "https://example.com/u",
+                  "oneClick": true
+                },
+                "mailboxPath": "INBOX",
+                "isDeleted": false,
+                "sentAt": 1700000000,
+                "rfcMessageID": "<1@example.com>",
+                "inReplyTo": "<0@example.com>",
+                "references": [
+                  "<0@example.com>"
+                ],
+                "replyTo": "r@example.com",
+                "to": [
+                  "me@example.com"
+                ],
+                "cc": []
+              }
+            ],
+            "drafts": []
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ThreadDetailResult",
+            "messages": [
+              {
+                "id": "msg_1",
+                "threadID": "thr_1",
+                "from": "alice@example.com",
+                "fromDisplayName": "Alice",
+                "subject": "Lunch",
+                "preview": "See you",
+                "body": "See you at noon",
+                "bodyHTML": "<p>See you at noon</p>",
+                "smartCategory": "primary",
+                "labels": [],
+                "isSeen": true,
+                "isFlagged": false,
+                "bcc": [
+                  "c@example.com"
+                ],
+                "listUnsubscribe": {
+                  "httpsURL": "https://example.com/u",
+                  "oneClick": true
+                },
+                "mailboxPath": "INBOX",
+                "isDeleted": false,
+                "sentAt": 1700000000,
+                "rfcMessageID": "<1@example.com>",
+                "inReplyTo": "<0@example.com>",
+                "references": [
+                  "<0@example.com>"
+                ],
+                "replyTo": "r@example.com",
+                "to": [
+                  "me@example.com"
+                ],
+                "cc": []
+              }
+            ],
+            "drafts": []
+          }
+        }
+      }
+    },
+    {
+      "id": "response-thread-detail-drafts",
+      "doc": "A conversation's drafts, kept out of its messages, round-trip with the server copy a reply takes over; draftID only when a draft here owns it.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ThreadDetailResult",
+            "messages": [],
+            "drafts": [
+              {
+                "message": {
+                  "id": "msg_2",
+                  "threadID": "thr_1",
+                  "from": "me@example.com",
+                  "subject": "Re: Lunch",
+                  "preview": "Sounds good",
+                  "body": "Sounds good",
+                  "smartCategory": "primary",
+                  "labels": [],
+                  "isSeen": true,
+                  "isFlagged": false,
+                  "bcc": [
+                    "boss@example.com"
+                  ],
+                  "mailboxPath": "[Gmail]/Drafts",
+                  "isDeleted": false,
+                  "sentAt": 1700000100,
+                  "rfcMessageID": "<drf_1@plainpost.local>",
+                  "inReplyTo": "<1@example.com>",
+                  "references": [
+                    "<1@example.com>"
+                  ],
+                  "to": [
+                    "alice@example.com"
+                  ],
+                  "cc": []
+                },
+                "accountID": "acc_1",
+                "mailboxPath": "[Gmail]/Drafts",
+                "uid": 42,
+                "draftID": "drf_1"
+              },
+              {
+                "message": {
+                  "id": "msg_3",
+                  "threadID": "thr_1",
+                  "from": "me@example.com",
+                  "subject": "Re: Lunch",
+                  "preview": "Sounds good",
+                  "body": "Sounds good",
+                  "smartCategory": "primary",
+                  "labels": [],
+                  "isSeen": true,
+                  "isFlagged": false,
+                  "bcc": [
+                    "boss@example.com"
+                  ],
+                  "mailboxPath": "[Gmail]/Drafts",
+                  "isDeleted": false,
+                  "sentAt": 1700000100,
+                  "rfcMessageID": "<x@mail.gmail.com>",
+                  "inReplyTo": "<1@example.com>",
+                  "references": [
+                    "<1@example.com>"
+                  ],
+                  "to": [
+                    "alice@example.com"
+                  ],
+                  "cc": []
+                },
+                "accountID": "acc_1",
+                "mailboxPath": "[Gmail]/Drafts",
+                "uid": 43
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ThreadDetailResult",
+            "messages": [],
+            "drafts": [
+              {
+                "message": {
+                  "id": "msg_2",
+                  "threadID": "thr_1",
+                  "from": "me@example.com",
+                  "subject": "Re: Lunch",
+                  "preview": "Sounds good",
+                  "body": "Sounds good",
+                  "smartCategory": "primary",
+                  "labels": [],
+                  "isSeen": true,
+                  "isFlagged": false,
+                  "bcc": [
+                    "boss@example.com"
+                  ],
+                  "mailboxPath": "[Gmail]/Drafts",
+                  "isDeleted": false,
+                  "sentAt": 1700000100,
+                  "rfcMessageID": "<drf_1@plainpost.local>",
+                  "inReplyTo": "<1@example.com>",
+                  "references": [
+                    "<1@example.com>"
+                  ],
+                  "to": [
+                    "alice@example.com"
+                  ],
+                  "cc": []
+                },
+                "accountID": "acc_1",
+                "mailboxPath": "[Gmail]/Drafts",
+                "uid": 42,
+                "draftID": "drf_1"
+              },
+              {
+                "message": {
+                  "id": "msg_3",
+                  "threadID": "thr_1",
+                  "from": "me@example.com",
+                  "subject": "Re: Lunch",
+                  "preview": "Sounds good",
+                  "body": "Sounds good",
+                  "smartCategory": "primary",
+                  "labels": [],
+                  "isSeen": true,
+                  "isFlagged": false,
+                  "bcc": [
+                    "boss@example.com"
+                  ],
+                  "mailboxPath": "[Gmail]/Drafts",
+                  "isDeleted": false,
+                  "sentAt": 1700000100,
+                  "rfcMessageID": "<x@mail.gmail.com>",
+                  "inReplyTo": "<1@example.com>",
+                  "references": [
+                    "<1@example.com>"
+                  ],
+                  "to": [
+                    "alice@example.com"
+                  ],
+                  "cc": []
+                },
+                "accountID": "acc_1",
+                "mailboxPath": "[Gmail]/Drafts",
+                "uid": 43
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-read-thread",
+      "doc": "P4-e1: a thread row.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ReadThreadResult",
+            "thread": {
+              "id": "thr_1",
+              "accountID": "acc-a",
+              "subjectNormalized": "lunch",
+              "participantEmails": [
+                "alice@example.com"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ReadThreadResult",
+            "thread": {
+              "id": "thr_1",
+              "accountID": "acc-a",
+              "subjectNormalized": "lunch",
+              "participantEmails": [
+                "alice@example.com"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "response-message-attachments",
+      "doc": "P4-e1: attachment metadata.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MessageAttachmentsResult",
+            "attachments": [
+              {
+                "partPath": "2",
+                "filename": "a.pdf",
+                "mimeType": "application/pdf",
+                "byteCount": 10,
+                "sha256": "00ff",
+                "contentID": "<x@y>"
+              },
+              {
+                "partPath": "3",
+                "filename": "b",
+                "byteCount": 0,
+                "sha256": "aa"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MessageAttachmentsResult",
+            "attachments": [
+              {
+                "partPath": "2",
+                "filename": "a.pdf",
+                "mimeType": "application/pdf",
+                "byteCount": 10,
+                "sha256": "00ff",
+                "contentID": "<x@y>"
+              },
+              {
+                "partPath": "3",
+                "filename": "b",
+                "byteCount": 0,
+                "sha256": "aa"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mailboxes-sources-changes",
+      "doc": "P4-e1: mailbox rows.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailboxesResult",
+            "mailboxes": [
+              {
+                "id": "mbx-1",
+                "accountID": "acc-a",
+                "name": "[Gmail]",
+                "path": "[Gmail]",
+                "isSelectable": false
+              },
+              {
+                "id": "mbx-2",
+                "accountID": "acc-a",
+                "name": "Sent",
+                "path": "Sent",
+                "specialUse": "\\Sent",
+                "isSelectable": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailboxesResult",
+            "mailboxes": [
+              {
+                "id": "mbx-1",
+                "accountID": "acc-a",
+                "name": "[Gmail]",
+                "path": "[Gmail]",
+                "isSelectable": false
+              },
+              {
+                "id": "mbx-2",
+                "accountID": "acc-a",
+                "name": "Sent",
+                "path": "Sent",
+                "specialUse": "\\Sent",
+                "isSelectable": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mail-sources",
+      "doc": "P4-e1: mail source rows.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailSourcesResult",
+            "sources": [
+              {
+                "accountID": "acc-n",
+                "source": "node_backed",
+                "mode": "node",
+                "nodeID": "n1",
+                "logicalMailboxID": "L",
+                "providerIdentity": "imap:n@example.com",
+                "generation": 2
+              },
+              {
+                "accountID": "acc-a",
+                "source": "direct",
+                "generation": 0
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailSourcesResult",
+            "sources": [
+              {
+                "accountID": "acc-n",
+                "source": "node_backed",
+                "mode": "node",
+                "nodeID": "n1",
+                "logicalMailboxID": "L",
+                "providerIdentity": "imap:n@example.com",
+                "generation": 2
+              },
+              {
+                "accountID": "acc-a",
+                "source": "direct",
+                "generation": 0
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-changes-since",
+      "doc": "P4-e1: change log entries.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangesSinceResult",
+            "changes": [
+              {
+                "seq": 7,
+                "change": "softDeleted",
+                "ids": [
+                  "msg_1"
+                ],
+                "created": 1700000000.25
+              }
+            ],
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangesSinceResult",
+            "changes": [
+              {
+                "seq": 7,
+                "change": "softDeleted",
+                "ids": [
+                  "msg_1"
+                ],
+                "created": 1700000000.25
+              }
+            ],
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-changes-since-rethreaded",
+      "doc": "P5-h1a: a rethreaded entry carries its move as detail (from absent: the message had no thread).",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangesSinceResult",
+            "changes": [
+              {
+                "seq": 8,
+                "change": "rethreaded",
+                "ids": [
+                  "msg_c"
+                ],
+                "created": 1700000000.5,
+                "detail": {
+                  "message": "msg_c",
+                  "from": "thr_6a1f",
+                  "to": "thr_93c2"
+                }
+              },
+              {
+                "seq": 9,
+                "change": "rethreaded",
+                "ids": [
+                  "msg_n"
+                ],
+                "created": 1700000000.75,
+                "detail": {
+                  "message": "msg_n",
+                  "to": "thr_93c2"
+                }
+              }
+            ],
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangesSinceResult",
+            "changes": [
+              {
+                "seq": 8,
+                "change": "rethreaded",
+                "ids": [
+                  "msg_c"
+                ],
+                "created": 1700000000.5,
+                "detail": {
+                  "message": "msg_c",
+                  "from": "thr_6a1f",
+                  "to": "thr_93c2"
+                }
+              },
+              {
+                "seq": 9,
+                "change": "rethreaded",
+                "ids": [
+                  "msg_n"
+                ],
+                "created": 1700000000.75,
+                "detail": {
+                  "message": "msg_n",
+                  "to": "thr_93c2"
+                }
+              }
+            ],
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-changes-since-detail-without-to-rejected",
+      "doc": "P5-h1a: a rethreaded move names where the message went.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangesSinceResult",
+            "changes": [
+              {
+                "seq": 8,
+                "change": "rethreaded",
+                "ids": [
+                  "msg_c"
+                ],
+                "created": 1700000000.5,
+                "detail": {
+                  "message": "msg_c",
+                  "from": "thr_6a1f"
+                }
+              }
+            ],
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-changes-since-accounts-threads-overflow",
+      "doc": "Client-runtime B1: an entry's accounts and threads, and an overflowed entry's flag.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangesSinceResult",
+            "changes": [
+              {
+                "seq": 10,
+                "change": "mailboxChanged",
+                "ids": [
+                  "msg_1",
+                  "msg_2"
+                ],
+                "created": 1700000001.5,
+                "accountIDs": [
+                  "acc_a"
+                ],
+                "threadIDs": [
+                  "thr_1",
+                  "thr_2"
+                ]
+              },
+              {
+                "seq": 11,
+                "change": "mailboxChanged",
+                "ids": [],
+                "created": 1700000002,
+                "overflow": true
+              }
+            ],
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangesSinceResult",
+            "changes": [
+              {
+                "seq": 10,
+                "change": "mailboxChanged",
+                "ids": [
+                  "msg_1",
+                  "msg_2"
+                ],
+                "created": 1700000001.5,
+                "accountIDs": [
+                  "acc_a"
+                ],
+                "threadIDs": [
+                  "thr_1",
+                  "thr_2"
+                ]
+              },
+              {
+                "seq": 11,
+                "change": "mailboxChanged",
+                "ids": [],
+                "created": 1700000002,
+                "overflow": true
+              }
+            ],
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40"
+          }
+        }
+      }
+    },
+    {
+      "id": "request-change-set-since",
+      "doc": "Client-runtime B1: the grouped read.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 10,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 10,
+            "limit": 100
+          }
+        }
+      }
+    },
+    {
+      "id": "response-change-set-since-result",
+      "doc": "Client-runtime B1: a set with every list, optional members present and absent.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangeSetSinceResult",
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40",
+            "throughSeq": 12,
+            "more": true,
+            "reset": false,
+            "unnamed": [
+              "operations"
+            ],
+            "accounts": [
+              "acc_x"
+            ],
+            "conversations": [
+              {
+                "threadID": "thr_1",
+                "accountID": "acc_a",
+                "change": "upsert"
+              },
+              {
+                "threadID": "thr_gone",
+                "change": "remove"
+              }
+            ],
+            "messages": [
+              {
+                "messageID": "msg_1",
+                "accountID": "acc_a",
+                "threadID": "thr_1",
+                "change": "upsert"
+              },
+              {
+                "messageID": "msg_gone",
+                "change": "remove"
+              }
+            ],
+            "drafts": [
+              "drf_1"
+            ],
+            "labels": [],
+            "intents": [
+              "op-1"
+            ],
+            "kinds": [
+              "intentChanged",
+              "mailboxChanged"
+            ],
+            "oldestCreated": 1700000001.5,
+            "newestCreated": 1700000003
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangeSetSinceResult",
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40",
+            "throughSeq": 12,
+            "more": true,
+            "reset": false,
+            "unnamed": [
+              "operations"
+            ],
+            "accounts": [
+              "acc_x"
+            ],
+            "conversations": [
+              {
+                "threadID": "thr_1",
+                "accountID": "acc_a",
+                "change": "upsert"
+              },
+              {
+                "threadID": "thr_gone",
+                "change": "remove"
+              }
+            ],
+            "messages": [
+              {
+                "messageID": "msg_1",
+                "accountID": "acc_a",
+                "threadID": "thr_1",
+                "change": "upsert"
+              },
+              {
+                "messageID": "msg_gone",
+                "change": "remove"
+              }
+            ],
+            "drafts": [
+              "drf_1"
+            ],
+            "labels": [],
+            "intents": [
+              "op-1"
+            ],
+            "kinds": [
+              "intentChanged",
+              "mailboxChanged"
+            ],
+            "oldestCreated": 1700000001.5,
+            "newestCreated": 1700000003
+          }
+        }
+      }
+    },
+    {
+      "id": "response-change-set-unknown-action-rejected",
+      "doc": "A change is upsert or remove.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ChangeSetSinceResult",
+            "epoch": "5f1c0e9a2b3d4c6e8f7a9b0c1d2e3f40",
+            "throughSeq": 1,
+            "more": false,
+            "reset": false,
+            "unnamed": [],
+            "accounts": [],
+            "conversations": [],
+            "messages": [
+              {
+                "messageID": "msg_1",
+                "change": "moved"
+              }
+            ],
+            "drafts": [],
+            "labels": [],
+            "intents": [],
+            "kinds": []
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-debug-seed-changes",
+      "doc": "Client-runtime B1: the vectors' seeding, with ids, a generated count and a move.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "DebugSeedChanges",
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc_a",
+                "threadID": "thr_1",
+                "isDeleted": false
+              }
+            ],
+            "changes": [
+              {
+                "change": "mailboxChanged",
+                "ids": [
+                  "m1"
+                ],
+                "created": 1700000000
+              },
+              {
+                "change": "mailbox",
+                "idPrefix": "bulk-",
+                "idCount": 501
+              },
+              {
+                "change": "rethreaded",
+                "ids": [
+                  "m1"
+                ],
+                "detail": {
+                  "message": "m1",
+                  "from": "thr_0",
+                  "to": "thr_1"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "DebugSeedChanges",
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc_a",
+                "threadID": "thr_1",
+                "isDeleted": false
+              }
+            ],
+            "changes": [
+              {
+                "change": "mailboxChanged",
+                "ids": [
+                  "m1"
+                ],
+                "created": 1700000000
+              },
+              {
+                "change": "mailbox",
+                "idPrefix": "bulk-",
+                "idCount": 501
+              },
+              {
+                "change": "rethreaded",
+                "ids": [
+                  "m1"
+                ],
+                "detail": {
+                  "message": "m1",
+                  "from": "thr_0",
+                  "to": "thr_1"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-folder-unread",
+      "doc": "P4-e1: folder unread counts.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "FolderUnreadCountsResult",
+            "folders": [
+              {
+                "path": "INBOX",
+                "unread": 3
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "FolderUnreadCountsResult",
+            "folders": [
+              {
+                "path": "INBOX",
+                "unread": 3
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "mailbox-row-rejects-unknown",
+      "doc": "P4-e1: a row is closed too (P5-T1 made returnedReminderAt a member; reminderChip isn't one).",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailboxPageResult",
+            "messages": [
+              {
+                "id": "msg_2",
+                "from": "b@example.com",
+                "subject": "",
+                "preview": "",
+                "smartCategory": "unknown",
+                "smartPriority": "normal",
+                "smartRequiresAction": false,
+                "labels": [],
+                "isSeen": true,
+                "isFlagged": false,
+                "mailboxPath": "Sent",
+                "isDeleted": false,
+                "reminderChip": 1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "mailbox-query-unknown-list",
+      "doc": "P4-e1: the list kind is a closed enum.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "trash",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-mailbox-action-store-first",
+      "doc": "Client-runtime A4: MailboxAction's store-first members.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "operationID": "op-1",
+            "undoWindowMs": 4000,
+            "undoTitle": "Archived 1 conversation"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive",
+            "operationID": "op-1",
+            "undoWindowMs": 4000,
+            "undoTitle": "Archived 1 conversation"
+          }
+        }
+      }
+    },
+    {
+      "id": "request-cancel-mail-intent",
+      "doc": "Cancel a change inside its undo window.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "CancelMailIntent",
+            "operationID": "op-1"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "CancelMailIntent",
+            "operationID": "op-1"
+          }
+        }
+      }
+    },
+    {
+      "id": "request-undo",
+      "doc": "Undo an entry, as the person who pressed Undo.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "Undo",
+            "entryID": "undo-1",
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "Undo",
+            "entryID": "undo-1",
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "request-undo-stack",
+      "doc": "The device user's stack.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "UndoStack",
+            "scope": ""
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "UndoStack",
+            "scope": ""
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mail-intent-dispatch-in-its-undo-window",
+      "doc": "A change still inside its undo window, with its undo entry.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "pending",
+            "outcome": "waitingForNode",
+            "notBefore": 1763548804.5,
+            "undoEntryID": "undo-1"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "pending",
+            "outcome": "waitingForNode",
+            "notBefore": 1763548804.5,
+            "undoEntryID": "undo-1"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mail-intent-dispatch-cancelled",
+      "doc": "Cancelled before it left (client-runtime A2): a failed row with nothing to show.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "failed",
+            "outcome": "cancelled"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "failed",
+            "outcome": "cancelled"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mail-intent-dispatch-withdrawn",
+      "doc": "Withdrawn: the message is gone everywhere.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "failed",
+            "outcome": "withdrawn",
+            "route": "direct"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "failed",
+            "outcome": "withdrawn",
+            "route": "direct"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mail-intent-dispatch-waiting-for-approval",
+      "doc": "Reserved for agent-actions slice 5: held for a person's approval.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "pending",
+            "outcome": "waitingForApproval"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "pending",
+            "outcome": "waitingForApproval"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-mail-intent-dispatch-unknown-outcome-rejected",
+      "doc": "An outcome the schema doesn't list is a decode error.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentDispatch",
+            "operationID": "op-1",
+            "state": "pending",
+            "outcome": "queued"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-undo-result",
+      "doc": "One change cancelled, one undone by its inverse.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UndoResult",
+            "entryID": "undo-1",
+            "steps": [
+              {
+                "operationID": "op-1",
+                "undoneBy": "cancel"
+              },
+              {
+                "operationID": "op-2",
+                "undoneBy": "inverse",
+                "inverseOperationID": "op-3"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UndoResult",
+            "entryID": "undo-1",
+            "steps": [
+              {
+                "operationID": "op-1",
+                "undoneBy": "cancel"
+              },
+              {
+                "operationID": "op-2",
+                "undoneBy": "inverse",
+                "inverseOperationID": "op-3"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-undo-step-unknown-undone-by-rejected",
+      "doc": "undoneBy is cancel or inverse.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UndoResult",
+            "entryID": "undo-1",
+            "steps": [
+              {
+                "operationID": "op-1",
+                "undoneBy": "redo"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-undo-stack-result",
+      "doc": "The stack, newest first: an open entry and an undone one.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UndoStackResult",
+            "entries": [
+              {
+                "id": "undo-2",
+                "title": "Archived 2 conversations",
+                "state": "open",
+                "createdAt": 1763548800,
+                "expiresAt": 1763549400,
+                "operationIDs": [
+                  "op-2",
+                  "op-3"
+                ]
+              },
+              {
+                "id": "undo-1",
+                "title": "Ask Mail moved 1 conversation to Projects",
+                "state": "undone",
+                "createdAt": 1763548700.25,
+                "expiresAt": 1763549300.25,
+                "operationIDs": [
+                  "op-1"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UndoStackResult",
+            "entries": [
+              {
+                "id": "undo-2",
+                "title": "Archived 2 conversations",
+                "state": "open",
+                "createdAt": 1763548800,
+                "expiresAt": 1763549400,
+                "operationIDs": [
+                  "op-2",
+                  "op-3"
+                ]
+              },
+              {
+                "id": "undo-1",
+                "title": "Ask Mail moved 1 conversation to Projects",
+                "state": "undone",
+                "createdAt": 1763548700.25,
+                "expiresAt": 1763549300.25,
+                "operationIDs": [
+                  "op-1"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "response-undo-entry-missing-title-rejected",
+      "doc": "An entry has a title.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UndoStackResult",
+            "entries": [
+              {
+                "id": "undo-1",
+                "state": "open",
+                "createdAt": 1,
+                "expiresAt": 2,
+                "operationIDs": []
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-mail-intent-record-withdrawn",
+      "doc": "A journal row cancelled inside its undo window: notBefore and withdrawal (client-runtime A2's columns).",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentsResult",
+            "intents": [
+              {
+                "operationID": "op-1",
+                "accountID": "acc-1",
+                "kind": "archive",
+                "state": "failed",
+                "messageID": "msg-1",
+                "createdAt": 1763548800,
+                "updatedAt": 1763548802,
+                "idempotencyKey": "op-1",
+                "deferralCount": 0,
+                "sendLaterCarriesMarkdown": false,
+                "notBefore": 1763548804,
+                "withdrawal": "cancelled"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "MailIntentsResult",
+            "intents": [
+              {
+                "operationID": "op-1",
+                "accountID": "acc-1",
+                "kind": "archive",
+                "state": "failed",
+                "messageID": "msg-1",
+                "createdAt": 1763548800,
+                "updatedAt": 1763548802,
+                "idempotencyKey": "op-1",
+                "deferralCount": 0,
+                "sendLaterCarriesMarkdown": false,
+                "notBefore": 1763548804,
+                "withdrawal": "cancelled"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "event-mail-intent-ended",
+      "doc": "Client-runtime A4: a pass ended a change after its undo window; failure is the notice.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 9,
+          "event": {
+            "kind": "MailIntentEnded",
+            "accountID": "acc-1",
+            "dispatch": {
+              "kind": "MailIntentDispatch",
+              "operationID": "op-1",
+              "state": "failed",
+              "outcome": "failed",
+              "route": "direct",
+              "failure": "Couldn't move to Projects: the folder no longer exists."
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "seq": 9,
+          "event": {
+            "kind": "MailIntentEnded",
+            "accountID": "acc-1",
+            "dispatch": {
+              "kind": "MailIntentDispatch",
+              "operationID": "op-1",
+              "state": "failed",
+              "outcome": "failed",
+              "route": "direct",
+              "failure": "Couldn't move to Projects: the folder no longer exists."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "error-not-cancellable",
+      "doc": "The undo requests' error codes.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "not_cancellable",
+            "message": "notCancellable"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": false,
+          "error": {
+            "code": "not_cancellable",
+            "message": "notCancellable"
+          }
+        }
+      }
+    },
+    {
+      "id": "config-oauth-clients",
+      "doc": "CR-5: the build's OAuth clients by provider round-trip.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "oauthClients": {
+            "google": {
+              "clientID": "g.apps.example",
+              "clientSecret": "synthetic"
+            },
+            "microsoft": {
+              "clientID": "00000000-0000-0000-0000-000000000000"
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "oauthClients": {
+            "google": {
+              "clientID": "g.apps.example",
+              "clientSecret": "synthetic"
+            },
+            "microsoft": {
+              "clientID": "00000000-0000-0000-0000-000000000000"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "config-oauth-clients-unknown-provider-rejected",
+      "doc": "oauthClients is closed: a provider it doesn't name is a decode error.",
+      "input": {
+        "type": "Config",
+        "json": {
+          "apiVersion": 1,
+          "role": "writer",
+          "dataDir": "/data",
+          "oauthClients": {
+            "yahoo": {
+              "clientID": "y"
+            }
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-add-account",
+      "doc": "AddAccount with a profile and password credentials round-trips.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "displayName": "Pat",
+              "username": "pat",
+              "servers": {
+                "imap": {
+                  "host": "imap.example.com",
+                  "port": 993
+                },
+                "smtp": {
+                  "host": "smtp.example.com",
+                  "port": 587
+                }
+              },
+              "scope": "personal"
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-a",
+              "smtpPassword": "synthetic-b"
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "displayName": "Pat",
+              "username": "pat",
+              "servers": {
+                "imap": {
+                  "host": "imap.example.com",
+                  "port": 993
+                },
+                "smtp": {
+                  "host": "smtp.example.com",
+                  "port": 587
+                }
+              },
+              "scope": "personal"
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-a",
+              "smtpPassword": "synthetic-b"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "request-update-account-microsoft",
+      "doc": "UpdateAccount with Microsoft OAuth credentials round-trips.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "UpdateAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef",
+            "credentials": {
+              "kind": "microsoftOAuth",
+              "refreshToken": "synthetic-refresh"
+            }
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "UpdateAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef",
+            "credentials": {
+              "kind": "microsoftOAuth",
+              "refreshToken": "synthetic-refresh"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "request-add-account-credentials-closed",
+      "doc": "accountCredentials is closed: a credential naming another variant's member is a decode error.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              }
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "a",
+              "refreshToken": "b"
+            }
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-accounts",
+      "doc": "An AccountsResult with a Node account that knows no server round-trips.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "AccountsResult",
+            "loaded": true,
+            "accounts": [
+              {
+                "accountID": "acc2_0123456789abcdef0123456789abcdef",
+                "scope": "personal",
+                "email": "pat@example.com",
+                "displayName": "pat@example.com",
+                "username": "pat@example.com",
+                "authKind": "password",
+                "authState": "ok",
+                "origin": "node",
+                "source": {
+                  "accountID": "acc2_0123456789abcdef0123456789abcdef",
+                  "source": "node_backed",
+                  "mode": "node",
+                  "generation": 2
+                },
+                "createdAt": 1795000000,
+                "updatedAt": 1795000000
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "AccountsResult",
+            "loaded": true,
+            "accounts": [
+              {
+                "accountID": "acc2_0123456789abcdef0123456789abcdef",
+                "scope": "personal",
+                "email": "pat@example.com",
+                "displayName": "pat@example.com",
+                "username": "pat@example.com",
+                "authKind": "password",
+                "authState": "ok",
+                "origin": "node",
+                "source": {
+                  "accountID": "acc2_0123456789abcdef0123456789abcdef",
+                  "source": "node_backed",
+                  "mode": "node",
+                  "generation": 2
+                },
+                "createdAt": 1795000000,
+                "updatedAt": 1795000000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "event-accounts-changed",
+      "doc": "AccountsChanged round-trips.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 7,
+          "event": {
+            "kind": "AccountsChanged",
+            "accountIDs": [
+              "acc2_0123456789abcdef0123456789abcdef"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "seq": 7,
+          "event": {
+            "kind": "AccountsChanged",
+            "accountIDs": [
+              "acc2_0123456789abcdef0123456789abcdef"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "event-node-accounts-changed-gone",
+      "doc": "CR-5: NodeAccountsChanged became AccountsChanged.",
+      "input": {
+        "type": "EventEnvelope",
+        "json": {
+          "seq": 7,
+          "event": {
+            "kind": "NodeAccountsChanged",
+            "accountIDs": []
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "host-request-secret-probe",
+      "doc": "SecretProbe round-trips.",
+      "input": {
+        "type": "HostRequest",
+        "json": {
+          "kind": "SecretProbe",
+          "ref": {
+            "accountID": "acc2_0123456789abcdef0123456789abcdef",
+            "kind": "imapPassword"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "kind": "SecretProbe",
+          "ref": {
+            "accountID": "acc2_0123456789abcdef0123456789abcdef",
+            "kind": "imapPassword"
+          }
+        }
+      }
+    },
+    {
+      "id": "host-response-secret-probe-unreadable",
+      "doc": "SecretProbeResult unreadable round-trips.",
+      "input": {
+        "type": "HostResponse",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SecretProbeResult",
+            "state": "unreadable"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SecretProbeResult",
+            "state": "unreadable"
+          }
+        }
+      }
+    },
+    {
+      "id": "host-response-secret-probe-closed",
+      "doc": "state is closed: a guess the core doesn't know is a decode error.",
+      "input": {
+        "type": "HostResponse",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SecretProbeResult",
+            "state": "probablyAbsent"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "host-request-node-host-facts-gone",
+      "doc": "CR-5: the core reads its own host facts; NodeHostFacts is no host request.",
+      "input": {
+        "type": "HostRequest",
+        "json": {
+          "kind": "NodeHostFacts",
+          "accountID": "acc2_0123456789abcdef0123456789abcdef"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "host-request-node-switch-accounts-gone",
+      "doc": "CR-5: the switcher reads the core's registry; NodeSwitchAccounts is no host request.",
+      "input": {
+        "type": "HostRequest",
+        "json": {
+          "kind": "NodeSwitchAccounts"
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "response-sync-status-health",
+      "doc": "Sync priority and health (docs/plans/2026-11-20-sync-priority-and-health.md): an account's health (a failure to show, with its reason and action) and its running pass's activity.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SyncStatusResult",
+            "accounts": [
+              {
+                "accountID": "acc-1",
+                "mailboxes": [],
+                "health": {
+                  "state": "failing",
+                  "since": 1763548800,
+                  "failures": 1,
+                  "problem": "passwordRefused",
+                  "reason": "Gmail refused the app password for me@example.com.",
+                  "action": "updatePassword",
+                  "updatedAt": 1763548800
+                },
+                "activity": {
+                  "mailboxPath": "[Gmail]/Sent Mail",
+                  "mailboxName": "Sent Mail",
+                  "kind": "history",
+                  "startedAt": 1763548790
+                }
+              },
+              {
+                "accountID": "acc-2",
+                "mailboxes": [],
+                "health": {
+                  "state": "retrying",
+                  "since": 1763548700,
+                  "failures": 2,
+                  "problem": "offline",
+                  "reason": "Plainpost can't reach Gmail. Check your internet connection.",
+                  "action": "retry",
+                  "nextRetryAt": 1763548860,
+                  "lastSuccessAt": 1763548000,
+                  "updatedAt": 1763548800
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "SyncStatusResult",
+            "accounts": [
+              {
+                "accountID": "acc-1",
+                "mailboxes": [],
+                "health": {
+                  "state": "failing",
+                  "since": 1763548800,
+                  "failures": 1,
+                  "problem": "passwordRefused",
+                  "reason": "Gmail refused the app password for me@example.com.",
+                  "action": "updatePassword",
+                  "updatedAt": 1763548800
+                },
+                "activity": {
+                  "mailboxPath": "[Gmail]/Sent Mail",
+                  "mailboxName": "Sent Mail",
+                  "kind": "history",
+                  "startedAt": 1763548790
+                }
+              },
+              {
+                "accountID": "acc-2",
+                "mailboxes": [],
+                "health": {
+                  "state": "retrying",
+                  "since": 1763548700,
+                  "failures": 2,
+                  "problem": "offline",
+                  "reason": "Plainpost can't reach Gmail. Check your internet connection.",
+                  "action": "retry",
+                  "nextRetryAt": 1763548860,
+                  "lastSuccessAt": 1763548000,
+                  "updatedAt": 1763548800
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "request-node-client-start-audiences",
+      "doc": "#76: each membership's config names its audience; the first personal one is the personal membership.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "nodeID": "40000000-0000-4000-8000-000000000917",
+                "audience": "personal",
+                "policy": "production"
+              },
+              {
+                "nodeAccountID": "node-account-2",
+                "nodeID": "50000000-0000-4000-8000-000000000005",
+                "audience": "team",
+                "policy": "production"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "nodeID": "40000000-0000-4000-8000-000000000917",
+                "audience": "personal",
+                "policy": "production"
+              },
+              {
+                "nodeAccountID": "node-account-2",
+                "nodeID": "50000000-0000-4000-8000-000000000005",
+                "audience": "team",
+                "policy": "production"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "request-node-client-start-unknown-audience",
+      "doc": "#76: an audience other than personal or team is refused.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "NodeClientStart",
+            "configs": [
+              {
+                "nodeAccountID": "node-account-1",
+                "nodeID": "40000000-0000-4000-8000-000000000917",
+                "audience": "everyone",
+                "policy": "production"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-put-user-record-account",
+      "doc": "#76: PutUserRecord names the account its record is about.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "signature.v1",
+            "recordID": "sig-1",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}",
+            "accountID": "acc-team"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "signature.v1",
+            "recordID": "sig-1",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}",
+            "accountID": "acc-team"
+          }
+        }
+      }
+    },
+    {
+      "id": "response-user-record-entries-name-their-node",
+      "doc": "#76: each inbox entry names the Node it is about (a released team membership's records come as tombstones naming its Node).",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UserRecordChangesResult",
+            "entries": [
+              {
+                "seq": 1,
+                "recordKind": "signature.v1",
+                "entry": "record",
+                "recordID": "sig-1",
+                "revision": 9007199254740991,
+                "deleted": true,
+                "nodeID": "50000000-0000-4000-8000-000000000005"
+              },
+              {
+                "seq": 2,
+                "recordKind": "signature.v1",
+                "entry": "reset",
+                "nodeID": "40000000-0000-4000-8000-000000000917"
+              }
+            ],
+            "more": false
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "UserRecordChangesResult",
+            "entries": [
+              {
+                "seq": 1,
+                "recordKind": "signature.v1",
+                "entry": "record",
+                "recordID": "sig-1",
+                "revision": 9007199254740991,
+                "deleted": true,
+                "nodeID": "50000000-0000-4000-8000-000000000005"
+              },
+              {
+                "seq": 2,
+                "recordKind": "signature.v1",
+                "entry": "reset",
+                "nodeID": "40000000-0000-4000-8000-000000000917"
+              }
+            ],
+            "more": false
+          }
+        }
+      }
+    },
+    {
+      "id": "response-conversation-open-with-body-refs",
+      "doc": "Client-runtime C2: a ConversationOpenResult whose message left both bodies out (bodyRefs) and carries its attachment metadata.",
+      "input": {
+        "type": "ResponseEnvelope",
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ConversationOpenResult",
+            "accountID": "acc-1",
+            "sourceGeneration": 2,
+            "thread": {
+              "id": "t1",
+              "accountID": "acc-1",
+              "subjectNormalized": "hi",
+              "participantEmails": [
+                "a@example.com"
+              ]
+            },
+            "messages": [
+              {
+                "message": {
+                  "id": "m1",
+                  "from": "a@example.com",
+                  "subject": "Hi",
+                  "preview": "p",
+                  "body": "",
+                  "smartCategory": "personal",
+                  "labels": [],
+                  "isSeen": true,
+                  "isFlagged": false,
+                  "bcc": [],
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "references": [],
+                  "to": [],
+                  "cc": []
+                },
+                "attachments": [
+                  {
+                    "partPath": "2",
+                    "filename": "a.pdf",
+                    "mimeType": "application/pdf",
+                    "byteCount": 12,
+                    "sha256": "ab"
+                  }
+                ],
+                "bodyRefs": [
+                  "plain",
+                  "html"
+                ]
+              }
+            ],
+            "drafts": []
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "ok": true,
+          "result": {
+            "kind": "ConversationOpenResult",
+            "accountID": "acc-1",
+            "sourceGeneration": 2,
+            "thread": {
+              "id": "t1",
+              "accountID": "acc-1",
+              "subjectNormalized": "hi",
+              "participantEmails": [
+                "a@example.com"
+              ]
+            },
+            "messages": [
+              {
+                "message": {
+                  "id": "m1",
+                  "from": "a@example.com",
+                  "subject": "Hi",
+                  "preview": "p",
+                  "body": "",
+                  "smartCategory": "personal",
+                  "labels": [],
+                  "isSeen": true,
+                  "isFlagged": false,
+                  "bcc": [],
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "references": [],
+                  "to": [],
+                  "cc": []
+                },
+                "attachments": [
+                  {
+                    "partPath": "2",
+                    "filename": "a.pdf",
+                    "mimeType": "application/pdf",
+                    "byteCount": 12,
+                    "sha256": "ab"
+                  }
+                ],
+                "bodyRefs": [
+                  "plain",
+                  "html"
+                ]
+              }
+            ],
+            "drafts": []
+          }
+        }
+      }
+    },
+    {
+      "id": "request-message-body-to-a-destination",
+      "doc": "Client-runtime C2: MessageBody with a destination.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "MessageBody",
+            "messageID": "m1",
+            "part": "html",
+            "destination": "/data/out/m1.html"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "MessageBody",
+            "messageID": "m1",
+            "part": "html",
+            "destination": "/data/out/m1.html"
+          }
+        }
+      }
+    },
+    {
+      "id": "request-message-body-unknown-part-rejected",
+      "doc": "Client-runtime C2: a MessageBody part is plain or html.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "MessageBody",
+            "messageID": "m1",
+            "part": "rtf"
+          }
+        }
+      },
+      "expect": {
+        "rejected": true
+      }
+    },
+    {
+      "id": "request-attachment-bytes-to-a-destination",
+      "doc": "Client-runtime C2: AttachmentBytes with a destination.",
+      "input": {
+        "type": "RequestEnvelope",
+        "json": {
+          "request": {
+            "kind": "AttachmentBytes",
+            "messageID": "m1",
+            "partPath": "2",
+            "offset": 0,
+            "length": 12,
+            "destination": "/data/out/a.pdf"
+          }
+        }
+      },
+      "expect": {
+        "json": {
+          "request": {
+            "kind": "AttachmentBytes",
+            "messageID": "m1",
+            "partPath": "2",
+            "offset": 0,
+            "length": 12,
+            "destination": "/data/out/a.pdf"
+          }
+        }
+      }
+    }
+  ]
+}

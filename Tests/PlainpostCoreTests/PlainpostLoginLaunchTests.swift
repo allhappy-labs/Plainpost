@@ -598,6 +598,26 @@ final class PlainpostBundlePresenceTests: XCTestCase {
         XCTAssertEqual(Policy.decide(isRegistered: true, reported: .busy, expected: expected, consecutiveBusyChecks: 2, busyDuration: 300), .refresh)
     }
 
+    func testABusyServiceOnAnOverloadedMacIsLeftRunning() {
+        typealias Policy = PlainpostBundledServiceRefreshPolicy
+        let expected = PlainpostServiceBuildIdentity(bundlePath: "/Applications/Plainpost.app/S.app", buildStamp: "1")
+        XCTAssertEqual(
+            Policy.decide(isRegistered: true, reported: .busy, expected: expected,
+                          consecutiveBusyChecks: 5, busyDuration: 900, systemOverloaded: true),
+            .keepRunning, "a starved service is not hung")
+        XCTAssertEqual(
+            Policy.decide(isRegistered: false, reported: .busy, expected: expected, systemOverloaded: true),
+            .refresh, "a job that isn't registered is still loaded")
+    }
+
+    func testOverloadIsMoreThanTwoRunnableTasksPerCore() {
+        XCTAssertFalse(PlainpostSystemLoad.isOverloaded(loadAverage: 20, cores: 10))
+        XCTAssertTrue(PlainpostSystemLoad.isOverloaded(loadAverage: 20.5, cores: 10))
+        XCTAssertTrue(PlainpostSystemLoad.isOverloaded(loadAverage: 318, cores: 10))
+        XCTAssertFalse(PlainpostSystemLoad.isOverloaded(loadAverage: nil, cores: 10))
+        XCTAssertNotNil(PlainpostSystemLoad.currentLoadAverage())
+    }
+
     func testBusyTrackerCountsOnlyAnUnbrokenStreak() {
         let tracker = PlainpostServiceBusyTracker()
         let start = Date(timeIntervalSince1970: 1_000)

@@ -1,17 +1,20 @@
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostCore
 @testable import PlainpostDB
 @testable import PlainpostOperations
 @testable import PlainpostUI
+import PlainpostNodeSeeding
+import GRDB
 
 @MainActor
 final class MailLabelsViewModelTests: XCTestCase {
     func testDirectAccountScopeHidesGlobalAndNodeLabelsAndRejectsForeignSave() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-labels-direct-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-labels-direct")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
+        try await store.databasePool.write { try $0.execute(sql: "DELETE FROM mail_labels WHERE id LIKE 'builtin.%'") }
         let direct = Account(id: AccountID("a"), displayName: "Direct",
                              email: EmailAddress("a@example.com"), imapHost: "imap.example.com",
                              smtpHost: "smtp.example.com")
@@ -71,15 +74,34 @@ final class MailLabelsViewModelTests: XCTestCase {
     func testLabelsDestinationUsesManagementWorkAreaAndFirstSelection() async throws {
         let model = MailLabelsViewModel.fixture(labels: [.global, .accountA])
 
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
 
         XCTAssertEqual(model.selectedLabelID, "global")
-        XCTAssertEqual(PlainpostDestination.labels.workAreaKind, .settings)
-        XCTAssertEqual(PlainpostDestination.labels.settingsSection, .rulesLabels)
+    }
+
+    func testAutoDoneToggleNeedsSmartInbox() async throws {
+        let model = MailLabelsViewModel.fixture(labels: [.globalSmart])
+        await model.load()
+        model.selectLabel(id: "global-smart")
+        model.setAutoDone(true)
+        XCTAssertEqual(model.draft?.autoDone, true)
+        model.setSmartInboxEnabled(false)
+        XCTAssertEqual(model.draft?.autoDone, false, "turning Smart Inbox off clears it")
+        model.setAutoDone(true)
+        XCTAssertEqual(model.draft?.autoDone, false, "off without Smart Inbox")
+    }
+
+    func testRowsShowAutoDoneTag() throws {
+        var label = try MailLabelDefinition.validated(title: "News", description: "d", isSmartInboxEnabled: true, scope: .allAccounts)
+        XCTAssertEqual(MailLabelEditorText.rowLabel(label, scope: "All Accounts"), "News, All Accounts")
+        label.autoDone = true
+        XCTAssertEqual(MailLabelEditorText.rowLabel(label, scope: "All Accounts"), "News, All Accounts, Auto Done")
     }
 
     func testDescriptionClearConfirmationDisablesSmartInbox() async throws {
         let model = MailLabelsViewModel.fixture(labels: [.globalSmart])
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
         model.draft?.description = ""
 
@@ -91,6 +113,7 @@ final class MailLabelsViewModelTests: XCTestCase {
 
     func testSmartInboxToggleRequiresDescription() async throws {
         let model = MailLabelsViewModel.fixture(labels: [.globalManualOnly])
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
 
         model.setSmartInboxEnabled(true)
@@ -147,11 +170,11 @@ final class MailLabelsViewModelTests: XCTestCase {
     }
 
     func testRepositoryBackedAllAccountsShowsOnlyGlobalLabels() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-labels-vm-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-labels-vm")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
+        try await store.databasePool.write { try $0.execute(sql: "DELETE FROM mail_labels WHERE id LIKE 'builtin.%'") }
         try store.cacheAccounts([
             Account(
                 id: AccountID("a"),
@@ -181,6 +204,7 @@ final class MailLabelsViewModelTests: XCTestCase {
             result: MailLabelRunProgress(updated: 3, unchanged: 2, failed: 1)
         )
         let model = MailLabelsViewModel.fixture(labels: [.accountASmart], runProbe: probe)
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
         model.selectAccount(.account(AccountID("a")))
 
@@ -232,6 +256,7 @@ final class MailLabelsViewModelTests: XCTestCase {
                 throw PlainpostError.validationFailed("Terminal failure after one applied message.")
             }
         )
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
         await model.previewReclassification()
 
@@ -257,6 +282,7 @@ final class MailLabelsViewModelTests: XCTestCase {
                 affectedRuleCount: 2
             )
         )
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
 
         await model.previewDeletion()
@@ -282,6 +308,7 @@ final class MailLabelsViewModelTests: XCTestCase {
                 affectedRuleCount: 0
             )
         )
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
         model.selectLabel(id: "global-smart")
         XCTAssertNotNil(model.draft)
@@ -372,18 +399,15 @@ final class MailLabelsViewModelTests: XCTestCase {
         XCTAssertEqual(model.draft?.title, "Receipts (unsaved)")
     }
 
-    func testOnlyTheSideBySideMacLayoutSelectsTheFirstLabelOnLoad() {
-        #if os(iOS)
+    /// Both apps push the label editor, so neither opens a label on load: the Rules & Labels
+    /// page would otherwise open inside its first label.
+    func testNeitherAppSelectsTheFirstLabelOnLoad() {
         XCTAssertFalse(MailLabelsViewModel.platformSelectsFirstLabelOnLoad)
-        #else
-        XCTAssertTrue(MailLabelsViewModel.platformSelectsFirstLabelOnLoad)
-        #endif
     }
 
     func testReclassificationPreviewUsesAsyncCountOnlyRepositoryPath() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-label-preview-count-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-label-preview-count")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let bodyReads = LockedCounter()
         let countReads = LockedCounter()
         let enteredCountRead = expectation(description: "Count-only query entered")
@@ -403,6 +427,7 @@ final class MailLabelsViewModelTests: XCTestCase {
         )
         defer { try? FileManager.default.removeItem(at: store.auditLogURL) }
         try store.migrate()
+        try await store.databasePool.write { try $0.execute(sql: "DELETE FROM mail_labels WHERE id LIKE 'builtin.%'") }
         try store.saveMailLabel(.globalSmart)
         try store.cacheMessage(
             MessageSummary(
@@ -422,6 +447,7 @@ final class MailLabelsViewModelTests: XCTestCase {
                 MailLabelRunProgress(updated: 0, unchanged: 0, failed: 0)
             }
         )
+        model.selectsFirstLabelOnLoad = true // the reload keeps a selection
         await model.load()
 
         let previewTask = Task { await model.previewReclassification() }
@@ -522,10 +548,10 @@ private final class LimitMessageFixture {
     private let url: URL
 
     init(globalCount: Int, accountCount: Int) throws {
-        url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-label-limit-\(UUID().uuidString).sqlite")
+        url = SQLiteTestFiles.databaseURL("plainpost-label-limit")
         store = try SQLiteMailStore(path: url.path)
         try store.migrate()
+        try store.databasePool.write { try $0.execute(sql: "DELETE FROM mail_labels WHERE id LIKE 'builtin.%'") }
         try store.cacheAccounts([work])
         for index in 0..<globalCount {
             try store.saveMailLabel(try MailLabelDefinition.validated(
@@ -548,7 +574,7 @@ private final class LimitMessageFixture {
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: url)
+        FileManager.default.removeSQLiteDatabase(at: url)
         try? FileManager.default.removeItem(at: store.auditLogURL)
     }
 

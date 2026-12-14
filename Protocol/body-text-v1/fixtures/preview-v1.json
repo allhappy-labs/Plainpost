@@ -1,0 +1,779 @@
+{
+  "kind": "body-text-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The list preview import stores for a message: MailPreviewNormalizer.normalized(text, limit:) (Sources/PlainpostCore/MailPreviewNormalizer.swift), with the default limit 500 when input.limit is absent. Whitespace runs collapse, invisible padding, a leading \"View in browser\" line, bare links and link markers go, HTML in the plain part previews as its readable text, plain-text stylesheets go, and the result is cut to limit grapheme clusters. Captured from Swift; the Go port is bodytext.Preview. Readers: Tests/PlainpostCoreTests/BodyTextVectorTests.swift (Swift), Services/PlainpostGo/core/mail/bodytext/vector_test.go (Go, package bodytext).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "paragraph-breaks-one-space",
+      "doc": "Paragraph breaks become one space.",
+      "input": {
+        "text": "Hello,\n\nThe engineer will come"
+      },
+      "expect": {
+        "preview": "Hello, The engineer will come"
+      }
+    },
+    {
+      "id": "whitespace-run-kinds",
+      "doc": "Spaces, tabs, CR/LF, NBSP, VT, NEL, LS, FF and the ideographic space each collapse to one space.",
+      "input": {
+        "text": "a \t\r\n  b\u00a0\u00a0c\u000bd\u0085e\u2028f\u3000g\fh"
+      },
+      "expect": {
+        "preview": "a b c d e f g h"
+      }
+    },
+    {
+      "id": "trims-edges",
+      "doc": "Leading and trailing whitespace goes.",
+      "input": {
+        "text": "  \n Hello there \t\n"
+      },
+      "expect": {
+        "preview": "Hello there"
+      }
+    },
+    {
+      "id": "whitespace-only-empty",
+      "doc": "Text of only whitespace previews as empty.",
+      "input": {
+        "text": " \n\n "
+      },
+      "expect": {
+        "preview": ""
+      }
+    },
+    {
+      "id": "empty-string",
+      "doc": "Empty text stays empty.",
+      "input": {
+        "text": ""
+      },
+      "expect": {
+        "preview": ""
+      }
+    },
+    {
+      "id": "zero-width-space-not-whitespace",
+      "doc": "A zero-width space inside a word stays; one standing between spaces goes.",
+      "input": {
+        "text": "a\u200bb c \u200b d"
+      },
+      "expect": {
+        "preview": "a\u200bb c d"
+      }
+    },
+    {
+      "id": "invisible-padding-between-spaces",
+      "doc": "A run of invisible characters (ZWNJ, CGJ, soft hyphen) between spaces goes.",
+      "input": {
+        "text": "Sale \u200c \u034f \u00ad today"
+      },
+      "expect": {
+        "preview": "Sale today"
+      }
+    },
+    {
+      "id": "invisible-joiner-inside-word",
+      "doc": "A ZWNJ inside a Persian word stays.",
+      "input": {
+        "text": "می\u200cخواهم"
+      },
+      "expect": {
+        "preview": "می\u200cخواهم"
+      }
+    },
+    {
+      "id": "preheader-padding",
+      "doc": "A preheader's long invisible padding (CGJ, ZWNJ, NBSP) leaves no gap.",
+      "input": {
+        "text": "Your order shipped\u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c \u034f\u00a0\u200c Track it"
+      },
+      "expect": {
+        "preview": "Your order shipped\u034f Track it"
+      }
+    },
+    {
+      "id": "invisible-at-word-edges",
+      "doc": "Invisible characters attached to a word stay with it.",
+      "input": {
+        "text": "Hello\u200c world \u200dx"
+      },
+      "expect": {
+        "preview": "Hello\u200c world \u200dx"
+      }
+    },
+    {
+      "id": "invisible-at-text-edges",
+      "doc": "Invisible words at the start and end go.",
+      "input": {
+        "text": "\ufeff\u200b Hello \u2060"
+      },
+      "expect": {
+        "preview": "Hello"
+      }
+    },
+    {
+      "id": "view-this-email-in-your-browser",
+      "doc": "A leading \"View this email in your browser.\" line goes.",
+      "input": {
+        "text": "View this email in your browser. Big sale today"
+      },
+      "expect": {
+        "preview": "Big sale today"
+      }
+    },
+    {
+      "id": "view-in-browser-colon-link",
+      "doc": "\"View in browser:\" and the link it offers go.",
+      "input": {
+        "text": "View in browser: https://x.com/v?id=1 Big sale today"
+      },
+      "expect": {
+        "preview": "Big sale today"
+      }
+    },
+    {
+      "id": "view-online-pipe",
+      "doc": "\"view online |\" goes, case-insensitively.",
+      "input": {
+        "text": "view online | Big sale today"
+      },
+      "expect": {
+        "preview": "Big sale today"
+      }
+    },
+    {
+      "id": "view-it-in-your-browser-angle-link",
+      "doc": "\"View it in your browser <link>\" goes.",
+      "input": {
+        "text": "View it in your browser <https://x.com/v> Big sale"
+      },
+      "expect": {
+        "preview": "Big sale"
+      }
+    },
+    {
+      "id": "view-in-browser-after-blank-lines",
+      "doc": "Leading blank lines before the line are skipped.",
+      "input": {
+        "text": "  \nView in browser\n\nBig sale today"
+      },
+      "expect": {
+        "preview": "Big sale today"
+      }
+    },
+    {
+      "id": "view-e-mail-in-a-browser-crlf",
+      "doc": "\"VIEW THIS E-MAIL IN A BROWSER\" ended by CRLF goes.",
+      "input": {
+        "text": "VIEW THIS E-MAIL IN A BROWSER\r\nHello"
+      },
+      "expect": {
+        "preview": "Hello"
+      }
+    },
+    {
+      "id": "view-message-online-www",
+      "doc": "\"View this message online\" before a www link goes, with the link.",
+      "input": {
+        "text": "View this message online www.example.com/v Hi"
+      },
+      "expect": {
+        "preview": "Hi"
+      }
+    },
+    {
+      "id": "view-in-browser-alone",
+      "doc": "A text that is only the line previews as empty.",
+      "input": {
+        "text": "View in browser"
+      },
+      "expect": {
+        "preview": ""
+      }
+    },
+    {
+      "id": "view-online-banking-kept",
+      "doc": "\"View online banking\" is a sentence: kept.",
+      "input": {
+        "text": "View online banking changes"
+      },
+      "expect": {
+        "preview": "View online banking changes"
+      }
+    },
+    {
+      "id": "view-in-browser-mid-text-kept",
+      "doc": "The phrase later in the text is kept.",
+      "input": {
+        "text": "Big sale today. View in browser if images are off"
+      },
+      "expect": {
+        "preview": "Big sale today. View in browser if images are off"
+      }
+    },
+    {
+      "id": "view-in-browser-without-end-kept",
+      "doc": "The phrase followed by an ordinary word is kept.",
+      "input": {
+        "text": "View in your browser now"
+      },
+      "expect": {
+        "preview": "View in your browser now"
+      }
+    },
+    {
+      "id": "view-message-full-case-folding",
+      "doc": "Matching folds case fully (ICU): \"meßage\" reads as \"message\".",
+      "input": {
+        "text": "View this meßage online. Hi"
+      },
+      "expect": {
+        "preview": "Hi"
+      }
+    },
+    {
+      "id": "bare-links-with-tracking",
+      "doc": "Bare http(s) links go with their tracking query.",
+      "input": {
+        "text": "Hi https://x.com/a?utm_source=n&utm_medium=e there"
+      },
+      "expect": {
+        "preview": "Hi there"
+      }
+    },
+    {
+      "id": "bare-www-link",
+      "doc": "A www link goes.",
+      "input": {
+        "text": "Read www.x.com/a?utm_campaign=fall now"
+      },
+      "expect": {
+        "preview": "Read now"
+      }
+    },
+    {
+      "id": "bare-link-uppercase",
+      "doc": "Schemes match case-insensitively.",
+      "input": {
+        "text": "HTTP://X.COM/A first"
+      },
+      "expect": {
+        "preview": "first"
+      }
+    },
+    {
+      "id": "domain-words-kept",
+      "doc": "A domain without scheme or www, or inside an address, is a word: kept.",
+      "input": {
+        "text": "Ask anna about x.com, mail anna@www.example.com"
+      },
+      "expect": {
+        "preview": "Ask anna about x.com, mail anna@www.example.com"
+      }
+    },
+    {
+      "id": "link-glued-to-word-kept",
+      "doc": "A link not standing as its own word is kept.",
+      "input": {
+        "text": "See:https://x.com now"
+      },
+      "expect": {
+        "preview": "See:https://x.com now"
+      }
+    },
+    {
+      "id": "link-markers",
+      "doc": "Image, link, cid and mailto markers in brackets, angles or parentheses go.",
+      "input": {
+        "text": "Logo [image: Acme logo] Hello [https://x.com/a] there <https://y.com> (www.z.com) [cid:abc@1] [mailto:a@b.c] end"
+      },
+      "expect": {
+        "preview": "Logo Hello there end"
+      }
+    },
+    {
+      "id": "link-marker-cut-at-end",
+      "doc": "A marker the text ends inside goes.",
+      "input": {
+        "text": "Hello [https://x.com/very/long"
+      },
+      "expect": {
+        "preview": "Hello"
+      }
+    },
+    {
+      "id": "image-marker-cut-at-end",
+      "doc": "An image marker the text ends inside goes.",
+      "input": {
+        "text": "Hello [image: company lo"
+      },
+      "expect": {
+        "preview": "Hello"
+      }
+    },
+    {
+      "id": "link-marker-inner-spaces",
+      "doc": "Spaces inside a marker's brackets are allowed.",
+      "input": {
+        "text": "A ( https://x.com ) B"
+      },
+      "expect": {
+        "preview": "A B"
+      }
+    },
+    {
+      "id": "link-marker-with-words-kept",
+      "doc": "Brackets holding a link and words are not a marker, and the link is not bare.",
+      "input": {
+        "text": "[https://x.com and more] (see above)"
+      },
+      "expect": {
+        "preview": "[https://x.com and more] (see above)"
+      }
+    },
+    {
+      "id": "markup-readable-text",
+      "doc": "HTML in the plain part previews as its readable text.",
+      "input": {
+        "text": "<div style='font-size:16px;font-family:-apple-system, \"Segoe UI\", sans-serif'>\n<style>p { color: red; }</style>\n<table><tr><td><p>Dein Kaffeeabo steht morgen an.</p><p>Bis bald &amp; viel Genuss</p></td></tr></table></div>"
+      },
+      "expect": {
+        "preview": "Dein Kaffeeabo steht morgen an. Bis bald & viel Genuss"
+      }
+    },
+    {
+      "id": "markup-cut-inside-tag",
+      "doc": "Markup cut inside a tag shows no markup.",
+      "input": {
+        "text": "<div style='a:b'> <p>Hello there</p> <table style='color:rg"
+      },
+      "expect": {
+        "preview": "Hello there"
+      }
+    },
+    {
+      "id": "markup-cut-inside-style",
+      "doc": "Markup cut inside an unclosed style element shows nothing of it.",
+      "input": {
+        "text": "<html><head><style>body { margin: 0"
+      },
+      "expect": {
+        "preview": ""
+      }
+    },
+    {
+      "id": "markup-unclosed-title",
+      "doc": "An unclosed title element goes to the end.",
+      "input": {
+        "text": "<html><head><title>Subject line"
+      },
+      "expect": {
+        "preview": ""
+      }
+    },
+    {
+      "id": "markup-uppercase-closed-style",
+      "doc": "An uppercase style element closed in lowercase is closed.",
+      "input": {
+        "text": "<STYLE>p{color:red}</style> Hi"
+      },
+      "expect": {
+        "preview": "Hi"
+      }
+    },
+    {
+      "id": "markup-doctype-and-comment",
+      "doc": "A doctype or comment opening the text makes it markup.",
+      "input": {
+        "text": "<!DOCTYPE html><html><body><!-- x --><p>Hi &amp; bye</p></body></html>"
+      },
+      "expect": {
+        "preview": "Hi & bye"
+      }
+    },
+    {
+      "id": "angle-link-not-markup",
+      "doc": "A bare link in angles is not markup.",
+      "input": {
+        "text": "<https://example.com/> Hello"
+      },
+      "expect": {
+        "preview": "Hello"
+      }
+    },
+    {
+      "id": "angle-text-not-markup",
+      "doc": "Angle brackets in text are not markup.",
+      "input": {
+        "text": "<3 thanks, use a <div> here"
+      },
+      "expect": {
+        "preview": "<3 thanks, use a <div> here"
+      }
+    },
+    {
+      "id": "unlisted-tag-not-markup",
+      "doc": "A tag outside the opening-tag list does not make the text markup.",
+      "input": {
+        "text": "<pre>code</pre>"
+      },
+      "expect": {
+        "preview": "<pre>code</pre>"
+      }
+    },
+    {
+      "id": "markup-tag-past-200-characters",
+      "doc": "The opening tag is looked for in the first 200 characters only.",
+      "input": {
+        "text": "                                                                                                                                                                                                    <div>Hi</div>"
+      },
+      "expect": {
+        "preview": "<div>Hi</div>"
+      }
+    },
+    {
+      "id": "stylesheet-opening-text",
+      "doc": "A marketing stylesheet after the title is left out.",
+      "input": {
+        "text": "Coop\n\n.ExternalClass {\n\nwidth: 100%;\n\nbackground-color: #ffffff;\n}\n.ExternalClass, .ExternalClass p, .ExternalClass span {\n\nline-height: 100%;\n}\n/* Outlook link fix */\n#outlook a {\npadding: 0;\n}\n@media only screen and (max-width: 480px) {\n.h5 {\nheight: 5px !important;\n}\n.fs14 {\nfont-size: 14px !important;\nline-height: 18px !important;\n}\n}\nEinkauf bewerten\nSehr geehrter Herr Oleh"
+      },
+      "expect": {
+        "preview": "Coop Einkauf bewerten Sehr geehrter Herr Oleh"
+      }
+    },
+    {
+      "id": "stylesheet-commented-selectors",
+      "doc": "Comments in selectors and Outlook's 96 are left out.",
+      "input": {
+        "text": "96\n/* What it does: Remove spaces around the email design. */\nhtml, body {\nmargin: 0 auto !important;\n}\n*[x-apple-data-detectors], /* iOS */\n.x-gmail-data-detectors, /* Gmail */\n.aBn {\nborder-bottom: none !important;\n}\nli {\ntext-indent: -1em; /* Normalise space between bullets and text */\n}\ndiv[style*=\"Margin: 16px 0\"] {\nMargin:0 !important;\n}\nHow to find your people"
+      },
+      "expect": {
+        "preview": "How to find your people"
+      }
+    },
+    {
+      "id": "stylesheet-stray-closing",
+      "doc": "A block body without its selector, after a rule, is left out.",
+      "input": {
+        "text": ".hero-title { margin: 0 30px !important; } .space { padding-top: 60px !important; } background-color: #ffffff !important; } 96\nHow to find your people"
+      },
+      "expect": {
+        "preview": "How to find your people"
+      }
+    },
+    {
+      "id": "stylesheet-after-padded-preheader",
+      "doc": "A stylesheet after invisible padding is left out with its 96.",
+      "input": {
+        "text": "Here's the plan for the next few months\n\r\n\u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \u200c \n96 .mj-outlook-group-fix { width:100% !important; }\nRead this code"
+      },
+      "expect": {
+        "preview": "Here's the plan for the next few months Read this code"
+      }
+    },
+    {
+      "id": "stylesheet-media-then-96",
+      "doc": "An @media block, Outlook's 96 and another rule go.",
+      "input": {
+        "text": "@media only screen and (min-width:480px) { .mj-column-px-600 { width:600px !important; } } 96 .mj-outlook-group-fix { width:100% !important; } You’ve been waiting"
+      },
+      "expect": {
+        "preview": "You’ve been waiting"
+      }
+    },
+    {
+      "id": "words-before-stylesheet-kept",
+      "doc": "Words before a stylesheet are not taken for its selector.",
+      "input": {
+        "text": "Support tuition with a fast, secure transfer 96 * * sup { font-size: 100% !important; } PAYSEND Welcome!"
+      },
+      "expect": {
+        "preview": "Support tuition with a fast, secure transfer PAYSEND Welcome!"
+      }
+    },
+    {
+      "id": "element-selectors",
+      "doc": "Element and combinator selectors are rules.",
+      "input": {
+        "text": "Coop html, body { margin: 0; } u + .body a { color: inherit; } Hallo"
+      },
+      "expect": {
+        "preview": "Coop Hallo"
+      }
+    },
+    {
+      "id": "universal-rule",
+      "doc": "A universal-selector rule opening the text goes.",
+      "input": {
+        "text": "* { word-break: break-word; } hey Oleg,"
+      },
+      "expect": {
+        "preview": "hey Oleg,"
+      }
+    },
+    {
+      "id": "rule-keeps-unrelated-96",
+      "doc": "A 96 not beside a rule is kept.",
+      "input": {
+        "text": "Thanks for shopping on Etsy! 96 Etsy Template 12 a {text-decoration: none;} Etsy Home & Living"
+      },
+      "expect": {
+        "preview": "Thanks for shopping on Etsy! 96 Etsy Template 12 Etsy Home & Living"
+      }
+    },
+    {
+      "id": "uppercase-element-not-selector",
+      "doc": "Element names are case-sensitive, so an uppercase one is text.",
+      "input": {
+        "text": "DIV { color: red; } Hi"
+      },
+      "expect": {
+        "preview": "DIV { color: red; } Hi"
+      }
+    },
+    {
+      "id": "font-face-rule",
+      "doc": "An @font-face rule goes.",
+      "input": {
+        "text": "@font-face { font-family: X; src: url(a.woff); } Hi there"
+      },
+      "expect": {
+        "preview": "Hi there"
+      }
+    },
+    {
+      "id": "style-element-in-text",
+      "doc": "A <style> element inside plain text goes.",
+      "input": {
+        "text": "Спасибо за регистрацию <style type=\"text/css\">div.footer{color:#888888;font-style: italic;}</style> Ваше имя"
+      },
+      "expect": {
+        "preview": "Спасибо за регистрацию Ваше имя"
+      }
+    },
+    {
+      "id": "style-element-cut",
+      "doc": "A style element the text ends inside goes.",
+      "input": {
+        "text": "Спасибо <style>div.footer{color:#8"
+      },
+      "expect": {
+        "preview": "Спасибо"
+      }
+    },
+    {
+      "id": "asterisk-row-kept",
+      "doc": "A row of selector-like characters is text.",
+      "input": {
+        "text": "PAYSEND Welcome! ******************************************************************************** .a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a ******************************************************************************** Hello {name}"
+      },
+      "expect": {
+        "preview": "PAYSEND Welcome! ******************************************************************************** .a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a.a ******************************************************************************** Hello {name}"
+      }
+    },
+    {
+      "id": "stylesheet-cut-at-end",
+      "doc": "A stylesheet cut inside its selector list or a declaration goes.",
+      "input": {
+        "text": "Coop .ExternalClass { width: 100%; background-color: #feffff; } .ExternalClass, .E"
+      },
+      "expect": {
+        "preview": "Coop"
+      }
+    },
+    {
+      "id": "stylesheet-cut-in-declaration",
+      "doc": "A stylesheet cut inside a declaration goes.",
+      "input": {
+        "text": "Coop .ExternalClass { width: 100%; } .ExternalClass p { line-he"
+      },
+      "expect": {
+        "preview": "Coop"
+      }
+    },
+    {
+      "id": "braces-in-code-review-kept",
+      "doc": "Braces in a code review are text.",
+      "input": {
+        "text": "@andresenra commented on this pull request. > + return { prominentEntries, otherEntries }; + }"
+      },
+      "expect": {
+        "preview": "@andresenra commented on this pull request. > + return { prominentEntries, otherEntries }; + }"
+      }
+    },
+    {
+      "id": "braces-in-code-kept",
+      "doc": "A code sample with a declaration but no selector is text.",
+      "input": {
+        "text": "interface PdfPager { previousPage: string; } is what I meant, see below."
+      },
+      "expect": {
+        "preview": "interface PdfPager { previousPage: string; } is what I meant, see below."
+      }
+    },
+    {
+      "id": "template-braces-kept",
+      "doc": "Template braces are text.",
+      "input": {
+        "text": "Fun {at} the party #summer"
+      },
+      "expect": {
+        "preview": "Fun {at} the party #summer"
+      }
+    },
+    {
+      "id": "unclosed-comment-before-rule",
+      "doc": "An unclosed comment start in text is kept; a later rule goes.",
+      "input": {
+        "text": "> + /* TODO > + const style = { width: 100 }; div { color: red; }"
+      },
+      "expect": {
+        "preview": "> + /* TODO > + const style = { width: 100 };"
+      }
+    },
+    {
+      "id": "stylesheet-limit-stops-reading",
+      "doc": "Reading for stylesheets stops once there is text for the limit.",
+      "input": {
+        "text": "Hello world, this is a long opening .a { color: red; } tail",
+        "limit": 12
+      },
+      "expect": {
+        "preview": "Hello world,"
+      }
+    },
+    {
+      "id": "limit-explicit",
+      "doc": "An explicit limit cuts after collapsing.",
+      "input": {
+        "text": "  word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word   ",
+        "limit": 20
+      },
+      "expect": {
+        "preview": "word word word word "
+      }
+    },
+    {
+      "id": "limit-zero",
+      "doc": "A zero limit gives empty.",
+      "input": {
+        "text": "Hello",
+        "limit": 0
+      },
+      "expect": {
+        "preview": ""
+      }
+    },
+    {
+      "id": "limit-emoji-modifier",
+      "doc": "The cut counts grapheme clusters: an emoji with its skin tone stays whole.",
+      "input": {
+        "text": "abcd\ud83d\udc4d\ud83c\udffdefg",
+        "limit": 5
+      },
+      "expect": {
+        "preview": "abcd\ud83d\udc4d\ud83c\udffd"
+      }
+    },
+    {
+      "id": "limit-flag",
+      "doc": "A flag (two regional indicators) is one character.",
+      "input": {
+        "text": "\ud83c\udde9\ud83c\uddea\ud83c\uddeb\ud83c\uddf7x",
+        "limit": 1
+      },
+      "expect": {
+        "preview": "\ud83c\udde9\ud83c\uddea"
+      }
+    },
+    {
+      "id": "limit-combining-marks",
+      "doc": "A letter with its combining mark is one character.",
+      "input": {
+        "text": "e\u0301e\u0301e\u0301",
+        "limit": 2
+      },
+      "expect": {
+        "preview": "e\u0301e\u0301"
+      }
+    },
+    {
+      "id": "limit-zwj-sequence",
+      "doc": "A ZWJ family emoji is one character.",
+      "input": {
+        "text": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 hi",
+        "limit": 1
+      },
+      "expect": {
+        "preview": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+      }
+    },
+    {
+      "id": "limit-hangul-jamo",
+      "doc": "Conjoining Hangul jamo form one character.",
+      "input": {
+        "text": "각x",
+        "limit": 1
+      },
+      "expect": {
+        "preview": "각"
+      }
+    },
+    {
+      "id": "bounded-plain-read",
+      "doc": "Plain text is read up to limit*16 UTF-8 bytes worth of characters only.",
+      "input": {
+        "text": "ab                                                                       cd",
+        "limit": 4
+      },
+      "expect": {
+        "preview": "ab"
+      }
+    },
+    {
+      "id": "bounded-brace-reads-further",
+      "doc": "A brace within the first limit*16 characters makes reading go to limit*128.",
+      "input": {
+        "text": "\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0.a { color: red; } Hi there",
+        "limit": 2
+      },
+      "expect": {
+        "preview": "Hi"
+      }
+    },
+    {
+      "id": "bounded-brace-limit-128",
+      "doc": "Reading stops at limit*128 characters even with a brace.",
+      "input": {
+        "text": ".a { color: red; }                                                                                                                                                                                                        Hello",
+        "limit": 1
+      },
+      "expect": {
+        "preview": ""
+      }
+    },
+    {
+      "id": "comment-start-carrying-mark",
+      "doc": "Swift compares Characters, so \"/*\" carrying a combining mark doesn't open a comment and an unfinished rule after it goes.",
+      "input": {
+        "text": "Hello /*\u034f{color:"
+      },
+      "expect": {
+        "preview": "Hello"
+      }
+    },
+    {
+      "id": "zero-width-space-trimmed-at-edges",
+      "doc": "Foundation's .whitespaces trim includes U+200B, so a zero-width space glued to the first or last word goes.",
+      "input": {
+        "text": "\u200bHello there\u200b"
+      },
+      "expect": {
+        "preview": "Hello there"
+      }
+    }
+  ]
+}

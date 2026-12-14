@@ -1,0 +1,18 @@
+// The public origin of Plainpost Central that the Mac and iPhone apps link to.
+// The apps read it from their Info.plist key PlainpostCentralOrigin and refuse
+// a Central link whose origin differs, so it must equal the Sync Node's
+// PLAINPOST_NODE_CENTRAL_API_URL. Use the canonical form: https, lowercase
+// host, no trailing slash, path or :443.
+//
+// Move Central to another domain by changing this value or by overriding it
+// for one build: xcodebuild ... PLAINPOST_CENTRAL_ORIGIN=https://central.example
+//
+// "//" starts a comment in an xcconfig, so the slashes are split with $().
+PLAINPOST_CENTRAL_ORIGIN = https:/$()/plainpost-api.olhapi.com
+
+// The passkey relying party both apps sign in to (email-passkey sign-in design §3). It can never change
+// without everyone registering again, and must equal Central's PLAINPOST_PASSKEY_RP_ID: plainpost.dev for
+// release builds; a build against staging overrides it with staging.plainpost.dev, which serves its own
+// apple-app-site-association. The apps read it from their Info.plist key PlainpostPasskeyRelyingPartyID, and
+// the iPhone app's entitlements name it as webcredentials:$(PLAINPOST_PASSKEY_RP_ID).
+PLAINPOST_PASSKEY_RP_ID = plainpost.dev

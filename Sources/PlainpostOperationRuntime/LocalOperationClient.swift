@@ -66,6 +66,23 @@ private actor IncrementalSmartInboxJobRunner {
     }
 }
 
+/// Drives writing-style learning runs in this process, one task per job.
+private actor WritingStyleJobRunner {
+    private var tasks: [String: Task<Void, Never>] = [:]
+
+    func start(jobID: String, runtime: LocalOperationRuntime) {
+        guard tasks[jobID] == nil else { return }
+        tasks[jobID] = Task.detached { [weak self] in
+            _ = try? await runtime.runOwnJobUntilTerminal(jobID: jobID)
+            await self?.finish(jobID: jobID)
+        }
+    }
+
+    private func finish(jobID: String) {
+        tasks[jobID] = nil
+    }
+}
+
 /// Enqueues durable operations and waits for a separate worker process to
 /// claim them. Unlike `LocalOperationClient`, this type never executes a job in
 /// the caller process.
@@ -100,13 +117,9 @@ public final class QueuedOperationClient: PlainpostOperationClientProtocol, @unc
         self.aiProviderResolver = aiProviderResolver
     }
 
+    /// Mail sync is the mail core's (`SyncNow`/`HistoricalSync`), not a Swift job (P4-g).
     public func executeInboxSync(_ input: PlainpostInboxSyncInput) async throws -> PlainpostInboxSyncResult {
-        let job = try enqueueInboxSyncJob(input, store: store)
-        let completed = try await awaitTerminal(jobID: job.id)
-        guard let artifactID = completed.resultArtifactID else {
-            throw PlainpostError.validationFailed("Inbox sync result is unavailable.")
-        }
-        return try decodeArtifact(PlainpostInboxSyncResult.self, id: artifactID)
+        throw LocalOperationRuntime.mailRunsInCore
     }
 
     public func executeAI(_ input: PlainpostAIOperationInput) async throws -> PlainpostAIOperationResult {
@@ -139,7 +152,7 @@ public final class QueuedOperationClient: PlainpostOperationClientProtocol, @unc
         }
         let policy = try aiJobPolicy(input: input, store: store)
         let job = try enqueue(
-            kind: input.operation == .rebuildIndex ? .searchRebuild : .aiOperation,
+            kind: .aiOperation,
             input: input,
             priority: input.operation.priority,
             idempotencyKey: policy.idempotencyKey,
@@ -171,6 +184,19 @@ public final class QueuedOperationClient: PlainpostOperationClientProtocol, @unc
         ) {
             try await workerSignal.signalWork()
         }
+    }
+
+    public func enqueueWritingStyleLearning(_ input: PlainpostAIOperationInput) async throws -> String {
+        let job = try enqueueWritingStyleLearningJob(input, store: store)
+        try await workerSignal.signalWork()
+        return job.id
+    }
+
+    public func enqueueAutoDrafts(messageIDs: [MessageID], providerID: String) async throws {
+        for messageID in messageIDs {
+            _ = try enqueueAutoDraftJob(messageID: messageID, providerID: providerID, store: store)
+        }
+        try await workerSignal.signalWork()
     }
 
     public func approveSend(requestID: SendRequestID, approvedBy: String) async throws {
@@ -265,85 +291,29 @@ public final class LocalOperationClient: PlainpostOperationClientProtocol, @unch
     private let runtime: LocalOperationRuntime
     private let store: SQLiteMailStore
     private let incrementalRunner = IncrementalSmartInboxJobRunner()
+    private let writingStyleRunner = WritingStyleJobRunner()
 
     public init(runtime: LocalOperationRuntime) {
         self.runtime = runtime
         self.store = runtime.store
     }
 
-    public func requestForegroundInboxRefresh(
-        _ input: PlainpostInboxSyncInput
-    ) throws -> PlainpostForegroundInboxRefreshRequest {
-        try store.requestForegroundInboxRefresh(input)
-    }
-
-    public func foregroundInboxRefreshReceipt(
-        _ request: PlainpostForegroundInboxRefreshRequest
-    ) throws -> PlainpostForegroundInboxRefreshReceipt? {
-        try store.foregroundInboxRefreshReceipt(request)
-    }
-
-    /// Called by the runtime's retained owner, never by a view's waiter.
-    /// Cancelling this owner on runtime shutdown releases its execution lease.
-    public func driveForegroundInboxRefreshJob(
-        _ request: PlainpostForegroundInboxRefreshRequest
-    ) async -> (result: Result<PlainpostInboxSyncResult, Error>, ownsTerminalEffects: Bool) {
-        await driveInboxSyncJobWithTerminalOwnership(jobID: request.jobID)
-    }
-
-    /// The concrete local adapter needs execution ownership as well as the
-    /// unchanged terminal result. Service/Queued clients keep their protocol.
-    public func executeInboxSyncWithTerminalOwnership(
-        _ input: PlainpostInboxSyncInput
-    ) async -> (result: Result<PlainpostInboxSyncResult, Error>, ownsTerminalEffects: Bool) {
-        do {
-            let job = try enqueueInboxSyncJob(input, store: store)
-            return await driveInboxSyncJobWithTerminalOwnership(jobID: job.id)
-        } catch {
-            return (.failure(error), false)
-        }
-    }
-
-    private func driveInboxSyncJobWithTerminalOwnership(
-        jobID: String
-    ) async -> (result: Result<PlainpostInboxSyncResult, Error>, ownsTerminalEffects: Bool) {
-        let completion = ForegroundOwnedCompletion()
-        let result: Result<PlainpostInboxSyncResult, Error>
-        do {
-            let completed = try await runtime.runUntilTerminalReleasingLeaseOnCancellation(
-                jobID: jobID,
-                didFinishOwnedJob: { id, succeeded in
-                    if id == jobID { completion.record(succeeded: succeeded) }
-                }
-            )
-            guard let artifactID = completed.resultArtifactID else {
-                throw PlainpostError.validationFailed("Inbox sync result is unavailable.")
-            }
-            result = .success(try decodeArtifact(PlainpostInboxSyncResult.self, id: artifactID))
-        } catch {
-            result = .failure(error)
-        }
-        // Only a successful owned persistence transition can grant effects.
-        // A prior pause/failure cannot own another driver's later success, and
-        // refunded/reused attempt numbers are deliberately not authority.
-        switch result {
-        case .success: return (result, completion.succeeded)
-        case .failure: return (result, completion.failed)
-        }
-    }
-
+    /// Mail sync is the mail core's (`SyncNow`/`HistoricalSync`), not a Swift job (P4-g).
     public func executeInboxSync(_ input: PlainpostInboxSyncInput) async throws -> PlainpostInboxSyncResult {
-        let job = try enqueueInboxSyncJob(input, store: store)
-        // A cancelled foreground/scene task relinquishes its sync lease so
-        // the same durable job can be claimed by an immediate manual retry.
-        let completed = try await runtime.runUntilTerminalReleasingLeaseOnCancellation(jobID: job.id)
-        guard let artifactID = completed.resultArtifactID else {
-            throw PlainpostError.validationFailed("Inbox sync result is unavailable.")
-        }
-        return try decodeArtifact(PlainpostInboxSyncResult.self, id: artifactID)
+        throw LocalOperationRuntime.mailRunsInCore
     }
 
     public func executeAI(_ input: PlainpostAIOperationInput) async throws -> PlainpostAIOperationResult {
+        do {
+            return try await runAIJob(input)
+        } catch let error as RemoteAIError {
+            // The job runner rethrows the provider's own error; report it as the stored job
+            // failure so it crosses XPC to the Mac app with its reason.
+            throw PlainpostError.validationFailed(error.failureMessage)
+        }
+    }
+
+    private func runAIJob(_ input: PlainpostAIOperationInput) async throws -> PlainpostAIOperationResult {
         if input.operation == .recategorizeInbox {
             switch try enqueueValidatedSmartInboxJob(
                 input: input,
@@ -372,7 +342,7 @@ public final class LocalOperationClient: PlainpostOperationClientProtocol, @unch
         }
         let policy = try aiJobPolicy(input: input, store: store)
         let job = try enqueue(
-            kind: input.operation == .rebuildIndex ? .searchRebuild : .aiOperation,
+            kind: .aiOperation,
             input: input,
             priority: input.operation.priority,
             idempotencyKey: policy.idempotencyKey,
@@ -414,6 +384,23 @@ public final class LocalOperationClient: PlainpostOperationClientProtocol, @unch
             }
         ) {
             await incrementalRunner.start(jobID: job.id, runtime: runtime)
+        }
+    }
+
+    public func enqueueWritingStyleLearning(_ input: PlainpostAIOperationInput) async throws -> String {
+        let job = try enqueueWritingStyleLearningJob(input, store: store)
+        // A run this process isn't driving gets a runner, also one a killed app left `running`:
+        // its lease expires, and the claim takes it back.
+        if [.queued, .running, .paused].contains(job.state) {
+            await writingStyleRunner.start(jobID: job.id, runtime: runtime)
+        }
+        return job.id
+    }
+
+    public func enqueueAutoDrafts(messageIDs: [MessageID], providerID: String) async throws {
+        for messageID in messageIDs {
+            let job = try enqueueAutoDraftJob(messageID: messageID, providerID: providerID, store: store)
+            await writingStyleRunner.start(jobID: job.id, runtime: runtime)
         }
     }
 
@@ -487,30 +474,6 @@ public final class LocalOperationClient: PlainpostOperationClientProtocol, @unch
     }
 }
 
-private final class ForegroundOwnedCompletion: @unchecked Sendable {
-    private let lock = NSLock()
-    private var didSucceed = false
-    private var didFail = false
-    var succeeded: Bool { lock.withLock { didSucceed } }
-    var failed: Bool { lock.withLock { didFail } }
-    func record(succeeded: Bool) {
-        lock.withLock {
-            if succeeded { didSucceed = true } else { didFail = true }
-        }
-    }
-}
-
-func enqueueInboxSyncJob(
-    _ input: PlainpostInboxSyncInput,
-    store: SQLiteMailStore,
-    priority: Int? = nil
-) throws -> PlainpostDurableJob {
-    try store.enqueueCoalescedInboxSyncJob(
-        input,
-        priority: priority ?? input.schedulingPriority
-    )
-}
-
 private func defaultAIProvider(
     for input: PlainpostAIOperationInput,
     environment: [String: String] = ProcessInfo.processInfo.environment
@@ -549,6 +512,48 @@ private func enqueueValidatedSmartInboxJob(
         input: durableInput,
         classificationInputs: classificationInputs,
         catalogSnapshot: catalogSnapshot
+    )
+}
+
+/// One learning run at a time: the fixed key returns a run that is still queued or running,
+/// and a finished one is retired so a new run can start. One attempt, since a failed run is
+/// retried by the app (at most daily) or by the user.
+func enqueueWritingStyleLearningJob(_ input: PlainpostAIOperationInput, store: SQLiteMailStore) throws -> PlainpostDurableJob {
+    guard input.operation == .learnWritingStyle, input.recordID == WritingStyle.recordID else {
+        throw PlainpostError.validationFailed("Only writing-style learning can be enqueued here.")
+    }
+    let durableInput = PlainpostAIOperationInput(
+        operation: .learnWritingStyle, recordID: WritingStyle.recordID, providerID: input.providerID,
+        modelID: input.modelID, enqueueOnly: false
+    )
+    return try store.enqueueJob(
+        PlainpostJobRequest(
+            kind: .aiOperation,
+            payloadJSON: String(decoding: try JSONEncoder().encode(durableInput), as: UTF8.self),
+            priority: PlainpostAIOperationKind.learnWritingStyle.priority,
+            maxAttempts: 1,
+            idempotencyKey: "ai:learnWritingStyle",
+            replaceTerminalDuplicate: true
+        )
+    )
+}
+
+/// One Auto Draft job per message. Two attempts: a transient provider failure gets one retry,
+/// which the daily cap counts. A job that ended is replaced, since one AI Off or the toggle
+/// cancelled may run again; the store's attempt record keeps a message from being paid for twice.
+func enqueueAutoDraftJob(messageID: MessageID, providerID: String, store: SQLiteMailStore) throws -> PlainpostDurableJob {
+    let durableInput = PlainpostAIOperationInput(
+        operation: .autoDraft, recordID: messageID.rawValue, providerID: providerID, enqueueOnly: false
+    )
+    return try store.enqueueJob(
+        PlainpostJobRequest(
+            kind: .aiOperation,
+            payloadJSON: String(decoding: try JSONEncoder().encode(durableInput), as: UTF8.self),
+            priority: PlainpostAIOperationKind.autoDraft.priority,
+            maxAttempts: 2,
+            idempotencyKey: SQLiteMailStore.autoDraftJobKeyPrefix + messageID.rawValue,
+            replaceTerminalDuplicate: true
+        )
     )
 }
 

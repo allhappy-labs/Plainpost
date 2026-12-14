@@ -129,6 +129,12 @@ export interface LocalAPISuccess<Result = unknown> {
   result: Result;
 }
 
+/** The native host's pairing code, which an unapproved request's refusal carries beside its words (#81). */
+export interface PairingCode {
+  code: string;
+  fingerprint: string;
+}
+
 export interface LocalAPIFailure {
   apiVersion: number;
   requestID?: string | null;
@@ -136,6 +142,7 @@ export interface LocalAPIFailure {
   error: {
     code: LocalAPIErrorCode;
     message: string;
+    pairing?: unknown;
   };
 }
 
@@ -144,6 +151,7 @@ export type LocalAPIResponse = LocalAPISuccess | LocalAPIFailure;
 export interface PlainpostBackgroundError {
   code: LocalAPIErrorCode;
   message: string;
+  pairing?: PairingCode;
 }
 
 export type PlainpostBackgroundResponse<Result = unknown> =

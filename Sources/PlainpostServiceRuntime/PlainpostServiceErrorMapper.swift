@@ -39,18 +39,48 @@ public enum PlainpostServiceErrorMapper {
                 return makeDTO(code: .nodeSessionFailed, detail: failure.rawValue)
             case .mailActionRefused(let refusal):
                 return makeDTO(code: .operationFailed, detail: refusal.rawValue)
+            case .aiProviderFailed(let failure):
+                return makeDTO(code: .operationFailed, detail: failure.rawValue)
+            case .microsoftSetupFailed(let failure):
+                return makeDTO(code: .operationFailed, detail: failure.rawValue)
+            case .appPasswordSwitchFailed(let failure):
+                return makeDTO(code: .operationFailed, detail: failure.rawValue)
+            case .deliveryUncertain:
+                return makeDTO(code: .operationFailed, detail: PlainpostServiceClientError.deliveryUncertainDetail)
+            case .calendarBusy:
+                return makeDTO(code: .operationFailed, detail: PlainpostServiceClientError.calendarBusyDetail)
+            case .storeCorrupt:
+                return makeDTO(code: .operationFailed, detail: PlainpostServiceClientError.storeCorruptDetail)
             }
+        }
+        // A damaged store (STO-5) stays that across XPC, whichever error carries it: the app offers Reset Mail Storage.
+        if MailStorageDamaged.isDamage(error) {
+            return makeDTO(code: .operationFailed, detail: PlainpostServiceClientError.storeCorruptDetail)
+        }
+        // Reset Mail Storage that found calendar writes under way keeps that across XPC: the app offers Reset anyway.
+        if error is MailStorageCalendarBusy {
+            return makeDTO(code: .operationFailed, detail: PlainpostServiceClientError.calendarBusyDetail)
+        }
+        // A send that may have gone out stays uncertain across XPC, as on the iPhone (R4 M2).
+        if case .alreadySubmitted(let state)? = error as? DirectSendIntentError, state == .uncertain || state == .submitting {
+            return makeDTO(code: .operationFailed, detail: PlainpostServiceClientError.deliveryUncertainDetail)
+        }
+        // A mail action's known failure kind crosses as its refusal's code (`MailActionFailure`).
+        if let known = error as? MailActionKnownFailure {
+            return makeDTO(code: .operationFailed, detail: known.kind.refusal.rawValue)
         }
         // A delete or archive refusal keeps its reason across XPC.
         if case let .validationFailed(message)? = error as? PlainpostError,
            let refusal = MailActionRefusal(message: message) {
             return makeDTO(code: .operationFailed, detail: refusal.rawValue)
         }
+        // A failed AI job keeps the provider's reason across XPC too.
+        if case let .validationFailed(message)? = error as? PlainpostError,
+           let failure = AIProviderFailure(message: message) {
+            return makeDTO(code: .operationFailed, detail: failure.rawValue)
+        }
         if error is AccountDeletionCleanupPendingError {
             return makeDTO(code: .accountDeletionCleanupPending)
-        }
-        if error is AccountDeletionCompensationError {
-            return makeDTO(code: .accountDeletionCompensationFailed)
         }
         guard let error = error as? CredentialVaultError else {
             return makeDTO(code: .operationFailed)

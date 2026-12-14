@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/reminder-date-v1/vectors.schema.json",
+  "title": "reminder-date-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/reminder_date.py, expects captured from ReminderDateParser).",
+  "$defs": {
+    "utcSecond": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "input": {
+      "$comment": "Days are Gregorian in timeZone and weeks start on Monday whatever the locale. The locale decides only a numeric date's order (month first for region US) and whether a bare h:mm is a time (on a 24-hour clock, its hour cycle h23/h24).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "now", "timeZone", "locale"],
+      "properties": {
+        "text": { "type": "string" },
+        "now": { "$ref": "#/$defs/utcSecond" },
+        "timeZone": { "type": "string", "minLength": 1 },
+        "locale": { "type": "string", "pattern": "^[a-z]{2,3}_[A-Z]{2}$" }
+      }
+    },
+    "expect": {
+      "oneOf": [
+        {
+          "$comment": "Nothing but spaces and commas was typed.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["result"],
+          "properties": { "result": { "const": "empty" } }
+        },
+        {
+          "$comment": "Not every word was understood, the phrase reads two ways, the time doesn't exist, or it isn't 1 minute to 2 years ahead.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["result"],
+          "properties": { "result": { "const": "unparseable" } }
+        },
+        {
+          "$comment": "date is the instant; local is the same instant in the case's time zone, for reading the wall clock (and its offset) it resolved to.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["result", "date", "local"],
+          "properties": {
+            "result": { "const": "date" },
+            "date": { "$ref": "#/$defs/utcSecond" },
+            "local": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(Z|[+-]\\d{2}:\\d{2})$" }
+          }
+        }
+      ]
+    }
+  }
+}

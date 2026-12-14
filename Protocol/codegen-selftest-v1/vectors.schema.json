@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/codegen-selftest-v1/vectors.schema.json",
+  "title": "codegen-selftest-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. A case decodes input.json as the generated type input.type and re-encodes it: expect.json is the JSON it must re-encode to (compared as JSON values, not bytes), or expect.rejected says decoding must fail. catalog.json's case has an empty input; expect.entries is the generated action catalogue.",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "json"],
+      "properties": {
+        "type": { "enum": ["Envelope", "Shape", "Priority", "Status", "Address", "Keywords", "Notice", "Perform"] },
+        "json": true
+      }
+    },
+    "expect": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["json"], "properties": { "json": true } },
+        { "type": "object", "additionalProperties": false, "required": ["rejected"], "properties": { "rejected": { "const": true } } }
+      ]
+    },
+    "catalog.input": { "type": "object", "additionalProperties": false, "properties": {} },
+    "catalog.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entries"],
+      "properties": { "entries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/catalogEntry" } } }
+    },
+    "catalogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "toolName", "capability", "effect", "targets", "confirm", "undo", "readsUntrusted"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$" },
+        "toolName": { "type": "string", "pattern": "^[a-z_]{1,64}$" },
+        "capability": { "enum": ["read", "draft", "change", "send", "erase"] },
+        "qualifiers": { "type": "array", "minItems": 1, "items": { "enum": ["body", "attachments"] } },
+        "effect": { "enum": ["core", "shell"] },
+        "targets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "enum": ["messages", "draft", "account", "none"] }, "max": { "type": "integer", "minimum": 1 } }
+        },
+        "confirm": { "enum": ["policy", "always"] },
+        "undo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "enum": ["inverse", "cancel", "none"] }, "windowSeconds": { "type": "integer", "minimum": 1 } }
+        },
+        "readsUntrusted": { "type": "boolean" }
+      }
+    }
+  }
+}

@@ -2,6 +2,7 @@
 import PlainpostAccountProtocol
 import PlainpostCore
 import PlainpostDB
+import PlainpostNotificationAvatar
 
 protocol MacNewMailDelivering: Sendable {
     func start() async
@@ -9,6 +10,13 @@ protocol MacNewMailDelivering: Sendable {
     /// One bounded pass for a short-lived process (the iPhone's background refresh):
     /// delivers what is due, waiting out aggregation deadlines up to `maxWait`.
     func deliverPending(maxWait: Duration) async
+    /// The change log named new mail (the Mac app's follower, P4-f2): deliver what is due now
+    /// rather than at the next signal or fallback pass.
+    func newMailLogged() async
+}
+
+extension MacNewMailDelivering {
+    func newMailLogged() async {}
 }
 
 public actor MacNewMailDelivery: MacNewMailDelivering {
@@ -25,11 +33,17 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
 
     private let store: SQLiteMailStore
     private let center: any SystemNotificationCenterAdapting
-    private let newMailEnabled: @Sendable () -> Bool
     private let previewEnabled: @Sendable () -> Bool
     private let soundsEnabled: @Sendable () -> Bool
     private let dateProvider: @Sendable () -> Date
     private let sleep: @Sendable (Duration) async throws -> Void
+    /// Accounts whose new mail a Sync Node pushes to this device: the push is their alert,
+    /// so none of their own goes, in any mode. Mail the device synced directly (fallback)
+    /// carries no link to the Node's message, so no delivered push could be matched.
+    private let pushedAccounts: @Sendable () -> Set<AccountID>
+    /// The sender with the photo its alert shows (`NotificationSender.withAvatar`): the app's
+    /// avatar cache in production (`appSenderAvatar`), the monogram alone by default.
+    private let senderAvatar: @Sendable (NotificationSender) -> NotificationSender
 
     private var isRunning = false
     private var rerunRequested = false
@@ -42,9 +56,6 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
     init(
         store: SQLiteMailStore,
         center: any SystemNotificationCenterAdapting,
-        newMailEnabled: @escaping @Sendable () -> Bool = {
-            PlainpostNotificationPreference.newMailEnabled
-        },
         previewEnabled: @escaping @Sendable () -> Bool = {
             PlainpostNotificationPreference.newMailPreviewEnabled
         },
@@ -54,11 +65,16 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
         dateProvider: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
+        },
+        pushedAccounts: @escaping @Sendable () -> Set<AccountID> = { [] },
+        senderAvatar: @escaping @Sendable (NotificationSender) -> NotificationSender = {
+            $0.withAvatar(from: nil, includeSiteIcons: false)
         }
     ) {
+        self.pushedAccounts = pushedAccounts
+        self.senderAvatar = senderAvatar
         self.store = store
         self.center = center
-        self.newMailEnabled = newMailEnabled
         self.previewEnabled = previewEnabled
         self.soundsEnabled = soundsEnabled
         self.dateProvider = dateProvider
@@ -129,7 +145,7 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
         while !Task.isCancelled {
             requestDrain()
             if let drainTask { await drainTask.value }
-            // A just-ready event waits for its two-second aggregation window.
+            // A just-ready event waits for its grouping window (`macNewMailGroupingWindow`).
             guard let wake = try? store.nextMacNewMailDeliveryWakeDate(now: dateProvider()),
                   wake <= deadline else { return }
             do {
@@ -138,6 +154,11 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
                 return
             }
         }
+    }
+
+    func newMailLogged() async {
+        guard isRunning else { return }
+        requestDrain()
     }
 
     func drainNowForTesting() async {
@@ -228,8 +249,10 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
     }
 
     private func deliver(_ claim: MacNewMailDeliveryClaim) async {
-        guard newMailEnabled() else {
-            suppress(claim, reason: .notificationsDisabled)
+        // No app-wide switch: each account's Settings › Inbox policy decided at sync time
+        // which mail gets an alert.
+        guard !pushedAccounts().contains(claim.accountID) else {
+            suppress(claim, reason: .pushProducer)
             return
         }
         let authorization = await center.authorizationStatus()
@@ -264,11 +287,12 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
             }
             return
         }
-        // A Mac producer's pushes (the iPhone's Direct accounts) already alerted for every
-        // message here, one or a summary's; both devices name a message by the same token.
+        // A push already alerted for every message here, one or a summary's: a Mac
+        // producer's (the iPhone's Direct accounts) names the local message ID, a Sync
+        // Node's names the Node's message ID, which a mirrored message is linked to.
         let delivered = await center.deliveredMessageTokens()
-        if !delivered.isEmpty, !claim.messageIDs.isEmpty, claim.messageIDs.allSatisfy({
-            delivered.contains(NotificationOpaqueIdentities.messageToken(for: $0.rawValue))
+        if !delivered.isEmpty, !claim.messageIDs.isEmpty, claim.messageIDs.allSatisfy({ messageID in
+            Self.pushTokens(for: messageID, in: store).contains { delivered.contains($0) }
         }) {
             suppress(claim, reason: .pushDelivered)
             return
@@ -354,17 +378,19 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
             let detail = [subject.isEmpty ? "(No subject)" : subject, preview]
                 .filter { !$0.isEmpty }
                 .joined(separator: " — ")
+            // The sender's photo only when the alert names the sender.
+            let notificationSender = showsPreview
+                ? senderAvatar(NotificationSender(name: sender, address: message.from.rawValue))
+                : nil
             return .notification(PlainpostNotification(
                 id: source.deliveryID,
                 title: showsPreview ? sender : "New message",
                 body: showsPreview ? detail : "Open Plainpost to view it.",
                 categoryIdentifier: "new_mail",
-                userInfo: [
-                    "plainpost.openToken": NotificationOpaqueIdentities.messageToken(
-                        for: message.id.rawValue
-                    )
-                ],
-                playsSound: playsSound
+                userInfo: Self.individualUserInfo(for: message.id, in: store),
+                playsSound: playsSound,
+                sender: notificationSender,
+                conversationIdentifier: notificationSender == nil ? nil : Self.conversationIdentifier(for: message, account: account.id)
             ))
         case .summary:
             guard !source.messageIDs.isEmpty else {
@@ -384,6 +410,45 @@ public actor MacNewMailDelivery: MacNewMailDelivering {
                 playsSound: playsSound
             ))
         }
+    }
+
+    /// The production sender photo: the app's avatar cache (contact photo, then site icon when
+    /// Load Site Icons is on), else the monogram. The Mac's and the iPhone's Direct alerts.
+    static let appSenderAvatar: @Sendable (NotificationSender) -> NotificationSender = { sender in
+        sender.withAvatar(from: NotificationAvatarCache.app(), includeSiteIcons: SiteIconPreference.fetchEnabled())
+    }
+
+    /// The alert's conversation for the system (grouping, Focus): an opaque token of the
+    /// account and thread, never the thread's ID.
+    static func conversationIdentifier(for message: MessageSummary, account: AccountID) -> String {
+        let identities = NotificationOpaqueIdentities.derive(
+            mailboxBytes: Data(account.rawValue.utf8), messageID: message.id.rawValue,
+            threadID: message.threadID?.rawValue ?? message.id.rawValue
+        )
+        return "plainpost-thread-" + identities.threadToken
+    }
+
+    /// The tokens a push for this message carries: the local message's, and for
+    /// a message mirrored from a Sync Node, the Node message's.
+    static func pushTokens(for messageID: MessageID, in store: SQLiteMailStore) -> [String] {
+        var tokens = [NotificationOpaqueIdentities.messageToken(for: messageID.rawValue)]
+        if let nodeMessageID = try? store.nodeMessageID(for: messageID) {
+            tokens.append(NotificationOpaqueIdentities.messageToken(for: nodeMessageID))
+        }
+        return tokens
+    }
+
+    /// `plainpost.openToken` is the local message's token, as a tap on the Mac and the
+    /// local runtimes resolve it. A message mirrored from a Sync Node also carries
+    /// `plainpost.deepLinkToken`, exactly the token a Node push for it carries, so the
+    /// two count as one alert (a push's NSE and `deliveredMessageTokens` compare it),
+    /// and the iPhone opens it the way it opens that push.
+    static func individualUserInfo(for messageID: MessageID, in store: SQLiteMailStore) -> [String: String] {
+        var userInfo = ["plainpost.openToken": NotificationOpaqueIdentities.messageToken(for: messageID.rawValue)]
+        if let nodeMessageID = try? store.nodeMessageID(for: messageID) {
+            userInfo["plainpost.deepLinkToken"] = NotificationOpaqueIdentities.messageToken(for: nodeMessageID)
+        }
+        return userInfo
     }
 
     private func suppress(

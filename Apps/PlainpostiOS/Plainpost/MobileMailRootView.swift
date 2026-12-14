@@ -1,13 +1,14 @@
+import os
 import Combine
-import AuthenticationServices
 import PlainpostAccountProtocol
 import PlainpostAccountRuntime
 import PlainpostCore
+import PlainpostCoreBridge
 import PlainpostDB
 import PlainpostNodeTransport
-import PlainpostNotificationRuntime
 import PlainpostUI
 import SwiftUI
+import PlainpostOperations
 
 enum MobileDirectSyncRetryPolicy {
     static let waitingDelay: Duration = .seconds(12)
@@ -26,22 +27,16 @@ private struct MobileHistoryProgress {
 
 struct MobileMailRootView: View {
     @StateObject private var model: MobileMailRuntimeModel
-    @State private var authenticationSession: ASWebAuthenticationSession?
-    // ASWebAuthenticationSession keeps its presentation provider weakly.
-    // Retain this object for the entire authentication lifetime.
-    @State private var authenticationPresentationContext: MobileAuthenticationPresentationContext?
-    @State private var providerMessage: String?
-    @State private var discoveredMailboxes: [SyncNodeProviderMailbox] = []
-    @State private var selectedMailboxHandles: Set<String> = []
-    @State private var assigningMailboxes = false
-    @State private var assignedMailboxes: [SyncNodeProviderMailbox] = []
-    @State private var policyCoordinator = NotificationPolicyPresentationCoordinator()
-    @State private var mailboxPolicyMessage: String?
-    @State private var connectedProviderIdentity: String?
-    @State private var assignmentMessage: String?
-    /// Shown once the mailbox-assignment sheet has gone, so an alert never
-    /// races the sheet's dismissal.
-    @State private var providerMessageAfterAssignment: String?
+    /// The Node-account page (Batch 5): Set Up a Sync Node, Join with a Code, and the page
+    /// of a device whose Sync Node is its account.
+    @Environment(\.plainpostNodeAccountPage) private var nodeAccountPage
+    /// A notification tap waiting for the unsaved composer.
+    @ObservedObject private var notificationTaps = MobileNotificationTapGate.shared
+    /// Notification taps still being resolved: the banner says the message is opening.
+    @State private var openingNotifications = 0
+    /// The iPhone's page over the mail while a tapped notification's message opens.
+    @State private var notificationOpening: NotificationOpening?
+    @State private var notificationOpenTask: Task<Void, Never>?
     @State private var pendingLocalAccountID: AccountID?
     @State private var routedLocalAccountID: AccountID?
     @State private var localMonitorTask: Task<Void, Never>?
@@ -67,140 +62,118 @@ struct MobileMailRootView: View {
     /// The runtime's accounts, read when the runtime or the account set changes: the host
     /// values derived from them are compared on every body pass, which must not open SQLite.
     @State private var runtimeAccounts: [Account] = []
+    /// The store split waits for sends to finish (P4-f0): the same strip as the Mac's.
+    @State private var storeUpdateNotice: MailStoreUpdateNotice?
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.mobileCompactKeyboardEditing) private var isCompactKeyboardEditing
+    @AppStorage(AppearancePreference.storageKey) private var appearanceSetting = AppearancePreference.system.rawValue
     @StateObject private var mobileEnvironment = MobileMailEnvironment()
     /// Why the mail is read-only, or nil while it's writable.
     let readOnlyReason: MobileReadOnlyReason?
     var readOnly: Bool { readOnlyReason != nil }
-    let accountModel: MobileAccountModel?
-    let providerController: SyncNodeProviderController?
     let route: MobileMailRoute
     let onLocalAccountSetupConnected: (AccountID) -> Void
     let onLocalAccountSwitchBlockedChanged: (Bool) -> Void
     let contactDirectory: ContactDirectoryModel?
-    /// Settings ▸ account page's "Use Sync Node for This Account", when the route offers it.
+    /// Settings ▸ account page's "Sync this account with Plainpost Sync", when the route offers it.
     let useSyncNodeForAccount: (@MainActor (AccountID) -> Void)?
-    /// Settings ▸ Plainpost Account's Connect button, for local mail without a Plainpost account.
-    let connectPlainpostAccount: (@MainActor () -> Void)?
+    /// The Sync Node page's "Move All Accounts to Sync Node", when the route offers it.
+    let syncNodeAccountMove: SyncNodeAccountMoveModel?
+    /// Sign In Again for a Gmail account the Sync Node can't sign in to.
+    let syncNodeSignInAgain: SyncNodeSignInAgainModel?
+    /// Turning on Plainpost Sync and its start-over banner.
+    let plainpostSync: PlainpostSyncModel?
+    /// This device's Node account: the calendar's way in.
+    let deviceAccount: DeviceAccountModel?
 
     /// iPhone runs the native shell in every orientation; iPad keeps the split-view root.
     static func usesMobileShell(idiom: UIUserInterfaceIdiom) -> Bool { idiom == .phone }
-    /// The Undo window for archive and delete on iPhone.
+    /// The undo window for archive and delete on iPhone (O2 b): the change leaves after it.
     static let mobileCommitDelay: Duration = .seconds(4)
     private var usesMobileShell: Bool { Self.usesMobileShell(idiom: UIDevice.current.userInterfaceIdiom) }
 
     init(
         readOnlyReason: MobileReadOnlyReason?,
-        accountModel: MobileAccountModel? = nil,
-        providerController: SyncNodeProviderController? = nil,
         route: MobileMailRoute = .localSetup,
         localLaunchModel: MobileLocalMailLaunchModel = MobileLocalMailLaunchModel(),
         contactDirectory: ContactDirectoryModel? = nil,
         useSyncNodeForAccount: (@MainActor (AccountID) -> Void)? = nil,
-        connectPlainpostAccount: (@MainActor () -> Void)? = nil,
+        syncNodeAccountMove: SyncNodeAccountMoveModel? = nil,
+        syncNodeSignInAgain: SyncNodeSignInAgainModel? = nil,
+        plainpostSync: PlainpostSyncModel? = nil,
+        deviceAccount: DeviceAccountModel? = nil,
         onLocalAccountSetupConnected: @escaping (AccountID) -> Void = { _ in },
         onLocalAccountSwitchBlockedChanged: @escaping (Bool) -> Void = { _ in }
     ) {
         _model = StateObject(wrappedValue: MobileMailRuntimeModel(localLaunchModel: localLaunchModel))
         self.readOnlyReason = readOnlyReason
-        self.accountModel = accountModel
-        self.providerController = providerController
         self.route = route
         self.onLocalAccountSetupConnected = onLocalAccountSetupConnected
         self.onLocalAccountSwitchBlockedChanged = onLocalAccountSwitchBlockedChanged
         self.contactDirectory = contactDirectory
         self.useSyncNodeForAccount = useSyncNodeForAccount
-        self.connectPlainpostAccount = connectPlainpostAccount
+        self.syncNodeAccountMove = syncNodeAccountMove
+        self.syncNodeSignInAgain = syncNodeSignInAgain
+        self.plainpostSync = plainpostSync
+        self.deviceAccount = deviceAccount
     }
 
     var body: some View {
         VStack(spacing: 0) {
             accountChrome
+            if !usesMobileShell, let storeUpdateNotice {
+                MailStoreUpdateNoticeStrip(storeUpdateNotice, dismiss: dismissStoreUpdateNotice)
+            }
             if isDirectMailRoute, !readOnly, !usesMobileShell, let localSyncFailure {
-                HStack {
-                    Text(localSyncFailure)
-                        .font(.footnote)
-                    Spacer()
+                AppShellStatusStrip(.notice(.warning), message: localSyncFailure) {
                     Button("Retry sync") { retryDirectMail() }
+                        .buttonStyle(.plainpost(.secondary, size: .small))
                         .accessibilityIdentifier("direct-mail.retry-sync")
                 }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
             }
             if isDirectMailRoute, !readOnly, !completeHistoryEnabled, !usesMobileShell, let localSyncNotice {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(localSyncNotice).font(.footnote)
-                    Spacer()
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
+                AppShellStatusStrip(.working, message: localSyncNotice)
             }
             mailContent
         }
-        .alert("Google provider", isPresented: Binding(
-            get: { providerMessage != nil },
-            set: { if !$0 { providerMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) { providerMessage = nil }
-        } message: {
-            Text(providerMessage ?? "")
-        }
-        .sheet(isPresented: Binding(
-            get: { accountModel.map { $0.notificationProducerSelectionState != .idle } ?? false },
-            set: { if !$0 { accountModel?.dismissNotificationProducerSelection() } }
-        )) {
-            NotificationProducerSelectionView(
-                state: accountModel?.notificationProducerSelectionState ?? .idle,
-                targets: accountModel?.notificationProducerTargets ?? [],
-                selectTarget: { target in
-                    // The account whose "Use Mac" opened the picker, else a Sync Node account,
-                    // else the first Direct account no Mac sends for yet.
-                    guard let mailbox = accountModel?.pendingNotificationProducerMailboxID
-                        ?? accountModel?.selectedMailAccountID?.rawValue
-                        ?? accountModel?.firstDirectMailboxWithoutMac
-                        ?? notificationPolicyRows.first?.id.rawValue else {
-                        accountModel?.dismissNotificationProducerSelection()
-                        return
-                    }
-                    accountModel?.beginNotificationProducerEnrollment(target: target, logicalMailboxID: mailbox)
-                },
-                configureAppleRequest: { accountModel?.configureNotificationProducerAppleRequest($0) },
-                completeAppleAuthorization: { result, attemptID in accountModel?.completeNotificationProducerAppleAuthorization(result, attemptID: attemptID) },
-                finish: { accountModel?.finishNotificationProducerEnrollment() },
-                cancel: { accountModel?.dismissNotificationProducerSelection() }
-            )
-        }
+        .plainpostSyncTurnOn(settingsHost.plainpostSync)
+        .preferredColorScheme(AppearancePreference(storedValue: appearanceSetting).colorScheme)
+        .modifier(MobileOnboardingCoverIfPhone(usesMobileShell: usesMobileShell, environment: mobileEnvironment, nodeAccountPage: nodeAccountPage, settingsHost: settingsHost))
         .task(id: preparationTaskIdentity) {
+            launchTimingLogger.info("mail_root_prepare runtime=\(model.runtime != nil, privacy: .public)")
             await model.prepare(
                 readOnly: readOnly,
                 route: route,
                 // There is no account switch: one runtime serves every account.
                 isUserAccountSwitch: false,
-                // And only while the Node still lists the held runtime's account.
-                isAccountListed: { id in
-                    guard let accountModel else { return true }
-                    return accountModel.mailAccounts.contains { $0.logicalMailboxID == id }
-                },
+                isAccountListed: { _ in true },
                 // Right before the swap, after any wait on a send: an archive or delete started
-                // while the switch waited commits with the runtime that shows it.
-                beforeReplacing: { await mobileEnvironment.commitPendingActions() }
+                // while the switch waited reaches the core with the runtime that shows it.
+                beforeReplacing: { await mobileEnvironment.settleStartedActions() }
             )
-            await loadAssignedMailboxes()
+        }
+        // Local setup's first account brings a new runtime: onboarding's next page waits for it.
+        .onChange(of: isLocalSetupRoute, initial: true) { _, isLocalSetup in
+            mobileEnvironment.onboarding.replacesRuntimeOnAccountAdded = isLocalSetup
+        }
+        .onChange(of: model.failure) { _, failure in
+            if failure != nil { mobileEnvironment.onboarding.runtimeSwapEnded() }
         }
         .onChange(of: model.runtimeGeneration) { _, _ in
             restartDirectMailLifecycle()
             // A switch replaces the runtime without changing the account count.
             refreshRuntimeAccounts()
-            // Google mailboxes discovered for one runtime's provider are never
-            // assigned through another's.
-            discoveredMailboxes = []
-            selectedMailboxHandles = []
+        }
+        .onChange(of: model.runtimeGeneration, initial: true) { _, _ in
+            storeUpdateNotice = model.runtime?.mailStoreUpdateNotice
         }
         .onReceive(MailStoreChangeSignal.mainThreadChanges) { scope in
+            // Only while it shows: once the old file's drafts are back it goes.
+            if storeUpdateNotice != nil { storeUpdateNotice = model.runtime?.mailStoreUpdateNotice }
             if scope == .accounts || scope == .all {
-                Task { @MainActor in refreshRuntimeAccounts() }
+                Task { @MainActor in
+                    refreshRuntimeAccounts()
+                    refreshNewMailPushedMailboxes()
+                }
             }
             guard scope == .operations else { return }
             Task { @MainActor in
@@ -210,12 +183,7 @@ struct MobileMailRootView: View {
             }
         }
         .task { await runUITestNotificationTap() }
-        .onChange(of: showsMailboxNotificationPolicy, initial: true) { _, shows in
-            // The notification menu offers the per-mailbox sheet only when
-            // there are rows to show.
-            accountModel?.hasMailboxNotificationPolicyRows = shows
-            if !shows { accountModel?.isMailboxNotificationPolicyPresented = false }
-        }
+        .task { installSimulatorNotificationFixtures() }
         .onChange(of: Self.mobileSyncActionKey(route: route, readOnly: readOnly, scenePhase: scenePhase), initial: true) { _, _ in
             // The action captures this view's route, read-only state and scene phase, and the
             // view outlives changes to all three (local setup becomes Direct in place).
@@ -226,6 +194,19 @@ struct MobileMailRootView: View {
         }
         .onChange(of: mobileBannerKey, initial: true) { _, key in
             mobileEnvironment.banner = key == Self.noMobileBannerKey ? nil : AnyView(mobileBannerContent)
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_BANNER"] == "1" {
+                mobileEnvironment.banner = AnyView(Text("Test banner").frame(maxWidth: .infinity).padding(6).background(.bar).accessibilityIdentifier("mail-account.test-banner"))
+            }
+            #endif
+        }
+        // The Sync Node's push is the alert for its mailboxes' mail: the runtime posts none of
+        // its own for them, in node mode or fallback.
+        .onReceive(NotificationCenter.default.publisher(for: .plainpostNodeAccountPushChanged)) { _ in
+            refreshNewMailPushedMailboxes()
+        }
+        .onChange(of: model.runtimeGeneration, initial: true) { _, _ in
+            refreshNewMailPushedMailboxes()
         }
         .onChange(of: currentHostActivities, initial: true) { _, activities in
             // The shell lists these in Mailboxes' Activity section; a failure also heads the list.
@@ -236,11 +217,11 @@ struct MobileMailRootView: View {
         }
         .onChange(of: model.hasUnsavedComposer, initial: true) { _, unsaved in
             // A notification tap waits for an unsaved composer.
-            accountModel?.setMailComposerHasUnsavedChanges(unsaved)
+            notificationTaps.setComposerHasUnsavedChanges(unsaved)
             #if DEBUG
             // UI acceptance: a notification arrives the moment the draft has unsaved changes.
             if unsaved, ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_NOTIFICATION_TAP_WHILE_COMPOSING"] == "1" {
-                accountModel?.handleNotificationTap(MobileNotificationOpenRequest(token: "ui-test", logicalMailboxID: nil))
+                notificationTaps.handle(MobileNotificationOpenRequest(token: "ui-test", logicalMailboxID: nil))
             }
             #endif
             onLocalAccountSwitchBlockedChanged(MobileLocalAccountSwitchPolicy.isBlocked(
@@ -258,29 +239,18 @@ struct MobileMailRootView: View {
         }
         .onDisappear {
             cancelDirectMailLifecycle()
-            accountModel?.setMailComposerHasUnsavedChanges(false)
-            accountModel?.hasMailboxNotificationPolicyRows = false
-            accountModel?.isMailboxNotificationPolicyPresented = false
+            notificationTaps.setComposerHasUnsavedChanges(false)
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
+            // The core returns freed memory to the system in the background (Spec A, A5/A9).
+            switch phase {
+            case .active: PlainpostCoreRuntime.current?.lifecycle(.foreground)
+            case .background: PlainpostCoreRuntime.current?.lifecycle(.background)
+            default: break
+            }
             if phase == .active { restartDirectMailLifecycle() }
             else { cancelDirectMailLifecycle() }
-            // Accounts added, removed or reauthorized on the Mac appear when
-            // the app returns to the foreground.
-            guard phase == .active, let accountModel else { return }
-            Task { @MainActor in await accountModel.refreshMailAccounts() }
-        }
-        .onChange(of: accountModel?.notificationProducerSelectionState) { _, state in
-            guard state.map({ if case .selected = $0 { return true }; return false }) == true else { return }
-            Task { @MainActor in await loadAssignedMailboxes() }
-        }
-        // The Plainpost Account binds its Sync Node account after the mail opens: its
-        // notification rows load then.
-        .onReceive(
-            accountModel?.$selectedMailAccountID.dropFirst().removeDuplicates().eraseToAnyPublisher()
-                ?? Empty().eraseToAnyPublisher()
-        ) { _ in
-            Task { @MainActor in await loadAssignedMailboxes() }
+            if phase == .active { refreshNewMailPushedMailboxes() }
         }
         .task {
             // A tap that launched the app was posted before this screen listened.
@@ -290,10 +260,26 @@ struct MobileMailRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .plainpostOpenNotification)) { notification in
             guard let request = notification.object as? MobileNotificationOpenRequest else { return }
             MobileNotificationTaps.pending = nil
-            Task { @MainActor in
-                // The open rebuilds the mail root (`.id` below). An archive or delete still in
-                // its Undo window commits first, or the new session shows its row again.
-                await mobileEnvironment.commitPendingActions()
+            // A newer tap replaces an open still under way.
+            notificationOpenTask?.cancel()
+            let opening = NotificationOpening(preview: request.preview)
+            if usesMobileShell { notificationOpening = opening }
+            notificationOpenTask = Task { @MainActor in
+                openingNotifications += 1
+                defer {
+                    openingNotifications -= 1
+                    if notificationOpening?.id == opening.id {
+                        withAnimation(.easeOut(duration: 0.2)) { notificationOpening = nil }
+                    }
+                }
+                let started = ContinuousClock.now
+                func elapsed() -> String { started.duration(to: .now).formatted(.units(allowed: [.milliseconds])) }
+                notificationOpenLogger.error("notification_open_started runtime=\(model.runtime != nil, privacy: .public)")
+                // The open rebuilds the mail root (`.id` below). An archive or delete still on its
+                // way to the core gets there first (the core holds it from then, window or not).
+                await mobileEnvironment.settleStartedActions()
+                // A newer tap, or Back on the opening page, gave up on this open.
+                guard !Task.isCancelled else { return }
                 // One runtime serves every account: the message opens in place, whichever
                 // account it came to, with no switch.
                 let openToken = model.beginNotificationOpen()
@@ -301,18 +287,34 @@ struct MobileMailRootView: View {
                     try? await Task.sleep(for: .milliseconds(50))
                     await Task.yield()
                 }
+                guard !Task.isCancelled else { return }
                 guard let runtime = model.runtime else {
+                    notificationOpenLogger.error("notification_open_no_runtime elapsed=\(elapsed(), privacy: .public)")
                     model.finishNotificationOpen(.allInboxes, token: openToken, resolvedBy: nil)
                     return
                 }
-                let destination = await runtime.resolveNotificationOpen(
-                    request.token,
-                    logicalMailboxHint: request.logicalMailboxID.map { AccountWireCodec.encodeBase64URL($0.rawValue) }
-                )
-                model.finishNotificationOpen(destination, token: openToken, resolvedBy: runtime)
-                if destination == .messageUnavailable {
-                    mobileEnvironment.notice = "This message is no longer on this iPhone."
+                notificationOpenLogger.error("notification_open_runtime_ready elapsed=\(elapsed(), privacy: .public)")
+                let hint = request.logicalMailboxID.map { AccountWireCodec.encodeBase64URL($0.rawValue) }
+                // On the runtime on screen: one that replaced `runtime` while the open waited answers again, within the
+                // same overall wait.
+                let resolved = await model.resolveNotificationOpen(until: .now + runtime.notificationMirrorCap) { current, deadline in
+                    await current.resolveNotificationOpen(request.token, logicalMailboxHint: hint, waitingUntil: deadline)
                 }
+                let destination = resolved?.destination ?? .allInboxes
+                let resolver = resolved?.resolvedBy ?? runtime
+                notificationOpenLogger.error("notification_open_resolved destination=\(String(describing: destination).prefix(24), privacy: .public) elapsed=\(elapsed(), privacy: .public)")
+                // Back on the opening page gave up on this open.
+                guard !Task.isCancelled else { return }
+                if usesMobileShell, model.isCurrentNotificationOpen(token: openToken, resolvedBy: resolver),
+                   let inPlace = Self.inPlaceNotificationMessage(destination),
+                   // Under the opening page, which then fades to show the message in place.
+                   Self.withoutAnimation({ mobileEnvironment.openNotificationMessage(inPlace.messageID) }) {
+                    // The shell on screen shows it: no rebuild, so its lists and the mirror keep going.
+                    if let notice = Self.notificationOpenNotice(destination) { mobileEnvironment.notice = notice }
+                    return
+                }
+                model.finishNotificationOpen(destination, token: openToken, resolvedBy: resolver)
+                if let notice = Self.notificationOpenNotice(destination) { mobileEnvironment.notice = notice }
             }
         }
         .id(model.notificationOpen.map { String(describing: $0.destination) } ?? "plainpost-mail-root")
@@ -326,7 +328,6 @@ struct MobileMailRootView: View {
         switch route {
         case .localSetup: return "local-setup-\(readOnly)"
         case .allDirect: return "all-direct-\(readOnly)"
-        case .node(let authority): return "node-\(ObjectIdentifier(authority as AnyObject))-\(readOnly)"
         case .nodeUnavailable(let id): return "node-unavailable-\(id.rawValue)-\(readOnly)"
         }
     }
@@ -386,8 +387,10 @@ struct MobileMailRootView: View {
         }
     }
 
-    private func cancelDirectMailLifecycle() {
-        setForegroundMailWork(running: false)
+    /// Stops the Direct accounts' sync; the device's Sync Node mail stops too unless `keepsNodeMail` (it keeps running,
+    /// so a pass in flight isn't cancelled: on a phone with no account yet that pass is what brings them in).
+    private func cancelDirectMailLifecycle(keepsNodeMail: Bool = false) {
+        setForegroundMailWork(running: keepsNodeMail)
         localMonitorTask?.cancel()
         localMonitorTask = nil
         localSyncTask?.cancel()
@@ -405,6 +408,14 @@ struct MobileMailRootView: View {
         activeDirectRuntimeID = nil
     }
 
+    /// Simulator check of the notification extension's sender photo
+    /// (`NotificationAvatarSimulatorFixture`); nothing unless asked for, never on a device.
+    private func installSimulatorNotificationFixtures() {
+        #if DEBUG && targetEnvironment(simulator)
+        NotificationAvatarSimulatorFixture.installIfRequested()
+        #endif
+    }
+
     /// UI acceptance: a push tap for the Sync Node message named by
     /// `PLAINPOST_UI_TEST_NOTIFICATION_TAP_NODE_MESSAGE`, once the mirror has it ("missing"
     /// taps one this device never had, once the mail has opened).
@@ -412,6 +423,10 @@ struct MobileMailRootView: View {
         #if DEBUG
         guard let nodeMessageID = ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_NOTIFICATION_TAP_NODE_MESSAGE"],
               !Self.uiTestNotificationTapped else { return }
+        // A tap that arrives while the user is elsewhere in the app.
+        if let delay = ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_NOTIFICATION_TAP_DELAY_S"].flatMap(Double.init) {
+            try? await Task.sleep(for: .seconds(delay))
+        }
         let token = NotificationOpaqueIdentities.messageToken(for: nodeMessageID)
         for _ in 0..<240 where !Task.isCancelled {
             if let runtime = model.runtime {
@@ -423,9 +438,7 @@ struct MobileMailRootView: View {
         }
         guard !Task.isCancelled, !Self.uiTestNotificationTapped else { return }
         Self.uiTestNotificationTapped = true
-        let request = MobileNotificationOpenRequest(token: token, logicalMailboxID: nil)
-        if let accountModel { accountModel.handleNotificationTap(request) }
-        else { NotificationCenter.default.post(name: .plainpostOpenNotification, object: request) }
+        notificationTaps.handle(MobileNotificationOpenRequest(token: token, logicalMailboxID: nil))
         #endif
     }
 
@@ -441,19 +454,23 @@ struct MobileMailRootView: View {
     #endif
 
     private func restartDirectMailLifecycle() {
-        guard !Self.skipsDirectSync, scenePhase == .active, isDirectMailRoute, !readOnly,
+        let active = scenePhase == .active
+        guard ForegroundMailWork.runsDirectSync(
+                  isActive: active, hasMailAccounts: isDirectMailRoute, readOnly: readOnly, skipsSync: Self.skipsDirectSync),
               let runtime = model.runtime else {
-            cancelDirectMailLifecycle()
+            // No mail account yet (local setup): the Sync Node mail still runs (ForegroundMailWork).
+            cancelDirectMailLifecycle(keepsNodeMail: ForegroundMailWork.runsNodeMail(
+                isActive: active, readOnly: readOnly, skipsSync: Self.skipsDirectSync))
             return
         }
         if activeDirectRuntimeID == ObjectIdentifier(runtime),
            localSyncTask != nil || localMonitorTask != nil { return }
-        cancelDirectMailLifecycle()
+        cancelDirectMailLifecycle(keepsNodeMail: true)
         activeDirectRuntimeID = ObjectIdentifier(runtime)
         // After a relaunch, pick up a history download that is still running.
         if historyAccountID == nil { historyAccountID = runtime.directAccountWithHistoryInProgress() }
         refreshCompleteHistoryStatus(runtime)
-        setForegroundMailWork(running: true)
+        // The Sync Node mail is running (kept by the cancel above).
         // Read state queued while away goes out now, not after a long first sync.
         Task { await runtime.resumeQueuedMailboxWriteBack() }
         syncDirectMail()
@@ -469,7 +486,8 @@ struct MobileMailRootView: View {
             guard model.runtime === runtime else { return }
             if let failure {
                 localSyncFailureAccountID = failure.accountID
-                localSyncFailure = "Mail sync failed. Check your connection and retry."
+                localSyncFailure = Self.directSyncFailureMessage(
+                    runtime, accountID: failure.accountID, fallback: "Mail sync failed. Check your connection and retry.")
             } else if localSyncFailureAccountID != nil {
                 localSyncFailureAccountID = nil
                 localSyncFailure = nil
@@ -540,9 +558,10 @@ struct MobileMailRootView: View {
                 localSyncFailureAccountID = accountID
                 if let error = error as? PlainpostError,
                    case .validationFailed("Google sign-in isn't available in this build.") = error {
-                    localSyncFailure = "Gmail cannot sync: Google sign-in is unavailable in this build."
+                    localSyncFailure = AccountSignInPresenter.googleSignInUnavailableSyncFailure
                 } else {
-                    localSyncFailure = "Mail sync failed. Check your connection and retry."
+                    localSyncFailure = Self.directSyncFailureMessage(
+                        runtime, accountID: accountID, fallback: "Mail sync failed. Check your connection and retry.")
                 }
             } else {
                 localSyncFailure = nil
@@ -556,6 +575,16 @@ struct MobileMailRootView: View {
         }
         localSyncTask = task
         return task
+    }
+
+    /// A failed Direct sync's line: what the core's sync health says is wrong and what to do
+    /// ("Gmail refused the app password for me@example.com. Update it in Settings."), else
+    /// `fallback`. The core answers a failure it retries quietly as a success, so this runs only
+    /// for one to show.
+    static func directSyncFailureMessage(_ runtime: PlainpostAppRuntime, accountID: AccountID, fallback: String) -> String {
+        let title = runtime.store.accounts.first { $0.id == accountID }?.email.rawValue
+        return SyncStatusPresentation.failureMessage(
+            store: runtime.store, accountID: accountID, accountTitle: title, fallback: fallback)
     }
 
     private func retryDirectMail() {
@@ -623,28 +652,81 @@ struct MobileMailRootView: View {
         releaseCompletedLocalSetupIfSafe()
     }
 
+    /// The storage update's strip was closed (sends that may have been sent): it doesn't come back.
+    private func dismissStoreUpdateNotice() {
+        storeUpdateNotice = model.runtime?.dismissMailStoreUpdateNotice()
+    }
+
     /// The status lines the iPhone shell shows above its Mailboxes list.
     @ViewBuilder
     private var mobileBannerContent: some View {
         VStack(spacing: 0) {
+            if let storeUpdateNotice { MailStoreUpdateNoticeStrip(storeUpdateNotice, dismiss: dismissStoreUpdateNotice) }
             switchHoldReleasedAndDeferredNotification(paintsDeferredLine: false)
         }
         .background(.bar)
+    }
+
+    /// Names the mailboxes whose new-mail alerts this iPhone's Node account pushes, so the
+    /// runtime posts no local alert of its own for them.
+    private func refreshNewMailPushedMailboxes() {
+        guard let runtime = model.runtime else { return }
+        MobileNodePushedMailboxes.refresh(runtime)
     }
 
     private var mobileBannerKey: String {
         Self.mobileBannerKey(
             switchHold: model.switchHold,
             hasReleasedFailedSend: model.releasedFailedSend != nil,
-            hasDeferredNotificationOpen: accountModel?.hasDeferredNotificationOpen == true
+            hasDeferredNotificationOpen: notificationTaps.hasDeferredOpen,
+            isOpeningNotification: openingNotifications > 0 && !usesMobileShell,
+            storeUpdateNotice: storeUpdateNotice
         )
     }
 
     /// Changes whenever the banner's content would.
     static func mobileBannerKey(
-        switchHold: MobileMailRuntimeSwitchHold?, hasReleasedFailedSend: Bool, hasDeferredNotificationOpen: Bool
+        switchHold: MobileMailRuntimeSwitchHold?, hasReleasedFailedSend: Bool, hasDeferredNotificationOpen: Bool,
+        isOpeningNotification: Bool = false, storeUpdateNotice: MailStoreUpdateNotice? = nil
     ) -> String {
-        "\(String(describing: switchHold))|\(hasReleasedFailedSend)|\(hasDeferredNotificationOpen)"
+        "\(String(describing: switchHold))|\(hasReleasedFailedSend)|\(hasDeferredNotificationOpen)|\(isOpeningNotification)"
+            + (storeUpdateNotice.map { "|store:\($0.title)" } ?? "")
+    }
+
+    /// What the shell on screen can open in place: a message, or All Inboxes (nil) when the
+    /// message isn't on this iPhone. Anything else rebuilds the shell around the destination.
+    static func inPlaceNotificationMessage(_ destination: PlainpostNotificationOpenDestination) -> InPlaceNotificationOpen? {
+        switch destination {
+        case let .message(messageID): InPlaceNotificationOpen(messageID: messageID)
+        case .allInboxes, .messageUnavailable, .syncNodeUnreachable: InPlaceNotificationOpen(messageID: nil)
+        default: nil
+        }
+    }
+
+    /// The line a notification open leaves when it couldn't show its message.
+    static func notificationOpenNotice(_ destination: PlainpostNotificationOpenDestination) -> String? {
+        switch destination {
+        case .messageUnavailable: "This message is no longer on this iPhone."
+        case .syncNodeUnreachable: "Couldn't reach \(NodeWording.current.yourName) to load this message. Check your connection and try again."
+        default: nil
+        }
+    }
+
+    struct InPlaceNotificationOpen: Equatable {
+        let messageID: String?
+    }
+
+    struct NotificationOpening: Identifiable {
+        let id = UUID()
+        let preview: MobileNotificationPreview?
+    }
+
+    /// The message opens under the opening page without the push animation, so the page
+    /// fading away shows it already in place.
+    private static func withoutAnimation<T>(_ body: () -> T) -> T {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        return withTransaction(transaction, body)
     }
 
     /// The key while the banner has nothing to show, so the shell gets no banner at all.
@@ -667,7 +749,7 @@ struct MobileMailRootView: View {
         if let historyMailbox, let total, total > 0 {
             return [MobileHostActivity(
                 kind: .syncing, accountTitle: accountTitle,
-                detail: "\(historyMailbox) · \(downloaded) of \(total)",
+                detail: "\(SyncStatusPresentation.mailboxName(path: historyMailbox, name: nil)) · \(downloaded) of \(total)",
                 fraction: Double(downloaded) / Double(total)
             )]
         }
@@ -716,14 +798,8 @@ struct MobileMailRootView: View {
         }
     }
 
-    /// How many accounts this runtime knows about, on either side (local or Sync Node).
-    private var accountCount: Int {
-        Self.accountCount(nodeAccounts: accountModel?.mailAccounts.count ?? 0, runtimeAccounts: runtimeAccounts.count)
-    }
-
-    static func accountCount(nodeAccounts: Int, runtimeAccounts: Int) -> Int {
-        max(nodeAccounts, runtimeAccounts)
-    }
+    /// How many accounts this runtime knows about, Direct or mirrored from the Sync Node.
+    private var accountCount: Int { runtimeAccounts.count }
 
     /// The selected account's address, shown read-only in Compose's From row when there's more
     /// than one account (F7: replaces a `Bool`, which named the wrong account).
@@ -734,7 +810,7 @@ struct MobileMailRootView: View {
     private func fromAddress(accounts: [Account]) -> String? {
         guard let runtime = model.runtime else { return nil }
         return Self.fromAddress(
-            accountCount: Self.accountCount(nodeAccounts: accountModel?.mailAccounts.count ?? 0, runtimeAccounts: accounts.count),
+            accountCount: accounts.count,
             selectedAccountID: runtime.configuration.selectedAccountID,
             accounts: accounts
         )
@@ -753,25 +829,43 @@ struct MobileMailRootView: View {
         return accounts.first { $0.id == selectedAccountID }?.email.rawValue
     }
 
+    /// The session the shell shows. Debug builds started with PLAINPOST_DEBUG_SCHEDULING=1
+    /// swap in an in-memory scheduler for the UI tests.
+    private func shellSession(_ session: MailSession, runtime: PlainpostAppRuntime) -> MailSession {
+        #if DEBUG
+        return DebugNodeScheduling.install(on: session, runtime: runtime)
+        #else
+        return session
+        #endif
+    }
+
     private var mailContent: some View {
+        mailContentBody
+        #if DEBUG
+            .modifier(DebugSchedulingDraftsLog(runtime: model.runtime))
+            .modifier(DebugStoreCounts(runtime: model.runtime))
+        #endif
+    }
+
+    private var mailContentBody: some View {
         Group {
             if let runtime = model.runtime, usesMobileShell {
                 // iPhone: the native shell. A new runtime gets a new view identity, so the
                 // previous account's session never survives under the new account.
                 MobileMailRuntimeScoped(generation: model.runtimeGeneration) {
                     MobileMailShell(
-                        session: runtime.makeMailSession(
+                        session: shellSession(runtime.makeMailSession(
                             composerPresentationPolicy: .embedded,
                             commitDelay: Self.mobileCommitDelay,
-                            providerOnboarding: allowsGoogleProviderOnboarding ? { beginGoogleAuthorization() } : nil,
-                            accountSessionModel: nil,
+                            deviceAccount: deviceAccount,
                             initialDestination: model.initialDestination,
                             initialSelectedMessageID: model.initialSelectedMessageID,
                             onAccountSetupConnected: { accountID in
                                 localAccountSetupConnected(accountID, runtime: runtime)
                             },
-                            contactDirectory: contactDirectory
-                        ),
+                            contactDirectory: contactDirectory,
+                            prefetchesFirstRead: true
+                        ), runtime: runtime),
                         environment: mobileEnvironment
                     )
                     .environment(\.plainpostDownloadCompleteHistory, downloadCompleteHistory)
@@ -786,7 +880,6 @@ struct MobileMailRootView: View {
                 MobileMailRuntimeScoped(generation: model.runtimeGeneration) {
                     runtime.makeRootView(
                         composerPresentationPolicy: .embedded,
-                        providerOnboarding: allowsGoogleProviderOnboarding ? { beginGoogleAuthorization() } : nil,
                         initialDestination: model.initialDestination,
                         initialSelectedMessageID: model.initialSelectedMessageID,
                         onAccountSetupConnected: { accountID in
@@ -799,95 +892,61 @@ struct MobileMailRootView: View {
                     .plainpostSettingsHost(settingsHost)
                 }
             } else if let failure = model.failure {
-                switch unavailableRecovery {
-                case .accountAuthority(let offersSyncNodeSetup):
-                    if let accountModel {
-                        MobileAccountMailUnavailableView(account: accountModel, offersSyncNodeSetup: offersSyncNodeSetup)
-                    }
-                case .route:
-                    ContentUnavailableView {
-                        Label("Mail unavailable", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(failure)
-                    } actions: {
-                        Button("Retry") {
-                            Task {
-                                await model.prepare(
-                                    readOnly: readOnly,
-                                    route: route,
-                                    isUserAccountSwitch: false,
-                                    isAccountListed: { id in
-                                        accountModel?.mailAccounts.contains { $0.logicalMailboxID == id } ?? true
-                                    }
-                                )
-                            }
+                AppShellPrompt.failure(
+                    title: "Mail unavailable", message: failure,
+                    actions: [AppShellPromptAction("Retry", identifier: "mail.retry-open") {
+                        Task {
+                            await model.prepare(
+                                readOnly: readOnly,
+                                route: route,
+                                isUserAccountSwitch: false,
+                                isAccountListed: { _ in true }
+                            )
                         }
-                        .accessibilityIdentifier("mail.retry-open")
-                    }
-                }
+                    }])
             } else {
-                ProgressView("Opening mail…")
+                AppShellLoadingView("Opening mail…")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Mailbox assignment and per-mailbox notification policy are sheets,
-        // never panels over the mail: a panel covered the composer's Send bar
-        // and the undo and failed-send snackbar.
-        .sheet(isPresented: Binding(
-            get: { !discoveredMailboxes.isEmpty },
-            set: { presented in
-                guard !presented, !assigningMailboxes else { return }
-                discoveredMailboxes = []
-                selectedMailboxHandles = []
+        .overlay {
+            if let notificationOpening {
+                MobileNotificationOpeningPage(preview: notificationOpening.preview) {
+                    notificationOpenTask?.cancel()
+                    withAnimation(.easeOut(duration: 0.2)) { self.notificationOpening = nil }
+                }
+                .background(Color(.systemBackground))
+                .transition(.opacity)
             }
-        ), onDismiss: {
-            connectedProviderIdentity = nil
-            assignmentMessage = nil
-            if let message = providerMessageAfterAssignment {
-                providerMessageAfterAssignment = nil
-                providerMessage = message
-            }
-        }) {
-            mailboxAssignmentSheet
         }
-        .modifier(MailboxNotificationPolicySheetPresenter(
-            accountModel: accountModel,
-            isAvailable: showsMailboxNotificationPolicy
-        ) {
-            mailboxNotificationPolicySheet
-        })
     }
 
-    private var unavailableRecovery: MobileMailUnavailableRecovery {
-        MobileMailUnavailableRecovery(
-            route: route,
-            isAccountMode: accountModel != nil,
-            offersSyncNodeSetup: accountModel?.securityModel != nil
-        )
-    }
-
-    /// The Settings pieces only this app can build: the Plainpost Account and Sync Node pages,
-    /// the push-notification rows, the Node's mail accounts and the local-mail actions.
+    /// The Settings pieces only this app can build: the Node-account page, the Node's mail
+    /// accounts and the local-mail actions.
     private var settingsHost: PlainpostSettingsHost {
         var host = PlainpostSettingsHost()
         // Every account, Sync Node ones included, is the runtime's: Settings lists them from it.
         host.useSyncNodeForAccount = useSyncNodeForAccount
-        host.connectPlainpostAccount = accountModel == nil ? connectPlainpostAccount : nil
-        if let accountModel, let security = accountModel.securityModel {
-            host.plainpostAccountPage = { AnyView(MobilePlainpostAccountPage(model: security)) }
-            host.syncNodePage = { nodeSettings in
-                AnyView(MobileSyncNodePage(account: accountModel, nodeSettings: nodeSettings))
-            }
-        }
-        // Pushes come from a Sync Node or, for Direct accounts, a Mac with the same account.
-        if let accountModel {
-            host.pushNotificationRows = { AnyView(MobilePushNotificationRows(model: accountModel)) }
+        host.syncNodeAccountMove = syncNodeAccountMove
+        host.syncNodeAccounts = model.runtime?.syncNodeAccountsModel
+        // Plainpost Sync's per-account search rows are labelled by these, as on the Mac.
+        host.nodeMailAccounts = model.runtime?.settingsNodeMailAccounts ?? []
+        host.syncNodeSignInAgain = syncNodeSignInAgain
+        let runtime = model.runtime
+        host.syncNodeLastSyncedAt = { [weak runtime] accountID in await runtime?.syncNodeLastSyncedAt(accountID: accountID) }
+        host.nodeAccountPage = nodeAccountPage
+        // The page's status and catalog follow the membership it shows (#76), as on the Mac.
+        runtime?.followPageMembership(nodeAccountPage)
+        host.plainpostSync = plainpostSync
+        host.signatures = model.runtime?.signatures
+        // "Connect Google Calendar" for a Direct Google account's calendar (SPEC-H 8.1: its own Google sign-in, whatever
+        // the mail signs in with), as on the Mac.
+        if let runtime {
+            host.calendarGoogleConsent = .host(store: runtime.store, authorization: runtime.makeGoogleCalendarAuthorization())
+            // Settings › Advanced › Mail Engine: the writer core's crash reports and fault logs, as on the Mac (FFI-3).
+            host.coreDiagnosticsDirectory = PlainpostCoreRuntime.dataDirectory(besideDatabase: runtime.configuration.databaseURL)
         }
         return host
-    }
-
-    private var showsMailboxNotificationPolicy: Bool {
-        (!assignedMailboxes.isEmpty || !(accountModel?.directNotificationMailboxRows.isEmpty ?? true)) && accountModel != nil && !readOnly
     }
 
     /// The selected account's header and the deferred-switch status. It sits
@@ -918,7 +977,16 @@ struct MobileMailRootView: View {
         if let releasedFailedSend = model.releasedFailedSend {
             MobileMailReleasedFailedSendNotice(notice: releasedFailedSend, dismiss: { model.dismissReleasedFailedSendNotice() })
         }
-        if accountModel?.hasDeferredNotificationOpen == true {
+        if openingNotifications > 0, !usesMobileShell {
+            // A tap shows this at once, while the message is found (or fetched from the Sync Node).
+            // The iPhone shows its opening page instead, with Back; here Cancel gives up on it.
+            AppShellStatusStrip(.working, message: "Opening message…", identifier: "mail-account.opening-notification") {
+                Button("Cancel") { notificationOpenTask?.cancel() }
+                    .buttonStyle(.plainpost(.quiet, size: .small))
+                    .accessibilityIdentifier("mail-account.opening-notification.cancel")
+            }
+        }
+        if notificationTaps.hasDeferredOpen {
             Text("Save or close the draft to open the notification.")
                 .font(.footnote)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -927,581 +995,5 @@ struct MobileMailRootView: View {
                 .background(paintsDeferredLine ? AnyShapeStyle(.bar) : AnyShapeStyle(.clear))
                 .accessibilityIdentifier("mail-account.deferred-notification")
         }
-    }
-
-    private var allowsGoogleProviderOnboarding: Bool {
-        accountModel?.allowsGoogleProviderOnboarding ?? true
-    }
-
-    @MainActor
-    private func loadAssignedMailboxes() async {
-        guard !readOnly, let accountModel else { return }
-        assignedMailboxes = []
-        mailboxPolicyMessage = nil
-        if let runtime = model.runtime {
-            await accountModel.setDirectMailAccounts(runtime.deviceDirectAccounts.map {
-                (id: $0.id, email: $0.email.rawValue, imapHost: $0.imapHost)
-            })
-        }
-        let assignments = await accountModel.refreshNotificationProducerAssignments()
-        let syncMailboxIDs = Set(assignments.filter { $0.kind == .syncNode }.map(\.logicalMailboxID))
-        if accountModel.notificationProducerAuthority == .syncNode || accountModel.notificationProducerAuthority == .mixed {
-            // Sync Node rows are sourced only from the current provider
-            // authority. If it is unavailable, keep the rows empty rather
-            // than leaking stale Direct/provider state across a switch.
-            if let catalogMailboxes = accountModel.selectedAccountNotificationPolicyMailboxes(syncNodeMailboxIDs: syncMailboxIDs) {
-                // Policy rows follow the selected account from the
-                // authenticated account catalog. /v1/status names only the
-                // primary account, so it cannot serve other accounts.
-                assignedMailboxes = catalogMailboxes
-            } else if let providerController,
-                      let status = try? await providerController.waitForTrustedProviderStatus(timeout: .seconds(5)) {
-                assignedMailboxes = status.assignments.filter {
-                    guard let mailbox = $0.logicalMailboxID else { return false }
-                    return syncMailboxIDs.contains(mailbox.rawValue)
-                }
-            }
-        }
-        let providerMailboxes = assignedMailboxes.compactMap { mailbox in
-            mailbox.logicalMailboxID.map { NotificationPolicyProviderMailbox(logicalMailboxID: $0, label: mailbox.displayName) }
-        }
-        do {
-            _ = try await policyCoordinator.refresh(
-                assignments: { assignments }, providerMailboxes: providerMailboxes,
-                policyProvider: { mailbox in try await accountModel.notificationPolicyPresentation(for: mailbox) }
-            )
-        } catch is CancellationError {
-            return
-        } catch {
-            // The coordinator has already published a bounded unavailable state.
-        }
-    }
-
-    private var notificationPolicyRows: [NotificationPolicyMailboxPresentationRow] {
-        policyCoordinator.current().rows
-    }
-
-    static func notificationPolicyRows(
-        authority: NotificationProducerAuthority?,
-        assignedMailboxes: [SyncNodeProviderMailbox],
-        directMailboxes: [NotificationDirectMailboxRow]
-    ) -> [NotificationMailboxPolicyRow] {
-        switch authority {
-        case .mac:
-            return directMailboxes.map { NotificationMailboxPolicyRow(id: $0.logicalMailboxID, label: $0.label) }
-        case .syncNode:
-            return assignedMailboxes.compactMap { mailbox in
-                mailbox.logicalMailboxID.map { NotificationMailboxPolicyRow(id: $0, label: mailbox.displayName) }
-            }
-        case .mixed:
-            let direct = directMailboxes.map { NotificationMailboxPolicyRow(id: $0.logicalMailboxID, label: $0.label) }
-            let provider = assignedMailboxes.compactMap { mailbox in
-                mailbox.logicalMailboxID.map { NotificationMailboxPolicyRow(id: $0, label: mailbox.displayName) }
-            }
-            return direct + provider
-        case nil:
-            return []
-        }
-    }
-
-    @MainActor
-    private func beginGoogleAuthorization() {
-        guard let providerController else {
-            accountModel?.finishNotificationProducerEnrollment()
-            return
-        }
-        guard let clientID = Bundle.main.object(forInfoDictionaryKey: "PLAINPOST_GOOGLE_CLIENT_ID") as? String,
-              !clientID.isEmpty,
-              !clientID.hasPrefix("$("),
-              let redirectURI = Bundle.main.object(forInfoDictionaryKey: "PLAINPOST_GOOGLE_REDIRECT_URI") as? String,
-              !redirectURI.isEmpty,
-              !redirectURI.hasPrefix("$(")
-        else {
-            providerMessage = "Google provider setup is unavailable in this build."
-            accountModel?.finishNotificationProducerEnrollment()
-            return
-        }
-
-        do {
-            let request = try providerController.makeGoogleAuthorizationRequest(
-                clientID: clientID,
-                redirectURI: redirectURI
-            )
-            let presentation = MobileAuthenticationPresentationContext()
-            authenticationPresentationContext = presentation
-            authenticationSession = try providerController.makeGoogleAuthenticationSession(
-                request: request,
-                presentationContextProvider: presentation
-            ) { callbackURL, error in
-                Task { @MainActor in
-                    authenticationSession = nil
-                    authenticationPresentationContext = nil
-                    guard let callbackURL else {
-                        providerMessage = error?.localizedDescription ?? "Google authorization was cancelled."
-                        accountModel?.finishNotificationProducerEnrollment()
-                        return
-                    }
-                    do {
-                        let result = try await providerController.completeGoogleAuthorization(callbackURL: callbackURL)
-                        if result.discoveredMailboxes.isEmpty {
-                            providerMessage = "Connected \(result.providerIdentity), but no selectable mailboxes were returned."
-                        } else {
-                            // The assignment sheet says who connected; an
-                            // alert at the same time would block the sheet.
-                            connectedProviderIdentity = result.providerIdentity
-                            selectedMailboxHandles = Set(result.discoveredMailboxes.map(\.mailboxHandle))
-                            discoveredMailboxes = result.discoveredMailboxes
-                        }
-                        accountModel?.finishNotificationProducerEnrollment()
-                    } catch {
-                        providerMessage = "Google authorization could not be completed."
-                        accountModel?.finishNotificationProducerEnrollment()
-                    }
-                }
-            }
-            authenticationSession?.start()
-        } catch {
-            providerMessage = "Google authorization could not be started."
-            accountModel?.finishNotificationProducerEnrollment()
-        }
-    }
-
-    private var mailboxAssignmentSheet: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(discoveredMailboxes, id: \.mailboxHandle) { mailbox in
-                        Button {
-                            if selectedMailboxHandles.contains(mailbox.mailboxHandle) {
-                                selectedMailboxHandles.remove(mailbox.mailboxHandle)
-                            } else {
-                                selectedMailboxHandles.insert(mailbox.mailboxHandle)
-                            }
-                        } label: {
-                            Label(mailbox.displayName, systemImage: selectedMailboxHandles.contains(mailbox.mailboxHandle) ? "checkmark.circle.fill" : "circle")
-                        }
-                        .disabled(assigningMailboxes)
-                    }
-                } header: {
-                    if let connectedProviderIdentity {
-                        Text("Connected \(connectedProviderIdentity)")
-                    }
-                } footer: {
-                    if let assignmentMessage {
-                        Text(assignmentMessage)
-                    }
-                }
-            }
-            .navigationTitle("Choose Google mailboxes")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        discoveredMailboxes = []
-                        selectedMailboxHandles = []
-                    }
-                    .disabled(assigningMailboxes)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(assigningMailboxes ? "Assigning…" : "Assign") {
-                        assignSelectedMailboxes()
-                    }
-                    .disabled(assigningMailboxes || selectedMailboxHandles.isEmpty)
-                }
-            }
-        }
-        .interactiveDismissDisabled(assigningMailboxes)
-    }
-
-    private var mailboxNotificationPolicySheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Overrides apply only to the selected mailbox. Clear an override to inherit the account policy.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text(mailboxPolicySummary)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    ForEach(notificationPolicyRows) { row in
-                        HStack {
-                            Text(row.label)
-                            Spacer()
-                            switch row.loadState {
-                            case .loaded(let policy):
-                                Picker("Notification detail", selection: Binding(
-                                    get: { previewPolicy(for: policy) },
-                                    set: { updateMailboxPolicy($0, mailbox: row.id) }
-                                )) {
-                                    Text("Full").tag(NotificationPreviewPolicy.rich)
-                                    Text("Sender + subject").tag(NotificationPreviewPolicy.senderAndSubject)
-                                    Text("Generic").tag(NotificationPreviewPolicy.generic)
-                                    Text("Off").tag(NotificationPreviewPolicy.off)
-                                }
-                                .pickerStyle(.menu)
-                                if policy.override {
-                                    Button("Clear") { clearMailboxPolicy(row.id) }
-                                        .buttonStyle(.bordered)
-                                }
-                            case .loading:
-                                ProgressView().controlSize(.small)
-                            case .error(let error):
-                                VStack(alignment: .trailing, spacing: 4) {
-                                    Text(error.message).font(.caption).foregroundStyle(.secondary)
-                                    Button("Retry") { retryMailboxPolicy(row.id) }
-                                        .buttonStyle(.bordered)
-                                }
-                            }
-                        }
-                    }
-                    if let mailboxPolicyMessage {
-                        Text(mailboxPolicyMessage).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // A container, so each row keeps its own label and identifier.
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("notifications.mailbox-policy")
-            }
-            .navigationTitle("Notification policy by mailbox")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { accountModel?.isMailboxNotificationPolicyPresented = false }
-                        .accessibilityIdentifier("notifications.mailbox-policy.done")
-                }
-            }
-        }
-    }
-
-    private var mailboxPolicySummary: String {
-        let overridden = notificationPolicyRows.reduce(into: 0) { count, row in
-            if case .loaded(let policy) = row.loadState, policy.override {
-                count += 1
-            }
-        }
-        return "\(overridden) mailbox override\(overridden == 1 ? "" : "s") active"
-    }
-
-    private func previewPolicy(for policy: NotificationPolicyPresentationState) -> NotificationPreviewPolicy {
-        switch policy.mode {
-        case .richPreview: .rich
-        case .senderSubject: .senderAndSubject
-        case .generic: .generic
-        case .off: .off
-        }
-    }
-
-    @MainActor
-    private func updateMailboxPolicy(_ policy: NotificationPreviewPolicy, mailbox: LogicalMailboxID) {
-        guard let accountModel else { return }
-        mailboxPolicyMessage = nil
-        Task { @MainActor in
-            do {
-                try await accountModel.setNotificationPreviewPolicy(policy, for: mailbox)
-                let state = try await accountModel.notificationPolicyPresentation(for: mailbox)
-                policyCoordinator.setLoaded(mailbox, state: state)
-            } catch is CancellationError {
-                return
-            } catch NotificationPolicyRemoteError.conflict {
-                // A CAS conflict is never a successful local edit. Refresh
-                // the authoritative mode's value before presenting retry UI.
-                do {
-                    let result = try await policyCoordinator.refreshAfterConflict(
-                        mailbox,
-                        policyProvider: { mailbox in try await accountModel.notificationPolicyPresentation(for: mailbox) }
-                    )
-                    mailboxPolicyMessage = result.message
-                } catch is CancellationError {
-                    return
-                } catch {
-                    policyCoordinator.setError(mailbox, error: .unavailable)
-                    mailboxPolicyMessage = NotificationPolicyPresentationLoadError.unavailable.message
-                }
-            } catch {
-                policyCoordinator.setError(mailbox, error: .unavailable)
-                mailboxPolicyMessage = "Mailbox notification policy could not be updated."
-            }
-        }
-    }
-
-    @MainActor
-    private func clearMailboxPolicy(_ mailbox: LogicalMailboxID) {
-        guard let accountModel else { return }
-        mailboxPolicyMessage = nil
-        Task { @MainActor in
-            do {
-                try await accountModel.clearNotificationPreviewPolicy(for: mailbox)
-                let state = try await accountModel.notificationPolicyPresentation(for: mailbox)
-                policyCoordinator.setLoaded(mailbox, state: state)
-            } catch is CancellationError {
-                return
-            } catch NotificationPolicyRemoteError.conflict {
-                do {
-                    let result = try await policyCoordinator.refreshAfterConflict(
-                        mailbox,
-                        policyProvider: { mailbox in try await accountModel.notificationPolicyPresentation(for: mailbox) }
-                    )
-                    mailboxPolicyMessage = result.message
-                } catch is CancellationError {
-                    return
-                } catch {
-                    policyCoordinator.setError(mailbox, error: .unavailable)
-                    mailboxPolicyMessage = NotificationPolicyPresentationLoadError.unavailable.message
-                }
-            } catch {
-                policyCoordinator.setError(mailbox, error: .unavailable)
-                mailboxPolicyMessage = "Mailbox notification policy could not be cleared."
-            }
-        }
-    }
-
-    @MainActor
-    private func retryMailboxPolicy(_ mailbox: LogicalMailboxID) {
-        guard let accountModel else { return }
-        Task { @MainActor in
-            do {
-                let result = try await policyCoordinator.retry(
-                    mailbox,
-                    policyProvider: { mailbox in try await accountModel.notificationPolicyPresentation(for: mailbox) }
-                )
-                mailboxPolicyMessage = result.message
-            } catch is CancellationError {
-                return
-            } catch {
-                policyCoordinator.setError(mailbox, error: .unavailable)
-                mailboxPolicyMessage = NotificationPolicyPresentationLoadError.unavailable.message
-            }
-        }
-    }
-
-    @MainActor
-    private func assignSelectedMailboxes() {
-        guard let providerController, !selectedMailboxHandles.isEmpty else { return }
-        let selections = selectedMailboxHandles.sorted().compactMap { handle in
-            discoveredMailboxes.first(where: { $0.mailboxHandle == handle }).map {
-                SyncNodeMailboxSelection(displayName: $0.displayName, mailboxHandle: $0.mailboxHandle, role: $0.role, logicalMailboxID: $0.logicalMailboxID)
-            }
-        }
-        guard selections.count == selectedMailboxHandles.count else {
-            assignmentMessage = "The selected mailbox assignment was invalid."
-            return
-        }
-        assigningMailboxes = true
-        assignmentMessage = nil
-        Task { @MainActor in
-            defer { assigningMailboxes = false }
-            do {
-                _ = try await providerController.assignGoogleMailboxes(selections)
-                providerMessageAfterAssignment = "Google mailboxes assigned."
-                discoveredMailboxes.removeAll()
-                selectedMailboxHandles.removeAll()
-            } catch {
-                // The sheet stays open so the selection can be retried.
-                assignmentMessage = "Google mailbox assignment could not be completed."
-            }
-        }
-    }
-}
-
-/// Presents the per-mailbox notification policy sheet when the account's
-/// notification menu asks for it. The mail root holds the account model
-/// without observing it, so this modifier observes the request.
-private struct MailboxNotificationPolicySheetPresenter<SheetContent: View>: ViewModifier {
-    let accountModel: MobileAccountModel?
-    let isAvailable: Bool
-    @ViewBuilder let sheet: () -> SheetContent
-
-    func body(content: Content) -> some View {
-        if let accountModel {
-            content.modifier(ObservingPresenter(accountModel: accountModel, isAvailable: isAvailable, sheet: sheet))
-        } else {
-            content
-        }
-    }
-
-    private struct ObservingPresenter: ViewModifier {
-        @ObservedObject var accountModel: MobileAccountModel
-        let isAvailable: Bool
-        let sheet: () -> SheetContent
-
-        func body(content: Content) -> some View {
-            content.sheet(isPresented: Binding(
-                get: { isAvailable && accountModel.isMailboxNotificationPolicyPresented },
-                set: { if !$0 { accountModel.isMailboxNotificationPolicyPresented = false } }
-            ), content: sheet)
-        }
-    }
-}
-
-struct NotificationMailboxPolicyRow: Identifiable {
-    let id: LogicalMailboxID
-    let label: String
-}
-
-private struct NotificationProducerSelectionView: View {
-    let state: NotificationProducerSelectionState
-    let targets: [NotificationProducerTarget]
-    let selectTarget: (NotificationProducerTarget) -> Void
-    let configureAppleRequest: (ASAuthorizationAppleIDRequest) -> UUID?
-    let completeAppleAuthorization: (Result<ASAuthorization, Error>, UUID?) -> Void
-    let finish: () -> Void
-    let cancel: () -> Void
-    @State private var appleAttemptID: UUID?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                switch state {
-                case .selecting:
-                    Section("Trusted producers") {
-                        ForEach(targets) { target in
-                            Button { selectTarget(target) } label: {
-                                Label(target.kind == .mac ? "Trusted Mac" : "Sync Node", systemImage: target.kind == .mac ? "desktopcomputer" : "server.rack")
-                            }
-                            .accessibilityIdentifier("notifications.select-producer.\(target.kind.rawValue)")
-                        }
-                    }
-                case .authenticating(let authority):
-                    Section {
-                        SignInWithAppleButton(.continue) { request in
-                            guard appleAttemptID == nil, let id = configureAppleRequest(request) else { return }
-                            appleAttemptID = id
-                        } onCompletion: { result in
-                            let id = appleAttemptID
-                            appleAttemptID = nil
-                            completeAppleAuthorization(result, id)
-                        }
-                        .signInWithAppleButtonStyle(.black)
-                        .frame(height: 50)
-                    } header: {
-                        Text("Confirm \(authority == .mac ? "Mac" : "Sync Node") selection")
-                    } footer: {
-                        Text("Apple confirmation is required before the producer assignment changes.")
-                    }
-                case .selected(let authority, let generation):
-                    Section {
-                        Label("Selected \(authority == .mac ? "Mac" : "Sync Node") (generation \(generation))", systemImage: "checkmark.shield.fill")
-                        Button("Done", action: finish)
-                    }
-                case .conflict:
-                    Section { Text("Another trusted device changed this producer assignment. Refresh and try again.") }
-                case .unavailable:
-                    Section { Text("Producer selection is unavailable until this account and trusted devices are online.") }
-                case .idle:
-                    EmptyView()
-                }
-            }
-            .navigationTitle("Notification Producer")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: cancel)
-                }
-            }
-        }
-    }
-}
-
-private final class MobileAuthenticationPresentationContext: NSObject, ASWebAuthenticationPresentationContextProviding {
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow) ?? ASPresentationAnchor()
-    }
-}
-
-/// What the "Mail unavailable" screen retries. In Plainpost-account mode a
-/// missing Node authority is rebuilt by the account model; the new authority
-/// then replaces the route. Local mode, and a runtime that failed to open,
-/// re-run the route itself.
-enum MobileMailUnavailableRecovery: Equatable {
-    case route
-    case accountAuthority(offersSyncNodeSetup: Bool)
-
-    init(route: MobileMailRoute, isAccountMode: Bool, offersSyncNodeSetup: Bool) {
-        guard isAccountMode, case .nodeUnavailable = route else {
-            self = .route
-            return
-        }
-        self = .accountAuthority(offersSyncNodeSetup: offersSyncNodeSetup)
-    }
-}
-
-/// Account-mode mail with no Sync Node authority: says why when the enrollment
-/// state can tell, opens Sync Node setup, and retries the account authority.
-private struct MobileAccountMailUnavailableView: View {
-    @ObservedObject var account: MobileAccountModel
-    let offersSyncNodeSetup: Bool
-    @State private var showsSyncNodeSetup = false
-    @State private var isRetrying = false
-
-    var body: some View {
-        // The first authority attempt is still running: not yet a failure,
-        // and nothing should load the enrollment state for it.
-        if account.isPreparingMailAuthority {
-            ProgressView("Opening mail…")
-        } else {
-            unavailable
-        }
-    }
-
-    private var unavailable: some View {
-        ContentUnavailableView {
-            Label("Mail unavailable", systemImage: "exclamationmark.triangle")
-        } description: {
-            if let enrollment = account.presentableSyncNodeEnrollmentModel {
-                MobileAccountMailUnavailableMessage(account: account, enrollment: enrollment)
-            } else {
-                Text(account.mailUnavailability.message)
-                    .accessibilityIdentifier("mail-unavailable.message")
-            }
-        } actions: {
-            if offersSyncNodeSetup {
-                Button("Set Up Sync Node") { showsSyncNodeSetup = true }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("mail-unavailable.set-up-sync-node")
-            }
-            Button("Retry") { retry() }
-                .disabled(isRetrying)
-                .accessibilityIdentifier("mail.retry-open")
-        }
-        // Loads the enrollment state the message reads; a no-op once loaded.
-        .task { account.prepareSyncNodeEnrollment() }
-        .sheet(isPresented: $showsSyncNodeSetup, onDismiss: retry) {
-            NavigationStack {
-                MobileSyncNodePage(account: account, nodeSettings: nil)
-                    .navigationTitle("Sync Node")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showsSyncNodeSetup = false }
-                                .accessibilityIdentifier("mail-unavailable.sync-node.done")
-                        }
-                    }
-            }
-        }
-    }
-
-    private func retry() {
-        guard !isRetrying else { return }
-        isRetrying = true
-        Task { @MainActor in
-            await account.retryMailAuthority()
-            isRetrying = false
-        }
-    }
-}
-
-/// Observes the enrollment so its connection changes refresh the message the
-/// account model derives from it.
-private struct MobileAccountMailUnavailableMessage: View {
-    let account: MobileAccountModel
-    @ObservedObject var enrollment: SyncNodeEnrollmentViewModel
-
-    var body: some View {
-        Text(account.mailUnavailability.message)
-            .accessibilityIdentifier("mail-unavailable.message")
     }
 }

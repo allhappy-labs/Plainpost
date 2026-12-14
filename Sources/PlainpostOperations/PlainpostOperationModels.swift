@@ -1,15 +1,18 @@
 import Foundation
 import PlainpostCore
 
+/// The jobs Swift's durable queue runs: AI work, and a send request's approval decision (a
+/// Sync Node account's goes to the Node through `ServiceApprovedSendRouting` until phase 6; a
+/// Direct account's is the core's `DeliverApprovedSend`/`DenySend`). The mail jobs (sync, flag
+/// and archive write-back, search rebuild) are the Go core's since phase 4; rows of those kinds
+/// left from before the switch are removed at start (`legacyMailJobKinds`).
 public enum PlainpostOperationKind: String, Codable, CaseIterable, Sendable {
-    case inboxSync = "inbox-sync"
-    case historicalSync = "historical-sync"
     case aiOperation = "ai-operation"
     case approvedDelivery = "approved-delivery"
     case denySend = "deny-send"
-    case mailboxFlag = "mailbox-flag"
-    case mailboxArchive = "mailbox-archive"
-    case searchRebuild = "search-rebuild"
+
+    /// The Swift mail job kinds before the core ran mail (phase 4, P4-g deleted them).
+    public static let legacyMailJobKinds = ["inbox-sync", "historical-sync", "mailbox-flag", "mailbox-archive", "search-rebuild"]
 }
 
 public enum PlainpostOperationState: String, Codable, CaseIterable, Sendable {
@@ -20,72 +23,6 @@ public enum PlainpostOperationState: String, Codable, CaseIterable, Sendable {
     case failed
     case cancelled
     case deliveryUncertain = "delivery-uncertain"
-}
-
-public struct PlainpostMailboxFlagInput: Equatable, Codable, Sendable {
-    public let messageID: MessageID
-    public let accountID: AccountID?
-    public let mailboxPath: String?
-    public let uidValidity: Int?
-    public let uid: Int?
-    public let desiredSeen: Bool
-    public let expectedDirectSourceGeneration: Int64?
-
-    public init(
-        messageID: MessageID,
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int,
-        uid: Int,
-        desiredSeen: Bool,
-        expectedDirectSourceGeneration: Int64? = nil
-    ) {
-        self.messageID = messageID
-        self.accountID = accountID
-        self.mailboxPath = mailboxPath
-        self.uidValidity = uidValidity
-        self.uid = uid
-        self.desiredSeen = desiredSeen
-        self.expectedDirectSourceGeneration = expectedDirectSourceGeneration
-    }
-
-    public init(messageID: MessageID, desiredSeen: Bool) {
-        self.messageID = messageID
-        self.accountID = nil
-        self.mailboxPath = nil
-        self.uidValidity = nil
-        self.uid = nil
-        self.desiredSeen = desiredSeen
-        self.expectedDirectSourceGeneration = nil
-    }
-}
-
-public struct PlainpostMailboxArchiveInput: Equatable, Codable, Sendable {
-    public let messageID: MessageID
-    public let accountID: AccountID
-    public let sourceMailboxPath: String
-    public let destinationMailboxPath: String
-    public let uidValidity: Int
-    public let uid: Int
-    public let expectedDirectSourceGeneration: Int64?
-
-    public init(
-        messageID: MessageID,
-        accountID: AccountID,
-        sourceMailboxPath: String,
-        destinationMailboxPath: String,
-        uidValidity: Int,
-        uid: Int,
-        expectedDirectSourceGeneration: Int64? = nil
-    ) {
-        self.messageID = messageID
-        self.accountID = accountID
-        self.sourceMailboxPath = sourceMailboxPath
-        self.destinationMailboxPath = destinationMailboxPath
-        self.uidValidity = uidValidity
-        self.uid = uid
-        self.expectedDirectSourceGeneration = expectedDirectSourceGeneration
-    }
 }
 
 public struct MailRuleMessageActionRecord: Equatable, Sendable {
@@ -295,28 +232,6 @@ public struct PlainpostApprovedDeliveryAuthorization: Equatable, Sendable {
     }
 }
 
-public enum PlainpostSmartInboxReadiness: String, Codable, Equatable, Sendable {
-    case ready
-    case waitingForSync
-    case waitingForSuccessfulSync
-}
-
-public struct PlainpostSyncBlocker: Equatable, Sendable {
-    public let accountID: AccountID
-    public let accountEmail: String
-    public let state: PlainpostSmartInboxReadiness
-
-    public init(
-        accountID: AccountID,
-        accountEmail: String,
-        state: PlainpostSmartInboxReadiness
-    ) {
-        self.accountID = accountID
-        self.accountEmail = accountEmail
-        self.state = state
-    }
-}
-
 public struct PlainpostDiagnosticsPageAnchor: Equatable, Sendable {
     public let updatedAt: Date
     public let id: String
@@ -376,7 +291,6 @@ public protocol DurableJobRepository: AnyObject, Sendable {
         offset: Int,
         limit: Int
     ) throws -> PlainpostDiagnosticsJobPage
-    func smartInboxSyncBlockers() throws -> [PlainpostSyncBlocker]
     func claimNextJob(now: Date, leaseDuration: TimeInterval) throws -> PlainpostDurableJob?
     func nextPendingJob(
         higherPriorityThan priority: Int,
@@ -487,10 +401,6 @@ public extension DurableJobRepository {
             offset: effectiveOffset,
             limit: normalizedLimit
         )
-    }
-
-    func smartInboxSyncBlockers() throws -> [PlainpostSyncBlocker] {
-        []
     }
 
     func requestJobPause(id: String) throws {
@@ -656,7 +566,10 @@ public enum PlainpostAIOperationKind: String, Codable, CaseIterable, Sendable {
     case rewriteDraft
     case classifyMessage
     case recategorizeInbox
-    case rebuildIndex
+    /// Learn the user's writing style from their sent mail (record ID `default`).
+    case learnWritingStyle
+    /// Write the reply alternatives of an Auto Draft (record ID: the message).
+    case autoDraft
 }
 
 public enum PlainpostAIServiceClass: Int, Codable, CaseIterable, Sendable {
@@ -674,7 +587,7 @@ public extension PlainpostAIOperationKind {
             return .thread
         case .summarizeMessage, .translateMessage, .classifyMessage:
             return .message
-        case .draftReply, .answerMailboxQuestion, .rewriteDraft, .recategorizeInbox, .rebuildIndex:
+        case .draftReply, .answerMailboxQuestion, .rewriteDraft, .recategorizeInbox, .learnWritingStyle, .autoDraft:
             return nil
         }
     }
@@ -685,7 +598,7 @@ public extension PlainpostAIOperationKind {
             return .interactive
         case .classifyMessage:
             return .direct
-        case .recategorizeInbox, .rebuildIndex:
+        case .recategorizeInbox, .learnWritingStyle, .autoDraft:
             return .bulk
         }
     }
@@ -708,8 +621,12 @@ public extension PlainpostAIOperationKind {
             return "draft-rewrite"
         case .classifyMessage:
             return "message-classification"
-        case .recategorizeInbox, .rebuildIndex:
+        case .recategorizeInbox:
             return "interactive-ai"
+        case .learnWritingStyle:
+            return "writing-style"
+        case .autoDraft:
+            return "auto-draft"
         }
     }
 }
@@ -913,6 +830,9 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
     /// For `draftReply`: the reply's tone as a `PlainpostAI.DraftTone` raw value (`friendly`,
     /// `concise`, `formal` or `neutral`). Nil drafts in a neutral tone.
     public let draftTone: String?
+    /// For `summarizeThread`: the summary's form as a `PlainpostAI.SummaryStyle` raw value. Nil
+    /// makes the full summary with action points.
+    public let summaryStyle: String?
     public let conversation: [PlainpostAIConversationTurn]
     public let retrievalScope: MailRetrievalScope?
     public let activeConversationKey: String?
@@ -935,6 +855,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
         targetLanguageName: String? = nil,
         question: String? = nil,
         draftTone: String? = nil,
+        summaryStyle: String? = nil,
         conversation: [PlainpostAIConversationTurn] = [],
         retrievalScope: MailRetrievalScope? = nil,
         activeConversationKey: String? = nil,
@@ -958,6 +879,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
         self.targetLanguageName = targetLanguageName
         self.question = question
         self.draftTone = draftTone
+        self.summaryStyle = summaryStyle
         self.conversation = conversation
         self.retrievalScope = retrievalScope
         self.activeConversationKey = activeConversationKey
@@ -983,6 +905,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
         targetLanguageName: String? = nil,
         question: String? = nil,
         draftTone: String? = nil,
+        summaryStyle: String? = nil,
         conversation: [PlainpostAIConversationTurn] = [],
         retrievalScope: MailRetrievalScope? = nil,
         activeConversationKey: String? = nil,
@@ -1004,6 +927,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
             targetLanguageName: targetLanguageName,
             question: question,
             draftTone: draftTone,
+            summaryStyle: summaryStyle,
             conversation: conversation,
             retrievalScope: retrievalScope,
             activeConversationKey: activeConversationKey,
@@ -1019,7 +943,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case operation, recordID, conversationReferenceKind, accountID, expectedDirectSourceGeneration, providerID, modelID
         case targetLanguageIdentifier, targetLanguageName
-        case question, draftTone, conversation, retrievalScope, activeConversationKey
+        case question, draftTone, summaryStyle, conversation, retrievalScope, activeConversationKey
         case smartInboxRunMode, smartInboxRunRequest, smartInboxRequestID, smartInboxClassifierIdentity, enqueueOnly
         case askMailFilterOverride
     }
@@ -1043,6 +967,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
         targetLanguageName = try values.decodeIfPresent(String.self, forKey: .targetLanguageName)
         question = try values.decodeIfPresent(String.self, forKey: .question)
         draftTone = try values.decodeIfPresent(String.self, forKey: .draftTone)
+        summaryStyle = try values.decodeIfPresent(String.self, forKey: .summaryStyle)
         conversation = try values.decodeIfPresent([PlainpostAIConversationTurn].self, forKey: .conversation) ?? []
         retrievalScope = try values.decodeIfPresent(MailRetrievalScope.self, forKey: .retrievalScope)
         activeConversationKey = try values.decodeIfPresent(String.self, forKey: .activeConversationKey)
@@ -1080,6 +1005,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
         try values.encodeIfPresent(targetLanguageName, forKey: .targetLanguageName)
         try values.encodeIfPresent(question, forKey: .question)
         try values.encodeIfPresent(draftTone, forKey: .draftTone)
+        try values.encodeIfPresent(summaryStyle, forKey: .summaryStyle)
         try values.encode(conversation, forKey: .conversation)
         try values.encodeIfPresent(retrievalScope, forKey: .retrievalScope)
         try values.encodeIfPresent(activeConversationKey, forKey: .activeConversationKey)
@@ -1125,6 +1051,7 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
             targetLanguageName: targetLanguageName,
             question: question,
             draftTone: draftTone,
+            summaryStyle: summaryStyle,
             conversation: conversation,
             retrievalScope: retrievalScope,
             activeConversationKey: activeConversationKey,
@@ -1141,12 +1068,11 @@ public struct PlainpostAIOperationInput: Equatable, Codable, Sendable {
         switch providerID {
         case "foundation": return "apple-foundation-system"
         case "ollama":
-            if operation == .rebuildIndex { return "mxbai-embed-large" }
             return SmartInboxClassifierIdentity.resolve(
                 providerID: providerID,
                 modelID: modelID
             ).modelID
-        case "deterministic": return operation == .rebuildIndex ? "deterministic-local-embedding" : "deterministic-local"
+        case "deterministic": return "deterministic-local"
         default: return "Default model"
         }
     }
@@ -1205,7 +1131,12 @@ public struct PlainpostLocalAIArtifactPayload: Equatable, Codable, Sendable {
     public let translatedBodyKind: String?
     public let translatedBody: String?
     public let sourceFingerprint: String?
+    /// True when a translation left some text in its source language. Such a body is in
+    /// this artifact only; the translation cache has no entry for it.
+    public let translationIncomplete: Bool?
     public let askMailAnswer: AskMailAnswer?
+    /// For `learnWritingStyle`: how many sent emails the style was learned from.
+    public let writingStyleSampleCount: Int?
 
     public init(
         text: String? = nil,
@@ -1226,7 +1157,9 @@ public struct PlainpostLocalAIArtifactPayload: Equatable, Codable, Sendable {
         translatedBodyKind: String? = nil,
         translatedBody: String? = nil,
         sourceFingerprint: String? = nil,
-        askMailAnswer: AskMailAnswer? = nil
+        translationIncomplete: Bool? = nil,
+        askMailAnswer: AskMailAnswer? = nil,
+        writingStyleSampleCount: Int? = nil
     ) {
         self.text = text
         self.items = items
@@ -1246,7 +1179,9 @@ public struct PlainpostLocalAIArtifactPayload: Equatable, Codable, Sendable {
         self.translatedBodyKind = translatedBodyKind
         self.translatedBody = translatedBody
         self.sourceFingerprint = sourceFingerprint
+        self.translationIncomplete = translationIncomplete
         self.askMailAnswer = askMailAnswer
+        self.writingStyleSampleCount = writingStyleSampleCount
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1254,8 +1189,8 @@ public struct PlainpostLocalAIArtifactPayload: Equatable, Codable, Sendable {
         case indexedMessageCount, categorizedMessageCount, unchangedMessageCount, failedMessageCount
         case smartInboxFailureDiagnostics
         case sources, insufficientEvidence, retrievalMode
-        case translatedBodyKind, translatedBody, sourceFingerprint
-        case askMailAnswer
+        case translatedBodyKind, translatedBody, sourceFingerprint, translationIncomplete
+        case askMailAnswer, writingStyleSampleCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -1281,8 +1216,10 @@ public struct PlainpostLocalAIArtifactPayload: Equatable, Codable, Sendable {
         translatedBodyKind = try values.decodeIfPresent(String.self, forKey: .translatedBodyKind)
         translatedBody = try values.decodeIfPresent(String.self, forKey: .translatedBody)
         sourceFingerprint = try values.decodeIfPresent(String.self, forKey: .sourceFingerprint)
+        translationIncomplete = try values.decodeIfPresent(Bool.self, forKey: .translationIncomplete)
         // A newer app may write block kinds this build can't read; keep the text and sources.
         askMailAnswer = try? values.decodeIfPresent(AskMailAnswer.self, forKey: .askMailAnswer)
+        writingStyleSampleCount = try values.decodeIfPresent(Int.self, forKey: .writingStyleSampleCount)
     }
 }
 
@@ -1290,6 +1227,12 @@ public protocol PlainpostOperationClientProtocol: Sendable {
     func executeInboxSync(_ input: PlainpostInboxSyncInput) async throws -> PlainpostInboxSyncResult
     func executeAI(_ input: PlainpostAIOperationInput) async throws -> PlainpostAIOperationResult
     func enqueueIncrementalSmartInbox(_ input: PlainpostAIOperationInput) async throws
+    /// Starts learning the writing style in the background and returns the job's ID. While a run
+    /// is queued or running, returns that run's ID instead of starting another.
+    func enqueueWritingStyleLearning(_ input: PlainpostAIOperationInput) async throws -> String
+    /// Queues one Auto Draft job per message, with this provider. A message already queued keeps
+    /// its job.
+    func enqueueAutoDrafts(messageIDs: [MessageID], providerID: String) async throws
     func approveSend(requestID: SendRequestID, approvedBy: String) async throws
     func denySend(requestID: SendRequestID, deniedBy: String) async throws
 }
@@ -1297,5 +1240,13 @@ public protocol PlainpostOperationClientProtocol: Sendable {
 public extension PlainpostOperationClientProtocol {
     func enqueueIncrementalSmartInbox(_ input: PlainpostAIOperationInput) async throws {
         throw PlainpostError.validationFailed("Incremental Smart Inbox scheduling is unavailable.")
+    }
+
+    func enqueueWritingStyleLearning(_ input: PlainpostAIOperationInput) async throws -> String {
+        throw PlainpostError.validationFailed("Learning a writing style is unavailable.")
+    }
+
+    func enqueueAutoDrafts(messageIDs: [MessageID], providerID: String) async throws {
+        throw PlainpostError.validationFailed("Auto Drafts are unavailable.")
     }
 }

@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/node-client-v1/vectors.schema.json",
+  "title": "node-client-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Every input names its kind. A scenario input has setup and steps; its expect has one trace entry per step. A table input carries the rule's arguments beside kind. Each fixture's description lists its kinds, step ops and observation keys (README, 'Case shape'); this schema pins the shapes they share.",
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
+    "step": {
+      "$comment": "One step of a scenario: an op and its arguments (the fixture's description lists them).",
+      "type": "object",
+      "required": ["op"],
+      "properties": { "op": { "$ref": "#/$defs/name" } }
+    },
+    "scenarioInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "setup", "steps"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/name" },
+        "setup": { "type": "object" },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+      }
+    },
+    "tableInput": {
+      "$comment": "One call of a pure rule, or a constants case: kind plus the rule's arguments.",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/name" },
+        "setup": false,
+        "steps": false
+      }
+    },
+    "input": { "anyOf": [{ "$ref": "#/$defs/scenarioInput" }, { "$ref": "#/$defs/tableInput" }] },
+    "traceEntry": {
+      "$comment": "What one step returned and what changed (the fixture's observation keys).",
+      "type": "object"
+    },
+    "scenarioExpect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trace"],
+      "properties": {
+        "trace": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/traceEntry" } },
+        "final": { "type": "object" }
+      }
+    },
+    "tableExpect": {
+      "type": "object",
+      "properties": { "trace": false }
+    },
+    "expect": { "anyOf": [{ "$ref": "#/$defs/scenarioExpect" }, { "$ref": "#/$defs/tableExpect" }] }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "$comment": "Read by Scripts/protocol-codegen/codegen.py (Spec E, E3). Each family: its schemas (path from the repo root, the Swift namespace enum, the Go name prefix), its mode (constants | types), the Swift output file (none for a Go-only family) and the Go output package. outputRoots are scanned for generated files that no family produces any more.",
+  "outputRoots": ["Sources/PlainpostProtocolTypes/Generated", "Services/PlainpostGo/protocol/gen", "Services/PlainpostGo/core/api"],
+  "families": [
+    {
+      "name": "node-sync-v1",
+      "mode": "constants",
+      "schemas": [
+        { "path": "Protocol/node-sync-v1/node-sync.schema.json", "swift": "NodeSyncV1Schema", "goPrefix": "Sync" },
+        { "path": "Protocol/node-sync-v1/node-sync-mail-mode.schema.json", "swift": "NodeSyncV1MailModeSchema", "goPrefix": "MailMode" },
+        { "path": "Protocol/node-sync-v1/node-sync-platform.schema.json", "swift": "NodeSyncV1PlatformSchema", "goPrefix": "Platform" }
+      ],
+      "swift": { "file": "Sources/PlainpostProtocolTypes/Generated/NodeSyncV1.swift" },
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/nodesyncv1", "package": "nodesyncv1" }
+    },
+    {
+      "name": "node-calendar-v1",
+      "mode": "constants",
+      "schemas": [
+        { "path": "Protocol/node-calendar-v1/node-calendar.schema.json", "swift": "NodeCalendarV1Schema", "goPrefix": "" }
+      ],
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/nodecalendarv1", "package": "nodecalendarv1" }
+    },
+    {
+      "name": "conversation-objects-v1",
+      "mode": "constants",
+      "schemas": [
+        { "path": "Protocol/conversation-objects-v1/conversation-object.schema.json", "swift": "ConversationObjectsV1Schema", "goPrefix": "" }
+      ],
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/conversationobjectsv1", "package": "conversationobjectsv1" }
+    },
+    {
+      "name": "node-session-v1",
+      "mode": "constants",
+      "schemas": [
+        { "path": "Protocol/node-session-v1/node-session.schema.json", "swift": "NodeSessionV1Schema", "goPrefix": "" },
+        { "path": "Protocol/node-session-v1/node-session-v3.schema.json", "swift": "NodeSessionV1ActivationV3Schema", "goPrefix": "ActivationV3" }
+      ],
+      "swift": { "file": "Sources/PlainpostProtocolTypes/Generated/NodeSessionV1.swift" },
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/nodesessionv1", "package": "nodesessionv1" }
+    },
+    {
+      "name": "account-v1",
+      "mode": "constants",
+      "schemas": [
+        { "path": "Protocol/account-v1/account.schema.json", "swift": "AccountV1Schema", "goPrefix": "" }
+      ],
+      "swift": { "file": "Sources/PlainpostProtocolTypes/Generated/AccountV1.swift" },
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/accountv1", "package": "accountv1" }
+    },
+    {
+      "name": "codegen-selftest-v1",
+      "mode": "types",
+      "schemas": [
+        { "path": "Protocol/codegen-selftest-v1/selftest.schema.json", "swift": "CodegenSelftest", "goPrefix": "" }
+      ],
+      "swift": { "file": "Sources/PlainpostProtocolTypes/Generated/CodegenSelftest.swift" },
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/codegenselftest", "package": "codegenselftest" }
+    },
+    {
+      "name": "codegen-selftest-actions-v1",
+      "mode": "types",
+      "schemas": [
+        { "path": "Protocol/codegen-selftest-v1/actions.schema.json", "swift": "CodegenSelftestActions", "goPrefix": "" }
+      ],
+      "swift": { "file": "Sources/PlainpostProtocolTypes/Generated/CodegenSelftestActions.swift" },
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/codegenselftestactions", "package": "codegenselftestactions" }
+    },
+    {
+      "name": "mail-actions-v1",
+      "mode": "types",
+      "schemas": [
+        { "path": "Protocol/mail-actions-v1/mail-actions.schema.json", "swift": "MailActionsV1", "goPrefix": "" }
+      ],
+      "swift": { "file": "Sources/PlainpostProtocolTypes/Generated/MailActionsV1.swift" },
+      "go": { "dir": "Services/PlainpostGo/protocol/gen/mailactionsv1", "package": "mailactionsv1" }
+    },
+    {
+      "name": "core-api-v1",
+      "mode": "types",
+      "schemas": [
+        { "path": "Protocol/core-api-v1/core-api.schema.json", "swift": "CoreAPIV1", "goPrefix": "" }
+      ],
+      "swift": { "file": "Sources/PlainpostProtocolTypes/Generated/CoreAPIV1.swift" },
+      "go": { "dir": "Services/PlainpostGo/core/api", "package": "api" }
+    }
+  ]
+}

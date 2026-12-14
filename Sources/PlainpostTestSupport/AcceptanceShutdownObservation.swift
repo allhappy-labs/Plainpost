@@ -20,7 +20,7 @@ public enum AcceptanceProcessObservation {
     }
 }
 
-#if canImport(Darwin)
+#if os(macOS)
 public struct AcceptanceProcessStartIdentity: Equatable, Sendable {
     public let seconds: UInt64
     public let microseconds: UInt64

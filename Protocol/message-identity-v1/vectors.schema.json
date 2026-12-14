@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/message-identity-v1/vectors.schema.json",
+  "title": "message-identity-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/message_identity.py, expects captured from Swift; account-ids-v2 expects are derived there from the design's formula).",
+  "$defs": {
+    "uint32": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "messageIDValue": { "type": "string", "pattern": "^msg_" },
+    "message-ids-v1.input": {
+      "$comment": "op canonical takes accountID and rfcMessageID; local takes accountID, mailboxPath, uidValidity and uid; sent takes accountID, requestID and draftID (the ID doesn't depend on requestID); directSent takes accountID and draftID; mailbox takes accountID and mailboxPath. local and mailbox take listedPaths, the account's whole LIST (PRV-5): absent, the path collides with nothing; present, a path sharing its stableID with another gets a hash suffix unless it is the bytewise lowest of them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "enum": ["canonical", "local", "sent", "directSent", "mailbox"] },
+        "accountID": { "type": "string", "minLength": 1 },
+        "rfcMessageID": { "type": "string", "minLength": 1 },
+        "mailboxPath": { "type": "string" },
+        "uidValidity": { "$ref": "#/$defs/uint32" },
+        "uid": { "$ref": "#/$defs/uint32" },
+        "requestID": { "type": "string", "minLength": 1 },
+        "draftID": { "type": "string", "minLength": 1 },
+        "listedPaths": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "message-ids-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": { "id": { "type": "string", "pattern": "^(msg|mbx)_" } }
+    },
+    "thread-ids-v1.input": {
+      "$comment": "messageID and inReplyTo are absent when the header is; references is the References list in order. gmailThreadID (Spec A phase 5, decision 10): the X-GM-THRID of a Gmail thread that doesn't keep its header ID, whose ID is then the gm: one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accountID", "references", "subject", "sender"],
+      "properties": {
+        "accountID": { "type": "string", "minLength": 1 },
+        "messageID": { "type": "string", "minLength": 1 },
+        "inReplyTo": { "type": "string", "minLength": 1 },
+        "references": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "subject": { "type": "string" },
+        "sender": { "type": "string" },
+        "gmailThreadID": { "type": "string", "pattern": "^[1-9][0-9]{0,19}$" }
+      }
+    },
+    "thread-ids-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threadID", "normalizedSubject"],
+      "properties": {
+        "threadID": { "type": "string", "pattern": "^thr_[0-9a-f]{1,16}$" },
+        "normalizedSubject": { "type": "string" }
+      }
+    },
+    "normalized-subject-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject"],
+      "properties": { "subject": { "type": "string" } }
+    },
+    "normalized-subject-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["normalizedSubject"],
+      "properties": { "normalizedSubject": { "type": "string" } }
+    },
+    "node-mirror-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accountID", "memberships"],
+      "properties": {
+        "accountID": { "type": "string", "minLength": 1 },
+        "rfcMessageID": { "type": "string" },
+        "memberships": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mailboxPath", "uidValidity", "uid"],
+            "properties": {
+              "mailboxPath": { "type": "string", "minLength": 1 },
+              "uidValidity": { "$ref": "#/$defs/uint32" },
+              "uid": { "$ref": "#/$defs/uint32" }
+            }
+          }
+        }
+      }
+    },
+    "account-ids-v2.input": {
+      "$comment": "Accounts in order: each an email as the user typed it and its scope, \"personal\" or a team tenant ID (any case; hashed lowercase).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accounts"],
+      "properties": {
+        "accounts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["email", "scope"],
+            "properties": {
+              "email": { "type": "string", "minLength": 1 },
+              "scope": {
+                "type": "string",
+                "pattern": "^(personal|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "account-ids-v2.expect": {
+      "$comment": "One account ID per input account, in order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accountIDs"],
+      "properties": {
+        "accountIDs": { "type": "array", "items": { "type": "string", "pattern": "^acc2_[0-9a-f]{32}$" } }
+      }
+    },
+    "node-mirror-v1.expect": {
+      "$comment": "null: no ID (no Message-ID and no membership) or no row mailbox (no membership).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["messageID", "mailboxPath"],
+      "properties": {
+        "messageID": { "type": ["string", "null"], "pattern": "^msg_" },
+        "mailboxPath": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

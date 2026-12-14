@@ -5,6 +5,7 @@ import AppKit
 import PlainpostAccountRuntime
 import PlainpostAccounts
 import PlainpostCore
+import PlainpostDB
 import PlainpostLocalServer
 import PlainpostOperations
 import PlainpostServiceIPC
@@ -42,7 +43,8 @@ public final class PlainpostServiceAccountSetupAdapter: AccountSetupHandling, @u
                     PlainpostGoogleAccountSetupPayload(
                         displayName: displayName, email: email.rawValue, identity: identity,
                         accessToken: grant.accessToken, refreshToken: grant.refreshToken,
-                        accessTokenExpiresAt: grant.expiresAt.timeIntervalSince1970)))
+                        accessTokenExpiresAt: grant.expiresAt.timeIntervalSince1970,
+                        grantedScopes: grant.grantedScopes)))
         else { throw PlainpostForegroundOperationError.unexpectedResult }
         let account = MailProviderProfile.gmail.makeGoogleAccount(
             displayName: displayName, email: EmailAddress(result.email))
@@ -70,8 +72,77 @@ public final class PlainpostServiceAccountSetupAdapter: AccountSetupHandling, @u
                     PlainpostGoogleCredentialReplacementPayload(
                         accountID: accountID.rawValue, identity: identity,
                         accessToken: grant.accessToken, refreshToken: grant.refreshToken,
-                        accessTokenExpiresAt: grant.expiresAt.timeIntervalSince1970)))
+                        accessTokenExpiresAt: grant.expiresAt.timeIntervalSince1970,
+                        grantedScopes: grant.grantedScopes)))
         else { throw PlainpostForegroundOperationError.unexpectedResult }
+    }
+
+    /// "Use an App Password" on the Mac: the service verifies the app password and stores it.
+    public func switchGoogleAccountToAppPassword(accountID: AccountID, appPassword: String) async throws {
+        guard
+            case .switchGoogleAccountToAppPassword = try await serviceClient.perform(
+                .switchGoogleAccountToAppPassword(
+                    PlainpostGoogleAppPasswordSwitchPayload(accountID: accountID.rawValue, appPassword: appPassword)))
+        else { throw PlainpostForegroundOperationError.unexpectedResult }
+    }
+
+    /// Microsoft on the Mac: only the code, its verifier and the exact
+    /// loopback redirect cross to the service, which exchanges the code and
+    /// keeps the refresh token.
+    public func addMicrosoftAccount(
+        displayName: String, email: EmailAddress, authorization: MicrosoftAuthorizationCode,
+        progress: @escaping @Sendable (AccountSetupProgress) async -> Void
+    ) async throws -> AccountSetupResult {
+        await progress(.verifyingIMAP)
+        await progress(.verifyingSMTP)
+        await progress(.syncingInbox(.connecting))
+        guard
+            case .microsoftAccountAdd(let result) = try await Self.withMicrosoftReason({
+                try await serviceClient.perform(
+                    .microsoftAccountAdd(
+                        PlainpostMicrosoftAccountSetupPayload(
+                            displayName: displayName, email: email.rawValue, code: authorization.code,
+                            verifier: authorization.verifier, redirectURI: authorization.redirectURI)))
+            })
+        else { throw PlainpostForegroundOperationError.unexpectedResult }
+        let account = MailProviderProfile.microsoft.makeOAuthAccount(
+            displayName: displayName, email: EmailAddress(result.email))
+        await progress(
+            .syncingInbox(
+                .downloading(completed: result.syncedMessageCount, total: result.syncedMessageCount)))
+        return AccountSetupResult(
+            account: Account(
+                id: AccountID(result.accountID), displayName: account.displayName, email: account.email,
+                username: account.username, sentMailbox: account.sentMailbox, imapHost: account.imapHost,
+                imapPort: account.imapPort, smtpHost: account.smtpHost, smtpPort: account.smtpPort),
+            imapVerified: result.isIMAPVerified, smtpVerified: result.isSMTPVerified,
+            syncedMessageCount: result.syncedMessageCount)
+    }
+
+    public func reauthorizeMicrosoftAccount(
+        accountID: AccountID, email: EmailAddress, authorization: MicrosoftAuthorizationCode
+    ) async throws {
+        guard
+            case .replaceMicrosoftAccountCredential = try await Self.withMicrosoftReason({
+                try await serviceClient.perform(
+                    .replaceMicrosoftAccountCredential(
+                        PlainpostMicrosoftCredentialReplacementPayload(
+                            accountID: accountID.rawValue, email: email.rawValue, code: authorization.code,
+                            verifier: authorization.verifier, redirectURI: authorization.redirectURI)))
+            })
+        else { throw PlainpostForegroundOperationError.unexpectedResult }
+    }
+
+    /// The service's Microsoft refusal as the error setup threw, so the shared setup copy reads
+    /// the same on the Mac as on the iPhone.
+    static func withMicrosoftReason<T>(_ body: () async throws -> T) async throws -> T {
+        do { return try await body() }
+        catch PlainpostServiceClientError.microsoftSetupFailed(let failure) { throw failure.error }
+    }
+
+    /// Removes an account the service published after the user went back.
+    public func discardAddedMicrosoftAccount(accountID: AccountID) async throws {
+        try await plainpostServiceAccountDeleter(serviceClient: serviceClient)(accountID)
     }
 
     /// Exchanges the code and refuses a grant for a different Google account
@@ -151,7 +222,8 @@ public final class PlainpostServiceAccountSetupAdapter: AccountSetupHandling, @u
 /// client used for the code exchange and identity check.
 public struct PlainpostGoogleSignIn: Sendable {
     public let tokens: GoogleOAuthTokenClient
-    public let authorize: @MainActor @Sendable (String) async throws -> GmailAuthorizationCode
+    /// Opens Google's consent page (`GoogleOAuthConsent`) for a login hint.
+    public let authorize: @MainActor @Sendable (String, GoogleOAuthConsent) async throws -> GmailAuthorizationCode
 
     /// `nil` when this build carries no Google Desktop OAuth client.
     @MainActor
@@ -162,9 +234,34 @@ public struct PlainpostGoogleSignIn: Sendable {
             NSWorkspace.shared.open(url)
         }
         return PlainpostGoogleSignIn(
-            tokens: GoogleOAuthTokenClient(client: client, http: URLSessionGoogleOAuthHTTP()),
-            authorize: { loginHint in try await authorizer.authorize(loginHint: loginHint) }
+            // The exchange and the identity check run in the app's reader core
+            // (`ProviderTransportRuntime.setup`, installed by `PlainpostAppCore.start`).
+            tokens: GoogleOAuthTokenClient(client: client, transport: ProcessProviderTransport(.setup)),
+            authorize: { loginHint, consent in try await authorizer.authorize(loginHint: loginHint, consent: consent) }
         )
+        #else
+        return nil
+        #endif
+    }
+}
+
+/// The app's Microsoft sign-in on the Mac: the packaged public Entra client
+/// and the browser-based loopback authorizer. The code goes to the service;
+/// the app never holds a Microsoft token.
+public struct PlainpostMicrosoftSignIn: Sendable {
+    public let authorize: @MainActor @Sendable (String) async throws -> MicrosoftAuthorizationCode
+
+    /// `nil` when this build carries no Microsoft Mac client.
+    @MainActor
+    public static func production(bundle: Bundle = .main) -> PlainpostMicrosoftSignIn? {
+        #if os(macOS)
+        guard let client = MicrosoftOAuthPublicClient.resolveMac(from: bundle) else { return nil }
+        let authorizer = MicrosoftLoopbackAuthorizer(client: client) { url in
+            NSWorkspace.shared.open(url)
+        }
+        return PlainpostMicrosoftSignIn(authorize: { loginHint in
+            try await authorizer.authorize(loginHint: loginHint)
+        })
         #else
         return nil
         #endif
@@ -210,16 +307,47 @@ public final class PlainpostServiceDirectComposerSender: DirectComposerSending, 
     }
 
     public func send(draft: Draft) async throws -> DirectComposerSendResult {
-        guard
-            case .deliverDirectDraft(let result) = try await serviceClient.perform(
+        let semantic: PlainpostForegroundOperationResult
+        do {
+            semantic = try await serviceClient.perform(
                 .deliverDirectDraft(
                     PlainpostDirectDraftDeliveryPayload(
                         draftID: draft.id.rawValue, expectedHash: draft.contentHash,
                         actorID: draft.createdBy)))
+        } catch PlainpostServiceClientError.mailActionRefused(let refusal) {
+            // A refusal with a reason (a hosted Node's sending cap) reads as on iPhone.
+            throw PlainpostError.validationFailed(refusal.message)
+        } catch PlainpostServiceClientError.deliveryUncertain, PlainpostServiceClientError.timedOut {
+            // The core's "may have been sent" (R4 M2), and a send whose answer never came: the
+            // service may still be sending. Both read as the iPhone's in-process refusal does.
+            throw DirectSendIntentError.alreadySubmitted(.uncertain)
+        }
+        guard case .deliverDirectDraft(let result) = semantic
         else { throw PlainpostForegroundOperationError.unexpectedResult }
         return DirectComposerSendResult(
             messageID: result.messageID, remoteSentCopyAppended: result.remoteSentCopyAppended,
             isQueuedForSyncNode: result.waitingForNode)
+    }
+}
+
+/// The Mac: the service uploads the stored draft to the Node through its mail intent router.
+public final class ServiceNodeDraftUploader: NodeDraftUploading, @unchecked Sendable {
+    private let serviceClient: any PlainpostServiceClientProtocol
+
+    public init(serviceClient: any PlainpostServiceClientProtocol) {
+        self.serviceClient = serviceClient
+    }
+
+    public func upload(_ draft: Draft, baseRevision: String?) async throws -> NodeDraftUploadOutcome {
+        guard case .uploadNodeDraft(let result) = try await serviceClient.perform(
+            .uploadNodeDraft(PlainpostNodeDraftUploadPayload(
+                draftID: draft.id.rawValue, expectedHash: draft.contentHash, baseRevision: baseRevision)))
+        else { throw PlainpostForegroundOperationError.unexpectedResult }
+        switch result.state {
+        case .confirmed: return .confirmed(pin: result.pin)
+        case .nodeUnreachable: return .nodeUnreachable
+        case .failed: return .failed(result.message ?? "The draft couldn't be saved to \(NodeWording.current.yourName).")
+        }
     }
 }
 
@@ -256,9 +384,34 @@ public final class PlainpostServiceInboxMailActionAdapter: InboxMailActionHandli
     @unchecked Sendable
 {
     private let serviceClient: any PlainpostServiceClientProtocol
+    /// Store-first actions, their Undo and cancel (client-runtime A5, O4): core requests to the service's writer
+    /// core over the core channel, the stack read on the app's reader core. Nil where the service client has no
+    /// core channel: every action is then a service operation.
+    private let intentTransport: (any MailIntentTransport)?
+    private let accountOf: @Sendable (MessageID) -> AccountID?
+    /// The source generation a list read the message's account at (the runtime's read state, #79).
+    private let readGeneration: @Sendable (MessageID, AccountID) -> Int64?
 
-    public init(serviceClient: any PlainpostServiceClientProtocol) {
+    public init(
+        serviceClient: any PlainpostServiceClientProtocol,
+        intentTransport: (any MailIntentTransport)? = nil,
+        accountOf: @escaping @Sendable (MessageID) -> AccountID? = { _ in nil },
+        readGeneration: @escaping @Sendable (MessageID, AccountID) -> Int64? = { _, _ in nil }
+    ) {
         self.serviceClient = serviceClient
+        self.intentTransport = intentTransport
+        self.accountOf = accountOf
+        self.readGeneration = readGeneration
+    }
+
+    public var intents: (any MailIntentTransport)? { intentTransport }
+
+    /// The generation the Mac's list read the message's account at, which the person's `PerformAction` carries so the
+    /// core refuses it when the account moved between Direct and its Sync Node since (#75, #79). A message no list
+    /// read, of an account no inbox read saw, goes unfenced, as every Mac action did before.
+    public func personActionSource(_ messageID: MessageID) throws -> PersonActionSource? {
+        guard let owner = accountOf(messageID), let generation = readGeneration(messageID, owner) else { return nil }
+        return PersonActionSource(accountID: owner.rawValue, generation: generation)
     }
 
     public func perform(_ action: InboxMailAction, messageID: MessageID) async throws
@@ -267,40 +420,50 @@ public final class PlainpostServiceInboxMailActionAdapter: InboxMailActionHandli
         try await perform(action, messageID: messageID, shownIn: nil)
     }
 
+    /// What calls the handler itself (Auto Done, Delete Permanently); a person's actions from the shells go to the
+    /// service's core as `PerformAction`s through `intents` (agent-actions slice 9). Removals and stars go store first
+    /// with no undo window (they have no service operation any more), leaving at once.
     public func perform(_ action: InboxMailAction, messageID: MessageID, shownIn mailboxPath: String?) async throws
         -> InboxMailActionResult
     {
-        let payload = PlainpostMailActionPayload(messageID: messageID.rawValue)
+        if action.goesStoreFirst {
+            // No core channel (a service client without one): nothing can make the change.
+            guard let intentTransport else { throw PlainpostServiceClientError.serviceUnavailable }
+            guard let accountID = accountOf(messageID) else { throw PlainpostError.notFound("Message not found.") }
+            return try await intentTransport.mailboxAction(
+                action, messageID: messageID, accountID: accountID, intent: MailIntentRequest(undoWindow: .zero, undoTitle: nil))
+        }
+        // Read state is the person's PerformAction on the core channel (the typed operations are retired, agent-actions
+        // section 16); only erase (D8) stays a service operation.
+        if action == .markRead || action == .markUnread {
+            guard let intentTransport else { throw PlainpostServiceClientError.serviceUnavailable }
+            let outcome = await intentTransport.personActions.perform(
+                action, messageIDs: [messageID.rawValue], shownIn: mailboxPath)
+            switch outcome.outcomes[messageID.rawValue] {
+            case .succeeded(let result)?: return result
+            case .failed(let text, _)?: throw PlainpostError.validationFailed(text)
+            case nil: throw PlainpostForegroundOperationError.unexpectedResult
+            }
+        }
         let operation: PlainpostForegroundOperation
         switch action {
-        case .archive:
-            operation = .archive(PlainpostMailActionPayload(messageID: messageID.rawValue, sourceMailbox: mailboxPath))
-        case .delete:
-            operation = .delete(PlainpostMailActionPayload(messageID: messageID.rawValue, sourceMailbox: mailboxPath))
         case .deletePermanently:
             operation = .delete(PlainpostMailActionPayload(
                 messageID: messageID.rawValue, permanent: true, sourceMailbox: mailboxPath
             ))
-        case .markRead: operation = .markRead(payload)
-        case .markUnread: operation = .markUnread(payload)
-        case .flag: operation = .flag(PlainpostMailActionPayload(messageID: messageID.rawValue, sourceMailbox: mailboxPath))
-        case .unflag: operation = .unflag(PlainpostMailActionPayload(messageID: messageID.rawValue, sourceMailbox: mailboxPath))
-        case .move(let destination):
-            operation = .move(PlainpostMailActionPayload(
-                messageID: messageID.rawValue, archiveMailbox: destination, sourceMailbox: mailboxPath
-            ))
+        default: throw PlainpostForegroundOperationError.unexpectedResult
         }
         let semantic: PlainpostForegroundOperationResult
         do {
             semantic = try await serviceClient.perform(operation)
-        } catch PlainpostServiceClientError.mailActionRefused(let refusal) {
-            // Shown to the user as the reason, like a refusal on iPhone.
+        } catch PlainpostServiceClientError.mailActionRefused(let refusal) where refusal.failureKind == nil {
+            // Shown to the user as the reason, like a refusal on iPhone. A refusal carrying a
+            // failure kind goes on as itself: `MailActionFailure` reads its kind.
             throw PlainpostError.validationFailed(refusal.message)
         }
         let result: PlainpostMailActionSemanticResult
         switch semantic {
-        case .archive(let value), .delete(let value), .markRead(let value), .markUnread(let value),
-            .flag(let value), .unflag(let value), .move(let value):
+        case .delete(let value):
             result = value
         default: throw PlainpostForegroundOperationError.unexpectedResult
         }
@@ -310,37 +473,3 @@ public final class PlainpostServiceInboxMailActionAdapter: InboxMailActionHandli
     }
 }
 
-public final class PlainpostServiceMessageLabelMutationAdapter: @unchecked Sendable {
-    private let serviceClient: any PlainpostServiceClientProtocol
-
-    public init(serviceClient: any PlainpostServiceClientProtocol) {
-        self.serviceClient = serviceClient
-    }
-
-    public func add(labelID: String, messageID: MessageID) async throws {
-        guard
-            case .addLabel = try await serviceClient.perform(
-                .addLabel(
-                    PlainpostLabelMutationPayload(
-                        labelID: labelID, messageID: messageID.rawValue, selected: true)))
-        else { throw PlainpostForegroundOperationError.unexpectedResult }
-    }
-
-    public func remove(labelID: String, messageID: MessageID) async throws {
-        guard
-            case .removeLabel = try await serviceClient.perform(
-                .removeLabel(
-                    PlainpostLabelMutationPayload(
-                        labelID: labelID, messageID: messageID.rawValue, selected: false)))
-        else { throw PlainpostForegroundOperationError.unexpectedResult }
-    }
-
-    public func command(labelID: String, messageID: MessageID, selected: Bool) async throws {
-        guard
-            case .labelCommand = try await serviceClient.perform(
-                .labelCommand(
-                    PlainpostLabelMutationPayload(
-                        labelID: labelID, messageID: messageID.rawValue, selected: selected)))
-        else { throw PlainpostForegroundOperationError.unexpectedResult }
-    }
-}

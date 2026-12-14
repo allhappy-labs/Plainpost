@@ -92,6 +92,9 @@ public final class NodeHTTPTransportRequestCancellation: @unchecked Sendable {
         if shouldCancel { action() }
     }
 
+    /// Cancels the request without waiting for the transport to release it.
+    public func requestCancellation() { cancel() }
+
     private func cancel() {
         let actions: [@Sendable () -> Void] = lock.withLock {
             cancelled = true
@@ -143,8 +146,30 @@ public final class NodeTLSClient: @unchecked Sendable {
     /// The authenticated request class authorizes the buffered response ceiling.
     /// Keep this shared with retained replay; request body caps are independent.
     public static func maximumBufferedResponseBytes(method: String, path: String) -> Int {
-        method == "POST" && path == "/v1/calendar/window" ? 8 * 1_048_576 : maximumResponseBytes
+        // A Node-signed trust chain page holds up to 32 complete commits.
+        if method == "GET", path.split(separator: "?", maxSplits: 1).first == "/v1/trust/chain" { return 8 * 1_048_576 }
+        if method == "POST", path == "/v1/recovery/chain" { return 8 * 1_048_576 }
+        // The account's data export: a document of at most 7 MiB (`data-export.md`).
+        if method == "GET", path == "/v1/account/data-export" { return 8 * 1_048_576 }
+        return maximumResponseBytes
     }
+    /// The request timeout of a held `POST /v1/mail/deltas`: its wait plus 10 s,
+    /// so the Node's own answer at the end of the wait always arrives. Derived
+    /// from the signed body itself, so a replay keeps the same allowance. Nil for
+    /// every other request, which keeps the session's 20 s.
+    public static func longPollTimeout(method: String, path: String, body: Data) -> TimeInterval? {
+        guard method == "POST", path == "/v1/mail/deltas",
+              let wait = try? NodeSyncMailModeCodec.decodeMailDeltaRequest(body).waitMilliseconds, wait > 0 else { return nil }
+        return Double(wait) / 1_000 + 10
+    }
+    /// The request timeout of a draft upload piece or a held draft piece: up to 512 KiB of
+    /// content (about 700 KB on the wire) needs more than the session's 20 s on a slow link.
+    /// Nil for every other request.
+    public static let transferTimeout: TimeInterval = 120
+    public static func transferTimeout(method: String, path: String) -> TimeInterval? {
+        method == "POST" && transferPaths.contains(path) ? transferTimeout : nil
+    }
+    static let transferPaths: Set<String> = ["/v1/draft-uploads/chunk", "/v1/held-drafts/chunk"]
     private let transport: any NodeHTTPTransport
     public init(transport: any NodeHTTPTransport = URLSessionNodeHTTPTransport()) { self.transport = transport }
 
@@ -185,19 +210,39 @@ public final class NodeTLSClient: @unchecked Sendable {
         components.percentEncodedQuery = originForm.count == 2 ? String(originForm[1]) : nil
         guard let url = components.url, url.scheme == "https", url.host == request.endpoint.url.host, url.port == request.endpoint.url.port else { throw NodeSessionError.invalidValue }
         var wire = URLRequest(url: url); wire.httpMethod = request.method; wire.httpBody = request.body
+        if let timeout = Self.longPollTimeout(method: request.method, path: request.path, body: request.body)
+            ?? Self.transferTimeout(method: request.method, path: request.path) {
+            wire.timeoutInterval = timeout
+        }
         wire.setValue("application/json", forHTTPHeaderField: "content-type")
+        // Who is asking (`NodeHandshake`): unsigned, as it only chooses between answers the session
+        // is entitled to anyway.
+        if let client = NodeHandshake.current.clientValue, let features = NodeHandshake.current.featuresValue {
+            wire.setValue(client, forHTTPHeaderField: NodeHandshake.clientHeader)
+            if !features.isEmpty { wire.setValue(features, forHTTPHeaderField: NodeHandshake.featuresHeader) }
+        }
         for (name, value) in request.additionalHeaders { wire.setValue(value, forHTTPHeaderField: name) }
         return wire
     }
 }
 
 public final class URLSessionNodeHTTPTransport: NSObject, NodeHTTPStreamingTransport, NodeHTTPTransportRequestScoped, @unchecked Sendable {
+    /// The whole-request limit of a held long-poll (`NodeTLSClient.longPollTimeout`):
+    /// the longest wait plus 10 s. Every other request keeps 25 s.
+    public static let longPollResourceTimeout: TimeInterval = Double(NodeSyncMailModeCodec.maximumDeltaWaitMilliseconds) / 1_000 + 10
     private let session: URLSession
+    /// A second session for long-polls only: a URLSession's resource timeout
+    /// can't be raised per request.
+    private let longPollSession: URLSession
+    /// A third for draft upload and held draft pieces (`NodeTLSClient.transferTimeout`).
+    private let transferSession: URLSession
     public override init() {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false; config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.timeoutIntervalForRequest = 20; config.timeoutIntervalForResource = 25
         session = URLSession(configuration: config, delegate: NodeRedirectBlocker.shared, delegateQueue: nil)
+        longPollSession = Self.longPollSession(from: config)
+        transferSession = Self.session(from: config, timeout: NodeTLSClient.transferTimeout)
         super.init()
     }
     public init(configuration: URLSessionConfiguration) {
@@ -206,12 +251,47 @@ public final class URLSessionNodeHTTPTransport: NSObject, NodeHTTPStreamingTrans
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 25
         session = URLSession(configuration: configuration, delegate: NodeRedirectBlocker.shared, delegateQueue: nil)
+        longPollSession = Self.longPollSession(from: configuration)
+        transferSession = Self.session(from: configuration, timeout: NodeTLSClient.transferTimeout)
         super.init()
     }
-    deinit { session.invalidateAndCancel() }
+    deinit {
+        session.invalidateAndCancel()
+        longPollSession.invalidateAndCancel()
+        transferSession.invalidateAndCancel()
+    }
+
+    private static func longPollSession(from configuration: URLSessionConfiguration) -> URLSession {
+        session(from: configuration, timeout: longPollResourceTimeout)
+    }
+
+    private static func session(from configuration: URLSessionConfiguration, timeout: TimeInterval) -> URLSession {
+        // swiftlint:disable:next force_cast
+        let copy = configuration.copy() as! URLSessionConfiguration
+        copy.timeoutIntervalForRequest = timeout
+        copy.timeoutIntervalForResource = timeout
+        return URLSession(configuration: copy, delegate: NodeRedirectBlocker.shared, delegateQueue: nil)
+    }
+
+    /// A draft upload or held draft piece (`NodeTLSClient.transferTimeout`).
+    static func usesTransferSession(_ request: URLRequest) -> Bool {
+        guard let method = request.httpMethod, let path = request.url?.path else { return false }
+        return NodeTLSClient.transferTimeout(method: method, path: path) != nil
+    }
+
+    /// A request `NodeTLSClient` gave a long-poll timeout (above the usual 20 s).
+    static func usesLongPollSession(_ request: URLRequest) -> Bool {
+        guard let method = request.httpMethod, let path = request.url?.path, let body = request.httpBody else { return false }
+        return NodeTLSClient.longPollTimeout(method: method, path: path, body: body) != nil
+    }
+
+    private func session(for request: URLRequest) -> URLSession {
+        if Self.usesLongPollSession(request) { return longPollSession }
+        return Self.usesTransferSession(request) ? transferSession : session
+    }
 
     public func send(_ request: URLRequest, maximumResponseBytes: Int, cancellation: NodeHTTPTransportRequestCancellation) async throws -> NodeHTTPResponse {
-        let operation = URLSessionDataTaskRequest(session: session, request: request, maximumResponseBytes: maximumResponseBytes)
+        let operation = URLSessionDataTaskRequest(session: session(for: request), request: request, maximumResponseBytes: maximumResponseBytes)
         cancellation.install { operation.cancel() }
         defer { cancellation.markCompleted() }
         return try await operation.run()
@@ -219,7 +299,7 @@ public final class URLSessionNodeHTTPTransport: NSObject, NodeHTTPStreamingTrans
 
     public func send(_ request: URLRequest, maximumResponseBytes: Int) async throws -> NodeHTTPResponse {
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await session(for: request).bytes(for: request)
             guard let http = response as? HTTPURLResponse, let url = http.url else { throw NodeSessionError.invalidValue }
             var body = Data(); body.reserveCapacity(min(maximumResponseBytes, 4096))
             for try await byte in bytes { guard body.count < maximumResponseBytes else { throw NodeSessionError.invalidValue }; body.append(byte) }
@@ -228,6 +308,7 @@ public final class URLSessionNodeHTTPTransport: NSObject, NodeHTTPStreamingTrans
             return NodeHTTPResponse(statusCode: http.statusCode, url: url, headers: headers, body: body)
         } catch is CancellationError { throw CancellationError() }
         catch let error as NodeSessionError { throw error }
+        catch where NodeSessionError.provesNotSent(error) { throw NodeSessionError.nodeUnreachable }
         catch { throw NodeSessionError.transportFailure }
     }
 
@@ -412,6 +493,9 @@ private final class URLSessionStreamBridge: @unchecked Sendable {
         } catch let error as NodeSessionError {
             finishMetadata(.failure(error))
             finishStream(throwing: error)
+        } catch where NodeSessionError.provesNotSent(error) {
+            finishMetadata(.failure(NodeSessionError.nodeUnreachable))
+            finishStream(throwing: NodeSessionError.nodeUnreachable)
         } catch {
             finishMetadata(.failure(NodeSessionError.transportFailure))
             finishStream(throwing: NodeSessionError.transportFailure)

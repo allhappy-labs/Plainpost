@@ -1,0 +1,164 @@
+{
+  "kind": "provider-failure-v1.vectors",
+  "schemaVersion": 1,
+  "description": "How a refused IMAP AUTHENTICATE XOAUTH2 is classified (Gmail's web-login alerts, spec A phase 4 P4-0). Input: whether the server sent the SASL error challenge first, and its tagged answer after the tag. Expect: the core's error (Go imap/wire xoauth2Failure: authentication drives token refresh and reauthorization, unavailable is retried) and the Swift error the deleted Swift IMAP client threw (kept as a record; the Swift reader went with that client in P4-g). Go reads it in Services/PlainpostGo/core/provider/imap/wire/xoauth2_vector_test.go (through a local peer).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "webalert-is-a-credential-refusal",
+      "doc": "Gmail wants the grant re-approved in a browser ([WEBALERT], no challenge): a durable credential refusal that drives reauthorization.",
+      "input": {
+        "challenged": false,
+        "response": "NO [WEBALERT https://accounts.google.com/signin/continue] Web login required. (Failure)"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "webalert-code-is-case-insensitive",
+      "doc": "The response code is read without regard to case.",
+      "input": {
+        "challenged": false,
+        "response": "NO [webalert https://accounts.google.com/signin/continue] Web login required."
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "alert-log-in-via-web-browser-is-a-credential-refusal",
+      "doc": "[ALERT] with Gmail's 'log in via your web browser' wording is the same durable refusal.",
+      "input": {
+        "challenged": false,
+        "response": "NO [ALERT] Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "web-browser-wording-without-a-code-is-a-credential-refusal",
+      "doc": "The wording alone, with no response code, is the same refusal.",
+      "input": {
+        "challenged": false,
+        "response": "NO Please log in via your web browser."
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "other-alert-is-temporary",
+      "doc": "Gmail sends its load refusals as [ALERT] too: any other [ALERT] without a challenge is temporary (no refresh, no reauthorization).",
+      "input": {
+        "challenged": false,
+        "response": "NO [ALERT] Too many simultaneous connections. (Failure)"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.throttled"
+      }
+    },
+    {
+      "id": "bandwidth-alert-is-temporary",
+      "doc": "A bandwidth-limit [ALERT] is temporary.",
+      "input": {
+        "challenged": false,
+        "response": "NO [ALERT] Account exceeded command or bandwidth limits. (Failure)"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.throttled"
+      }
+    },
+    {
+      "id": "bare-no-without-challenge-is-temporary",
+      "doc": "A NO with no code and no challenge is temporary.",
+      "input": {
+        "challenged": false,
+        "response": "NO Temporary server failure"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.throttled"
+      }
+    },
+    {
+      "id": "limit-code-wins-over-web-login-wording",
+      "doc": "[LIMIT] is a connection limit even beside the web-login wording.",
+      "input": {
+        "challenged": false,
+        "response": "NO [LIMIT] Too many simultaneous connections; log in via your web browser"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.connectionLimit"
+      }
+    },
+    {
+      "id": "authenticationfailed-without-challenge-is-a-credential-refusal",
+      "doc": "An RFC 5530 credential code is a credential refusal without the challenge.",
+      "input": {
+        "challenged": false,
+        "response": "NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "expired-without-challenge-is-a-credential-refusal",
+      "doc": "EXPIRED blames the token.",
+      "input": {
+        "challenged": false,
+        "response": "NO [EXPIRED] Token expired"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "alert-after-challenge-is-a-credential-refusal",
+      "doc": "After the SASL error challenge, an [ALERT] NO is the token's refusal.",
+      "input": {
+        "challenged": true,
+        "response": "NO [ALERT] Invalid credentials (Failure)"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "bare-no-after-challenge-is-a-credential-refusal",
+      "doc": "After the challenge, a bare NO is the token's refusal.",
+      "input": {
+        "challenged": true,
+        "response": "NO Invalid credentials (Failure)"
+      },
+      "expect": {
+        "core": "authentication",
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "inuse-after-challenge-is-a-connection-limit",
+      "doc": "[INUSE] stays a connection limit even after the challenge.",
+      "input": {
+        "challenged": true,
+        "response": "NO [INUSE] Mailbox in use, try again later"
+      },
+      "expect": {
+        "core": "unavailable",
+        "swift": "IMAPClientError.connectionLimit"
+      }
+    }
+  ]
+}

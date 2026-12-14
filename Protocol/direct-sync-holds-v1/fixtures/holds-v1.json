@@ -1,0 +1,1282 @@
+{
+  "kind": "direct-sync-holds-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A Direct IMAP sync honours the changes held for its account (client-runtime design 2.2 item 5, slice A3): each case shows one change as the router does before it leaves (ShowQueuedMailChange), settles or withdraws it as its state says, then commits each page as the device sync does (RecordMailboxGeneration, then CommitSyncPage); expect is the store after the change and after each page. Messages are 'msg-<ref>' with Message-ID <ref@example.test>. The folders default to INBOX, Archive (\\\\Archive), Trash (\\\\Trash) and Projects. Reader: core/store/sqlite TestVectorDirectSyncHolds (Go only: the Swift sync is gone).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "unsettled-archive-listed-again-stays-out",
+      "doc": "An archive that hasn't left yet (offline): a reconcile that still lists its INBOX copy leaves it out, and the membership it compares counts the held UID.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 41
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unsettled-archive-flags-of-its-old-copy-are-left-out",
+      "doc": "A flag sweep's flags for the held coordinate are left out: no membership comes back.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "flags": [
+              {
+                "uid": 41,
+                "flags": [
+                  "\\Seen",
+                  "\\Flagged"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "confirmed-archive-listed-again-stays-out",
+      "doc": "A confirmed archive the server's listing hasn't caught up with yet: the coordinate stays out (the mirror's rule).",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "confirmed"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 41
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "expunge-ends-the-hold-and-the-provider-copy-replaces-the-placeholder",
+      "doc": "The page that reports the held UID expunged ends its hold; the Archive copy then replaces the local placeholder.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "confirmed"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "removed": [
+              41
+            ]
+          },
+          {
+            "mailbox": "Archive",
+            "uidValidity": 9,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 5
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          },
+          {
+            "copies": {
+              "m1": [
+                "Archive 9 5"
+              ]
+            },
+            "held": [],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "after-confirmation-a-new-uid-shows",
+      "doc": "Once the change is confirmed only the coordinates it took out are held: the message listed in INBOX under a new UID (moved back by another client) shows.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "confirmed"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 60
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)",
+                "INBOX 7 60"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unsettled-change-keeps-its-message-out-under-a-new-uid",
+      "doc": "While the change hasn't settled, the message stays out of the mailbox it was taken from whatever UID lists it.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 60
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "uidvalidity-change-keeps-an-unsettled-change-out",
+      "doc": "INBOX's UIDVALIDITY changed before the change left: the old coordinate's hold ends with its generation, and the message listed under the new one stays out.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 8,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 3
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "uidvalidity-change-after-confirmation-shows-the-new-copy",
+      "doc": "After the change was confirmed, a new INBOX generation that lists the message shows it: nothing of the old generation is held.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "confirmed"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 8,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 3
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)",
+                "INBOX 8 3"
+              ]
+            },
+            "held": [],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "placeholder-survives-its-folders-uidvalidity-change",
+      "doc": "A change's local placeholder isn't the destination's old generation: it stays when that folder's UIDVALIDITY changes, while the old generation's copies go.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          },
+          {
+            "ref": "m2",
+            "copies": [
+              {
+                "path": "Archive",
+                "uidValidity": 9,
+                "uid": 7
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "Archive",
+            "uidValidity": 10
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ],
+            "m2": [
+              "Archive 9 7"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false,
+            "m2": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ],
+              "m2": []
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false,
+              "m2": false
+            },
+            "membership": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "gmail-archive-holds-only-the-inbox-copy",
+      "doc": "Gmail archives by dropping \\Inbox: only the INBOX coordinate is held; the All Mail copy keeps syncing (design 9).",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              },
+              {
+                "path": "[Gmail]/All Mail",
+                "uidValidity": 3,
+                "uid": 900
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "[Gmail]/All Mail",
+            "uidValidity": 3,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 900,
+                "flags": [
+                  "\\Seen"
+                ]
+              }
+            ]
+          },
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "folders": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "[Gmail]/All Mail",
+            "use": "\\All"
+          },
+          {
+            "path": "[Gmail]/Trash",
+            "use": "\\Trash"
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "[Gmail]/All Mail 3 900"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "[Gmail]/All Mail 3 900"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              900
+            ]
+          },
+          {
+            "copies": {
+              "m1": [
+                "[Gmail]/All Mail 3 900"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unsettled-star-shows-over-a-stale-read",
+      "doc": "A star that hasn't left shows over a read without it; the read that shows it ends the hold.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "flag",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "flags": [
+              {
+                "uid": 41,
+                "flags": [
+                  "\\Seen"
+                ]
+              }
+            ]
+          },
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "flags": [
+              {
+                "uid": 41,
+                "flags": [
+                  "\\Flagged",
+                  "\\Seen"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "INBOX 7 41"
+            ]
+          },
+          "held": [],
+          "heldStar": true,
+          "flagged": {
+            "m1": true
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "INBOX 7 41"
+              ]
+            },
+            "held": [],
+            "heldStar": true,
+            "flagged": {
+              "m1": true
+            },
+            "membership": [
+              41
+            ]
+          },
+          {
+            "copies": {
+              "m1": [
+                "INBOX 7 41"
+              ]
+            },
+            "held": [],
+            "heldStar": null,
+            "flagged": {
+              "m1": true
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unsettled-unflag-holds-against-a-stale-read",
+      "doc": "An unflag that hasn't left holds against a flagged read and its upsert; the read without the star ends the hold.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41,
+                "flags": [
+                  "\\Flagged"
+                ]
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "unflag",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 41,
+                "flags": [
+                  "\\Flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "flags": [
+              {
+                "uid": 41,
+                "flags": []
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "INBOX 7 41"
+            ]
+          },
+          "held": [],
+          "heldStar": false,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "INBOX 7 41"
+              ]
+            },
+            "held": [],
+            "heldStar": false,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          },
+          {
+            "copies": {
+              "m1": [
+                "INBOX 7 41"
+              ]
+            },
+            "held": [],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "withdrawn-change-holds-nothing",
+      "doc": "A change withdrawn without effect put its copy back and holds nothing: the next pass keeps it.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "withdrawn"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 41
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "INBOX 7 41"
+            ]
+          },
+          "held": [],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "INBOX 7 41"
+              ]
+            },
+            "held": [],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "other-mail-is-not-held",
+      "doc": "A page's other messages are written as always.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          },
+          {
+            "ref": "m2",
+            "copies": []
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 41
+              },
+              {
+                "message": "m2",
+                "uid": 42
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ],
+            "m2": []
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false,
+            "m2": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ],
+              "m2": [
+                "INBOX 7 42"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false,
+              "m2": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unsettled-delete-listed-again-stays-out",
+      "doc": "A delete (to Trash) that hasn't left: its INBOX copy stays out.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "INBOX",
+                "uidValidity": 7,
+                "uid": 41
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "delete",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 41
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Trash (local)"
+            ]
+          },
+          "held": [
+            "INBOX 7 41"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Trash (local)"
+              ]
+            },
+            "held": [
+              "INBOX 7 41"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              41
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unsettled-move-out-of-a-folder-holds-that-folder",
+      "doc": "A move out of a folder other than the Inbox holds that folder's coordinate.",
+      "input": {
+        "messages": [
+          {
+            "ref": "m1",
+            "copies": [
+              {
+                "path": "Projects",
+                "uidValidity": 4,
+                "uid": 12
+              }
+            ]
+          }
+        ],
+        "change": {
+          "message": "m1",
+          "intent": "move",
+          "folder": "Archive",
+          "state": "pending"
+        },
+        "passes": [
+          {
+            "mailbox": "Projects",
+            "uidValidity": 4,
+            "upserts": [
+              {
+                "message": "m1",
+                "uid": 12
+              }
+            ]
+          },
+          {
+            "mailbox": "INBOX",
+            "uidValidity": 7
+          }
+        ]
+      },
+      "expect": {
+        "shown": {
+          "copies": {
+            "m1": [
+              "Archive (local)"
+            ]
+          },
+          "held": [
+            "Projects 4 12"
+          ],
+          "heldStar": null,
+          "flagged": {
+            "m1": false
+          }
+        },
+        "passes": [
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [
+              "Projects 4 12"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": [
+              12
+            ]
+          },
+          {
+            "copies": {
+              "m1": [
+                "Archive (local)"
+              ]
+            },
+            "held": [
+              "Projects 4 12"
+            ],
+            "heldStar": null,
+            "flagged": {
+              "m1": false
+            },
+            "membership": []
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import Foundation
 import PlainpostAccountRuntime
 import PlainpostNodeTransport
 import SwiftUI
+import Combine
 
 @MainActor public final class CalendarEventEditorViewModel: ObservableObject {
     @Published public var draft: NodeCalendarEdit
@@ -40,8 +41,8 @@ import SwiftUI
         else { return "Choose a valid timezone." }
         let calendar = Calendar(identifier: .gregorian)
         guard draft.start.kind == draft.end.kind,
-            let start = CalendarWeekLayout.date(draft.start, calendar: calendar),
-            let end = CalendarWeekLayout.date(draft.end, calendar: calendar), end > start
+            let times = CalendarTimes.resolve(start: draft.start, end: draft.end, calendar: calendar),
+            times.end > times.start
         else { return "End must be after start." }
         return nil
     }
@@ -130,7 +131,7 @@ import SwiftUI
         do {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: event.start.timezone) ?? .current
-            guard let date = CalendarWeekLayout.date(event.start, calendar: calendar),
+            guard let date = CalendarTimes.instant(event.start, calendar: calendar),
                 let interval = CalendarWeekLayout.interval(containing: date, calendar: calendar)
             else { throw NodeCalendarError.invalidResponse }
             let formatter = ISO8601DateFormatter()

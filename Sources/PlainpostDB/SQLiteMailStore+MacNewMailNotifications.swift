@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import GRDB
 import PlainpostCore
+import PlainpostProtocolTypes
 
 public enum MacNewMailEventState: String, Equatable, Sendable {
     case awaitingRules = "awaiting_rules"
@@ -66,13 +67,14 @@ public enum MacNewMailDeliveryState: String, Equatable, Sendable {
 }
 
 public enum MacNewMailSuppressionReason: String, Equatable, Sendable {
-    case notificationsDisabled = "notifications_disabled"
     case authorizationDenied = "authorization_denied"
     case authorizationNotDetermined = "authorization_not_determined"
     case authorizationUnavailable = "authorization_unavailable"
     case messageUnavailable = "message_unavailable"
     case messageSeen = "message_seen"
     case pushDelivered = "push_delivered"
+    /// A Sync Node pushes this account's new mail to the device.
+    case pushProducer = "push_producer"
     case accountUnavailable = "account_unavailable"
 }
 
@@ -147,6 +149,13 @@ public extension SQLiteMailStore {
         set { newMailNotificationWindowStorage.value = newValue }
     }
 
+    /// How long an account's first ready alert waits for others to group with
+    /// it (five or fewer alert one by one, more as one summary). Events made
+    /// ready together (one sync or mirror pass) share their ready time and group
+    /// regardless; the window only joins passes that land within it. One
+    /// second keeps a lone new message's alert within about a second of ready.
+    static let macNewMailGroupingWindow: TimeInterval = 1
+
     func macNewMailEvents(accountID: AccountID) throws -> [MacNewMailEventRecord] {
         do {
             return try databasePool.read { database in
@@ -196,10 +205,15 @@ public extension SQLiteMailStore {
     ) throws {
         let orderedIDs = Array(Set(messageIDs)).sorted { $0.rawValue < $1.rawValue }
         guard !orderedIDs.isEmpty else { return }
+        // The policies and splits are the core's definitions (P6-u3), read inside the transaction below.
+        importDefinitionsBeforeUse()
         do {
             let changed = try databasePool.write { database in
                 var changed = false
                 let timestamp = now.timeIntervalSince1970
+                let policyReasons = try Self.inboxNotificationPolicyReasons(
+                    accountID: accountID, messageIDs: orderedIDs, now: now, database: database, reads: { try self.coreReads() }
+                )
                 for messageID in orderedIDs {
                     try database.execute(
                         sql: """
@@ -212,7 +226,8 @@ public extension SQLiteMailStore {
                         arguments: [timestamp, accountID.rawValue, messageID.rawValue, timestamp]
                     )
                     changed = changed || database.changesCount > 0
-                    let suppressed = suppressedIDs.contains(messageID)
+                    let reason = suppressedIDs.contains(messageID) ? "rule_suppressed" : policyReasons[messageID]
+                    let suppressed = reason != nil
                     try database.execute(
                         sql: """
                             UPDATE mac_new_mail_events
@@ -223,7 +238,7 @@ public extension SQLiteMailStore {
                         arguments: [
                             suppressed ? "suppressed" : "ready",
                             suppressed ? nil : timestamp,
-                            suppressed ? "rule_suppressed" : nil,
+                            reason,
                             timestamp,
                             accountID.rawValue,
                             messageID.rawValue,
@@ -242,6 +257,96 @@ public extension SQLiteMailStore {
         }
     }
 
+    // MARK: - Inbox notification policy (Settings › Inbox › Notifications)
+
+    /// v93: each account's Important / All / None, in the app DB, the one-time import's source until v117 dropped it
+    /// (CR-10). The policies are the core's definitions (phase 6 plan, decision 14; P6-u3). v117 also recreated the
+    /// v59 delivery and event tables empty without their key to `accounts`; an account's rows go with
+    /// `AccountJanitor`.
+    package func migrateInboxNotificationPolicy() throws {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v93-inbox-notification-policy", foreignKeyChecks: .immediate) { database in
+            try database.execute(sql: """
+                CREATE TABLE IF NOT EXISTS inbox_notification_policies (
+                    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+                    policy TEXT NOT NULL CHECK (policy IN ('important', 'all', 'none'))
+                )
+                """)
+        }
+        try migrator.migrate(databasePool)
+    }
+
+    /// The account's policy; no stored one means Important.
+    func inboxNotificationPolicy(accountID: AccountID) throws -> InboxNotificationPolicy {
+        Self.inboxNotificationPolicy(accountID: accountID, in: try definitions([.notificationPolicies]))
+    }
+
+    /// `SetNotificationPolicy`.
+    func setInboxNotificationPolicy(_ policy: InboxNotificationPolicy, accountID: AccountID) throws {
+        try writeDefinitions([.setNotificationPolicy(.init(
+            accountID: accountID.rawValue, policy: CoreAPIV1.SetNotificationPolicyPolicy(rawValue: policy.rawValue)
+        ))])
+    }
+
+    private static func inboxNotificationPolicy(
+        accountID: AccountID, in definitions: CoreAPIV1.DefinitionsResult
+    ) -> InboxNotificationPolicy {
+        (definitions.notificationPolicies ?? []).first { $0.accountID == accountID.rawValue }
+            .flatMap { InboxNotificationPolicy(rawValue: $0.policy.rawValue) } ?? .default
+    }
+
+    /// The account's policy read through the core attached to `database`'s connection (inside a transaction).
+    private static func inboxNotificationPolicy(accountID: AccountID, database: Database) throws -> InboxNotificationPolicy {
+        guard case .definitionsResult(let result) = try coreReads(attachedTo: database).call(
+            .definitions(.init(parts: [.notificationPolicies]))
+        ) else { throw CoreReadClient.ReadError.unexpectedResult }
+        return inboxNotificationPolicy(accountID: accountID, in: result)
+    }
+
+    /// The messages the account's policy keeps from alerting, with the terminal reason:
+    /// 'policy_none' for None; 'not_important' for Important when the message's split, from
+    /// its stored (rule) category and the split plan as they are now, isn't listed there.
+    private static func inboxNotificationPolicyReasons(
+        accountID: AccountID,
+        messageIDs: [MessageID],
+        now: Date,
+        database: Database,
+        reads: () throws -> CoreReadClient
+    ) throws -> [MessageID: String] {
+        switch try inboxNotificationPolicy(accountID: accountID, database: database) {
+        case .all:
+            return [:]
+        case .none:
+            return Dictionary(uniqueKeysWithValues: messageIDs.map { ($0, "policy_none") })
+        case .important:
+            // Without Smart Inbox there is no Important tab: everything alerts.
+            guard try smartInboxEnabled(in: database) else { return [:] }
+            // The splits as they are now, through the core's triage requests (P5-T2a).
+            let triage = try coreTriageContext(in: database, now: now, timeZone: .current)
+            let client = try reads()
+            let assignments = try inboxSplitAssignments(messageIDs: messageIDs, triage: triage, client: client)
+            var reasons: [MessageID: String] = [:]
+            for (messageID, assignment) in assignments where !assignment.shownInImportant {
+                reasons[messageID] = "not_important"
+            }
+            // The rules call many real people unknown (john1985@gmail.com), which a category
+            // split claims (Updates by default). A missed person is worse than an extra alert,
+            // so unknown mail a category split took still alerts; its tab doesn't change. A
+            // sender pin or a filter the user made does keep it quiet.
+            // The stored splits are the core's (P6-u3).
+            guard case .definitionsResult(let stored) = try client.call(.definitions(.init(parts: [.inboxSplits]))) else {
+                throw CoreReadClient.ReadError.unexpectedResult
+            }
+            let categorySplits = Set((stored.inboxSplits ?? []).map(\.split).filter { $0.source.kind == .category }
+                .map { InboxSplitID($0.id) })
+            let claimedByCategory = reasons.keys.filter { categorySplits.contains(assignments[$0]?.split ?? .important) }
+            for messageID in try unknownCategoryMessageIDs(claimedByCategory, triage: triage, client: client) {
+                reasons[messageID] = nil
+            }
+            return reasons
+        }
+    }
+
     func failMacNewMailRuleEvaluation(
         accountID: AccountID,
         messageIDs: [MessageID],
@@ -249,6 +354,8 @@ public extension SQLiteMailStore {
     ) throws {
         let orderedIDs = Array(Set(messageIDs)).sorted { $0.rawValue < $1.rawValue }
         guard !orderedIDs.isEmpty else { return }
+        // The policies and splits are the core's definitions (P6-u3), read inside the transaction below.
+        importDefinitionsBeforeUse()
         do {
             let changed = try databasePool.write { database in
                 var changed = false
@@ -342,7 +449,7 @@ public extension SQLiteMailStore {
                     sql: """
                         SELECT MIN(wake_at)
                         FROM (
-                            SELECT MIN(ready_at + 2) AS wake_at
+                            SELECT MIN(ready_at + ?) AS wake_at
                             FROM mac_new_mail_events
                             WHERE state = 'ready' AND expires_at > ?
                             UNION ALL
@@ -352,6 +459,7 @@ public extension SQLiteMailStore {
                         )
                         """,
                     arguments: [
+                        Self.macNewMailGroupingWindow,
                         now.timeIntervalSince1970,
                         now.timeIntervalSince1970,
                     ]
@@ -384,16 +492,16 @@ public extension SQLiteMailStore {
                         FROM mac_new_mail_events
                         WHERE state = 'ready' AND expires_at > ?
                         GROUP BY account_id
-                        HAVING first_ready_at + 2 <= ?
+                        HAVING first_ready_at + ? <= ?
                         ORDER BY first_ready_at, account_id
                         """,
-                    arguments: [timestamp, timestamp]
+                    arguments: [timestamp, Self.macNewMailGroupingWindow, timestamp]
                 )
                 var formedCount = 0
                 for accountRow in accountRows {
                     let accountID: String = accountRow["account_id"]
                     let firstReadyAt: Double = accountRow["first_ready_at"]
-                    let cutoff = firstReadyAt + 2
+                    let cutoff = firstReadyAt + Self.macNewMailGroupingWindow
                     let eventRows = try Row.fetchAll(
                         database,
                         sql: """
@@ -942,5 +1050,46 @@ public extension SQLiteMailStore {
         SHA256.hash(data: Data(value.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
+    }
+}
+
+// MARK: - New mail the core synced (P4-f1)
+
+public extension SQLiteMailStore {
+    /// Queues the local new-mail alerts for the Inbox arrivals the core's sync reported in its
+    /// change log (`newMail`, `newMailSuppressed`; decision 9): the core already applied the alert
+    /// window and the Direct rules inside its commit, so each one is queued and resolved at once,
+    /// a rule-silenced one as suppressed. Idempotent (a replay after a crash queues nothing twice).
+    /// Returns how many alerts it queued.
+    @discardableResult
+    func recordCoreNewMail(newMail: [MessageID], suppressed: [MessageID], now: Date = Date()) throws -> Int {
+        let all = Array(Set(newMail + suppressed))
+        guard !all.isEmpty else { return 0 }
+        struct Arrival { let accountID: AccountID; let at: Date }
+        // The core's MessageArrivals (P5-r1): each message's owner column and its latest Inbox copy's internal
+        // date, else its sent time.
+        let arrivals: [MessageID: Arrival] = try coreReads().messageArrivals(messageIDs: all).mapValues { found in
+            // The core checked the window against the provider's arrival; a clock a little
+            // ahead of this one must not drop the alert.
+            Arrival(accountID: found.accountID, at: min(found.arrivedAt ?? now, now))
+        }
+        var queued = 0
+        var byAccount: [AccountID: [MessageID]] = [:]
+        try databasePool.write { database in
+            for messageID in all {
+                guard let arrival = arrivals[messageID] else { continue }
+                byAccount[arrival.accountID, default: []].append(messageID)
+                if try Self.insertMacNewMailEvent(
+                    database: database, accountID: arrival.accountID, messageID: messageID,
+                    providerArrivalAt: arrival.at, now: now
+                ) { queued += 1 }
+            }
+        }
+        let silenced = Set(suppressed)
+        for (accountID, messageIDs) in byAccount {
+            try resolveMacNewMailEvents(accountID: accountID, messageIDs: messageIDs, suppressedIDs: silenced, now: now)
+        }
+        if queued > 0 { MailStoreChangeSignal.post(scope: .operations) }
+        return queued
     }
 }

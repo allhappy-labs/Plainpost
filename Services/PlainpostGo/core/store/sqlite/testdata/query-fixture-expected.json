@@ -1,0 +1,6359 @@
+{
+  "cases" : [
+    {
+      "name" : "page-inbox-all",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a23",
+          "threadID" : null
+        },
+        {
+          "accountID" : null,
+          "from" : "lee@example.com",
+          "fromDisplayName" : null,
+          "id" : "a20",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "legacy",
+          "sentAt" : 1700002000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No owner column",
+          "threadID" : "thr_t13"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "inbox",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "In the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "olga@example.com",
+          "fromDisplayName" : null,
+          "id" : "shared",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "shared",
+          "sentAt" : 1700000650,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Owned by A, filed in B",
+          "threadID" : "thr_s1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a6",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700000600,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released by a rule",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news@example.com",
+          "fromDisplayName" : null,
+          "id" : "b3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000350,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly news",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "dave@example.com",
+          "fromDisplayName" : "  ",
+          "id" : "a3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Odd values",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-n",
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "n",
+          "sentAt" : 1700000260,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node two",
+          "threadID" : "thr_n2"
+        },
+        {
+          "accountID" : "acc-n",
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "n",
+          "sentAt" : 1700000160,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node one",
+          "threadID" : "thr_n1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "smartConfidence" : 0.75,
+          "smartPriority" : "high",
+          "smartRequiresAction" : true,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "No thread, no date",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-all",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 16
+    },
+    {
+      "name" : "unread-inbox-all",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 11
+    },
+    {
+      "name" : "page-inbox-all-limit-3",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 3,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a23",
+          "threadID" : null
+        },
+        {
+          "accountID" : null,
+          "from" : "lee@example.com",
+          "fromDisplayName" : null,
+          "id" : "a20",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "legacy",
+          "sentAt" : 1700002000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No owner column",
+          "threadID" : "thr_t13"
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-all-limit-3",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 3,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 16
+    },
+    {
+      "name" : "unread-inbox-all-limit-3",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 3,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 11
+    },
+    {
+      "name" : "page-inbox-all-limit-0",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 0,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-all-limit-0",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 0,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 16
+    },
+    {
+      "name" : "unread-inbox-all-limit-0",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 0,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 11
+    },
+    {
+      "name" : "page-inbox-lowercase-path",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "inbox",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a23",
+          "threadID" : null
+        },
+        {
+          "accountID" : null,
+          "from" : "lee@example.com",
+          "fromDisplayName" : null,
+          "id" : "a20",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "legacy",
+          "sentAt" : 1700002000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No owner column",
+          "threadID" : "thr_t13"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "inbox",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "In the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "olga@example.com",
+          "fromDisplayName" : null,
+          "id" : "shared",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "shared",
+          "sentAt" : 1700000650,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Owned by A, filed in B",
+          "threadID" : "thr_s1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a6",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700000600,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released by a rule",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news@example.com",
+          "fromDisplayName" : null,
+          "id" : "b3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000350,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly news",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "dave@example.com",
+          "fromDisplayName" : "  ",
+          "id" : "a3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Odd values",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-n",
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "n",
+          "sentAt" : 1700000260,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node two",
+          "threadID" : "thr_n2"
+        },
+        {
+          "accountID" : "acc-n",
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "n",
+          "sentAt" : 1700000160,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node one",
+          "threadID" : "thr_n1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "smartConfidence" : 0.75,
+          "smartPriority" : "high",
+          "smartRequiresAction" : true,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "No thread, no date",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-lowercase-path",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "inbox",
+        "query" : ""
+      },
+      "result" : 16
+    },
+    {
+      "name" : "unread-inbox-lowercase-path",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "inbox",
+        "query" : ""
+      },
+      "result" : 11
+    },
+    {
+      "name" : "page-inbox-a",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-a"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a23",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "inbox",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "In the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a6",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700000600,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released by a rule",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "dave@example.com",
+          "fromDisplayName" : "  ",
+          "id" : "a3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Odd values",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "smartConfidence" : 0.75,
+          "smartPriority" : "high",
+          "smartRequiresAction" : true,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "No thread, no date",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-a",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-a"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 10
+    },
+    {
+      "name" : "unread-inbox-a",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-a"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 6
+    },
+    {
+      "name" : "page-inbox-b",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@example.com",
+          "fromDisplayName" : null,
+          "id" : "b3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000350,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly news",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-b",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 2
+    },
+    {
+      "name" : "unread-inbox-b",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 1
+    },
+    {
+      "name" : "page-inbox-a-b",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b",
+            "acc-a"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a23",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "inbox",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "In the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a6",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700000600,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released by a rule",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news@example.com",
+          "fromDisplayName" : null,
+          "id" : "b3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000350,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly news",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "dave@example.com",
+          "fromDisplayName" : "  ",
+          "id" : "a3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Odd values",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "smartConfidence" : 0.75,
+          "smartPriority" : "high",
+          "smartRequiresAction" : true,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "No thread, no date",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-a-b",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b",
+            "acc-a"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 12
+    },
+    {
+      "name" : "unread-inbox-a-b",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b",
+            "acc-a"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 7
+    },
+    {
+      "name" : "page-inbox-n",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-n"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-n",
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "n",
+          "sentAt" : 1700000260,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node two",
+          "threadID" : "thr_n2"
+        },
+        {
+          "accountID" : "acc-n",
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "n",
+          "sentAt" : 1700000160,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node one",
+          "threadID" : "thr_n1"
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-n",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-n"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 2
+    },
+    {
+      "name" : "unread-inbox-n",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-n"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 2
+    },
+    {
+      "name" : "page-inbox-none",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : [
+
+      ]
+    },
+    {
+      "name" : "count-inbox-none",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 0
+    },
+    {
+      "name" : "unread-inbox-none",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : ""
+      },
+      "result" : 0
+    },
+    {
+      "name" : "page-inbox-search-escaped",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "  invoice 42_% "
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-search-escaped",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "  invoice 42_% "
+      },
+      "result" : 1
+    },
+    {
+      "name" : "unread-inbox-search-escaped",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "  invoice 42_% "
+      },
+      "result" : 0
+    },
+    {
+      "name" : "page-inbox-search-name",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "carol"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-search-name",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "carol"
+      },
+      "result" : 1
+    },
+    {
+      "name" : "unread-inbox-search-name",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "carol"
+      },
+      "result" : 1
+    },
+    {
+      "name" : "page-inbox-search-lunch",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "lunch"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1"
+        }
+      ]
+    },
+    {
+      "name" : "count-inbox-search-lunch",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "lunch"
+      },
+      "result" : 2
+    },
+    {
+      "name" : "unread-inbox-search-lunch",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "INBOX",
+        "query" : "lunch"
+      },
+      "result" : 1
+    },
+    {
+      "name" : "page-archive-all",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "Archive",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "sent",
+          "sentAt" : 1700001900,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent mail alone",
+          "threadID" : "thr_t7"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001500,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived, but its thread is in the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived newest",
+          "threadID" : "thr_t5"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001250,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived older",
+          "threadID" : "thr_t5"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a5",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "skip",
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Skipped by a rule",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-n",
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "n",
+          "sentAt" : 1700000360,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node archived",
+          "threadID" : "thr_n3"
+        }
+      ]
+    },
+    {
+      "name" : "count-archive-all",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "Archive",
+        "query" : ""
+      },
+      "result" : 6
+    },
+    {
+      "name" : "unread-archive-all",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "Archive",
+        "query" : ""
+      },
+      "result" : 2
+    },
+    {
+      "name" : "page-sent-path-all",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "Sent",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "sent",
+          "sentAt" : 1700001900,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent mail alone",
+          "threadID" : "thr_t7"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a18",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "sent",
+          "sentAt" : 1700001800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent and on the server",
+          "threadID" : "thr_t12"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a17",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "sending",
+          "sentAt" : 1700001700,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Still sending",
+          "threadID" : "thr_t11"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "fwd",
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "FWD: Lunch Plans",
+          "threadID" : "thr_uid_3"
+        },
+        {
+          "accountID" : "acc-n",
+          "from" : "n@example.com",
+          "fromDisplayName" : null,
+          "id" : "n4",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "n",
+          "sentAt" : 1700000460,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Node sent",
+          "threadID" : "thr_n4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        }
+      ]
+    },
+    {
+      "name" : "count-sent-path-all",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "Sent",
+        "query" : ""
+      },
+      "result" : 6
+    },
+    {
+      "name" : "unread-sent-path-all",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "Sent",
+        "query" : ""
+      },
+      "result" : 0
+    },
+    {
+      "name" : "page-gmail-all-mail-b",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "[Gmail]\/All Mail",
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@example.com",
+          "fromDisplayName" : null,
+          "id" : "b3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000350,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly news",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "count-gmail-all-mail-b",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "[Gmail]\/All Mail",
+        "query" : ""
+      },
+      "result" : 2
+    },
+    {
+      "name" : "unread-gmail-all-mail-b",
+      "op" : "unreadConversationCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 1,
+        "limit" : 50,
+        "path" : "[Gmail]\/All Mail",
+        "query" : ""
+      },
+      "result" : 1
+    },
+    {
+      "name" : "folder-a-inbox",
+      "op" : "mailboxPage",
+      "query" : {
+        "accountID" : "acc-a",
+        "accounts" : {
+
+        },
+        "kind" : 2,
+        "limit" : 50,
+        "path" : "INBOX"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a23",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "inbox",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "In the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a6",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700000600,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released by a rule",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "dave@example.com",
+          "fromDisplayName" : "  ",
+          "id" : "a3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Odd values",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "smartConfidence" : 0.75,
+          "smartPriority" : "high",
+          "smartRequiresAction" : true,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "No thread, no date",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "folder-a-inbox-limit-1",
+      "op" : "mailboxPage",
+      "query" : {
+        "accountID" : "acc-a",
+        "accounts" : {
+
+        },
+        "kind" : 2,
+        "limit" : 1,
+        "path" : "INBOX"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "folder-a-inbox-lowercase",
+      "op" : "mailboxPage",
+      "query" : {
+        "accountID" : "acc-a",
+        "accounts" : {
+
+        },
+        "kind" : 2,
+        "limit" : 50,
+        "path" : "inbox"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a22",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ned@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Same time as a23",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "inbox",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "In the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a6",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700000600,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released by a rule",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "dave@example.com",
+          "fromDisplayName" : "  ",
+          "id" : "a3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Odd values",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "smartConfidence" : 0.75,
+          "smartPriority" : "high",
+          "smartRequiresAction" : true,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "No thread, no date",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "name" : "folder-a-archive",
+      "op" : "mailboxPage",
+      "query" : {
+        "accountID" : "acc-a",
+        "accounts" : {
+
+        },
+        "kind" : 2,
+        "limit" : 50,
+        "path" : "Archive"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "sent",
+          "sentAt" : 1700001900,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent mail alone",
+          "threadID" : "thr_t7"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001500,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived, but its thread is in the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived newest",
+          "threadID" : "thr_t5"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001250,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived older",
+          "threadID" : "thr_t5"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a5",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "skip",
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Skipped by a rule",
+          "threadID" : "thr_t3"
+        }
+      ]
+    },
+    {
+      "name" : "folder-a-missing",
+      "op" : "mailboxPage",
+      "query" : {
+        "accountID" : "acc-a",
+        "accounts" : {
+
+        },
+        "kind" : 2,
+        "limit" : 50,
+        "path" : "Nope"
+      },
+      "result" : [
+
+      ]
+    },
+    {
+      "name" : "folder-b-all-mail",
+      "op" : "mailboxPage",
+      "query" : {
+        "accountID" : "acc-b",
+        "accounts" : {
+
+        },
+        "kind" : 2,
+        "limit" : 50,
+        "path" : "[Gmail]\/All Mail"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@example.com",
+          "fromDisplayName" : null,
+          "id" : "b3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000350,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly news",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "folder-b-inbox",
+      "op" : "mailboxPage",
+      "query" : {
+        "accountID" : "acc-b",
+        "accounts" : {
+
+        },
+        "kind" : 2,
+        "limit" : 50,
+        "path" : "INBOX"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@example.com",
+          "fromDisplayName" : null,
+          "id" : "b3",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000350,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "low",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly news",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "flagged-all",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 3,
+        "limit" : 50
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001250,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived older",
+          "threadID" : "thr_t5"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "billing@example.com",
+          "fromDisplayName" : "Billing",
+          "id" : "a9",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : true,
+          "labels" : [
+            "Bills",
+            "Paid"
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "Your invoice",
+          "sentAt" : 1700000900,
+          "smartCategory" : "receipt",
+          "smartConfidence" : 0.5,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Invoice 42_% due",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "flagged-b",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 3,
+        "limit" : 50
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "flagged-none",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+
+        },
+        "kind" : 3,
+        "limit" : 50
+      },
+      "result" : [
+
+      ]
+    },
+    {
+      "name" : "sent-all",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "sent",
+          "sentAt" : 1700001900,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent mail alone",
+          "threadID" : "thr_t7"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a18",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "sent",
+          "sentAt" : 1700001800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent and on the server",
+          "threadID" : "thr_t12"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "fwd",
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "FWD: Lunch Plans",
+          "threadID" : "thr_uid_3"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "b@example.com",
+          "fromDisplayName" : null,
+          "id" : "b2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "[Gmail]\/Sent Mail",
+          "preview" : "hey",
+          "sentAt" : 1700000250,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        }
+      ]
+    },
+    {
+      "name" : "sent-count-all",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : 5
+    },
+    {
+      "name" : "sent-a",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-a"
+          ]
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "sent",
+          "sentAt" : 1700001900,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent mail alone",
+          "threadID" : "thr_t7"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a18",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "sent",
+          "sentAt" : 1700001800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent and on the server",
+          "threadID" : "thr_t12"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "fwd",
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "FWD: Lunch Plans",
+          "threadID" : "thr_uid_3"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        }
+      ]
+    },
+    {
+      "name" : "sent-count-a",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-a"
+          ]
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : 4
+    },
+    {
+      "name" : "sent-b",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "b@example.com",
+          "fromDisplayName" : null,
+          "id" : "b2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "[Gmail]\/Sent Mail",
+          "preview" : "hey",
+          "sentAt" : 1700000250,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "sent-count-b",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-b"
+          ]
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : 1
+    },
+    {
+      "name" : "sent-n",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-n"
+          ]
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : [
+
+      ]
+    },
+    {
+      "name" : "sent-count-n",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "ids" : [
+            "acc-n"
+          ]
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : 0
+    },
+    {
+      "name" : "sent-all-search",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : "hello"
+      },
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "b@example.com",
+          "fromDisplayName" : null,
+          "id" : "b2",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "[Gmail]\/Sent Mail",
+          "preview" : "hey",
+          "sentAt" : 1700000250,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "name" : "sent-count-all-search",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+          "all" : true
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : "hello"
+      },
+      "result" : 1
+    },
+    {
+      "name" : "sent-none",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : [
+
+      ]
+    },
+    {
+      "name" : "sent-count-none",
+      "op" : "mailboxCount",
+      "query" : {
+        "accounts" : {
+
+        },
+        "kind" : 4,
+        "limit" : 50,
+        "query" : ""
+      },
+      "result" : 0
+    },
+    {
+      "name" : "done-a-b",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+
+        },
+        "done" : [
+          {
+            "accountID" : "acc-a",
+            "archive" : "Archive",
+            "excluded" : [
+              "INBOX",
+              "Junk",
+              "Trash"
+            ],
+            "sent" : "Sent"
+          },
+          {
+            "accountID" : "acc-b",
+            "archive" : "[Gmail]\/All Mail",
+            "excluded" : [
+              "INBOX"
+            ],
+            "sent" : "[Gmail]\/Sent Mail"
+          }
+        ],
+        "kind" : 5,
+        "limit" : 50
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived newest",
+          "threadID" : "thr_t5"
+        }
+      ]
+    },
+    {
+      "name" : "done-a-no-sent",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+
+        },
+        "done" : [
+          {
+            "accountID" : "acc-a",
+            "archive" : "Archive",
+            "excluded" : [
+
+            ],
+            "sent" : null
+          }
+        ],
+        "kind" : 5,
+        "limit" : 50
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "sent",
+          "sentAt" : 1700001900,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sent mail alone",
+          "threadID" : "thr_t7"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "kim@example.com",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001500,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived, but its thread is in the Inbox",
+          "threadID" : "thr_t6"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived newest",
+          "threadID" : "thr_t5"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "frank@example.com",
+          "fromDisplayName" : null,
+          "id" : "a5",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "skip",
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Skipped by a rule",
+          "threadID" : "thr_t3"
+        }
+      ]
+    },
+    {
+      "name" : "done-a-limit-1",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+
+        },
+        "done" : [
+          {
+            "accountID" : "acc-a",
+            "archive" : "Archive",
+            "excluded" : [
+              "INBOX",
+              "Junk",
+              "Trash"
+            ],
+            "sent" : "Sent"
+          }
+        ],
+        "kind" : 5,
+        "limit" : 1
+      },
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "jill@example.com",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700001300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived newest",
+          "threadID" : "thr_t5"
+        }
+      ]
+    },
+    {
+      "name" : "done-empty",
+      "op" : "mailboxPage",
+      "query" : {
+        "accounts" : {
+
+        },
+        "done" : [
+
+        ],
+        "kind" : 5,
+        "limit" : 50
+      },
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-a",
+      "name" : "folder-unread-acc-a",
+      "op" : "folderUnreadCounts",
+      "result" : {
+        "Archive" : 1,
+        "INBOX" : 6,
+        "Sent" : 0
+      }
+    },
+    {
+      "accountID" : "acc-b",
+      "name" : "folder-unread-acc-b",
+      "op" : "folderUnreadCounts",
+      "result" : {
+        "[Gmail]\/All Mail" : 1,
+        "[Gmail]\/Sent Mail" : 0,
+        "INBOX" : 1,
+        "Work" : 1,
+        "WORK" : 1
+      }
+    },
+    {
+      "accountID" : "acc-n",
+      "name" : "folder-unread-acc-n",
+      "op" : "folderUnreadCounts",
+      "result" : {
+        "Archive" : 1,
+        "INBOX" : 41,
+        "Sent" : 0
+      }
+    },
+    {
+      "accountID" : "acc-x",
+      "name" : "folder-unread-acc-x",
+      "op" : "folderUnreadCounts",
+      "result" : {
+
+      }
+    },
+    {
+      "accounts" : {
+        "all" : true
+      },
+      "limit" : 100,
+      "name" : "mailboxes-all",
+      "op" : "mailboxes",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "id" : "mbx-a-archive",
+          "isSelectable" : true,
+          "name" : "Archive",
+          "path" : "Archive",
+          "specialUse" : "\\Archive"
+        },
+        {
+          "accountID" : "acc-a",
+          "id" : "mbx-a-inbox",
+          "isSelectable" : true,
+          "name" : "Inbox",
+          "path" : "INBOX",
+          "specialUse" : "\\Inbox"
+        },
+        {
+          "accountID" : "acc-a",
+          "id" : "mbx-a-sent",
+          "isSelectable" : true,
+          "name" : "Sent",
+          "path" : "Sent",
+          "specialUse" : "\\Sent"
+        },
+        {
+          "accountID" : "acc-b",
+          "id" : "mbx-b-gmail",
+          "isSelectable" : false,
+          "name" : "[Gmail]",
+          "path" : "[Gmail]",
+          "specialUse" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "id" : "mbx-b-inbox",
+          "isSelectable" : true,
+          "name" : "Inbox",
+          "path" : "INBOX",
+          "specialUse" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "id" : "mbx-b-sent",
+          "isSelectable" : true,
+          "name" : "Sent Mail",
+          "path" : "[Gmail]\/Sent Mail",
+          "specialUse" : "\\Sent"
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "ids" : [
+          "acc-b"
+        ]
+      },
+      "limit" : 100,
+      "name" : "mailboxes-b",
+      "op" : "mailboxes",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "id" : "mbx-b-gmail",
+          "isSelectable" : false,
+          "name" : "[Gmail]",
+          "path" : "[Gmail]",
+          "specialUse" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "id" : "mbx-b-inbox",
+          "isSelectable" : true,
+          "name" : "Inbox",
+          "path" : "INBOX",
+          "specialUse" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "id" : "mbx-b-sent",
+          "isSelectable" : true,
+          "name" : "Sent Mail",
+          "path" : "[Gmail]\/Sent Mail",
+          "specialUse" : "\\Sent"
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : true
+      },
+      "limit" : 2,
+      "name" : "mailboxes-all-limit-2",
+      "op" : "mailboxes",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "id" : "mbx-a-archive",
+          "isSelectable" : true,
+          "name" : "Archive",
+          "path" : "Archive",
+          "specialUse" : "\\Archive"
+        },
+        {
+          "accountID" : "acc-a",
+          "id" : "mbx-a-inbox",
+          "isSelectable" : true,
+          "name" : "Inbox",
+          "path" : "INBOX",
+          "specialUse" : "\\Inbox"
+        }
+      ]
+    },
+    {
+      "accounts" : {
+
+      },
+      "limit" : 100,
+      "name" : "mailboxes-none",
+      "op" : "mailboxes",
+      "result" : [
+
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : true
+      },
+      "limit" : 0,
+      "name" : "mailboxes-all-limit-0",
+      "op" : "mailboxes",
+      "result" : [
+
+      ]
+    },
+    {
+      "messageID" : "a1",
+      "name" : "thread-detail-a1-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Plan body",
+          "bodyHTML" : "<p>Plan<\/p>",
+          "cc" : [
+
+          ],
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : "https:\/\/u.example.com\/x",
+            "mailto" : "mailto:u@example.com",
+            "oneClick" : true
+          },
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "references" : [
+
+          ],
+          "replyTo" : "alice-reply@example.com",
+          "rfcMessageID" : "<a1@x>",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "subject" : "Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "a@example.com",
+            "bob@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Reply body",
+          "bodyHTML" : null,
+          "cc" : [
+            "carol@example.com"
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "inReplyTo" : "<a1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : null,
+            "mailto" : null,
+            "oneClick" : false
+          },
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "references" : [
+            "<a1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<a2@x>",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "alice@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a1",
+      "name" : "thread-detail-a1-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Plan body",
+          "bodyHTML" : "<p>Plan<\/p>",
+          "cc" : [
+
+          ],
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : "https:\/\/u.example.com\/x",
+            "mailto" : "mailto:u@example.com",
+            "oneClick" : true
+          },
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "references" : [
+
+          ],
+          "replyTo" : "alice-reply@example.com",
+          "rfcMessageID" : "<a1@x>",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "subject" : "Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "a@example.com",
+            "bob@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Reply body",
+          "bodyHTML" : null,
+          "cc" : [
+            "carol@example.com"
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "inReplyTo" : "<a1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : null,
+            "mailto" : null,
+            "oneClick" : false
+          },
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "references" : [
+            "<a1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<a2@x>",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "alice@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a1",
+      "name" : "thread-detail-a1-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a2",
+      "name" : "thread-detail-a2-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Plan body",
+          "bodyHTML" : "<p>Plan<\/p>",
+          "cc" : [
+
+          ],
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : "https:\/\/u.example.com\/x",
+            "mailto" : "mailto:u@example.com",
+            "oneClick" : true
+          },
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "references" : [
+
+          ],
+          "replyTo" : "alice-reply@example.com",
+          "rfcMessageID" : "<a1@x>",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "subject" : "Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "a@example.com",
+            "bob@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Reply body",
+          "bodyHTML" : null,
+          "cc" : [
+            "carol@example.com"
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "inReplyTo" : "<a1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : null,
+            "mailto" : null,
+            "oneClick" : false
+          },
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "references" : [
+            "<a1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<a2@x>",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "alice@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a2",
+      "name" : "thread-detail-a2-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Plan body",
+          "bodyHTML" : "<p>Plan<\/p>",
+          "cc" : [
+
+          ],
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : "https:\/\/u.example.com\/x",
+            "mailto" : "mailto:u@example.com",
+            "oneClick" : true
+          },
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "references" : [
+
+          ],
+          "replyTo" : "alice-reply@example.com",
+          "rfcMessageID" : "<a1@x>",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "subject" : "Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "a@example.com",
+            "bob@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Reply body",
+          "bodyHTML" : null,
+          "cc" : [
+            "carol@example.com"
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "inReplyTo" : "<a1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : null,
+            "mailto" : null,
+            "oneClick" : false
+          },
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "references" : [
+            "<a1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<a2@x>",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "alice@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a2",
+      "name" : "thread-detail-a2-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a3",
+      "name" : "thread-detail-a3-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "odd",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "dave@example.com",
+          "fromDisplayName" : null,
+          "id" : "a3",
+          "inReplyTo" : "<x@y>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "references" : [
+
+          ],
+          "replyTo" : "r@example.com",
+          "rfcMessageID" : null,
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "subject" : "Odd values",
+          "threadID" : "thr_t2",
+          "to" : [
+            "x@example.com",
+            "",
+            "y@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a3",
+      "name" : "thread-detail-a3-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "odd",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "dave@example.com",
+          "fromDisplayName" : null,
+          "id" : "a3",
+          "inReplyTo" : "<x@y>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "odd",
+          "references" : [
+
+          ],
+          "replyTo" : "r@example.com",
+          "rfcMessageID" : null,
+          "sentAt" : 1700000300,
+          "smartCategory" : "unknown",
+          "subject" : "Odd values",
+          "threadID" : "thr_t2",
+          "to" : [
+            "x@example.com",
+            "",
+            "y@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a3",
+      "name" : "thread-detail-a3-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a4",
+      "name" : "thread-detail-a4-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "none",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "subject" : "No thread, no date",
+          "threadID" : null,
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a4",
+      "name" : "thread-detail-a4-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "none",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "subject" : "No thread, no date",
+          "threadID" : null,
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a4",
+      "name" : "thread-detail-a4-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a10",
+      "name" : "thread-detail-a10-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "lunch?",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "yes",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a10",
+      "name" : "thread-detail-a10-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "lunch?",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "yes",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a10",
+      "name" : "thread-detail-a10-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a11",
+      "name" : "thread-detail-a11-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "lunch?",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "yes",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a11",
+      "name" : "thread-detail-a11-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "lunch?",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "yes",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a11",
+      "name" : "thread-detail-a11-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a12",
+      "name" : "thread-detail-a12-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "lunch?",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "yes",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "fwd",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "Sent",
+          "preview" : "fwd",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "subject" : "FWD: Lunch Plans",
+          "threadID" : "thr_uid_3",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a12",
+      "name" : "thread-detail-a12-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "lunch?",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch?",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001000,
+          "smartCategory" : "personal",
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_1",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "yes",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "ivan@example.com",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "yes",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "subject" : "lunch plans",
+          "threadID" : "thr_uid_2",
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "fwd",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "Sent",
+          "preview" : "fwd",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "subject" : "FWD: Lunch Plans",
+          "threadID" : "thr_uid_3",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a12",
+      "name" : "thread-detail-a12-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a20",
+      "name" : "thread-detail-a20-all",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a20",
+      "name" : "thread-detail-a20-a",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a20",
+      "name" : "thread-detail-a20-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a21",
+      "name" : "thread-detail-a21-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "orphan",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "mia@example.com",
+          "fromDisplayName" : null,
+          "id" : "a21",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "orphan",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700002100,
+          "smartCategory" : "personal",
+          "subject" : "No membership",
+          "threadID" : "thr_t8",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "a21",
+      "name" : "thread-detail-a21-a",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "orphan",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "mia@example.com",
+          "fromDisplayName" : null,
+          "id" : "a21",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "orphan",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700002100,
+          "smartCategory" : "personal",
+          "subject" : "No membership",
+          "threadID" : "thr_t8",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "a21",
+      "name" : "thread-detail-a21-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "shared",
+      "name" : "thread-detail-shared-all",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "shared",
+      "name" : "thread-detail-shared-a",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "shared",
+      "name" : "thread-detail-shared-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "b2",
+      "name" : "thread-detail-b2-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Hi there",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<b1@x>",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "subject" : "Hello",
+          "threadID" : "thr_b1",
+          "to" : [
+            "b@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Hey",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "b@example.com",
+          "fromDisplayName" : null,
+          "id" : "b2",
+          "inReplyTo" : "<b1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "[Gmail]\/Sent Mail",
+          "preview" : "hey",
+          "references" : [
+            "<b1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<b2@x>",
+          "sentAt" : 1700000250,
+          "smartCategory" : "personal",
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1",
+          "to" : [
+            "carol@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "b2",
+      "name" : "thread-detail-b2-a",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "b2",
+      "name" : "thread-detail-b2-b",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Hi there",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<b1@x>",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "subject" : "Hello",
+          "threadID" : "thr_b1",
+          "to" : [
+            "b@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Hey",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "b@example.com",
+          "fromDisplayName" : null,
+          "id" : "b2",
+          "inReplyTo" : "<b1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "[Gmail]\/Sent Mail",
+          "preview" : "hey",
+          "references" : [
+            "<b1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<b2@x>",
+          "sentAt" : 1700000250,
+          "smartCategory" : "personal",
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1",
+          "to" : [
+            "carol@example.com"
+          ]
+        }
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "n1",
+      "name" : "thread-detail-n1-all",
+      "op" : "threadDetail",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "n",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "pat@example.com",
+          "fromDisplayName" : null,
+          "id" : "n1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "n",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700000160,
+          "smartCategory" : "personal",
+          "subject" : "Node one",
+          "threadID" : "thr_n1",
+          "to" : [
+
+          ]
+        }
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "n1",
+      "name" : "thread-detail-n1-a",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "n1",
+      "name" : "thread-detail-n1-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "zzz",
+      "name" : "thread-detail-zzz-all",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "all" : true
+      }
+    },
+    {
+      "messageID" : "zzz",
+      "name" : "thread-detail-zzz-a",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-a"
+        ]
+      }
+    },
+    {
+      "messageID" : "zzz",
+      "name" : "thread-detail-zzz-b",
+      "op" : "threadDetail",
+      "result" : [
+
+      ],
+      "scope" : {
+        "ids" : [
+          "acc-b"
+        ]
+      }
+    },
+    {
+      "messageID" : "a1",
+      "name" : "summary-a1",
+      "op" : "messageSummary",
+      "result" : {
+        "bcc" : [
+          "secret@example.com"
+        ],
+        "body" : "Plan body",
+        "bodyHTML" : "<p>Plan<\/p>",
+        "cc" : [
+
+        ],
+        "from" : "alice@example.com",
+        "fromDisplayName" : "Alice",
+        "id" : "a1",
+        "inReplyTo" : null,
+        "isDeleted" : false,
+        "isFlagged" : false,
+        "isSeen" : false,
+        "labels" : [
+          "Work"
+        ],
+        "listUnsubscribe" : {
+          "httpsURL" : "https:\/\/u.example.com\/x",
+          "mailto" : "mailto:u@example.com",
+          "oneClick" : true
+        },
+        "mailboxPath" : "INBOX",
+        "preview" : "Here is the plan",
+        "references" : [
+
+        ],
+        "replyTo" : "alice-reply@example.com",
+        "rfcMessageID" : "<a1@x>",
+        "sentAt" : 1700000100,
+        "smartCategory" : "personal",
+        "subject" : "Project plan",
+        "threadID" : "thr_t1",
+        "to" : [
+          "a@example.com",
+          "bob@example.com"
+        ]
+      }
+    },
+    {
+      "messageID" : "a2",
+      "name" : "summary-a2",
+      "op" : "messageSummary",
+      "result" : {
+        "bcc" : [
+
+        ],
+        "body" : "Reply body",
+        "bodyHTML" : null,
+        "cc" : [
+          "carol@example.com"
+        ],
+        "from" : "a@example.com",
+        "fromDisplayName" : null,
+        "id" : "a2",
+        "inReplyTo" : "<a1@x>",
+        "isDeleted" : false,
+        "isFlagged" : false,
+        "isSeen" : true,
+        "labels" : [
+
+        ],
+        "listUnsubscribe" : {
+          "httpsURL" : null,
+          "mailto" : null,
+          "oneClick" : false
+        },
+        "mailboxPath" : "Sent",
+        "preview" : "Sounds good",
+        "references" : [
+          "<a1@x>"
+        ],
+        "replyTo" : null,
+        "rfcMessageID" : "<a2@x>",
+        "sentAt" : 1700000200,
+        "smartCategory" : "personal",
+        "subject" : "Re: Project plan",
+        "threadID" : "thr_t1",
+        "to" : [
+          "alice@example.com"
+        ]
+      }
+    },
+    {
+      "messageID" : "a3",
+      "name" : "summary-a3",
+      "op" : "messageSummary",
+      "result" : {
+        "bcc" : [
+
+        ],
+        "body" : "odd",
+        "bodyHTML" : null,
+        "cc" : [
+
+        ],
+        "from" : "dave@example.com",
+        "fromDisplayName" : null,
+        "id" : "a3",
+        "inReplyTo" : "<x@y>",
+        "isDeleted" : false,
+        "isFlagged" : false,
+        "isSeen" : true,
+        "labels" : [
+
+        ],
+        "listUnsubscribe" : null,
+        "mailboxPath" : "INBOX",
+        "preview" : "odd",
+        "references" : [
+
+        ],
+        "replyTo" : "r@example.com",
+        "rfcMessageID" : null,
+        "sentAt" : 1700000300,
+        "smartCategory" : "unknown",
+        "subject" : "Odd values",
+        "threadID" : "thr_t2",
+        "to" : [
+          "x@example.com",
+          "",
+          "y@example.com"
+        ]
+      }
+    },
+    {
+      "messageID" : "b2",
+      "name" : "summary-b2",
+      "op" : "messageSummary",
+      "result" : {
+        "bcc" : [
+          "boss@example.com"
+        ],
+        "body" : "Hey",
+        "bodyHTML" : null,
+        "cc" : [
+
+        ],
+        "from" : "b@example.com",
+        "fromDisplayName" : null,
+        "id" : "b2",
+        "inReplyTo" : "<b1@x>",
+        "isDeleted" : false,
+        "isFlagged" : false,
+        "isSeen" : true,
+        "labels" : [
+
+        ],
+        "listUnsubscribe" : null,
+        "mailboxPath" : "[Gmail]\/Sent Mail",
+        "preview" : "hey",
+        "references" : [
+          "<b1@x>"
+        ],
+        "replyTo" : null,
+        "rfcMessageID" : "<b2@x>",
+        "sentAt" : 1700000250,
+        "smartCategory" : "personal",
+        "subject" : "Re: Hello",
+        "threadID" : "thr_b1",
+        "to" : [
+          "carol@example.com"
+        ]
+      }
+    },
+    {
+      "messageID" : "zzz",
+      "name" : "summary-zzz",
+      "op" : "messageSummary",
+      "result" : null
+    },
+    {
+      "ids" : [
+        "a2",
+        "a1",
+        "a4",
+        "zzz",
+        "a7"
+      ],
+      "name" : "summaries-ids",
+      "op" : "messageSummaries",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "none",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "erin@example.com",
+          "fromDisplayName" : null,
+          "id" : "a4",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "none",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : null,
+          "smartCategory" : "notification",
+          "subject" : "No thread, no date",
+          "threadID" : null,
+          "to" : [
+
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Plan body",
+          "bodyHTML" : "<p>Plan<\/p>",
+          "cc" : [
+
+          ],
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : "https:\/\/u.example.com\/x",
+            "mailto" : "mailto:u@example.com",
+            "oneClick" : true
+          },
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "references" : [
+
+          ],
+          "replyTo" : "alice-reply@example.com",
+          "rfcMessageID" : "<a1@x>",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "subject" : "Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "a@example.com",
+            "bob@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Reply body",
+          "bodyHTML" : null,
+          "cc" : [
+            "carol@example.com"
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "inReplyTo" : "<a1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : null,
+            "mailto" : null,
+            "oneClick" : false
+          },
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "references" : [
+            "<a1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<a2@x>",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "alice@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "gone",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "gina@example.com",
+          "fromDisplayName" : null,
+          "id" : "a7",
+          "inReplyTo" : null,
+          "isDeleted" : true,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "gone",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : null,
+          "sentAt" : 1700000700,
+          "smartCategory" : "personal",
+          "subject" : "Deleted",
+          "threadID" : "thr_t9",
+          "to" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-a",
+      "name" : "thread-messages-thr_t1-acc-a",
+      "op" : "threadMessages",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Plan body",
+          "bodyHTML" : "<p>Plan<\/p>",
+          "cc" : [
+
+          ],
+          "from" : "alice@example.com",
+          "fromDisplayName" : "Alice",
+          "id" : "a1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+            "Work"
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : "https:\/\/u.example.com\/x",
+            "mailto" : "mailto:u@example.com",
+            "oneClick" : true
+          },
+          "mailboxPath" : "INBOX",
+          "preview" : "Here is the plan",
+          "references" : [
+
+          ],
+          "replyTo" : "alice-reply@example.com",
+          "rfcMessageID" : "<a1@x>",
+          "sentAt" : 1700000100,
+          "smartCategory" : "personal",
+          "subject" : "Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "a@example.com",
+            "bob@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Reply body",
+          "bodyHTML" : null,
+          "cc" : [
+            "carol@example.com"
+          ],
+          "from" : "a@example.com",
+          "fromDisplayName" : null,
+          "id" : "a2",
+          "inReplyTo" : "<a1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : {
+            "httpsURL" : null,
+            "mailto" : null,
+            "oneClick" : false
+          },
+          "mailboxPath" : "Sent",
+          "preview" : "Sounds good",
+          "references" : [
+            "<a1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<a2@x>",
+          "sentAt" : 1700000200,
+          "smartCategory" : "personal",
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1",
+          "to" : [
+            "alice@example.com"
+          ]
+        }
+      ],
+      "threadID" : "thr_t1"
+    },
+    {
+      "accountID" : "acc-b",
+      "name" : "thread-messages-thr_t1-acc-b",
+      "op" : "threadMessages",
+      "result" : [
+
+      ],
+      "threadID" : "thr_t1"
+    },
+    {
+      "accountID" : "acc-b",
+      "name" : "thread-messages-thr_b1-acc-b",
+      "op" : "threadMessages",
+      "result" : [
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Hi there",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "carol@example.com",
+          "fromDisplayName" : "Carol",
+          "id" : "b1",
+          "inReplyTo" : null,
+          "isDeleted" : false,
+          "isFlagged" : true,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "references" : [
+
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<b1@x>",
+          "sentAt" : 1700000150,
+          "smartCategory" : "personal",
+          "subject" : "Hello",
+          "threadID" : "thr_b1",
+          "to" : [
+            "b@example.com"
+          ]
+        },
+        {
+          "bcc" : [
+
+          ],
+          "body" : "Hey",
+          "bodyHTML" : null,
+          "cc" : [
+
+          ],
+          "from" : "b@example.com",
+          "fromDisplayName" : null,
+          "id" : "b2",
+          "inReplyTo" : "<b1@x>",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "listUnsubscribe" : null,
+          "mailboxPath" : "[Gmail]\/Sent Mail",
+          "preview" : "hey",
+          "references" : [
+            "<b1@x>"
+          ],
+          "replyTo" : null,
+          "rfcMessageID" : "<b2@x>",
+          "sentAt" : 1700000250,
+          "smartCategory" : "personal",
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1",
+          "to" : [
+            "carol@example.com"
+          ]
+        }
+      ],
+      "threadID" : "thr_b1"
+    },
+    {
+      "accountID" : "acc-a",
+      "name" : "legacy-inbox-ids-lunch plans",
+      "op" : "legacyInboxIDs",
+      "result" : [
+        "a10",
+        "a11"
+      ],
+      "subject" : "lunch plans"
+    },
+    {
+      "accountID" : "acc-a",
+      "name" : "legacy-inbox-ids-Lunch Plans",
+      "op" : "legacyInboxIDs",
+      "result" : [
+
+      ],
+      "subject" : "Lunch Plans"
+    },
+    {
+      "accountID" : "acc-a",
+      "name" : "legacy-inbox-ids-nothing",
+      "op" : "legacyInboxIDs",
+      "result" : [
+
+      ],
+      "subject" : "nothing"
+    },
+    {
+      "messageID" : "a1",
+      "name" : "message-account-a1",
+      "op" : "messageAccountID",
+      "result" : "acc-a"
+    },
+    {
+      "messageID" : "a20",
+      "name" : "message-account-a20",
+      "op" : "messageAccountID",
+      "result" : "acc-a"
+    },
+    {
+      "messageID" : "a21",
+      "name" : "message-account-a21",
+      "op" : "messageAccountID",
+      "result" : "acc-a"
+    },
+    {
+      "messageID" : "shared",
+      "name" : "message-account-shared",
+      "op" : "messageAccountID",
+      "result" : "acc-b"
+    },
+    {
+      "messageID" : "zzz",
+      "name" : "message-account-zzz",
+      "op" : "messageAccountID",
+      "result" : null
+    },
+    {
+      "name" : "thread-thr_t1",
+      "op" : "thread",
+      "result" : {
+        "accountID" : "acc-a",
+        "id" : "thr_t1",
+        "participantEmails" : [
+          "alice@example.com",
+          "a@example.com"
+        ],
+        "subjectNormalized" : "project plan"
+      },
+      "threadID" : "thr_t1"
+    },
+    {
+      "name" : "thread-thr_t8",
+      "op" : "thread",
+      "result" : {
+        "accountID" : "acc-a",
+        "id" : "thr_t8",
+        "participantEmails" : [
+
+        ],
+        "subjectNormalized" : "orphan"
+      },
+      "threadID" : "thr_t8"
+    },
+    {
+      "name" : "thread-zzz",
+      "op" : "thread",
+      "result" : null,
+      "threadID" : "zzz"
+    },
+    {
+      "messageID" : "a1",
+      "name" : "attachments-a1",
+      "op" : "attachments",
+      "result" : [
+        {
+          "byteCount" : 5,
+          "contentID" : null,
+          "filename" : "plan.pdf",
+          "mimeType" : "application\/pdf",
+          "partPath" : "2",
+          "sha256" : "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        },
+        {
+          "byteCount" : 3,
+          "contentID" : "<logo@x>",
+          "filename" : "logo.png",
+          "mimeType" : null,
+          "partPath" : "3.1",
+          "sha256" : "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        }
+      ]
+    },
+    {
+      "messageID" : "a2",
+      "name" : "attachments-a2",
+      "op" : "attachments",
+      "result" : [
+
+      ]
+    },
+    {
+      "error" : "validationFailed(\"Local database operation failed: The operation couldn’t be completed. (PlainpostCore.PlainpostError error 1.)\")",
+      "messageID" : "a9",
+      "name" : "attachments-a9",
+      "op" : "attachments"
+    }
+  ],
+  "comment" : "Generated by Tests\/PlainpostUITests\/CoreStoreQueryFixtureTests.swift; do not edit.",
+  "sentMailboxes" : [
+    {
+      "accountID" : "acc-a",
+      "path" : "Sent"
+    },
+    {
+      "accountID" : "acc-b",
+      "path" : "[Gmail]\/Sent Mail"
+    },
+    {
+      "accountID" : "acc-n",
+      "path" : "Sent"
+    }
+  ]
+}

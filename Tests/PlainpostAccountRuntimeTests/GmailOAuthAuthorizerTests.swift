@@ -1,13 +1,34 @@
 import CryptoKit
 import XCTest
+import PlainpostAccounts
 import PlainpostCore
 @testable import PlainpostAccountRuntime
 
 @MainActor
 final class GmailOAuthAuthorizerTests: XCTestCase {
-    func testAuthorizationURLRequestsOnlyMailScopeWithPKCEAndMailLoopbackPath() throws {
+    /// Decision 15: a new sign-in asks mail and calendar; Sign in again the mail scope with include_granted_scopes;
+    /// Connect Google Calendar (SPEC-H 8.1) the calendar scopes alone, without it; the Node's mail consent mail alone.
+    func testEachConsentAsksItsScopes() throws {
+        let cases: [(GoogleOAuthConsent, String, String?)] = [
+            (.newSignIn, "https://mail.google.com/ https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events", nil),
+            (.calendar, "https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events", nil),
+            (.signInAgain, "https://mail.google.com/", "true"),
+            (.nodeMail, "https://mail.google.com/", nil),
+        ]
+        for (consent, scope, include) in cases {
+            let url = GmailOAuthAuthorizer.authorizationURL(clientID: "id", redirectURI: "http://127.0.0.1:1/oauth/mail/google",
+                                                            state: "s", verifier: "v", loginHint: "ada@example.test", consent: consent)
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            XCTAssertEqual(query.filter { $0.name == "scope" }.map(\.value), [scope], "\(consent)")
+            XCTAssertEqual(query.first { $0.name == "include_granted_scopes" }?.value, include, "\(consent)")
+            XCTAssertEqual(GmailOAuthAuthorizer.scopes(consent), consent.scopes)
+        }
+    }
+
+    func testAuthorizationURLRequestsMailScopeWithPKCEAndMailLoopbackPath() throws {
         let url = GmailOAuthAuthorizer.authorizationURL(clientID: "123-desktop.apps.googleusercontent.com",
-            redirectURI: "http://127.0.0.1:53123/oauth/mail/google", state: "s", verifier: String(repeating: "v", count: 43), loginHint: "ada@example.test")
+            redirectURI: "http://127.0.0.1:53123/oauth/mail/google", state: "s", verifier: String(repeating: "v", count: 43), loginHint: "ada@example.test",
+            consent: .nodeMail)
         let items = Dictionary(uniqueKeysWithValues: try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems).map { ($0.name, $0.value ?? "") })
         XCTAssertEqual(items["scope"], "https://mail.google.com/")
         XCTAssertEqual(items["code_challenge_method"], "S256")
@@ -24,7 +45,7 @@ final class GmailOAuthAuthorizerTests: XCTestCase {
 
     func testPlusAddressedLoginHintIsPercentEncoded() throws {
         let url = GmailOAuthAuthorizer.authorizationURL(clientID: "id", redirectURI: "http://127.0.0.1:1/oauth/mail/google",
-                                                        state: "s", verifier: "v", loginHint: "ada+mail@example.test")
+                                                        state: "s", verifier: "v", loginHint: "ada+mail@example.test", consent: .newSignIn)
         XCTAssertTrue(url.absoluteString.contains("login_hint=ada%2Bmail@example.test"), url.absoluteString)
     }
 
@@ -57,7 +78,7 @@ final class GmailOAuthAuthorizerTests: XCTestCase {
         let authorizer = GmailOAuthAuthorizer(clientID: "123-desktop.apps.googleusercontent.com", timeout: 30) { url in
             opened.urls.append(url); return true
         }
-        let authorizing = Task { try await authorizer.authorize(loginHint: "ada@example.test") }
+        let authorizing = Task { try await authorizer.authorize(loginHint: "ada@example.test", consent: .newSignIn) }
         let url = try await waitForOpenedURL { opened.urls.first }
         let items = Dictionary(uniqueKeysWithValues: try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems).map { ($0.name, $0.value ?? "") })
         let redirect = try XCTUnwrap(items["redirect_uri"])
@@ -83,7 +104,7 @@ final class GmailOAuthAuthorizerTests: XCTestCase {
     func testDenialTimeoutCancelAndInvalidConfiguration() async throws {
         let opened = OpenedMailURLs()
         let denied = GmailOAuthAuthorizer(clientID: "desktop-client", timeout: 30) { url in opened.urls.append(url); return true }
-        let denying = Task { try await denied.authorize(loginHint: "ada@example.test") }
+        let denying = Task { try await denied.authorize(loginHint: "ada@example.test", consent: .newSignIn) }
         let url = try await waitForOpenedURL { opened.urls.first }
         let items = Dictionary(uniqueKeysWithValues: try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems).map { ($0.name, $0.value ?? "") })
         let redirect = try XCTUnwrap(items["redirect_uri"])
@@ -91,25 +112,25 @@ final class GmailOAuthAuthorizerTests: XCTestCase {
         do { _ = try await denying.value; XCTFail("denial returned") } catch { XCTAssertEqual(error as? GmailOAuthAuthorizer.Error, .denied) }
 
         let timed = GmailOAuthAuthorizer(clientID: "desktop-client", timeout: 0.3) { _ in true }
-        do { _ = try await timed.authorize(loginHint: "ada@example.test"); XCTFail("timeout returned") } catch {
+        do { _ = try await timed.authorize(loginHint: "ada@example.test", consent: .newSignIn); XCTFail("timeout returned") } catch {
             XCTAssertEqual(error as? GmailOAuthAuthorizer.Error, .timedOut)
         }
 
         opened.urls = []
         let cancelled = GmailOAuthAuthorizer(clientID: "desktop-client", timeout: 30) { url in opened.urls.append(url); return true }
-        let cancelling = Task { try await cancelled.authorize(loginHint: "ada@example.test") }
+        let cancelling = Task { try await cancelled.authorize(loginHint: "ada@example.test", consent: .newSignIn) }
         _ = try await waitForOpenedURL { opened.urls.first }
         cancelled.cancel()
         do { _ = try await cancelling.value; XCTFail("cancel returned") } catch { XCTAssertEqual(error as? GmailOAuthAuthorizer.Error, .cancelled) }
 
         for (client, hint) in [("", "ada@example.test"), ("bad client", "ada@example.test"), ("desktop-client", ""), ("desktop-client", "a b")] {
             let invalid = GmailOAuthAuthorizer(clientID: client, timeout: 30) { _ in XCTFail("opened a browser"); return true }
-            do { _ = try await invalid.authorize(loginHint: hint); XCTFail("invalid configuration started") } catch {
+            do { _ = try await invalid.authorize(loginHint: hint, consent: .newSignIn); XCTFail("invalid configuration started") } catch {
                 XCTAssertEqual(error as? GmailOAuthAuthorizer.Error, .invalidConfiguration)
             }
         }
         let unopenable = GmailOAuthAuthorizer(clientID: "desktop-client", timeout: 30) { _ in false }
-        do { _ = try await unopenable.authorize(loginHint: "ada@example.test"); XCTFail("unopenable browser started") } catch {
+        do { _ = try await unopenable.authorize(loginHint: "ada@example.test", consent: .newSignIn); XCTFail("unopenable browser started") } catch {
             XCTAssertEqual(error as? GmailOAuthAuthorizer.Error, .cannotStart)
         }
     }

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/threading-v1/vectors.schema.json",
+  "title": "threading-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Header fields are raw header values as they appear on the wire; a missing field means the header is absent. gmailMessageID/gmailThreadID are the X-GM-MSGID/X-GM-THRID FETCH values, present exactly when the provider is gmail. Node-mirror fixtures supply providerThreadID as raw X-GM-THRID or a gm2. identity; the device keeps header grouping for gm2. IDs.",
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "headerValue": { "type": "string", "minLength": 1, "maxLength": 998, "pattern": "^[^\\r\\n]*$" },
+    "gmailID": { "type": "string", "pattern": "^[1-9][0-9]{0,19}$" },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "subject", "from", "date"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "messageID": { "$ref": "#/$defs/headerValue" },
+        "inReplyTo": { "$ref": "#/$defs/headerValue" },
+        "references": { "$ref": "#/$defs/headerValue" },
+        "subject": { "$ref": "#/$defs/headerValue" },
+        "from": { "$ref": "#/$defs/headerValue" },
+        "date": { "$ref": "#/$defs/headerValue" },
+        "gmailMessageID": { "$ref": "#/$defs/gmailID" },
+        "gmailThreadID": { "$ref": "#/$defs/gmailID" },
+        "providerThreadID": { "type": "string", "pattern": "^(?:[1-9][0-9]{0,19}|gm2\\.[0-9a-f]{40})$" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "messages"],
+      "properties": {
+        "provider": { "enum": ["gmail", "icloud", "generic"] },
+        "messages": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/message" } }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threads"],
+      "properties": {
+        "threads": {
+          "$comment": "Each thread lists its message keys in input order; threads are ordered by their first message.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/key" } }
+        }
+      }
+    }
+  }
+}

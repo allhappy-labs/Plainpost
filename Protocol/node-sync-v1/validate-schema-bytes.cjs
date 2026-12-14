@@ -11,8 +11,8 @@ const expectedFamilyNames = [
   "attachmentRequest", "attachmentResult", "deltaPage", "deltaRequest",
   "googleProvisionRequest", "googleProvisionResult",
   "mailboxAssignmentsRequest", "mailboxAssignmentsResult", "messageRequest",
-  "messageResult", "mutationResult", "problem", "searchPage",
-  "searchRequest", "snapshotPage", "snapshotRequest", "statusRequest",
+  "messageResult", "mutationResult", "problem",
+  "searchPageV2", "searchRequestV2", "snapshotPage", "snapshotRequest", "statusRequest",
   "statusResult",
 ];
 const expectedFamilyKinds = {
@@ -28,8 +28,8 @@ const expectedFamilyKinds = {
   messageResult: "node-sync.message-result.v1",
   mutationResult: "node-sync.mutation-result.v1",
   problem: "node-sync.problem.v1",
-  searchPage: "node-sync.search-page.v1",
-  searchRequest: "node-sync.search-request.v1",
+  searchPageV2: "node-sync.search-page.v2",
+  searchRequestV2: "node-sync.search-request.v2",
   snapshotPage: "node-sync.snapshot-page.v1",
   snapshotRequest: "node-sync.snapshot-request.v1",
   statusRequest: "node-sync.status-request.v1",
@@ -57,7 +57,7 @@ const noncanonicalSignature = {
 };
 const validSearch = {
   after: "",
-  kind: "node-sync.search-request.v1",
+  kind: "node-sync.search-request.v2",
   limit: 200,
   logicalMailboxIDs: [],
   query: "q".repeat(4096)
@@ -136,7 +136,7 @@ try {
   fileSystem.writeFileSync(familyPositive, familyAtLimit);
   fileSystem.writeFileSync(familyNegative, familyOverLimit);
   const mutatedFamily = JSON.parse(protocolVectors.families.messageResult);
-  mutatedFamily.kind = expectedFamilyKinds.searchPage;
+  mutatedFamily.kind = expectedFamilyKinds.searchPageV2;
   fileSystem.writeFileSync(familyKindMutation, JSON.stringify(mutatedFamily));
   const problemPaths = protocolVectors.problems.map((raw, index) => {
     const filename = path.join(directory, `problem-${index}.json`);

@@ -1,0 +1,3384 @@
+{
+  "family": "node-client-v1",
+  "file": "mirror-pass-v1.json",
+  "description": "Node mirror passes over a scripted Node, captured from Swift's NodeMailMirror over FakeNodeMailServer (P6-v1). Kind scenario {setup {accounts [node|fallback|null for Direct] (acc-<i> bound to logical mailbox A, B; default [node]), listed [account indices the Node lists], pageSize (default 50), window (the iPhone's recentMessageLimit; absent: the whole history), pinWire (default false: also pin request bodies and the cursor's value), pinConversationKeys (default false: also pin each stored message's conversationKey)}, steps}. The mirror's clock (its now) is the scenario's origin; receivedAtSeconds are seconds from it. The Node's messages are named by ref (its Node message ID); each is in account 0's mailbox unless it says account; its RFC Message-ID is <ref@example.test> unless given; memberships are [path, uidValidity, uid, flags]. Step ops: addMessage {ref, memberships, account?, rfcMessageID?, noRfcMessageID? (the Node has none), subject?, receivedAtSeconds?, publish? (default true: an upsert change), inReplyTo?, references?, threadID? (default t-<ref>), omitBodies? (pages carry it without its bodies, so it commits pending hydration), conversationKey? (the key the Node sends, node-sync-v1 message.conversationKey; default: the Node's own conversation-key-v1 key of its headers, a local key hashing the Node account 00112233-4455-6677-8899-aabbccddeeff)}; setMemberships {ref, memberships}; removeMembership {ref, path}; tombstone {ref}; touch {ref}; epochReset {account?}; baselineComplete {account?}; staleDelta; resetAccount {account?} (the next continued delta read names the account in resetAccounts and leaves out its changes so far, as the Node does once the account joins the cursor's scope or its folders change, issue #84; a client that doesn't name delta_account_reset.v1 is answered stale_cursor); staleSnapshot; hideCoordinates {ref, hidden?}; unfittable {ref}; snapshotByteBudget {bytes|null}; failRoute {prefix, problem, times?}; nodeHealthy {value}; listedAccounts {accounts}; flip {account?, mode}; window {limit (the account's new window, #105: Keep on this device changed; null keeps it whole on this windowed device); needs a setup window}; mailboxPages {value} (the Node lists mail_mailbox_pages.v1 and serves POST /v1/mail/mailbox-page; default off: an older Node); pageOlder {path, account?} (scroll past the window, phase 2: one paging step of the account's folder, Mirror.PageOlder) -> result {loaded, exhausted, unsupported, closed} or {error}, each with edge (the Node message the folder's next page starts below, null when there is nothing to page) and failed (the folder's last step failed); pass -> result {committed, removed, bootstrapped, complete, hasMore, identityMismatches, coordinateConflicts, skipped} or {error: nodeSyncClient.<error> | nodeSyncClient.problem.<category>[.<reason>] | nodeSession.<error> | store.<error>}; hydrate {limit} -> {hydrated} or {error}. Observations per step: result?, requests (the Node requests of the step, in order; one that never reached the Node carries ' (unreachable)'), bodies (pinWire only: each request that carried a body, in order, {request, body as JSON}), commits (what each mirror commit handed the writer, in order: {node (the Node message ID), notification {kind: watermark (a first bootstrap's message: it only moves the new-mail watermark) | candidate (a fresh arrival after the bootstrap, or a re-bootstrap's message once the bootstrap was ever complete; arrivalSeconds is its provider arrival, from the origin) | ineligible}, hydration (pending|complete|failed), threadID (the Node's thread ID as providerThreadID), inReplyTo (the first In-Reply-To), references}; whether a candidate alerts is the store's decision, not pinned here), mirror {messages (every stored message by RFC Message-ID: node link, memberships 'path|uidValidity|uid', row mailbox, seen, deleted, labels, subject, and under pinConversationKeys the stored conversationKey or null), bootstrap per account {complete, reconcileState} or null, cursor (a delta cursor is saved), cursorValue (pinWire only: {deltaCursor, revision, complete} or null)}. Reader: core/nodeclient/mirror TestVectorMirrorPass (Go, P6-m), the one mirror since the Swift one was retired. The requests (and pinned bodies) follow the Go mirror: since MR-P4 a pass reads the deltas a second time only when it read a snapshot page, so 25 steps lost their second 'POST /v1/mail/deltas'; no other observation changed. No case is pending.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "first-pass-bootstraps",
+      "doc": "The first pass lists the accounts, snapshots each one and records the delta cursor; the first bootstrap never notifies (testFirstBootstrapNeverNotifiesEvenFreshMail).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pinWire": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                [
+                  "seen"
+                ]
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "deltas-after-bootstrap",
+      "doc": "After the bootstrap new messages arrive as deltas, each read by its own message request, and each is committed as a new-mail candidate with its arrival, the Archive one too: the mirror's disposition doesn't look at the mailbox; whether a candidate alerts (fresh, INBOX) is the store's rule (testNotificationsOnlyForFreshInboxDeltasAfterBootstrap), not pinned here.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pinWire": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "Archive",
+                7,
+                3,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "seen-flag-follows-the-node",
+      "doc": "A membership's seen flag sets the row's seen state, and an upsert that drops it clears it.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "setMemberships",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                [
+                  "seen"
+                ]
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "setMemberships",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stale-delta-cursor-remirrors-without-duplicates",
+      "doc": "testStaleDeltaCursorTriggersFullRemirrorWithoutDuplicates.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pinWire": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "n1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "rfcMessageID": "<a@example.test>"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "staleDelta"
+          },
+          {
+            "op": "addMessage",
+            "ref": "n2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "rfcMessageID": "<b@example.test>"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "removals-tombstones-and-omissions",
+      "doc": "testRemovalsTombstonesAndOmissions: omission alone never removes; a lost last membership and a tombstone do.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "Archive",
+                7,
+                9,
+                []
+              ],
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "hideCoordinates",
+            "ref": "m3"
+          },
+          {
+            "op": "touch",
+            "ref": "m3"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "hideCoordinates",
+            "ref": "m3",
+            "hidden": false
+          },
+          {
+            "op": "removeMembership",
+            "ref": "m1",
+            "path": "INBOX"
+          },
+          {
+            "op": "removeMembership",
+            "ref": "m2",
+            "path": "INBOX"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "tombstone",
+            "ref": "m3"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "uidvalidity-change-rekeys-after-the-new-baseline",
+      "doc": "testUIDValidityChangeReKeysMembershipsOnlyAfterTheNewBaseline.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "epochReset"
+          },
+          {
+            "op": "setMemberships",
+            "ref": "m1",
+            "memberships": []
+          },
+          {
+            "op": "removeMembership",
+            "ref": "m1",
+            "path": "INBOX"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "setMemberships",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                8,
+                10,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "baselineComplete"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-accounts-stay-separated",
+      "doc": "testTwoAccountsOnOneNodeStaySeparated: each account mirrors only its own logical mailbox.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node",
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "a1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "b1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "account": 1
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a-direct-account-is-never-written",
+      "doc": "testMirrorNeverWritesIntoADirectAccount.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node",
+            null
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "a1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "b1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "account": 1
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a-fallback-account-is-never-written",
+      "doc": "testFallbackAccountIsNeverWrittenAndItsHydrationPauses.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "a1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "missing-rfc-message-id-uses-the-coordinate-id",
+      "doc": "testMissingRFCMessageIDUsesTheCoordinateDerivedIDThatMatchesDirectSync.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "noRfcMessageID": true
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-mirrors-only-the-newest",
+      "doc": "testAWindowMirrorsOnlyTheNewestMessages: a window of 3 keeps the 3 newest of 6.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "window": 3
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "addMessage",
+            "ref": "m6",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                6,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 360
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-ignores-a-change-to-an-old-message",
+      "doc": "testAChangeToAnOldMessageOutsideTheWindowAddsNothing.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "window": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "touch",
+            "ref": "m1"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "no-window-mirrors-the-whole-history",
+      "doc": "testNoWindowMirrorsTheWholeHistory, over pages of 2.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "snapshot-of-exactly-one-page",
+      "doc": "testSnapshotOfExactlyOnePageEndsOnTheEmptyCursorWithoutRefetching.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "changes-during-bootstrap-are-replayed",
+      "doc": "testChangesDuringBootstrapAreReplayed: a change published while the snapshot pages is applied after it.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stale-snapshot-restarts-the-bootstrap",
+      "doc": "A stale snapshot cursor restarts that account's snapshot.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "staleSnapshot"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "an-unavailable-node-fails-the-pass",
+      "doc": "A Node that answers 503 to the deltas twice (the client retries a 503 once) fails the pass; the next one recovers.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "failRoute",
+            "prefix": "/v1/mail/deltas",
+            "problem": "unavailable",
+            "times": 2
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "an-unreachable-node-fails-the-pass",
+      "doc": "An unreachable Node fails the pass before anything is written.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "an-unlisted-account-waits",
+      "doc": "An account the Node doesn't list yet isn't bootstrapped; once listed it is (testLoopDoesNotSpinOnAConflictingMessageOrAnUnlistedAccount).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node",
+            "node"
+          ],
+          "listed": [
+            0
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "b1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "account": 1
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "listedAccounts",
+            "accounts": [
+              0,
+              1
+            ]
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "flip-to-fallback-stops-writes",
+      "doc": "After the account flips to fallback a pass writes nothing for it.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "flip",
+            "mode": "fallback"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "reconnect-mirrors-what-changed-during-fallback",
+      "doc": "testReconnectOneAccountAtATimeStillMirrorsWhatChangedDuringFallback, one account.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "flip",
+            "mode": "fallback"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "removeMembership",
+            "ref": "m1",
+            "path": "INBOX"
+          },
+          {
+            "op": "flip",
+            "mode": "node"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "hydration-of-an-unfittable-body",
+      "doc": "A message the Node can't fit in any page (makeUnfittable) is skipped, never committed, and leaves nothing to hydrate; the bootstrap stays incomplete.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "unfittable",
+            "ref": "m1"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "hydrate",
+            "limit": 5
+          },
+          {
+            "op": "hydrate",
+            "limit": 5
+          }
+        ]
+      }
+    },
+    {
+      "id": "thread-headers-are-kept",
+      "doc": "A reply's In-Reply-To and References reach the writer with the Node's thread ID (NodeMailMirrorMapping.content: inReplyTo is the first In-Reply-To, references as sent, providerThreadID the Node's threadID); commits pins what each commit was handed.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "threadID": "t-root"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "inReplyTo": "<m1@example.test>",
+            "references": [
+              "<m1@example.test>"
+            ],
+            "threadID": "t-root"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "notification-first-bootstrap-is-watermark-only",
+      "doc": "The first bootstrap's messages only move the new-mail watermark, however recent (NodeMailMirror.swift:471-473: establishWatermark until the account's bootstrap was ever complete).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": -5
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 0
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "notification-delta-after-bootstrap-is-a-candidate",
+      "doc": "After the bootstrap a delta's new message is a new-mail candidate carrying its provider arrival time (NodeMailMirror.swift:620-623, fresh); whether it alerts is the store's decision, not the mirror's.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": -30
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "notification-re-bootstrap-after-complete-is-a-candidate",
+      "doc": "A re-bootstrap of an account whose bootstrap was once complete (a stale delta cursor) commits its snapshot as candidates, not watermarks (NodeMailMirror.swift:455, 471-473: everComplete).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "staleDelta"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": -10
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "notification-non-inbox-delta-is-still-a-candidate",
+      "doc": "The mirror marks a fresh arrival a candidate whatever its mailbox; only the store limits alerts to an INBOX membership of a new message (NodeMailMirror.swift:619-623).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "Archive",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": -10
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "hydration-of-a-message-whose-bodies-the-pages-omit",
+      "doc": "A message the snapshot page sends without its bodies is committed pending hydration; a hydrate fetches it by its message request and completes it (NodeMailMirrorMapping.content hydration, NodeMailMirror.hydrate).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pinWire": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "omitBodies": true
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "hydrate",
+            "limit": 10
+          },
+          {
+            "op": "hydrate",
+            "limit": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "mirror-stores-the-nodes-conversation-key",
+      "doc": "Each mirrored message stores the conversation key the Node sent (conversation-state design §2.2, D7: the Node's value wins), not one the device computes. The reply names <root@example.test> in References, but the Node keyed it from a References root the wire's 200-entry bound dropped (<lost-root@example.test>), so the stored key is the Node's cv1_ of that root; the root keeps the Node's key of its own Message-ID. Written by hand for slice 6 (issue #25); Go only.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pinConversationKeys": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "root",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "reply",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "references": [
+              "<root@example.test>"
+            ],
+            "conversationKey": "cv1_cfa11af7b6f72aba1c53b06d94dd5f8a71fd8ee2"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "commits": [],
+            "mirror": {
+              "bootstrap": [
+                null
+              ],
+              "cursor": false,
+              "messages": []
+            },
+            "requests": []
+          },
+          {
+            "commits": [],
+            "mirror": {
+              "bootstrap": [
+                null
+              ],
+              "cursor": false,
+              "messages": []
+            },
+            "requests": []
+          },
+          {
+            "commits": [
+              {
+                "hydration": "complete",
+                "inReplyTo": null,
+                "node": "reply",
+                "notification": {
+                  "kind": "watermark"
+                },
+                "references": [
+                  "<root@example.test>"
+                ],
+                "threadID": "t-reply"
+              },
+              {
+                "hydration": "complete",
+                "inReplyTo": null,
+                "node": "root",
+                "notification": {
+                  "kind": "watermark"
+                },
+                "references": [],
+                "threadID": "t-root"
+              }
+            ],
+            "mirror": {
+              "bootstrap": [
+                {
+                  "complete": true,
+                  "reconcileState": "none"
+                }
+              ],
+              "cursor": true,
+              "messages": [
+                {
+                  "conversationKey": "cv1_cfa11af7b6f72aba1c53b06d94dd5f8a71fd8ee2",
+                  "deleted": false,
+                  "labels": [],
+                  "mailboxPath": "INBOX",
+                  "memberships": [
+                    "INBOX|7|2"
+                  ],
+                  "node": "reply",
+                  "rfcMessageID": "<reply@example.test>",
+                  "seen": false,
+                  "subject": "Hello"
+                },
+                {
+                  "conversationKey": "cv1_f50f64f6d89c716d3a358531515575a82d12d093",
+                  "deleted": false,
+                  "labels": [],
+                  "mailboxPath": "INBOX",
+                  "memberships": [
+                    "INBOX|7|1"
+                  ],
+                  "node": "root",
+                  "rfcMessageID": "<root@example.test>",
+                  "seen": false,
+                  "subject": "Hello"
+                }
+              ]
+            },
+            "requests": [
+              "POST /v1/mail/deltas",
+              "POST /v1/mail/deltas",
+              "GET /v1/mail/accounts",
+              "POST /v1/mail/snapshot",
+              "POST /v1/mail/mirror/coordinates",
+              "POST /v1/mail/deltas"
+            ],
+            "result": {
+              "bootstrapped": true,
+              "committed": 2,
+              "complete": true,
+              "coordinateConflicts": 0,
+              "hasMore": false,
+              "identityMismatches": 0,
+              "removed": 0,
+              "skipped": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-grows-backfills-the-older-mail",
+      "doc": "#105: a window of 3 keeps m6...m8 of eight. Grown to 6, the next pass reads on from the page where the snapshot stopped (m6 is held, so only m5 commits from it) and commits m3...m5 over two pages, then stops at the window; grown to 20, it reads the last page and stops: the Node has nothing older. The account is never re-seeded, the delta cursor stays, an idle pass after each reads only the deltas, and nothing the device holds is committed again.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2,
+          "window": 3,
+          "pinWire": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "addMessage",
+            "ref": "m6",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                6,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 360
+          },
+          {
+            "op": "addMessage",
+            "ref": "m7",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                7,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 420
+          },
+          {
+            "op": "addMessage",
+            "ref": "m8",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                8,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 480
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "window",
+            "limit": 6
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "window",
+            "limit": 20
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-backfill-resumes-past-the-page-budget-and-a-failure",
+      "doc": "#105: grown from 1 to 24 with one message a page, the backfill spends the pass's 20-page budget (hasMore) and stops; a pass whose snapshot read fails commits nothing new and keeps the position; the next pass reads on from the last page committed (m3, m2, m1) and stops with the Node's oldest message.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 1,
+          "window": 1
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "addMessage",
+            "ref": "m6",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                6,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 360
+          },
+          {
+            "op": "addMessage",
+            "ref": "m7",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                7,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 420
+          },
+          {
+            "op": "addMessage",
+            "ref": "m8",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                8,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 480
+          },
+          {
+            "op": "addMessage",
+            "ref": "m9",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                9,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 540
+          },
+          {
+            "op": "addMessage",
+            "ref": "m10",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                10,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 600
+          },
+          {
+            "op": "addMessage",
+            "ref": "m11",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                11,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 660
+          },
+          {
+            "op": "addMessage",
+            "ref": "m12",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                12,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 720
+          },
+          {
+            "op": "addMessage",
+            "ref": "m13",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                13,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 780
+          },
+          {
+            "op": "addMessage",
+            "ref": "m14",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                14,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 840
+          },
+          {
+            "op": "addMessage",
+            "ref": "m15",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                15,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 900
+          },
+          {
+            "op": "addMessage",
+            "ref": "m16",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                16,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 960
+          },
+          {
+            "op": "addMessage",
+            "ref": "m17",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                17,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1020
+          },
+          {
+            "op": "addMessage",
+            "ref": "m18",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                18,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1080
+          },
+          {
+            "op": "addMessage",
+            "ref": "m19",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                19,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1140
+          },
+          {
+            "op": "addMessage",
+            "ref": "m20",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                20,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1200
+          },
+          {
+            "op": "addMessage",
+            "ref": "m21",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                21,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1260
+          },
+          {
+            "op": "addMessage",
+            "ref": "m22",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                22,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1320
+          },
+          {
+            "op": "addMessage",
+            "ref": "m23",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                23,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1380
+          },
+          {
+            "op": "addMessage",
+            "ref": "m24",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                24,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 1440
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "window",
+            "limit": 24
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "failRoute",
+            "prefix": "/v1/mail/snapshot",
+            "problem": "unauthorized",
+            "times": 1
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-shrunk-fetches-nothing-and-keeps-the-mail",
+      "doc": "#105: a window shrunk from 4 to 2 is not a change of scope: no snapshot, no re-seed, and the four messages held stay (nothing is trimmed); new mail still arrives, and growing back to 4 fetches nothing, since the device already holds five.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "window": 4
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "addMessage",
+            "ref": "m6",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                6,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 360
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "window",
+            "limit": 2
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "m7",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                7,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 420
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "window",
+            "limit": 4
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-backfill-after-changes-keeps-them",
+      "doc": "#105: with a window of 2 (m5, m6 held) the window grows to 6 while the Node deletes m3, marks m4 seen and gains m7. The deltas go first: m4 and m7 commit (the window has room; m3 was never held). The backfill's continuation is then stale (the scripted Node binds a continuation to the account's head; the real Node only to its scope), so it reads from the newest message again, skips the four held and commits m2 and m1; m3 never returns and m4 stays seen.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2,
+          "window": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "addMessage",
+            "ref": "m6",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                6,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 360
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "window",
+            "limit": 6
+          },
+          {
+            "op": "tombstone",
+            "ref": "m3"
+          },
+          {
+            "op": "setMemberships",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                [
+                  "seen"
+                ]
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "m7",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                7,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 420
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-made-whole-backfills-everything",
+      "doc": "#105: Keep on this device set from a window of 2 to all mail on a windowed device: the next pass fetches every older message, over as many pages as it takes.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2,
+          "window": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "window",
+            "limit": null
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a-reset-account-re-snapshots-alone-and-the-cursor-goes-on",
+      "doc": "#84 (NA-1): a delta page names one account to snapshot again; only that account is snapshotted, its mail arrives without duplicates, and the delta cursor goes on for the other account, whose change arrives through it.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node",
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "a1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "b1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "account": 1
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "a2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "addMessage",
+            "ref": "b2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "account": 1
+          },
+          {
+            "op": "resetAccount",
+            "account": 1
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "a-reset-of-an-account-this-device-does-not-mirror-changes-nothing",
+      "doc": "#84: a reset names an account that is Direct on this device: nothing is snapshotted, and the mirrored account's change still arrives through the cursor.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node",
+            null
+          ]
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "a1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "addMessage",
+            "ref": "a2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ]
+          },
+          {
+            "op": "resetAccount",
+            "account": 1
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paging-loads-a-folders-older-mail-below-the-window",
+      "doc": "Scroll past the window (phase 2): a window of 3 keeps m5...m7 of seven. Each paging step reads one mailbox page of INBOX below the window's floor (m5), then after the page's continuation, and commits what it brings as old mail (never notifying); the edge moves to the page's oldest message. The last page has no continuation: the folder is whole, and a further step reads nothing. A pass after paging fetches nothing more: the paged mail doesn't count toward the window.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2,
+          "window": 3,
+          "pinWire": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "addMessage",
+            "ref": "m6",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                6,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 360
+          },
+          {
+            "op": "addMessage",
+            "ref": "m7",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                7,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 420
+          },
+          {
+            "op": "mailboxPages",
+            "value": true
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          },
+          {
+            "op": "pass"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paging-an-already-linked-message-only-moves-the-edge",
+      "doc": "Scroll past the window (phase 2): m2 is in INBOX and Archive. Paging INBOX brings it (and m3, the Inbox's last page); paging Archive from the window's floor then meets m2 already held: it is only marked listed, never committed again, and only m1 commits.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2,
+          "window": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "Archive",
+                9,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ],
+              [
+                "Archive",
+                9,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "mailboxPages",
+            "value": true
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          },
+          {
+            "op": "pageOlder",
+            "path": "Archive"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paging-a-folder-with-nothing-older-is-exhausted",
+      "doc": "Scroll past the window (phase 2): a folder with nothing below the window (Sent's only message is in the window) answers an empty page without a continuation: the folder is whole and the next step reads nothing.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "window": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "Sent",
+                8,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "mailboxPages",
+            "value": true
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pageOlder",
+            "path": "Sent"
+          },
+          {
+            "op": "pageOlder",
+            "path": "Sent"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paging-a-stale-continuation-reads-below-the-edge-again",
+      "doc": "Scroll past the window (phase 2): the folder's continuation goes stale on the Node (a UIDVALIDITY change, a restore): the step reads below its edge again, in the same step.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2,
+          "window": 2,
+          "pinWire": true
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "addMessage",
+            "ref": "m6",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                6,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 360
+          },
+          {
+            "op": "addMessage",
+            "ref": "m7",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                7,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 420
+          },
+          {
+            "op": "mailboxPages",
+            "value": true
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          },
+          {
+            "op": "failRoute",
+            "prefix": "/v1/mail/mailbox-page",
+            "problem": "stale_cursor",
+            "times": 1
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paging-an-unreachable-node-fails-the-step",
+      "doc": "Scroll past the window (phase 2): a Node that can't be reached, or that answers unavailable, fails the step: the folder records the failure (its lists answer failed) and keeps its edge; the next step that reads a page clears it.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "pageSize": 2,
+          "window": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "addMessage",
+            "ref": "m5",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                5,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 300
+          },
+          {
+            "op": "mailboxPages",
+            "value": true
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "failRoute",
+            "prefix": "/v1/mail/mailbox-page",
+            "problem": "unavailable",
+            "times": 2
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paging-a-window-that-is-not-full-has-nothing-to-page",
+      "doc": "Scroll past the window (phase 2): an account with fewer messages than its window is held whole: a step reads nothing.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "window": 5
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "mailboxPages",
+            "value": true
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "paging-an-older-node-pages-nothing",
+      "doc": "Scroll past the window (phase 2): a Node without mail_mailbox_pages.v1 is asked its capabilities and nothing else; the step is unsupported.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ],
+          "window": 2
+        },
+        "steps": [
+          {
+            "op": "addMessage",
+            "ref": "m1",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                1,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 60
+          },
+          {
+            "op": "addMessage",
+            "ref": "m2",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                2,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 120
+          },
+          {
+            "op": "addMessage",
+            "ref": "m3",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                3,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 180
+          },
+          {
+            "op": "addMessage",
+            "ref": "m4",
+            "memberships": [
+              [
+                "INBOX",
+                7,
+                4,
+                []
+              ]
+            ],
+            "receivedAtSeconds": 240
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pass"
+          },
+          {
+            "op": "pageOlder",
+            "path": "INBOX"
+          }
+        ]
+      }
+    }
+  ]
+}

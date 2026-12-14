@@ -1,0 +1,556 @@
+{
+  "kind": "node-sync-v1.mail-mode-vectors",
+  "schemaVersion": 1,
+  "description": "The mailbox-page request (POST /v1/mail/mailbox-page), generated with mail-mode-v1.json. Only the Go core sends it: read by internal/node/clientapi TestMailModeContractVectors and core/nodeclient/wire/mailmode TestVectorMailModeContract.",
+  "families": {
+    "mailboxPageRequest": "node-sync.mailbox-page-request.v1"
+  },
+  "vectors": [
+    {
+      "name": "mailboxPageRequest.seed",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "canonical seed",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.kind.missing",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "family kind is required",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.kind.unknownVersion",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "unknown family version",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjIiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.kind.otherFamily",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "family kind names another family",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMucHJvYmxlbS52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.unknownField",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "closed object rejects unknown field",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkiLCJ1bmV4cGVjdGVkIjp0cnVlfQ"
+    },
+    {
+      "name": "mailboxPageRequest.duplicateField",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "duplicate top-level key",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImJlZm9yZSI6eyJtZXNzYWdlSUQiOiJtZXNzYWdlLTAwNDIiLCJyZWNlaXZlZEF0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.syntax.whitespace",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "insignificant whitespace is not canonical",
+      "wire": "eyJiZWZvcmUiOiB7Im1lc3NhZ2VJRCI6Im1lc3NhZ2UtMDA0MiIsInJlY2VpdmVkQXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAwWiJ9LCJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.syntax.trailingNewline",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "trailing bytes are not canonical",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQo"
+    },
+    {
+      "name": "mailboxPageRequest.syntax.keyOrder",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "object keys sort by UTF-8 bytes",
+      "wire": "eyJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSIsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibGltaXQiOjUwLCJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwiYmVmb3JlIjp7Im1lc3NhZ2VJRCI6Im1lc3NhZ2UtMDA0MiIsInJlY2VpdmVkQXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAwWiJ9fQ"
+    },
+    {
+      "name": "mailboxPageRequest.syntax.topLevelArray",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "family must be an object",
+      "wire": "W3siYmVmb3JlIjp7Im1lc3NhZ2VJRCI6Im1lc3NhZ2UtMDA0MiIsInJlY2VpdmVkQXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAwWiJ9LCJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In1d"
+    },
+    {
+      "name": "mailboxPageRequest.before.missing",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "optional member may be omitted mailboxPageBoundary:before",
+      "wire": "eyJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.before.null",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "optional member is omitted, never null mailboxPageBoundary:before",
+      "wire": "eyJiZWZvcmUiOm51bGwsImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.unknownField",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "closed nested object mailboxPageBoundary:before",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIiwidW5leHBlY3RlZCI6dHJ1ZX0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.duplicateField",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "duplicate nested key mailboxPageBoundary:before",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.type.array",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "object type mailboxPageBoundary:before",
+      "wire": "eyJiZWZvcmUiOlt7Im1lc3NhZ2VJRCI6Im1lc3NhZ2UtMDA0MiIsInJlY2VpdmVkQXQiOiIyMDI2LTA5LTE0VDEyOjAwOjAwWiJ9XSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.missing",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "required member identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.null",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-nullable member identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjpudWxsLCJyZWNlaXZlZEF0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.maxBytes.ascii.atBound",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "512 UTF-8 byte bound identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHgiLCJyZWNlaXZlZEF0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.maxBytes.ascii.overBound",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "512 UTF-8 byte bound identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoieHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4IiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.maxBytes.twoByte.atBound",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "512 UTF-8 byte bound identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoiw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6kiLCJyZWNlaXZlZEF0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.maxBytes.twoByte.overBound",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "512 UTF-8 byte bound identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoiw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6l4IiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.empty",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "empty string identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoiIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.nul",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "NUL in string identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoiYVx1MDAwMGIiLCJyZWNlaXZlZEF0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.messageID.type.number",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "string type identifier:messageID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjo3LCJyZWNlaXZlZEF0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.missing",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "required member mailboxPageTimestamp:receivedAt",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.null",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-nullable member mailboxPageTimestamp:receivedAt",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6bnVsbH0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.maxBytes.ascii.atBound",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "20 UTF-8 byte bound mailboxPageTimestamp:receivedAt",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6Inh4eHh4eHh4eHh4eHh4eHh4eHh4In0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.maxBytes.ascii.overBound",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "20 UTF-8 byte bound mailboxPageTimestamp:receivedAt",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6Inh4eHh4eHh4eHh4eHh4eHh4eHh4eCJ9LCJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.empty",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "empty string mailboxPageTimestamp:receivedAt",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IiJ9LCJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.type.number",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "string type mailboxPageTimestamp:receivedAt",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6N30sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.limit.missing",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "required member pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.limit.null",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-nullable member pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6bnVsbCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.0",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "integer bound 1..200 pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.1",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "integer bound 1..200 pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6MSwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.200",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "integer bound 1..200 pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6MjAwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.201",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "integer bound 1..200 pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6MjAxLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.string",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "integer type pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6IjUwIiwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.fraction",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-canonical integer lexeme pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAuMCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.exponent",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-canonical integer lexeme pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NWUxLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.leadingZero",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-canonical integer lexeme pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6MDUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.limit.integer.negative",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-canonical integer lexeme pageLimit:limit",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6LTEsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.logicalMailboxID.missing",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "required member logicalMailboxID:logicalMailboxID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.logicalMailboxID.null",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-nullable member logicalMailboxID:logicalMailboxID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOm51bGwsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.logicalMailboxID.empty",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "empty string logicalMailboxID:logicalMailboxID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiIiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.logicalMailboxID.type.number",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "string type logicalMailboxID:logicalMailboxID",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOjcsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.missing",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "required member mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIn0"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.null",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "non-nullable member mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOm51bGx9"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.maxBytes.ascii.atBound",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "512 UTF-8 byte bound mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJ4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eCJ9"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.maxBytes.ascii.overBound",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "512 UTF-8 byte bound mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJ4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHgifQ"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.maxBytes.twoByte.atBound",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "512 UTF-8 byte bound mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiLDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.maxBytes.twoByte.overBound",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "512 UTF-8 byte bound mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiLDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqcOpw6nDqXgifQ"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.empty",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "empty string mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiIifQ"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.nul",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "NUL in string mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJhXHUwMDAwYiJ9"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.type.number",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "string type mailboxPath:mailboxPath",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOjd9"
+    },
+    {
+      "name": "mailboxPageRequest.first",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "neither bound: the folder's newest page",
+      "wire": "eyJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.after.only",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "a continuation carries its own position",
+      "wire": "eyJhZnRlciI6Im9wYXF1ZS8rPWN1cnNvciIsImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.after.withBefore",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "after and before never come together",
+      "wire": "eyJhZnRlciI6Im9wYXF1ZS8rPWN1cnNvciIsImJlZm9yZSI6eyJtZXNzYWdlSUQiOiJtZXNzYWdlLTAwNDIiLCJyZWNlaXZlZEF0IjoiMjAyNi0wOS0xNFQxMjowMDowMFoifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.after.empty",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "an absent continuation is omitted, never empty",
+      "wire": "eyJhZnRlciI6IiIsImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.after.null",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "an absent continuation is omitted, never null",
+      "wire": "eyJhZnRlciI6bnVsbCwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.after.nul",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "NUL in the continuation",
+      "wire": "eyJhZnRlciI6ImFcdTAwMDBiIiwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.after.maxBytes.atBound",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "4096 UTF-8 byte bound",
+      "wire": "eyJhZnRlciI6Inh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHgiLCJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.after.maxBytes.overBound",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "4096 UTF-8 byte bound",
+      "wire": "eyJhZnRlciI6Inh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4Iiwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.after.type.number",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "string type",
+      "wire": "eyJhZnRlciI6Nywia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.leapDay",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjQtMDItMjlUMjM6NTk6NTlaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.firstYear",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjAwMDEtMDEtMDFUMDA6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.notALeapYear",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDItMjlUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.dayPastTheMonth",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDQtMzFUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.month13",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMTMtMDFUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.month0",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDAtMTBUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.hour24",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMjQ6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.minute60",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6NjA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.leapSecond",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMjM6NTk6NjBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.yearZero",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjAwMDAtMDEtMDFUMDA6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.offset",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDArMDA6MDAifSwia2luZCI6Im5vZGUtc3luYy5tYWlsYm94LXBhZ2UtcmVxdWVzdC52MSIsImxpbWl0Ijo1MCwibG9naWNhbE1haWxib3hJRCI6IkJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2MiLCJtYWlsYm94UGF0aCI6IkFyY2hpdmUvMjAxOSJ9"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.fraction",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDAuMDAwWiJ9LCJraW5kIjoibm9kZS1zeW5jLm1haWxib3gtcGFnZS1yZXF1ZXN0LnYxIiwibGltaXQiOjUwLCJsb2dpY2FsTWFpbGJveElEIjoiQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3YyIsIm1haWxib3hQYXRoIjoiQXJjaGl2ZS8yMDE5In0"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.lowerCase",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTR0MTI6MDA6MDB6In0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.before.receivedAt.syntax.space",
+      "family": "mailboxPageRequest",
+      "expect": "reject",
+      "reason": "receivedAt is an RFC 3339 UTC second the calendar has",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTQgMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXZlLzIwMTkifQ"
+    },
+    {
+      "name": "mailboxPageRequest.mailboxPath.unicode",
+      "family": "mailboxPageRequest",
+      "expect": "accept",
+      "reason": "a provider mailbox name is any UTF-8 text without NUL",
+      "wire": "eyJiZWZvcmUiOnsibWVzc2FnZUlEIjoibWVzc2FnZS0wMDQyIiwicmVjZWl2ZWRBdCI6IjIwMjYtMDktMTRUMTI6MDA6MDBaIn0sImtpbmQiOiJub2RlLXN5bmMubWFpbGJveC1wYWdlLXJlcXVlc3QudjEiLCJsaW1pdCI6NTAsImxvZ2ljYWxNYWlsYm94SUQiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibWFpbGJveFBhdGgiOiJBcmNoaXYvUsO8Y2tibGljayJ9"
+    }
+  ]
+}

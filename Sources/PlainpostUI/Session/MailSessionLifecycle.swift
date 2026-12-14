@@ -1,5 +1,8 @@
+import Combine
 import Foundation
+import os
 import PlainpostCore
+import PlainpostOperations
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -18,18 +21,18 @@ struct MailSessionLifecycleHooks {
     /// The root's own reasons to skip the on-appear Smart Inbox refresh (a design preview, a
     /// pending account setup). The session adds the rerun and AI-availability checks.
     var allowsSmartInboxRefreshOnAppear: @MainActor () -> Bool
-    /// Marking the opened message read failed.
-    var markReadFailed: @MainActor () -> Void
+    /// Marking the opened message read failed: what the person reads (`MailSessionLog.readFailureMessage`).
+    var markReadFailed: @MainActor (String) -> Void
     /// An attachment finished saving, or failed to.
     var attachmentEvent: @MainActor (PlainpostAttachmentEvent) -> Void
 }
 
 extension MailSession {
     /// First-run setup is showing: the local account isn't set up yet, and setup hasn't just
-    /// connected one. The iPhone shell shows setup instead of mail meanwhile, and skips the
+    /// connected one. The iPhone's onboarding cover is over the mail meanwhile, and its shell skips the
     /// on-appear Smart Inbox refresh (macOS gates the same refresh on its own setup state).
     var isAccountSetupPending: Bool {
-        guard inboxSnapshot.model.shouldPresentLegacyAccountSetup else { return false }
+        guard inboxSnapshot.model.needsFirstAccount else { return false }
         if case .connected = accountSetup.status { return false }
         return true
     }
@@ -46,9 +49,9 @@ extension MailSession {
     /// this once, before `activity.attach()`.
     func connectLifecycle(_ hooks: MailSessionLifecycleHooks, locale: Locale) {
         actions.reportFailure = hooks.reportFailure
-        search.askMail = { [weak askMail] query in
-            askMail?.newConversation()
-            askMail?.input = query
+        search.askMail = { [weak agentChat] query in
+            agentChat?.newChat()
+            agentChat?.draft = query
             hooks.presentAskMail(query)
         }
         activity.locale = locale
@@ -68,7 +71,11 @@ extension MailSession {
 
     /// The admitted read mutation may finish after navigation or detach. Only its presentation
     /// and snapshot publication are fenced; durable operation ownership stays in the runtime.
-    func markOpenedMessageRead(reportFailure: @MainActor () -> Void) async {
+    /// Returns the conversation's messages as shown when it was marked read.
+    @discardableResult
+    func markOpenedMessageRead(reportFailure: @MainActor (String) -> Void) async -> Set<String> {
+        // Only an open conversation is read: a list's focused row is a cursor.
+        guard mailbox.openedMessageID != nil else { return [] }
         // A conversation shown moments ago shows again at once, before anything is read.
         if let messageID = mailbox.selectedMessageID {
             inboxSnapshot.showRecentThread(containing: messageID)
@@ -76,29 +83,87 @@ extension MailSession {
         // Commit the list selection before rebuilding reader state, so row feedback stays
         // immediate even for a large HTML thread.
         await Task.yield()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return [] }
         let messageID = mailbox.selectedMessageID
         let accountRevision = storeChangeMonitor.accountRevision
         let isCurrent = {
-            !Task.isCancelled && self.mailbox.selectedMessageID == messageID
+            !Task.isCancelled && self.mailbox.openedMessageID == messageID
                 && self.storeChangeMonitor.accountRevision == accountRevision
         }
         // The conversation alone first: marking it read and refreshing the mailbox can take
         // far longer, and the reader shouldn't wait for either.
         if let messageID {
             await inboxSnapshot.loadThread(messageID: messageID, canPublish: isCurrent)
-            guard isCurrent() else { return }
+            // Every sync pass changes the accounts. That fences what was loaded, not the open:
+            // start over under the new accounts, or the conversation would stay unread.
+            if !Task.isCancelled, mailbox.openedMessageID == messageID,
+               storeChangeMonitor.accountRevision != accountRevision {
+                return await markOpenedMessageRead(reportFailure: reportFailure)
+            }
+            guard isCurrent() else { return [] }
         }
+        let marked = Set(inboxSnapshot.model.selectedThread.messages.map(\.id))
         do {
             try await humanMessageOpenCoordinator.openIfPresent(messageID)
         } catch is CancellationError {
-            return
+            return marked
         } catch {
-            guard isCurrent() else { return }
-            reportFailure()
+            MailSessionLog.markReadFailed(error, step: "open")
+            guard isCurrent() else { return marked }
+            reportFailure(MailSessionLog.readFailureMessage(for: error))
         }
-        guard isCurrent() else { return }
+        guard isCurrent() else { return marked }
         await inboxSnapshot.refresh(selectedMessageID: messageID, canPublish: isCurrent)
+        return marked
+    }
+
+    /// Mail that lands in the conversation while it stays open shows in the reader at once,
+    /// so it's read too. One mark-read per arrival, however many messages it brought (the
+    /// open marks the whole conversation); a refresh that brings nothing new sends none.
+    /// Only while the reader shows it and the app is on screen. `marked` is what the open
+    /// marked read. Runs until the selection changes.
+    func markArrivalsRead(after marked: Set<String>, reportFailure: @MainActor (String) -> Void) async {
+        guard let messageID = mailbox.openedMessageID else { return }
+        var accountRevision = storeChangeMonitor.accountRevision
+        let isOpen = { !Task.isCancelled && self.mailbox.selectedMessageID == messageID }
+        let isCurrent = { isOpen() && self.storeChangeMonitor.accountRevision == accountRevision }
+        // An open that never showed the conversation on its own marked what shows now.
+        var shown = marked.contains(messageID) ? marked : Set(inboxSnapshot.model.selectedThread.messages.map(\.id))
+        // Back on the Mac shows the list but keeps the selection: what lands meanwhile is
+        // read when the reader shows it again.
+        let isShown = {
+            guard self.isMailOnScreen, case .reader = self.mailbox.mailboxNavigation.route else { return false }
+            return true
+        }
+        // Sendable: `values` asks for the next change off the main actor, and a publisher
+        // answers that with its current value at once, on the asking thread.
+        let changes = inboxSnapshot.$model.map { @Sendable _ in () }
+            .merge(with: $isMailOnScreen.map { @Sendable _ in () }, mailbox.$mailboxNavigation.map { @Sendable _ in () })
+            .values
+        for await _ in changes {
+            // An account change fences the step on its way, not this watch.
+            accountRevision = storeChangeMonitor.accountRevision
+            // The current thread, not the one this change carried: one that landed while the
+            // last mark-read was on its way has no change of its own still waiting.
+            while isCurrent(), isShown() {
+                let thread = inboxSnapshot.model.selectedThread
+                guard thread.messages.contains(where: { $0.id == messageID }),
+                      let newest = thread.messages.last(where: { !shown.contains($0.id) }) else { break }
+                shown.formUnion(thread.messages.map(\.id))
+                do {
+                    try await humanMessageOpenCoordinator.openIfPresent(newest.id)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    MailSessionLog.markReadFailed(error, step: "arrival")
+                    guard isCurrent() else { break }
+                    reportFailure(MailSessionLog.readFailureMessage(for: error))
+                }
+                guard isCurrent() else { break }
+                await inboxSnapshot.refresh(selectedMessageID: messageID, canPublish: isCurrent)
+            }
+            guard isOpen() else { return }
+        }
     }
 }
 
@@ -156,7 +221,9 @@ struct MailSessionLifecycle: ViewModifier {
                 guard let event else { return }
                 session.onAccountSetupConnected(event.accountID)
             }
-            .onChange(of: accountSetup.accounts) { _, _ in
+            .onChange(of: accountSetup.accounts) { old, new in
+                // A removed account takes the Ask Mail chats with it.
+                if MailSession.removesAnAccount(from: old, to: new) { session.forgetAskMailChats() }
                 session.accountsChanged()
                 session.mailSearch.updateAccounts(MailSession.mailSearchAccounts(accountSetup))
                 session.activity.requestSearchMailboxRefresh()
@@ -170,8 +237,10 @@ struct MailSessionLifecycle: ViewModifier {
             .onChange(of: locale) { _, locale in
                 session.activity.locale = locale
             }
-            .task(id: mailbox.selectedMessageID) {
-                await session.markOpenedMessageRead(reportFailure: hooks.markReadFailed)
+            // Opening a conversation reads it; the list's focused row is only a cursor.
+            .task(id: mailbox.openedMessageID) {
+                let marked = await session.markOpenedMessageRead(reportFailure: hooks.markReadFailed)
+                await session.markArrivalsRead(after: marked, reportFailure: hooks.markReadFailed)
             }
             .task {
                 session.connectLifecycle(hooks, locale: locale)
@@ -179,9 +248,16 @@ struct MailSessionLifecycle: ViewModifier {
                 // status every 5 s) until SwiftUI cancels this with the view.
                 await session.activity.attach()
             }
+            #if DEBUG
+            // `PLAINPOST_PERF_INTERACTIONS=1`: the §7.1 interaction budgets' driver, in both apps.
+            .task { await InteractionBudgetProbe.runIfRequested(session) }
+            #endif
             #if os(iOS)
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                session.isMailOnScreen = phase == .active
+            }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .background { MailSessionBackgroundCommit().run(session.actions) }
+                if phase == .active { session.splits.republishNotificationFilter() }
             }
             #endif
     }
@@ -229,12 +305,12 @@ struct RootAITranslationConfigurationModifier: ViewModifier {
 /// Reports whether the embedded composer is open with unsaved changes to the
 /// runtime that owns this root view.
 struct ComposerActivityReporter: ViewModifier {
-    @ObservedObject var composer: ComposerViewModel
+    var composer: ComposerViewModel
     let isPresented: Bool
     let activity: PlainpostComposerActivity?
 
     private var hasUnsavedOpenComposer: Bool {
-        isPresented && composer.hasUnsavedChanges
+        isPresented && composer.holdsUnfinishedDraft
     }
 
     func body(content: Content) -> some View {
@@ -248,13 +324,12 @@ struct ComposerActivityReporter: ViewModifier {
     }
 }
 
-/// Commits pending grace-period mail actions when the scene goes to the background, holding a
-/// background-task assertion until the backend has answered, so suspension never strands an
-/// archive inside its Undo window. `begin` and `end` are the assertion hooks; on iOS, `init()`
-/// uses `UIApplication`'s, and tests inject their own.
+/// Work that must finish when the scene goes to the background (a draft's save), under a background-task assertion.
+/// Mail actions need none: the core holds a change from the moment it is made, inside its undo window too
+/// (client-runtime A5). `begin` and `end` are the assertion hooks; on iOS, `init()` uses `UIApplication`'s, and tests
+/// inject their own.
 @MainActor
 struct MailSessionBackgroundCommit {
-    static let taskName = "Plainpost.commitPendingMailActions"
 
     /// Begins an assertion named `name` and returns its ID. The system calls `expiry` if it
     /// runs out of time first.
@@ -269,14 +344,16 @@ struct MailSessionBackgroundCommit {
         self.end = end
     }
 
-    /// Returns the commit task, or nil when nothing is waiting out a grace period.
+    static let draftSaveTaskName = "Plainpost.saveComposeDraft"
+
+    /// Runs `work` under a background-task assertion named `name`, ended when it finishes or
+    /// the system's time runs out, whichever comes first.
     @discardableResult
-    func run(_ actions: MessageActionController) -> Task<Void, Never>? {
-        guard actions.hasPendingGraceActions else { return nil }
+    func perform(_ name: String, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let token = BackgroundTaskToken(end: end)
-        token.id = begin(Self.taskName) { token.finish() }
+        token.id = begin(name) { token.finish() }
         return Task { @MainActor in
-            await actions.commitPendingAndWait()
+            await work()
             token.finish()
         }
     }
@@ -314,3 +391,25 @@ extension MailSessionBackgroundCommit {
     }
 }
 #endif
+
+/// The session's log of failures it shows only as an alert.
+enum MailSessionLog {
+    static let logger = Logger(subsystem: "com.plainpost.app", category: "mail-session")
+
+    /// Marking an opened message (or one that arrived in its conversation) read failed. The error's type is public;
+    /// its description may name an account or a message, so it stays private (redacted unless private data is on).
+    /// What the person reads when marking an opened message read failed, on both apps: the failure's own words (a
+    /// refusal the core gave, a known kind's copy: a list out of date reloads first), else a plain line. Never a
+    /// promise that opening it again fixes a failure it can't. A read still on its way never gets here: the core's
+    /// journal has it (`PlainpostAppRuntime.markOpenedMessageRead`).
+    static func readFailureMessage(for error: any Error) -> String {
+        let message = MailActionFailure.message(for: error)
+        return message == MailActionFailure.genericMessage ? "Plainpost couldn’t mark this message as read." : message
+    }
+
+    static func markReadFailed(_ error: any Error, step: String) {
+        logger.error(
+            "Marking a message read failed (\(step, privacy: .public)): \(String(describing: type(of: error)), privacy: .public) \(String(describing: error), privacy: .private)"
+        )
+    }
+}

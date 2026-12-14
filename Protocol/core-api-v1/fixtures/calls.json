@@ -1,0 +1,3846 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Requests through the ABI and their responseEnvelope. Read by Services/PlainpostGo/core/ffi/vectors_test.go (TestVectorCoreAPICalls, through core/ffi) and Tests/PlainpostCoreBridgeTests/CoreAPICallVectorTests.swift (through the C archive's pp_core_* functions).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "ping-call",
+      "doc": "Ping answers Pong with the core's API version and role.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Pong",
+          "apiVersion": 1,
+          "role": "writer"
+        }
+      }
+    },
+    {
+      "id": "ping-submit",
+      "doc": "A submitted Ping answers the same, in a CallResult event.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Pong",
+          "apiVersion": 1,
+          "role": "writer"
+        }
+      }
+    },
+    {
+      "id": "call-reply-too-large",
+      "doc": "A response over the reply bound (Config.maxReplyBytes, default and most 256 MiB) answers reply_too_large in its place, and logs it: here a 16-byte bound under Pong's reply. An iPhone's core once aborted copying a 501 MB MessagesQuery reply to the host.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "maxReplyBytes": 16
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "reply_too_large",
+        "events": [
+          "Log"
+        ]
+      }
+    },
+    {
+      "id": "submit-reply-too-large",
+      "doc": "A submit's CallResult is bounded as a call's reply is.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "maxReplyBytes": 16
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "reply_too_large",
+        "events": [
+          "Log"
+        ]
+      }
+    },
+    {
+      "id": "call-messages-reply-too-large",
+      "doc": "A list of message summaries is written a message at a time and refused as soon as it passes the bound, never built whole first (issue #7): here an empty store's MessagesResult, 59 bytes, over a 32-byte bound.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "maxReplyBytes": 32
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessagesQuery",
+            "filter": {
+              "kind": "all"
+            },
+            "order": "id",
+            "limit": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "reply_too_large",
+        "events": [
+          "Log"
+        ]
+      }
+    },
+    {
+      "id": "call-reply-under-the-bound",
+      "doc": "A response within the bound is answered: Pong's reply is under 128 bytes.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "maxReplyBytes": 128
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Pong",
+          "apiVersion": 1,
+          "role": "writer"
+        }
+      }
+    },
+    {
+      "id": "ping-reader-role",
+      "doc": "A reader core says so.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Pong",
+          "apiVersion": 1,
+          "role": "reader"
+        }
+      }
+    },
+    {
+      "id": "malformed-json",
+      "doc": "Bytes that aren't JSON are an invalid request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "requestText": "{not json"
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "unknown-kind",
+      "doc": "A request kind this core doesn't know is an invalid request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SyncEverything"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "unknown-kind-submit",
+      "doc": "The same through submit answers in its CallResult.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SyncEverything"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "evaluate-rules",
+      "doc": "EvaluateRules answers each message in order with its sorted actions and matched rules; Junk wins over Skip Inbox.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "EvaluateRules",
+            "rules": [
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-news",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "markAsRead"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-mute",
+                "name": "Mute: Lunch",
+                "isEnabled": true,
+                "scope": {
+                  "type": "account",
+                  "accountID": "acc_a"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "thread",
+                    "operator": "threadIs",
+                    "value": "root@x.example"
+                  }
+                ],
+                "actions": [
+                  "suppressNotification"
+                ],
+                "labelIDs": [
+                  "label-1"
+                ],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-junk",
+                "name": "Junk",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "moveToJunk"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              }
+            ],
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc_a",
+                "from": "Letters@News.Example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": []
+              },
+              {
+                "id": "m2",
+                "accountID": "acc_a",
+                "from": "friend@other.example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": [],
+                "rfcMessageID": "<Reply@x.example>",
+                "inReplyTo": "<Root@X.example>"
+              },
+              {
+                "id": "m3",
+                "accountID": "acc_b",
+                "from": "friend@other.example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": [],
+                "inReplyTo": "<root@x.example>"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "EvaluateRulesResult",
+          "results": [
+            {
+              "id": "m1",
+              "actions": [
+                "markAsRead",
+                "moveToJunk"
+              ],
+              "matchedRuleIDs": [
+                "rule-junk",
+                "rule-news"
+              ]
+            },
+            {
+              "id": "m2",
+              "actions": [
+                "suppressNotification"
+              ],
+              "matchedRuleIDs": [
+                "rule-mute"
+              ]
+            },
+            {
+              "id": "m3",
+              "actions": [],
+              "matchedRuleIDs": []
+            }
+          ],
+          "rejectedRules": []
+        }
+      }
+    },
+    {
+      "id": "evaluate-rules-rejects-bad-record",
+      "doc": "A record the core can't read is named in rejectedRules and left out; the other rules still apply.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "EvaluateRules",
+            "rules": [
+              {
+                "kind": "mail_rule.v1",
+                "id": "bad-action",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "archiveForever"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "bad-time",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "markAsRead"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00.5Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "bad-scope",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts",
+                  "accountID": ""
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "markAsRead"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-news",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "markAsRead"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              }
+            ],
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc_a",
+                "from": "Letters@News.Example",
+                "to": [
+                  "me@a.example"
+                ],
+                "cc": [],
+                "subject": "Weekly",
+                "references": []
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "EvaluateRulesResult",
+          "results": [
+            {
+              "id": "m1",
+              "actions": [
+                "markAsRead",
+                "skipInbox"
+              ],
+              "matchedRuleIDs": [
+                "rule-news"
+              ]
+            }
+          ],
+          "rejectedRules": [
+            {
+              "index": 0,
+              "id": "bad-action"
+            },
+            {
+              "index": 1,
+              "id": "bad-time"
+            },
+            {
+              "index": 2,
+              "id": "bad-scope"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "evaluate-rules-empty",
+      "doc": "No messages, no results.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "EvaluateRules",
+            "rules": [
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule-news",
+                "name": "Newsletters",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c1",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "news.example"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "markAsRead"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-07T10:00:00Z",
+                "updatedAt": "2026-11-07T10:00:00Z"
+              }
+            ],
+            "messages": []
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "EvaluateRulesResult",
+          "results": [],
+          "rejectedRules": []
+        }
+      }
+    },
+    {
+      "id": "debug-disabled",
+      "doc": "Debug requests need debugHooks.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugPanic"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "debug-trust-certificate",
+      "doc": "With debugHooks and allowTestAnchors, DebugTrustCertificate adds a self-signed certificate to the provider connections' roots and answers Accepted.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true,
+          "allowTestAnchors": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugTrustCertificate",
+            "certificateDER": "MIIBfDCCASKgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwHhcNMjYwMTAxMDAwMDAwWhcNMzYwMTAxMDAwMDAwWjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASlhILTbbbmWNJBu0HXyobP6oLRqwYLFWtHdX5RG9xZ+wtwEhB9if+cA7/2dZRLX+Vr974cAkanquemezPb4zxWo1MwUTAOBgNVHQ8BAf8EBAMCAoQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU7FKNsIAUOoHQe6DrsZxwrA1xdb4wDwYDVR0RBAgwBocEfwAAATAKBggqhkjOPQQDAgNIADBFAiAHgPlU7vt9vnpqfgJInr7MW8vQ89H6HBhwPFLMU90RFwIhAI+pX+0JEF3p9uCh9GwYdTpR52krv3aqACyqs/OLRMZo"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        }
+      }
+    },
+    {
+      "id": "debug-trust-certificate-submit",
+      "doc": "The same through submit.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true,
+          "allowTestAnchors": true
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DebugTrustCertificate",
+            "certificateDER": "MIIBfDCCASKgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwHhcNMjYwMTAxMDAwMDAwWhcNMzYwMTAxMDAwMDAwWjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASlhILTbbbmWNJBu0HXyobP6oLRqwYLFWtHdX5RG9xZ+wtwEhB9if+cA7/2dZRLX+Vr974cAkanquemezPb4zxWo1MwUTAOBgNVHQ8BAf8EBAMCAoQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU7FKNsIAUOoHQe6DrsZxwrA1xdb4wDwYDVR0RBAgwBocEfwAAATAKBggqhkjOPQQDAgNIADBFAiAHgPlU7vt9vnpqfgJInr7MW8vQ89H6HBhwPFLMU90RFwIhAI+pX+0JEF3p9uCh9GwYdTpR52krv3aqACyqs/OLRMZo"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        }
+      }
+    },
+    {
+      "id": "debug-trust-certificate-needs-debug-hooks",
+      "doc": "Without debugHooks it is debug_disabled, as every Debug* request.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "allowTestAnchors": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugTrustCertificate",
+            "certificateDER": "MIIBfDCCASKgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwHhcNMjYwMTAxMDAwMDAwWhcNMzYwMTAxMDAwMDAwWjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASlhILTbbbmWNJBu0HXyobP6oLRqwYLFWtHdX5RG9xZ+wtwEhB9if+cA7/2dZRLX+Vr974cAkanquemezPb4zxWo1MwUTAOBgNVHQ8BAf8EBAMCAoQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU7FKNsIAUOoHQe6DrsZxwrA1xdb4wDwYDVR0RBAgwBocEfwAAATAKBggqhkjOPQQDAgNIADBFAiAHgPlU7vt9vnpqfgJInr7MW8vQ89H6HBhwPFLMU90RFwIhAI+pX+0JEF3p9uCh9GwYdTpR52krv3aqACyqs/OLRMZo"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "debug-trust-certificate-needs-allow-test-anchors",
+      "doc": "With debugHooks but without allowTestAnchors it is forbidden.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugTrustCertificate",
+            "certificateDER": "MIIBfDCCASKgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwHhcNMjYwMTAxMDAwMDAwWhcNMzYwMTAxMDAwMDAwWjAdMRswGQYDVQQDExJjb3JlLWFwaS12MSB2ZWN0b3IwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASlhILTbbbmWNJBu0HXyobP6oLRqwYLFWtHdX5RG9xZ+wtwEhB9if+cA7/2dZRLX+Vr974cAkanquemezPb4zxWo1MwUTAOBgNVHQ8BAf8EBAMCAoQwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU7FKNsIAUOoHQe6DrsZxwrA1xdb4wDwYDVR0RBAgwBocEfwAAATAKBggqhkjOPQQDAgNIADBFAiAHgPlU7vt9vnpqfgJInr7MW8vQ89H6HBhwPFLMU90RFwIhAI+pX+0JEF3p9uCh9GwYdTpR52krv3aqACyqs/OLRMZo"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "debug-trust-certificate-not-der",
+      "doc": "A certificateDER that isn't a DER certificate is an invalid request.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true,
+          "allowTestAnchors": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugTrustCertificate",
+            "certificateDER": "MAo="
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "debug-trust-certificate-not-base64",
+      "doc": "A certificateDER that isn't base64 is an invalid request.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true,
+          "allowTestAnchors": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugTrustCertificate",
+            "certificateDER": "%%%"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "debug-trust-certificate-empty",
+      "doc": "An empty certificateDER is out of range (minLength 1).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true,
+          "allowTestAnchors": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugTrustCertificate",
+            "certificateDER": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "panic-call",
+      "doc": "A panic in a call answers a panic error and emits a CoreFault with the stack.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugPanic"
+          },
+          "traceID": "t-panic"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "panic",
+        "events": [
+          "CoreFault"
+        ]
+      }
+    },
+    {
+      "id": "panic-submit",
+      "doc": "A panic in a submitted request answers a panic error in its CallResult and emits a CoreFault.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DebugPanic"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "panic",
+        "events": [
+          "CoreFault"
+        ]
+      }
+    },
+    {
+      "id": "host-echo-call-unsupported",
+      "doc": "A call never waits on the host: a host round trip through pp_core_call is unsupported.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugHostEcho",
+            "text": "hi"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "trace-id-too-long",
+      "doc": "A traceID over the schema's 128 characters is an invalid request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "traceID": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "trace-id-too-long-submit",
+      "doc": "The same through submit answers in its CallResult.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "traceID": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "trace-id-maximum",
+      "doc": "A traceID of exactly 128 characters is fine.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "traceID": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+          "request": {
+            "kind": "Ping"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Pong",
+          "apiVersion": 1,
+          "role": "writer"
+        }
+      }
+    },
+    {
+      "id": "debug-fatal-delay-too-long",
+      "doc": "A DebugFatalError delay over the schema's 10000 ms is an invalid request, checked before it runs.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugFatalError",
+            "delayMs": 10001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-smtp-is-submit-only",
+      "doc": "A network request through pp_core_call is unsupported_request: call never does network I/O.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "detect-provider-is-submit-only",
+      "doc": "Even a reader's allowed network request is submit only.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DetectProvider",
+            "email": "someone@gmail.com"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "reader-send-smtp-is-forbidden",
+      "doc": "The role allow-list: a reader core doesn't send (the writer does).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "reader-send-graph-is-forbidden",
+      "doc": "The role allow-list: no Graph send from a reader.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendGraph",
+            "accessToken": "synthetic-token",
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            },
+            "saveToSentItems": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "reader-oauth-refresh-is-forbidden",
+      "doc": "The role allow-list: refreshes run in the writer.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "OAuthRefresh",
+            "provider": "google",
+            "refreshToken": "synthetic-refresh",
+            "clientID": "1234567890-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "reader-microsoft-verify-is-forbidden",
+      "doc": "The role allow-list: Microsoft's sign-in runs in the writer.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MicrosoftVerify",
+            "accessToken": "synthetic-token"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "reader-detect-provider-catalog",
+      "doc": "A reader may submit DetectProvider; a catalog domain answers without any network I/O.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DetectProvider",
+            "email": "someone@gmail.com"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DetectProviderResult",
+          "found": true,
+          "profile": {
+            "route": "google",
+            "provider": "gmail",
+            "settings": {
+              "imap": {
+                "host": "imap.gmail.com",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "smtp.gmail.com",
+                "port": 587,
+                "security": "startTLS"
+              },
+              "username": "emailAddress"
+            },
+            "sentMailbox": "[Gmail]/Sent Mail"
+          }
+        }
+      }
+    },
+    {
+      "id": "reader-oauth-exchange-is-allowed",
+      "doc": "A reader may submit OAuthExchange: this one is refused by the provider layer before any I/O (no Google client ID), as a provider_failure, not forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "OAuthExchange",
+            "provider": "google",
+            "code": "synthetic-code",
+            "verifier": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+            "redirectURI": "com.example.app:/oauth2redirect",
+            "clientID": "not-a-client"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "provider_failure"
+      }
+    },
+    {
+      "id": "reader-google-profile-is-allowed",
+      "doc": "A reader may submit GoogleProfile: a token with a line break is refused before any I/O, as a provider_failure.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "GoogleProfile",
+            "accessToken": "synthetic\ntoken"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "provider_failure"
+      }
+    },
+    {
+      "id": "send-smtp-unframable-password",
+      "doc": "A password with a line break is refused before any I/O: provider_failure (invalidCredentialCharacters).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "pass\r\nword"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "provider_failure"
+      }
+    },
+    {
+      "id": "send-smtp-both-message-forms",
+      "doc": "A message carries exactly one of inlineBase64 and path.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "aGk=",
+              "path": "/x/tmp/writer-a.eml"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-smtp-no-message-form",
+      "doc": "A message with neither form is invalid.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {}
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-smtp-path-outside-tmp",
+      "doc": "A message path outside <dataDir>/tmp/ is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "path": "/etc/hosts"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-smtp-anchors-need-allow-test-anchors",
+      "doc": "trustAnchorsDER without Config.allowTestAnchors is forbidden.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            },
+            "trustAnchorsDER": [
+              "MAo="
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "send-smtp-port-out-of-range",
+      "doc": "An out-of-range port is invalid_request (the schema's bounds).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 0,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-smtp-timeout-out-of-range",
+      "doc": "timeoutSeconds over its maximum is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            },
+            "timeoutSeconds": 3601
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-smtp-unknown-security",
+      "doc": "security is a closed enum.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendSMTP",
+            "endpoint": {
+              "host": "smtp.example.invalid",
+              "port": 587,
+              "security": "none"
+            },
+            "auth": {
+              "kind": "plain",
+              "username": "user@example.invalid",
+              "password": "synthetic-password"
+            },
+            "envelope": {
+              "from": "user@example.invalid",
+              "to": [
+                "recipient@example.invalid"
+              ]
+            },
+            "message": {
+              "inlineBase64": "U3ViamVjdDogaGkNCg0KYm9keQ0K"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "cancel-submit-unknown-call",
+      "doc": "CancelSubmit for a callID nothing runs is a no-op that answers Accepted.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelSubmit",
+            "callID": 999
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        }
+      }
+    },
+    {
+      "id": "node-store-mirror-op",
+      "doc": "P4-e2: a Node store op is a local write the writer takes through call; its result comes back in order. P6-f: the kind is DEBUG-only (Config.debugHooks).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApplyMirrorBatch",
+            "ops": [
+              {
+                "kind": "SaveNodeMirrorCursor",
+                "cursor": {
+                  "nodeID": "30000000-0000-4000-8000-000000000801",
+                  "deltaCursor": "c1",
+                  "revision": "1",
+                  "complete": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MirrorBatchResult",
+          "results": [
+            {
+              "kind": "SaveNodeMirrorCursorResult"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-store-refusal",
+      "doc": "P4-e2: a refused op (the cursor compare-and-swap) answers store_refused, and the batch rolls back. P6-f: the kind is DEBUG-only (Config.debugHooks).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApplyMirrorBatch",
+            "ops": [
+              {
+                "kind": "SaveNodeMirrorCursor",
+                "cursor": {
+                  "nodeID": "30000000-0000-4000-8000-000000000801",
+                  "deltaCursor": "c1",
+                  "revision": "1",
+                  "complete": false
+                }
+              },
+              {
+                "kind": "SaveNodeMirrorCursor",
+                "cursor": {
+                  "nodeID": "30000000-0000-4000-8000-000000000801",
+                  "deltaCursor": "c1",
+                  "revision": "1",
+                  "complete": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_refused"
+      }
+    },
+    {
+      "id": "node-store-reader-is-forbidden",
+      "doc": "P4-e2: only the writer writes the store. P6-f: the kind is DEBUG-only (Config.debugHooks).",
+      "input": {
+        "config": {
+          "role": "reader",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "QueuedChange",
+            "ops": [
+              {
+                "kind": "SettleQueuedMailChange",
+                "operationID": "op-1"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-store-no-ops",
+      "doc": "P4-e2: a Node store request carries at least one op. P6-f: the kind is DEBUG-only (Config.debugHooks).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "JournalIntent",
+            "ops": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "render-draft-call",
+      "doc": "P4-d2: RenderDraft is a pure call: the message as it would be sent, Bcc only in the envelope.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RenderDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "bcc": [
+                "blind@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi there",
+              "createdBy": "user",
+              "aiGenerated": false
+            },
+            "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "RenderedDraft",
+          "headers": "From: me@example.com\r\nTo: you@example.com\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <drf_vector@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit",
+          "body": "Hi there",
+          "envelopeRecipients": [
+            "you@example.com",
+            "blind@example.com"
+          ]
+        }
+      }
+    },
+    {
+      "id": "render-draft-reader",
+      "doc": "P4-d2: A reader renders too (no store involved).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RenderDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "bcc": [
+                "blind@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi there",
+              "createdBy": "user",
+              "aiGenerated": false
+            },
+            "dateHeader": "Thu, 08 Jul 2026 20:00:00 +0000"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "RenderedDraft",
+          "headers": "From: me@example.com\r\nTo: you@example.com\r\nSubject: Hello\r\nDate: Thu, 08 Jul 2026 20:00:00 +0000\r\nMessage-ID: <drf_vector@plainpost.local>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 7bit",
+          "body": "Hi there",
+          "envelopeRecipients": [
+            "you@example.com",
+            "blind@example.com"
+          ]
+        }
+      }
+    },
+    {
+      "id": "render-draft-no-recipients",
+      "doc": "P4-d2: A draft without recipients can't be rendered: mail_refused with the renderer's text.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RenderDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [],
+              "bcc": [],
+              "subject": "Hello",
+              "bodyPlain": "Hi there",
+              "createdBy": "user",
+              "aiGenerated": false
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "save-draft-call",
+      "doc": "P4-d2: SaveDraft answers the draft's content hash (Draft.contentHash) and its revision (1 on the first save; #37).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "bcc": [
+                "blind@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi there",
+              "createdBy": "user",
+              "aiGenerated": false
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftSaved",
+          "draftID": "drf_vector",
+          "contentHash": "4eb8b7b5fe1b28267ea1da1808599493ede7d6986f2a075d38c13002a251650c",
+          "revision": 1
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-revision-follows-the-content",
+      "doc": "#37: a save that changes the content from the stored revision answers the next one.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "SaveDraft",
+              "draft": {
+                "id": "drf_vector",
+                "accountID": "acc_vector",
+                "from": "me@example.com",
+                "to": [
+                  "you@example.com"
+                ],
+                "bcc": [
+                  "blind@example.com"
+                ],
+                "subject": "Hello",
+                "bodyPlain": "Hi there",
+                "createdBy": "user",
+                "aiGenerated": false
+              }
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "bcc": [
+                "blind@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi again",
+              "createdBy": "user",
+              "aiGenerated": false
+            },
+            "baseRevision": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftSaved",
+          "draftID": "drf_vector",
+          "contentHash": "any",
+          "revision": 2
+        },
+        "anyStrings": [
+          "contentHash"
+        ],
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-stale-revision",
+      "doc": "#37: a save from a revision the stored draft is no longer at is draft_conflict (draftConflict local, the stored revision), and nothing is written. (The events are the two saves before it.)",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "SaveDraft",
+              "draft": {
+                "id": "drf_vector",
+                "accountID": "acc_vector",
+                "from": "me@example.com",
+                "to": [
+                  "you@example.com"
+                ],
+                "bcc": [
+                  "blind@example.com"
+                ],
+                "subject": "Hello",
+                "bodyPlain": "Hi there",
+                "createdBy": "user",
+                "aiGenerated": false
+              }
+            }
+          },
+          {
+            "request": {
+              "kind": "SaveDraft",
+              "draft": {
+                "id": "drf_vector",
+                "accountID": "acc_vector",
+                "from": "me@example.com",
+                "to": [
+                  "you@example.com"
+                ],
+                "bcc": [
+                  "blind@example.com"
+                ],
+                "subject": "Hello",
+                "bodyPlain": "Hi again",
+                "createdBy": "user",
+                "aiGenerated": false
+              }
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "bcc": [
+                "blind@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi there",
+              "createdBy": "user",
+              "aiGenerated": false
+            },
+            "baseRevision": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "draft_conflict",
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "save-draft-reader-is-forbidden",
+      "doc": "P4-d2: Only the writer writes drafts.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "bcc": [
+                "blind@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi there",
+              "createdBy": "user",
+              "aiGenerated": false
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "save-draft-stale-hash",
+      "doc": "P4-d2: An update with an expected hash needs the stored draft.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "drf_vector",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "bcc": [
+                "blind@example.com"
+              ],
+              "subject": "Hello",
+              "bodyPlain": "Hi there",
+              "createdBy": "user",
+              "aiGenerated": false
+            },
+            "expectedHash": "4eb8b7b5fe1b28267ea1da1808599493ede7d6986f2a075d38c13002a251650c"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "delete-draft-missing",
+      "doc": "P4-d2: Deleting a draft that isn't there.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DeleteDraft",
+            "draftID": "drf_none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "mailbox-action-needs-submit",
+      "doc": "P4-d2: A mailbox action waits on the server: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "archive"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "mailbox-action-unknown-message",
+      "doc": "P4-d2: An action on a message the store doesn't have.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxAction",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "action": "markRead"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "send-draft-missing",
+      "doc": "P4-d2: Sending a draft that isn't there.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendDraft",
+            "draftID": "drf_none",
+            "expectedHash": "4eb8b7b5fe1b28267ea1da1808599493ede7d6986f2a075d38c13002a251650c"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "send-draft-needs-submit",
+      "doc": "P4-d2: SendDraft is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendDraft",
+            "draftID": "drf_none",
+            "expectedHash": "4eb8b7b5fe1b28267ea1da1808599493ede7d6986f2a075d38c13002a251650c"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "deny-send-unknown-request",
+      "doc": "P4-d2: Denying a request that isn't there.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DenySend",
+            "requestID": "srq_none",
+            "actorID": "user"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "cancel-send-request-unknown-request",
+      "doc": "P4-f2: Cancelling a request that isn't there.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelSendRequest",
+            "requestID": "srq_none",
+            "actorID": "user"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "cancel-send-request-empty-actor",
+      "doc": "P4-f2 bounds: an empty actorID is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelSendRequest",
+            "requestID": "srq_x",
+            "actorID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "claim-routed-send-unknown-request",
+      "doc": "P4-f3: Claiming a routed approved send whose request isn't there.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ClaimRoutedSend",
+            "requestID": "srq_none",
+            "actorID": "user",
+            "currentDraftHash": "hash",
+            "deliveryOperationID": "op-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "settle-routed-send-unknown-status",
+      "doc": "P4-f3 bounds: SettleRoutedSend takes sent, failed or delivery_uncertain only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SettleRoutedSend",
+            "requestID": "srq_x",
+            "status": "approved"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "set-classification-missing-message",
+      "doc": "P4-d2: A classification for a message that's gone is not applied.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetClassification",
+            "messageID": "msg_none",
+            "category": "updates",
+            "priority": "high"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AIWriteResult",
+          "applied": false
+        }
+      }
+    },
+    {
+      "id": "set-classifications-missing-messages",
+      "doc": "SetClassifications writes many results in one transaction; messages that are gone are not applied.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetClassifications",
+            "items": [
+              {
+                "messageID": "msg_none",
+                "category": "finance",
+                "priority": "high",
+                "requiresAction": true,
+                "confidence": 0.9
+              },
+              {
+                "messageID": "msg_none_2",
+                "category": "updates"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SetClassificationsResult",
+          "appliedMessageIDs": []
+        }
+      }
+    },
+    {
+      "id": "set-classifications-empty",
+      "doc": "SetClassifications needs at least one item.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetClassifications",
+            "items": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mark-auto-done",
+      "doc": "P4-d2: MarkAutoDone logs once.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MarkAutoDone",
+            "messageID": "msg_x",
+            "labelID": "lbl_x",
+            "accountID": "acc_vector"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AIWriteResult",
+          "applied": true
+        }
+      }
+    },
+    {
+      "id": "mail-label-write-upsert-delete",
+      "doc": "P4-f1b: MailLabelWrite saves then deletes a label in one transaction.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": [
+              {
+                "kind": "UpsertMailLabel",
+                "label": {
+                  "id": "lbl_vector",
+                  "title": "Travel",
+                  "normalizedTitle": "travel",
+                  "description": "",
+                  "smartInboxEnabled": false,
+                  "autoDone": false,
+                  "createdAt": 100,
+                  "updatedAt": 100
+                }
+              },
+              {
+                "kind": "DeleteMailLabel",
+                "labelID": "lbl_vector"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        }
+      }
+    },
+    {
+      "id": "mail-label-write-merge-into-missing",
+      "doc": "P4-f1b: a merge into a label that isn't there is refused, and the batch is rolled back.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": [
+              {
+                "kind": "MergeMailLabel",
+                "fromLabelID": "lbl_a",
+                "intoLabelID": "lbl_missing"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "mail-label-write-no-ops",
+      "doc": "P4-f1b: a MailLabelWrite carries at least one op.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mail-label-write-reader-forbidden",
+      "doc": "P4-f1b: a reader core doesn't write labels.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailLabelWrite",
+            "ops": [
+              {
+                "kind": "DeleteMailLabel",
+                "labelID": "lbl_vector"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "record-rule-actions-unknown-message",
+      "doc": "P4-f1b: rule actions on a message the store doesn't have are refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RecordRuleActions",
+            "messageID": "msg_missing",
+            "accountID": "acc_vector",
+            "actions": [
+              "markAsRead"
+            ],
+            "sourceRuleIDs": [
+              "rule_x"
+            ],
+            "junkAvailable": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "mail_refused"
+      }
+    },
+    {
+      "id": "mail-rule-run-write-finish-unknown-item",
+      "doc": "P4-f1b: finishing an item that isn't pending changes nothing.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailRuleRunWrite",
+            "ops": [
+              {
+                "kind": "FinishRuleRunItem",
+                "runID": "rule_run_x",
+                "messageID": "msg_x",
+                "jobIDs": [],
+                "state": "completed"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRunWritten",
+          "changed": [
+            false
+          ]
+        }
+      }
+    },
+    {
+      "id": "read-mailbox-page",
+      "doc": "P4-e1: a mailbox page is a read call; an empty store has no rows.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "mailbox",
+              "path": "INBOX",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "query": "invoice",
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "read-mailbox-page-submit",
+      "doc": "P4-e1: reads may be submitted too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "sent",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "sentMailboxes": [
+                {
+                  "accountID": "acc-a",
+                  "path": "Sent"
+                }
+              ],
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "read-done-page",
+      "doc": "P4-e1: the Done list takes each account's folders.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "done",
+              "accounts": {
+                "all": false,
+                "ids": []
+              },
+              "done": [
+                {
+                  "accountID": "acc-a",
+                  "archive": "Archive",
+                  "excluded": [
+                    "INBOX"
+                  ],
+                  "sent": "Sent"
+                }
+              ],
+              "limit": 10
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "read-mailbox-count",
+      "doc": "P4-e1: a mailbox list's size.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxCount",
+            "query": {
+              "list": "mailbox",
+              "path": "INBOX",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 0
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxCountResult",
+          "count": 0
+        }
+      }
+    },
+    {
+      "id": "read-count-needs-mailbox-or-sent",
+      "doc": "P4-e1: only the mailbox, sent, flagged (#108) and split lists have a count; an account's folder has none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxCount",
+            "query": {
+              "list": "folder",
+              "accountID": "acct",
+              "path": "INBOX",
+              "accounts": {
+                "all": false,
+                "ids": []
+              },
+              "limit": 0
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "read-page-limit-bound",
+      "doc": "P4-e1: a page's limit is at most 100000.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "flagged",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 100001
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "read-unread-counts",
+      "doc": "P4-e1: a mailbox list's unread conversations.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UnreadCounts",
+            "path": "INBOX",
+            "accounts": {
+              "all": false,
+              "ids": [
+                "acc-a"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "UnreadCountsResult",
+          "conversations": 0
+        }
+      }
+    },
+    {
+      "id": "read-folder-unread-counts",
+      "doc": "P4-e1: one account's unread messages per folder.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "FolderUnreadCounts",
+            "accountID": "acc-a"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "FolderUnreadCountsResult",
+          "folders": []
+        }
+      }
+    },
+    {
+      "id": "read-folder-unread-counts-paths-only",
+      "doc": "ST-3: paths only lists the same folders (none, here) with no count read.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "FolderUnreadCounts",
+            "accountID": "acc-a",
+            "pathsOnly": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "FolderUnreadCountsResult",
+          "folders": []
+        }
+      }
+    },
+    {
+      "id": "read-thread-detail",
+      "doc": "P4-e1: a message the store doesn't hold has no conversation.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ThreadDetail",
+            "messageID": "msg-1",
+            "scope": {
+              "all": true,
+              "ids": []
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ThreadDetailResult",
+          "messages": [],
+          "drafts": []
+        }
+      }
+    },
+    {
+      "id": "read-message-account",
+      "doc": "P4-e1: no account holds an unknown message: accountID is absent.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessageAccount",
+            "messageID": "msg-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessageAccountResult"
+        }
+      }
+    },
+    {
+      "id": "read-thread",
+      "doc": "P4-e1: an unknown thread: thread is absent.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ReadThread",
+            "threadID": "thr-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ReadThreadResult"
+        }
+      }
+    },
+    {
+      "id": "read-message-attachments",
+      "doc": "P4-e1: a message's stored attachments.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessageAttachments",
+            "messageID": "msg-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessageAttachmentsResult",
+          "attachments": []
+        }
+      }
+    },
+    {
+      "id": "read-mailboxes",
+      "doc": "P4-e1: mailbox rows.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Mailboxes",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxesResult",
+          "mailboxes": []
+        }
+      }
+    },
+    {
+      "id": "read-mail-sources",
+      "doc": "P4-e1: the account_mail_sources rows.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailSources"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailSourcesResult",
+          "sources": []
+        }
+      }
+    },
+    {
+      "id": "read-changes-since",
+      "doc": "P4-e1: the change log after a seq; a fresh store has none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ChangesSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangesSinceResult",
+          "changes": [],
+          "epoch": "any"
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "read-changes-since-limit",
+      "doc": "P4-e1: ChangesSince reads 1…10000 entries.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ChangesSince",
+            "seq": 0,
+            "limit": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "read-trim-changes",
+      "doc": "P4-e1: the writer trims the log below a seq.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "TrimChanges",
+            "belowSeq": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "TrimChangesResult",
+          "deleted": 0
+        }
+      }
+    },
+    {
+      "id": "read-trim-changes-reader",
+      "doc": "P4-e1: only the writer trims.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "TrimChanges",
+            "belowSeq": 1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "reset-store-reader",
+      "doc": "R4: only the writer resets its store.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ResetStore"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "reset-store-writer-call",
+      "doc": "FFI-6: ResetStore stops the sync and waits for it (and for the calendar's bounded quiesce), so it is submit only: a writer's pp_core_call refuses it.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ResetStore"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "carry-over-held-writer-call",
+      "doc": "FFI-6: CarryOverHeld stops the sync and copies the held file under the store's exclusive lock, so it is submit only: a writer's pp_core_call refuses it.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CarryOverHeld"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "checkpoint-writer",
+      "doc": "R4: a writer with nothing running has stopped at once.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Checkpoint",
+            "waitMs": 1000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CheckpointResult",
+          "stopped": true
+        }
+      }
+    },
+    {
+      "id": "checkpoint-reader",
+      "doc": "R4: a reader runs no sync: stopped.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Checkpoint",
+            "waitMs": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CheckpointResult",
+          "stopped": true
+        }
+      }
+    },
+    {
+      "id": "checkpoint-wait-bounds",
+      "doc": "R4: Checkpoint waits at most 10 s.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Checkpoint",
+            "waitMs": 10001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "read-reader-without-store",
+      "doc": "P4-e1: a reader whose writer hasn't made core-mail.sqlite yet answers store_unavailable (it opens the file on a later read).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailSources"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "request-send-missing-draft",
+      "doc": "P4-d3: A send request for a draft that isn't there.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RequestSend",
+            "draftID": "drf_none",
+            "actor": {
+              "id": "local-user",
+              "kind": "user",
+              "requestSend": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "request-send-reader-is-forbidden",
+      "doc": "P4-d3: Only the writer writes send requests.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RequestSend",
+            "draftID": "drf_none",
+            "actor": {
+              "id": "local-user",
+              "kind": "user",
+              "requestSend": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "request-send-reason-too-long",
+      "doc": "P4-d3: A reason over its maxLength is invalid_request (the schema's bounds).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RequestSend",
+            "draftID": "drf_none",
+            "actor": {
+              "id": "local-user",
+              "kind": "user",
+              "requestSend": true
+            },
+            "reason": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "request-send-unknown-actor-kind",
+      "doc": "P4-d3: The actor's kind is a closed enum.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RequestSend",
+            "draftID": "drf_none",
+            "actor": {
+              "id": "x",
+              "kind": "robot",
+              "requestSend": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "sync-draft-needs-submit",
+      "doc": "P4-d3: SyncDraftToServer waits on the server: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SyncDraftToServer",
+            "draftID": "drf_none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "sync-draft-missing",
+      "doc": "P4-d3: Saving a draft that isn't there to the server.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SyncDraftToServer",
+            "draftID": "drf_none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "sync-draft-empty-mailbox",
+      "doc": "P4-d3: An empty mailbox is under its minLength: invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SyncDraftToServer",
+            "draftID": "drf_none",
+            "mailbox": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "download-attachments-needs-submit",
+      "doc": "Issue #60: DownloadAttachments waits on the server: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DownloadAttachments",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "partPaths": ["2"]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "download-attachments-nothing-waiting",
+      "doc": "Issue #60: a part that is not waiting for its download (here: a message the store doesn't have) is left alone, and the answer is downloaded with nothing stored: no server is read.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DownloadAttachments",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "partPaths": ["2", "3.1"]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DownloadAttachmentsResult",
+          "outcome": "downloaded",
+          "stored": []
+        }
+      }
+    },
+    {
+      "id": "download-attachments-inline-nothing-waiting",
+      "doc": "Issue #60: the same for the images a message's body can show inline.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DownloadAttachments",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "inlineWithin": 5242880
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DownloadAttachmentsResult",
+          "outcome": "downloaded",
+          "stored": []
+        }
+      }
+    },
+    {
+      "id": "download-attachments-neither",
+      "doc": "Issue #60: exactly one of partPaths and inlineWithin: neither is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DownloadAttachments",
+            "accountID": "acc_vector",
+            "messageID": "msg_none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "download-attachments-both",
+      "doc": "Issue #60: both partPaths and inlineWithin is invalid_request too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DownloadAttachments",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "partPaths": ["2"],
+            "inlineWithin": 5242880
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "download-attachments-reader",
+      "doc": "Issue #60: a reader core has no server to read from.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DownloadAttachments",
+            "accountID": "acc_vector",
+            "messageID": "msg_none",
+            "partPaths": ["2"]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "save-draft-id-too-long",
+      "doc": "P4-d3 bounds: a draft ID over its maxLength is invalid_request before any write.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SaveDraft",
+            "draft": {
+              "id": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "accountID": "acc_vector",
+              "from": "me@example.com",
+              "to": [
+                "you@example.com"
+              ],
+              "subject": "Hi",
+              "bodyPlain": "Hello",
+              "createdBy": "user",
+              "aiGenerated": false
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "set-ai-labels-too-many",
+      "doc": "P4-d3 bounds: more labelIDs than maxItems is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetAILabels",
+            "messageID": "msg_x",
+            "labelIDs": [
+              "l0",
+              "l1",
+              "l2",
+              "l3",
+              "l4",
+              "l5",
+              "l6",
+              "l7",
+              "l8",
+              "l9",
+              "l10",
+              "l11",
+              "l12",
+              "l13",
+              "l14",
+              "l15",
+              "l16",
+              "l17",
+              "l18",
+              "l19",
+              "l20",
+              "l21",
+              "l22",
+              "l23",
+              "l24",
+              "l25",
+              "l26",
+              "l27",
+              "l28",
+              "l29",
+              "l30",
+              "l31",
+              "l32",
+              "l33",
+              "l34",
+              "l35",
+              "l36",
+              "l37",
+              "l38",
+              "l39",
+              "l40",
+              "l41",
+              "l42",
+              "l43",
+              "l44",
+              "l45",
+              "l46",
+              "l47",
+              "l48",
+              "l49",
+              "l50",
+              "l51",
+              "l52",
+              "l53",
+              "l54",
+              "l55",
+              "l56",
+              "l57",
+              "l58",
+              "l59",
+              "l60",
+              "l61",
+              "l62",
+              "l63",
+              "l64"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "deliver-approved-send-empty-key",
+      "doc": "P4-d3 bounds: an empty idempotencyKey is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DeliverApprovedSend",
+            "requestID": "srq_x",
+            "actorID": "user",
+            "idempotencyKey": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "sync-now-account-id-too-long",
+      "doc": "P4-d3 bounds (P4-c): an accountID over its maxLength is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SyncNow",
+            "accountID": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mirror-generation-negative",
+      "doc": "P4-d3 bounds (P4-e2): a negative mail source generation is invalid_request. P6-f: the kind is DEBUG-only (Config.debugHooks).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "JournalIntent",
+            "ops": [
+              {
+                "kind": "ReleaseNodeBackedAccountToDirect",
+                "source": {
+                  "accountID": "acc_vector",
+                  "kind": "direct",
+                  "generation": -1
+                },
+                "deletionPending": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "account-setup-op",
+      "doc": "P4-f1b: account setup's core part (the inbox and the Direct source) is a journal op the writer takes through call. P6-e: its Direct source row logs sourceChanged, and the core wakes the host's replay (MailboxChanged). P6-f: release hosts send it as AccountStoreWrite.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "CacheAccountSetup",
+                "accountID": "acc_vector",
+                "inbox": {
+                  "id": "mbx_acc_vector_inbox",
+                  "name": "INBOX",
+                  "path": "INBOX",
+                  "specialUse": "\\Inbox"
+                },
+                "directSource": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "CacheAccountSetupResult",
+              "createdSource": true
+            }
+          ]
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "sync-preferences-op",
+      "doc": "P4-f1b: sync and mailbox preferences are journal ops; their results carry only their kind. P6-f: release hosts send it as AccountStoreWrite.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "SaveSyncPreferences",
+                "accountID": "acc_vector",
+                "downloadCompleteHistory": true,
+                "recentMessageLimit": 250,
+                "realTimeMonitoringEnabled": true
+              },
+              {
+                "kind": "SaveMailboxSyncPreference",
+                "accountID": "acc_vector",
+                "mailboxPath": "Archive",
+                "mode": "off"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "SaveSyncPreferencesResult"
+            },
+            {
+              "kind": "SaveMailboxSyncPreferenceResult"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sync-preferences-limit-bounds",
+      "doc": "P4-f1b bounds: recentMessageLimit is 1…10000. P6-f: release hosts send it as AccountStoreWrite.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "SaveSyncPreferences",
+                "accountID": "acc_vector",
+                "downloadCompleteHistory": false,
+                "recentMessageLimit": 10001,
+                "realTimeMonitoringEnabled": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "purge-account-mail-op",
+      "doc": "P4-f1b: account deletion's core part; an account with nothing stored purges to empty lists (and again: it is idempotent). P6-f: release hosts send it as AccountStoreWrite.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "PurgeAccountMail",
+                "accountID": "acc_vector",
+                "expectedDirectGeneration": 1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "PurgeAccountMailResult",
+              "removedMessageIDs": [],
+              "preservedMessageIDs": [],
+              "draftIDs": [],
+              "labelIDs": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "purge-account-mail-generation-negative",
+      "doc": "P4-f1b bounds: a negative expected generation is invalid_request. P6-f: release hosts send it as AccountStoreWrite.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "PurgeAccountMail",
+                "accountID": "acc_vector",
+                "expectedNodeGeneration": -1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "record-desired-seen-missing",
+      "doc": "P4-f1b: a Sync Node account's read state on a message the store doesn't hold writes nothing (value false). P6-f: release hosts send it as HostMirrorWrite.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostMirrorWrite",
+            "ops": [
+              {
+                "kind": "RecordDesiredSeen",
+                "messageID": "msg_vector_missing",
+                "desiredSeen": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MirrorBatchResult",
+          "results": [
+            {
+              "kind": "RecordDesiredSeenResult",
+              "value": false
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -94,9 +94,70 @@ final class NodeSyncVectorTests: XCTestCase {
         XCTAssertThrowsError(try NodeSyncCodec.decodeLogicalMailboxID("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
     }
 
+    func testSaveDraftCarriesMarkdownOnlyWhenGivenAndWithinTheCap() throws {
+        let signature = Data(repeating: 0x42, count: 64)
+        let rfc5322 = Data("From: sender@example.test\r\nTo: recipient@example.test\r\n\r\nbody".utf8)
+        let withMarkdown = try NodeSyncCodec.encodeOperation(try operation(
+            .saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bodyMarkdown: "**body**"), signature: signature))
+        XCTAssertTrue(String(decoding: withMarkdown, as: UTF8.self).contains(#""bodyMarkdown":"Kipib2R5Kio","bodyMarkdownBytes":8"#))
+        guard case let .saveDraft(_, _, _, _, markdown) = try NodeSyncCodec.decodeOperation(withMarkdown).unsigned.operation else {
+            return XCTFail("expected save_draft")
+        }
+        XCTAssertEqual(markdown, "**body**")
+
+        let older = try NodeSyncCodec.encodeOperation(try operation(
+            .saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322), signature: signature))
+        XCTAssertFalse(String(decoding: older, as: UTF8.self).contains("bodyMarkdown"), "an older-style save is unchanged")
+
+        XCTAssertThrowsError(try operation(.saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bodyMarkdown: ""), signature: signature))
+        let atCap = String(repeating: "a", count: NodeSyncLimits.maximumDraftBytes - rfc5322.count)
+        XCTAssertNoThrow(try operation(.saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bodyMarkdown: atCap), signature: signature))
+        let overCap = String(repeating: "a", count: NodeSyncLimits.maximumDraftBytes - rfc5322.count + 1)
+        XCTAssertThrowsError(try operation(.saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bodyMarkdown: overCap), signature: signature))
+    }
+
+    func testMarkdownSourceKeepsALeadingBOMAndRefusesNUL() throws {
+        let signature = Data(repeating: 0x42, count: 64)
+        let rfc5322 = Data("From: sender@example.test\r\nTo: recipient@example.test\r\n\r\nbody".utf8)
+        let source = "\u{FEFF}**body**"
+        let encoded = try NodeSyncCodec.encodeOperation(try operation(
+            .saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bodyMarkdown: source), signature: signature))
+        guard case let .saveDraft(_, _, _, _, markdown) = try NodeSyncCodec.decodeOperation(encoded).unsigned.operation else {
+            return XCTFail("expected save_draft")
+        }
+        XCTAssertEqual(Array(try XCTUnwrap(markdown).utf8), Array(source.utf8), "a leading BOM must survive the round trip")
+
+        XCTAssertThrowsError(try operation(.saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bodyMarkdown: "a\u{0}b"), signature: signature))
+
+        let held = try NodeSyncHeldDraft(draftID: "drf_a", revision: "6", rfc5322: rfc5322, bodyMarkdown: source)
+        let heldBack = try NodeSyncPlatformCodec.decodeHeldDraft(try NodeSyncPlatformCodec.encodeHeldDraft(held))
+        XCTAssertEqual(Array(try XCTUnwrap(heldBack.bodyMarkdown).utf8), Array(source.utf8))
+        XCTAssertThrowsError(try NodeSyncHeldDraft(draftID: "drf_a", revision: "6", rfc5322: rfc5322, bodyMarkdown: "a\u{0}b"))
+        XCTAssertThrowsError(try NodeSyncHeldDraft(draftID: "drf_a", revision: "18446744073709551616", rfc5322: rfc5322), "a revision past UInt64 is refused")
+    }
+
+    func testEnvelopeAddressRefusesCRLFAsOneCharacter() throws {
+        let signature = Data(repeating: 0x42, count: 64)
+        let rfc5322 = Data("From: sender@example.test\r\nTo: recipient@example.test\r\n\r\nbody".utf8)
+        XCTAssertEqual("a@b\r\n".count, 4, "CR LF is a single Character")
+        XCTAssertNoThrow(try operation(.saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bcc: ["a@b"]), signature: signature))
+        XCTAssertNoThrow(try NodeSyncHeldDraft(draftID: "drf_a", revision: "6", rfc5322: rfc5322, bcc: ["a@b"]))
+        for address in ["a@b\r\n", "a@b\r", "a@b\n", "a@\r\nb", "a b@c", "a@b\u{0}"] {
+            XCTAssertThrowsError(try operation(.saveDraft(draftID: "draft-001", expectedRevision: "0", rfc5322: rfc5322, bcc: [address]), signature: signature),
+                                 "save_draft Bcc \(address.debugDescription)")
+            XCTAssertThrowsError(try NodeSyncHeldDraft(draftID: "drf_a", revision: "6", rfc5322: rfc5322, bcc: [address]),
+                                 "held draft Bcc \(address.debugDescription)")
+        }
+    }
+
+    func testDraftStateAcceptsTheNodesReportedSendScheduledState() throws {
+        XCTAssertEqual(try NodeSyncDraftState(draftID: "draft-001", revision: "4", state: "send_scheduled").state, "send_scheduled")
+        XCTAssertThrowsError(try NodeSyncDraftState(draftID: "draft-001", revision: "4", state: "scheduled"))
+    }
+
     func testAllSignedOperationVariantPeerVectors() throws {
         let vector = try MutationVector.load()
-        XCTAssertEqual(vector.operations.count, 9)
+        XCTAssertEqual(vector.operations.count, 14)
         for expected in vector.operations {
             let operation = try NodeSyncCodec.decodeOperation(expected.canonicalOperation)
             XCTAssertEqual(try NodeSyncCodec.encodeOperation(operation), expected.canonicalOperation, expected.name)
@@ -205,11 +266,11 @@ final class NodeSyncVectorTests: XCTestCase {
         ] {
             XCTAssertThrowsError(try NodeSyncCodec.decodeMessageResult(wire), name)
         }
-        let search = try NodeSyncCodec.decodeSearchRequest(try XCTUnwrap(vectors["searchRequest"]))
+        let search = try NodeSyncCodec.decodeSearchRequestV2(try XCTUnwrap(vectors["searchRequestV2"]))
         XCTAssertEqual(search.logicalMailboxIDs.count, 2)
         XCTAssertTrue(search.logicalMailboxIDs[0].rawValue.lexicographicallyPrecedes(search.logicalMailboxIDs[1].rawValue))
         XCTAssertNotEqual(search.logicalMailboxIDs[0].rawValue, search.logicalMailboxIDs[1].rawValue)
-        XCTAssertThrowsError(try NodeSyncCodec.decodeSearchRequest(replacing(try XCTUnwrap(vectors["searchRequest"]), "[\"aAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]", "[\"0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"aAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]")))
+        XCTAssertThrowsError(try NodeSyncCodec.decodeSearchRequestV2(replacing(try XCTUnwrap(vectors["searchRequestV2"]), "[\"aAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]", "[\"0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"aAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]")))
         XCTAssertThrowsError(try NodeSyncMessageRequest(messageID: String(repeating: "é", count: 257)))
     }
 
@@ -227,7 +288,16 @@ final class NodeSyncVectorTests: XCTestCase {
             try NodeSyncChange(kind: "baseline_complete", logicalMailboxID: logicalMailboxID, messageID: nil, threadID: nil)
         ]
         XCTAssertEqual(try NodeSyncCodec.encodeDeltaPage(NodeSyncDeltaPage(changes: changes, nextCursor: "opaque-delta-tail-002", revision: "2")), try XCTUnwrap(vectors["deltaPage"]))
-        XCTAssertThrowsError(try NodeSyncChange(kind: "membership_removed", logicalMailboxID: logicalMailboxID, messageID: "message-003", threadID: nil))
+        // A removal may name the message that left the mailbox, and an upsert may say it changed flags alone
+        // (issue #55): the mail delta page carries both, the legacy page neither.
+        let named = try NodeSyncChange(kind: "membership_removed", logicalMailboxID: logicalMailboxID, messageID: "message-003", threadID: nil)
+        let flagged = try NodeSyncChange(kind: "upsert", logicalMailboxID: logicalMailboxID, messageID: "message-001", threadID: "thread-001", flagsOnly: true)
+        for change in [named, flagged] {
+            XCTAssertThrowsError(try NodeSyncDeltaPage(changes: [change], nextCursor: "opaque-delta-tail-002", revision: "2"))
+            XCTAssertNoThrow(try NodeSyncMailDeltaPage(changes: [change], nextCursor: "opaque-delta-tail-002", revision: "2", waitingAccounts: []))
+        }
+        XCTAssertThrowsError(try NodeSyncChange(kind: "membership_removed", logicalMailboxID: logicalMailboxID, messageID: "message-003", threadID: "thread-003"))
+        XCTAssertThrowsError(try NodeSyncChange(kind: "tombstoned", logicalMailboxID: logicalMailboxID, messageID: "message-002", threadID: nil, flagsOnly: true))
         XCTAssertThrowsError(try NodeSyncChange(kind: "tombstoned", logicalMailboxID: logicalMailboxID, messageID: "message-002", threadID: "thread-002"))
 
         let verifier = String(repeating: "a", count: 43)
@@ -350,11 +420,54 @@ final class NodeSyncVectorTests: XCTestCase {
         }
     }
 
+    func testSearchV2RoundTripsVectors() throws {
+        let vectors = try ProtocolVectors.load()
+        let requestWire = try XCTUnwrap(vectors["searchRequestV2"])
+        let request = try NodeSyncCodec.decodeSearchRequestV2(requestWire)
+        XCTAssertEqual(request.query, "query")
+        XCTAssertEqual(try NodeSyncCodec.encodeSearchRequestV2(request), requestWire)
+        // The retired v1 kind is refused.
+        XCTAssertThrowsError(try NodeSyncCodec.decodeSearchRequestV2(replacing(requestWire, "search-request.v2", "search-request.v1")))
+
+        let pageWire = try XCTUnwrap(vectors["searchPageV2"])
+        let page = try NodeSyncCodec.decodeSearchPageV2(pageWire)
+        XCTAssertEqual(page.bodySearched, true)
+        XCTAssertEqual(page.nextCursor, "search-002")
+        XCTAssertEqual(page.messages.map(\.id), ["message-001"])
+        XCTAssertEqual(try page.owners?.map(NodeSyncCodec.encodeLogicalMailboxID), ["AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"])
+        XCTAssertEqual(try NodeSyncCodec.encodeSearchPageV2(page), pageWire)
+        XCTAssertThrowsError(try NodeSyncCodec.decodeSearchPageV2(Data(#"{"kind":"node-sync.search-page.v1","messages":[],"nextCursor":"","revision":"2"}"#.utf8)))
+        // Strict: an unknown member, a missing or non-boolean
+        // bodySearched, missing or mismatched owners, or non-canonical bytes are rejected.
+        let owners = #""owners":["AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"]"#
+        for (from, to) in [
+            (#""bodySearched":true,"#, #""bodySearched":true,"extra":1,"#),
+            (#""bodySearched":true,"#, ""),
+            (#""bodySearched":true"#, #""bodySearched":"true""#),
+            (#""bodySearched":true"#, #""bodySearched":null"#),
+            (#"{"bodySearched""#, #"{ "bodySearched""#),
+            (owners + ",", ""),
+            (owners, #""owners":null"#),
+            (owners, #""owners":[]"#),
+            (owners, #""owners":["AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8","AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"]"#),
+            (owners, #""owners":["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]"#),
+        ] {
+            XCTAssertThrowsError(try NodeSyncCodec.decodeSearchPageV2(replacing(pageWire, from, to)), to)
+        }
+        // A v2 page always carries bodySearched and owners.
+        let falsePage = try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "3", bodySearched: false, owners: [])
+        XCTAssertEqual(String(decoding: try NodeSyncCodec.encodeSearchPageV2(falsePage), as: UTF8.self), #"{"bodySearched":false,"kind":"node-sync.search-page.v2","messages":[],"nextCursor":"","owners":[],"revision":"3"}"#)
+        XCTAssertThrowsError(try NodeSyncCodec.encodeSearchPageV2(try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "3")))
+        XCTAssertThrowsError(try NodeSyncCodec.encodeSearchPageV2(try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "3", bodySearched: true)))
+        XCTAssertThrowsError(try NodeSyncSearchPage(messages: page.messages, nextCursor: "", revision: "3", bodySearched: true, owners: []))
+        XCTAssertEqual(NodeSyncCapabilities.providerSearch, "provider_search.v1")
+    }
+
     func testAllFamilyVectorsRoundTripExactly() throws {
         let vectors = try ProtocolVectors.load()
         try roundTrip(vectors["snapshotRequest"], NodeSyncCodec.decodeSnapshotRequest, NodeSyncCodec.encodeSnapshotRequest)
         try roundTrip(vectors["deltaRequest"], NodeSyncCodec.decodeDeltaRequest, NodeSyncCodec.encodeDeltaRequest)
-        try roundTrip(vectors["searchRequest"], NodeSyncCodec.decodeSearchRequest, NodeSyncCodec.encodeSearchRequest)
+        try roundTrip(vectors["searchRequestV2"], NodeSyncCodec.decodeSearchRequestV2, NodeSyncCodec.encodeSearchRequestV2)
         try roundTrip(vectors["messageRequest"], NodeSyncCodec.decodeMessageRequest, NodeSyncCodec.encodeMessageRequest)
         try roundTrip(vectors["attachmentRequest"], NodeSyncCodec.decodeAttachmentRequest, NodeSyncCodec.encodeAttachmentRequest)
         try roundTrip(vectors["googleProvisionRequest"], NodeSyncCodec.decodeGoogleProvisionRequest, NodeSyncCodec.encodeGoogleProvisionRequest)
@@ -362,7 +475,7 @@ final class NodeSyncVectorTests: XCTestCase {
         try roundTrip(vectors["statusRequest"], NodeSyncCodec.decodeStatusRequest, NodeSyncCodec.encodeStatusRequest)
         try roundTrip(vectors["snapshotPage"], NodeSyncCodec.decodeSnapshotPage, NodeSyncCodec.encodeSnapshotPage)
         try roundTrip(vectors["deltaPage"], NodeSyncCodec.decodeDeltaPage, NodeSyncCodec.encodeDeltaPage)
-        try roundTrip(vectors["searchPage"], NodeSyncCodec.decodeSearchPage, NodeSyncCodec.encodeSearchPage)
+        try roundTrip(vectors["searchPageV2"], NodeSyncCodec.decodeSearchPageV2, NodeSyncCodec.encodeSearchPageV2)
         try roundTrip(vectors["messageResult"], NodeSyncCodec.decodeMessageResult, NodeSyncCodec.encodeMessageResult)
         try roundTrip(vectors["attachmentResult"], NodeSyncCodec.decodeAttachmentResult, NodeSyncCodec.encodeAttachmentResult)
         try roundTrip(vectors["mutationResult"], NodeSyncCodec.decodeMutationResult, NodeSyncCodec.encodeMutationResult)
@@ -390,11 +503,11 @@ private func operation(_ variant: NodeSyncOperationVariant, signature: Data) thr
 }
 
 private func message(_ source: NodeSyncMessage, inReplyTo: [String], references: [String]) -> NodeSyncMessage {
-    NodeSyncMessage(attachments: source.attachments, bcc: source.bcc, cc: source.cc, flags: source.flags, from: source.from, htmlBody: source.htmlBody, id: source.id, inReplyTo: inReplyTo, labels: source.labels, receivedAt: source.receivedAt, references: references, replyTo: source.replyTo, sentAt: source.sentAt, subject: source.subject, textBody: source.textBody, threadID: source.threadID, to: source.to)
+    NodeSyncMessage(attachments: source.attachments, bcc: source.bcc, cc: source.cc, conversationKey: source.conversationKey, flags: source.flags, from: source.from, htmlBody: source.htmlBody, id: source.id, inReplyTo: inReplyTo, labels: source.labels, receivedAt: source.receivedAt, references: references, replyTo: source.replyTo, sentAt: source.sentAt, subject: source.subject, textBody: source.textBody, threadID: source.threadID, to: source.to)
 }
 
 private func message(_ source: NodeSyncMessage, textBody: NodeSyncBody) -> NodeSyncMessage {
-    NodeSyncMessage(attachments: source.attachments, bcc: source.bcc, cc: source.cc, flags: source.flags, from: source.from, htmlBody: source.htmlBody, id: source.id, inReplyTo: source.inReplyTo, labels: source.labels, receivedAt: source.receivedAt, references: source.references, replyTo: source.replyTo, sentAt: source.sentAt, subject: source.subject, textBody: textBody, threadID: source.threadID, to: source.to)
+    NodeSyncMessage(attachments: source.attachments, bcc: source.bcc, cc: source.cc, conversationKey: source.conversationKey, flags: source.flags, from: source.from, htmlBody: source.htmlBody, id: source.id, inReplyTo: source.inReplyTo, labels: source.labels, receivedAt: source.receivedAt, references: source.references, replyTo: source.replyTo, sentAt: source.sentAt, subject: source.subject, textBody: textBody, threadID: source.threadID, to: source.to)
 }
 
 private func identifiers(_ prefix: String, count: Int) -> [String] {
@@ -434,21 +547,25 @@ private struct MutationVector {
         let transcript: Data
     }
 
+    /// mutation-v2.json: the person's archive (operation-v2-transcript-human) and every kind-* case.
     static func load() throws -> Self {
-        let root = try vectorRoot("mutation-v1.json")
-        guard root["kind"] as? String == "node-sync-v1.mutation-vector", root["schemaVersion"] as? Int == 1,
-              let operation = root["canonicalOperation"] as? String, let template = root["mutationRequestTemplate"] as? String, let transcript = root["transcript"] as? String else {
-            throw VectorError.invalid
+        let root = try vectorRoot("mutation-v2.json")
+        guard root["kind"] as? String == "node-sync-v1.vectors", let cases = root["cases"] as? [[String: Any]] else { throw VectorError.invalid }
+        var human: (operation: Data, request: Data, transcript: Data)?
+        var operations: [Operation] = []
+        for value in cases {
+            guard let id = value["id"] as? String, let input = value["input"] as? [String: Any], let expect = value["expect"] as? [String: Any] else { throw VectorError.invalid }
+            guard let operation = input["operation"] as? String, let transcript = expect["transcript"] as? String else { continue }
+            if id == "operation-v2-transcript-human" {
+                guard let request = expect["mutationRequest"] as? String else { throw VectorError.invalid }
+                human = (Data(operation.utf8), Data(request.utf8), try base64URL(transcript))
+            } else if id.hasPrefix("kind-") {
+                operations.append(Operation(name: id, canonicalOperation: Data(operation.utf8), transcript: try base64URL(transcript)))
+            }
         }
-        let canonicalOperation = try base64URL(operation)
-        let request = Data(template.replacingOccurrences(of: "$canonicalOperation", with: operation).utf8)
-        guard try NodeSyncCodec.encodeMutationRequest(NodeSyncMutationRequest(canonicalOperation: canonicalOperation)) == request else { throw VectorError.invalid }
-        guard let rawOperations = root["operations"] as? [[String: String]], rawOperations.count == 9 else { throw VectorError.invalid }
-        let operations = try rawOperations.map { value in
-            guard let name = value["name"], let operation = value["canonicalOperation"], let transcript = value["transcript"] else { throw VectorError.invalid }
-            return Operation(name: name, canonicalOperation: try base64URL(operation), transcript: try base64URL(transcript))
-        }
-        return Self(canonicalOperation: canonicalOperation, request: request, transcript: try base64URL(transcript), operations: operations)
+        guard let human, operations.count == 14,
+              try NodeSyncCodec.encodeMutationRequest(NodeSyncMutationRequest(canonicalOperation: human.operation)) == human.request else { throw VectorError.invalid }
+        return Self(canonicalOperation: human.operation, request: human.request, transcript: human.transcript, operations: operations)
     }
 }
 

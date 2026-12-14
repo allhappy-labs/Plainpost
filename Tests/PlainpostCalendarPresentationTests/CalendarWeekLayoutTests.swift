@@ -22,10 +22,10 @@ extension CalendarWeekLayoutTests {
         calendar.firstWeekday = 2
         return calendar
     }
-    private func event(_ id: String, _ start: String, _ end: String, allDay: Bool = false) -> NodeCalendarEvent {
-        NodeCalendarEvent(id: id, connectionID: "connection", calendarID: "work", recurrenceID: "", organizer: "", revision: "1", sequence: 0, stamp: "", title: id, location: "", notes: "", start: .init(kind: allDay ? .date : .dateTime, value: start, timezone: "Europe/Zurich"), end: .init(kind: allDay ? .date : .dateTime, value: end, timezone: "Europe/Zurich"), recurring: false, cancelled: false, attendeeAddress: "", response: .accepted, canEditOccurrence: false, canEditSeries: false, canRespond: false, disabledReason: "", threadID: "", messageID: "", providerLink: "")
+    private func event(_ id: String, _ start: String, _ end: String, allDay: Bool = false) -> CalendarTimedEvent {
+        fixtureTimed(NodeCalendarEvent(id: id, connectionID: "connection", calendarID: "work", recurrenceID: "", organizer: "", revision: "1", sequence: 0, stamp: "", title: id, location: "", notes: "", start: .init(kind: allDay ? .date : .dateTime, value: start, timezone: "Europe/Zurich"), end: .init(kind: allDay ? .date : .dateTime, value: end, timezone: "Europe/Zurich"), recurring: false, cancelled: false, attendeeAddress: "", response: .accepted, canEditOccurrence: false, canEditSeries: false, canRespond: false, disabledReason: "", threadID: "", messageID: "", providerLink: ""), calendar: zurich)
     }
-    private func placements(_ events: [NodeCalendarEvent], date: String = "2026-09-14T12:00:00+02:00") throws -> [CalendarEventPlacement] {
+    private func placements(_ events: [CalendarTimedEvent], date: String = "2026-09-14T12:00:00+02:00") throws -> [CalendarEventPlacement] {
         let instant = try XCTUnwrap(ISO8601DateFormatter().date(from: date))
         return CalendarWeekLayout.placements(events: events, interval: try XCTUnwrap(CalendarWeekLayout.interval(containing: instant, calendar: zurich)), calendar: zurich)
     }
@@ -65,7 +65,7 @@ extension CalendarWeekLayoutTests {
     func testFallBackOffsetsPreserveDistinctInstants() throws {
         let first = NodeCalendarTime(kind: .dateTime, value: "2026-10-25T02:30:00+02:00", timezone: "Europe/Zurich")
         let second = NodeCalendarTime(kind: .dateTime, value: "2026-10-25T02:30:00+01:00", timezone: "Europe/Zurich")
-        XCTAssertEqual(try XCTUnwrap(CalendarWeekLayout.date(second, calendar: zurich)).timeIntervalSince(try XCTUnwrap(CalendarWeekLayout.date(first, calendar: zurich))), 3600)
+        XCTAssertEqual(event("second", second.value, second.value).start.timeIntervalSince(event("first", first.value, first.value).start), 3600)
         let result = try placements([event("first", first.value, "2026-10-25T02:45:00+02:00"), event("second", second.value, "2026-10-25T02:45:00+01:00")], date: "2026-10-25T12:00:00+01:00")
         XCTAssertEqual(result.count, 2)
         // Distinct instants at the same wall time must remain separately visible.
@@ -77,5 +77,41 @@ extension CalendarWeekLayoutTests {
         XCTAssertEqual(result.first?.startMinute, 555)
         XCTAssertEqual(try placements([]), [])
         XCTAssertEqual(try placements([event("outside", "2026-09-21T09:00:00Z", "2026-09-21T10:00:00Z")]), [])
+    }
+}
+
+extension CalendarWeekLayoutTests {
+    private var zurichCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Zurich")!
+        calendar.firstWeekday = 2
+        return calendar
+    }
+    private func allDay(_ id: String, _ start: String, _ end: String) -> CalendarTimedEvent {
+        fixtureTimed(NodeCalendarEvent(id: id, connectionID: "connection", calendarID: "work", recurrenceID: "", organizer: "", revision: "1", sequence: 0, stamp: "", title: id, location: "", notes: "", start: .init(kind: .date, value: start, timezone: "Europe/Zurich"), end: .init(kind: .date, value: end, timezone: "Europe/Zurich"), recurring: false, cancelled: false, attendeeAddress: "", response: .accepted, canEditOccurrence: false, canEditSeries: false, canRespond: false, disabledReason: "", threadID: "", messageID: "", providerLink: ""), calendar: zurichCalendar)
+    }
+
+    func testAllDayEventsOnOtherDaysShareALane() throws {
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-09-14T00:00:00+02:00"))
+        let interval = try XCTUnwrap(CalendarWeekLayout.interval(containing: start, calendar: zurichCalendar))
+        let result = CalendarWeekLayout.placements(events: [
+            allDay("long", "2026-09-14", "2026-09-17"), allDay("later", "2026-09-17", "2026-09-19"), allDay("overlap", "2026-09-15", "2026-09-16"),
+        ], interval: interval, calendar: zurichCalendar)
+        let lanes = Dictionary(uniqueKeysWithValues: result.map { ($0.eventID, $0.columnIndex) })
+        XCTAssertEqual(lanes, ["long": 0, "later": 0, "overlap": 1])
+        XCTAssertEqual(Set(result.map(\.columnCount)), [2])
+        XCTAssertEqual(CalendarWeekLayout.allDayCounts(result, days: 7), [1, 2, 1, 1, 1, 0, 0])
+    }
+
+    func testThreeDaysPlaceOnTheirOwnDays() throws {
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-09-19T00:00:00+02:00"))
+        let interval = DateInterval(start: start, end: try XCTUnwrap(zurichCalendar.date(byAdding: .day, value: 3, to: start)))
+        let result = CalendarWeekLayout.placements(events: [
+            allDay("weekend", "2026-09-19", "2026-09-21"),
+            fixtureTimed(NodeCalendarEvent(id: "monday", connectionID: "connection", calendarID: "work", recurrenceID: "", organizer: "", revision: "1", sequence: 0, stamp: "", title: "monday", location: "", notes: "", start: .init(kind: .dateTime, value: "2026-09-21T09:00:00+02:00", timezone: "Europe/Zurich"), end: .init(kind: .dateTime, value: "2026-09-21T10:00:00+02:00", timezone: "Europe/Zurich"), recurring: false, cancelled: false, attendeeAddress: "", response: .accepted, canEditOccurrence: false, canEditSeries: false, canRespond: false, disabledReason: "", threadID: "", messageID: "", providerLink: ""), calendar: zurichCalendar),
+        ], interval: interval, calendar: zurichCalendar)
+        XCTAssertEqual(result.map(\.eventID), ["weekend", "monday"])
+        XCTAssertEqual(result.map(\.dayIndex), [0, 2], "Saturday to Monday, across the week's edge")
+        XCTAssertEqual(result.first?.allDaySpan, 2)
     }
 }

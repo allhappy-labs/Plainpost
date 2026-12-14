@@ -37,7 +37,7 @@ public struct AskMailCardExtractor: Sendable {
     /// from "couldn't look".
     public func detectCard(for message: MessageSummary) async throws -> AskMailCardBlock? {
         let response = try await provider.generateStructured(
-            AIStructuredGenerationRequest(prompt: prompt(message), schema: Self.schema)
+            AIStructuredGenerationRequest(prompt: prompt(message), schema: Self.schema, feature: .askMail)
         )
         return Self.validate(response.json, message: message, now: now, calendar: calendar)
     }

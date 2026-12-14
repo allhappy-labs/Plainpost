@@ -110,24 +110,9 @@ public final class SQLiteCredentialCiphertextRepository: CredentialCiphertextRep
             )
             let archived = database.changesCount
             guard archived > 0 else { return 0 }
-            // An absent row is a ready password account, so every account
-            // that lost a record gets an explicit row.
-            try database.execute(
-                sql: """
-                    INSERT INTO account_authentication (account_id, method, state, updated_at)
-                    SELECT accounts.id, 'password', 'reauthorization_required', ?
-                    FROM accounts
-                    WHERE EXISTS (
-                        SELECT 1 FROM credential_ciphertexts credentials
-                        WHERE substr(credentials.record_key, 1, length('account:' || accounts.id || ':'))
-                            = 'account:' || accounts.id || ':'
-                    )
-                    ON CONFLICT(account_id) DO UPDATE SET
-                        state = 'reauthorization_required',
-                        updated_at = excluded.updated_at
-                    """,
-                arguments: [timestamp]
-            )
+            // Each account that lost a record asks to sign in again from the archive itself, until a new record
+            // is stored (`SQLiteMailStore.accountIDsSetAsideByStartOver`; the sign-in state is no longer an app-DB
+            // row, CR-6).
             try database.execute(sql: "DELETE FROM credential_ciphertexts")
             return archived
         }

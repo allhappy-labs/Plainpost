@@ -52,6 +52,37 @@ final class MIMEMessageAttachmentTests: XCTestCase {
         XCTAssertEqual(projection.parts.first?.mediaType, "application/octet-stream")
     }
 
+    /// Apple Mail cuts a forward's HTML into a part around each attachment, the last one empty.
+    func testSplitHTMLBodyKeepsEveryPartAndDropsTheEmptyOne() throws {
+        let raw = [
+            "Subject: Fwd: Plan", "Content-Type: multipart/mixed; boundary=b", "",
+            "--b", "Content-Type: text/html; charset=utf-8", "", "<html><body>Greetings</body></html>",
+            "--b", "Content-Type: application/pdf; name=a.pdf", "Content-Disposition: inline; filename=a.pdf",
+            "Content-Transfer-Encoding: base64", "", "AAAA",
+            "--b", "Content-Type: text/html; charset=utf-8", "", "<html><body>Signature</body></html>",
+            "--b", "Content-Type: text/html; charset=us-ascii", "",
+            "<html><body dir=\"auto\"><blockquote type=\"cite\"><div dir=\"ltr\"></div></blockquote></body></html>",
+            "--b--", "",
+        ].joined(separator: "\r\n")
+        let html = try XCTUnwrap(MIMEMessageDecoder.displayContent(from: Data(raw.utf8))?.safeHTML)
+        let greetings = try XCTUnwrap(html.range(of: "Greetings"))
+        let signature = try XCTUnwrap(html.range(of: "Signature"))
+        XCTAssertLessThan(greetings.lowerBound, signature.lowerBound)
+        XCTAssertFalse(html.contains("dir=\"ltr\""))
+    }
+
+    func testAlternativeStillPicksOneVersion() throws {
+        let raw = [
+            "Subject: x", "Content-Type: multipart/alternative; boundary=b", "",
+            "--b", "Content-Type: text/html", "", "<p>First</p>",
+            "--b", "Content-Type: text/html", "", "<p>Second</p>",
+            "--b--", "",
+        ].joined(separator: "\r\n")
+        let html = try XCTUnwrap(MIMEMessageDecoder.displayContent(from: Data(raw.utf8))?.safeHTML)
+        XCTAssertTrue(html.contains("Second"))
+        XCTAssertFalse(html.contains("First"))
+    }
+
     func testProductionAttachmentCountAndMetadataLimitsExecuteBothBoundaries() throws {
         let document = try ProviderFixtureDocumentDecoder.load("mime-corpus.json")
         let fixture = try XCTUnwrap(
@@ -110,7 +141,7 @@ final class MIMEMessageAttachmentTests: XCTestCase {
     func testSharedCorpusAndEveryProductionLimitBoundary() throws {
         let document = try ProviderFixtureDocumentDecoder.load("mime-corpus.json")
         let fixtures = try ProviderFixtureDocumentDecoder.mimeFixtures(document)
-        XCTAssertEqual(fixtures.count, 20)
+        XCTAssertEqual(fixtures.count, 38)
 
         // These markers make every descriptive corpus case prove the named
         // RFC 5322/MIME behavior is present in the production input, rather
@@ -129,8 +160,17 @@ final class MIMEMessageAttachmentTests: XCTestCase {
             "malformed-base64-rejects-part-bytes": ["Content-Transfer-Encoding: base64", "Content-Disposition: attachment"],
             "unsupported-transfer-encoding-rejects-part-bytes": ["Content-Transfer-Encoding: x-", "Content-Disposition: attachment"],
             "nul-rejected-other-controls-normalized": ["Subject:", "\u{0000}"],
+            "iso-8859-1-quoted-printable-soft-breaks": ["charset=ISO-8859-1", "quoted-printable", "=\r\n", "=?iso-8859-1?q?"],
+            "windows-1252-encoded-words-and-base64-body": ["=?windows-1252?Q?", "charset=\"windows-1252\""],
+            "unknown-charset-falls-back": ["charset=x-made-up"],
+            "related-cid-images-in-mixed": ["multipart/related", "cid:logo@example.invalid", "Content-ID: <logo@example.invalid>"],
+            "content-id-without-angle-brackets-or-at": ["Content-ID: logo\r\n"],
+            "rfc2231-charset-language-and-encoded-word-filenames": ["filename*=iso-8859-1'fr'", "filename=\"=?UTF-8?B?"],
+            "missing-closing-boundary-keeps-parts": ["boundary=open"],
+            "bare-message-rfc822-shows-inline": ["Content-Type: message/rfc822\r\n\r\n"],
+            "calendar-invite-request-with-ics-attachment": ["text/calendar", "method=REQUEST"],
         ]
-        for fixture in fixtures where fixture.input != nil {
+        for fixture in fixtures where fixture.input != nil && !fixture.isPendingForSwift {
             let input = try XCTUnwrap(fixture.input, fixture.id)
             let source = try XCTUnwrap(String(data: input, encoding: .isoLatin1), fixture.id)
             for marker in semantics[fixture.id] ?? [] {

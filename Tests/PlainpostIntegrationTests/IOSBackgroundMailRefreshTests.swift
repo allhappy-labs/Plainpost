@@ -1,186 +1,17 @@
 import Foundation
 import XCTest
+import PlainpostCoreBridge
 import PlainpostAccountProtocol
 import PlainpostAccounts
 import PlainpostCore
 import PlainpostDB
 import PlainpostIOSRuntime
 import PlainpostSecrets
+import PlainpostCoreTestSupport
 import PlainpostTestSupport
 @testable import PlainpostUI
-
-/// The iPhone's background refresh: one incremental Inbox pass for every Direct account,
-/// then its new-mail alerts, with only the IMAP server and the system notification
-/// center replaced.
-final class IOSBackgroundMailRefreshTests: XCTestCase {
-    @MainActor func testBackgroundRefreshAlertsForMailThatArrivedSinceTheLastSync() async throws {
-        let fixture = try await BackgroundRefreshFixture()
-        defer { fixture.remove() }
-        let runtime = try fixture.runtime()
-        _ = await runtime.syncAllDirectMailNow()
-        let baseline = await fixture.center.addedNotifications
-        XCTAssertEqual(baseline, [], "The first import is silent")
-
-        fixture.provider.arrive(uid: 2, at: Date().addingTimeInterval(-60))
-        let synced = await runtime.refreshDirectMailInBackground()
-        await runtime.shutdown()
-
-        XCTAssertTrue(synced)
-        let added = await fixture.center.addedNotifications
-        let notification = try XCTUnwrap(added.only)
-        XCTAssertEqual(notification.categoryIdentifier, "new_mail")
-        let messageID = try XCTUnwrap(fixture.store.messageIDs(accountID: fixture.account.id, uid: 2))
-        XCTAssertEqual(
-            notification.userInfo["plainpost.openToken"],
-            NotificationOpaqueIdentities.messageToken(for: messageID.rawValue)
-        )
-    }
-
-    @MainActor func testBackgroundRefreshWithNothingNewAddsNoAlert() async throws {
-        let fixture = try await BackgroundRefreshFixture()
-        defer { fixture.remove() }
-        let runtime = try fixture.runtime()
-        _ = await runtime.syncAllDirectMailNow()
-
-        let synced = await runtime.refreshDirectMailInBackground()
-        await runtime.shutdown()
-
-        XCTAssertTrue(synced)
-        let added = await fixture.center.addedNotifications
-        XCTAssertEqual(added, [])
-    }
-}
-
-@MainActor
-private final class BackgroundRefreshFixture {
-    let url: URL
-    let store: SQLiteMailStore
-    let vault = InMemoryCredentialVault()
-    let account: Account
-    let provider: ArrivingInboxIMAPClient
-    let center = RecordingNotificationCenter()
-
-    init() async throws {
-        url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-background-refresh-\(UUID().uuidString).sqlite")
-        store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        account = Account(
-            id: AccountID("acc_background_example_test"), displayName: "Reader",
-            email: EmailAddress("reader@example.test"),
-            imapHost: "127.0.0.1", imapPort: 993,
-            smtpHost: "127.0.0.1", smtpPort: 465
-        )
-        let inbox = Mailbox(
-            id: MailboxID("mbx_\(account.id.rawValue)_inbox"), accountID: account.id,
-            name: "INBOX", path: "INBOX", specialUse: "\\Inbox"
-        )
-        let direct = try AccountMailSource(
-            accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
-            logicalMailboxID: nil, providerIdentity: nil, generation: 1
-        )
-        try store.cacheAccountSetup(account: account, inbox: inbox, source: direct)
-        try await vault.store(Data("incoming".utf8), for: MailCredentialKeys.imapPassword(account.id))
-        provider = ArrivingInboxIMAPClient(accountID: account.id, uids: [1])
-    }
-
-    func runtime() throws -> PlainpostAppRuntime {
-        let provider = provider
-        let center = center
-        return try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: url, selectedAccountID: nil,
-                runtimeDependencies: IOSLocalMailRuntimeDependencies(
-                    credentials: vault, imapClientFactory: { _, _ in provider }
-                )
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler(),
-            macNewMailDeliveryFactory: { store in
-                MacNewMailDelivery(
-                    store: store, center: center,
-                    newMailEnabled: { true }, previewEnabled: { true }, soundsEnabled: { false }
-                )
-            }
-        )
-    }
-
-    func remove() {
-        try? FileManager.default.removeItem(at: url)
-        try? FileManager.default.removeItem(at: store.auditLogURL)
-    }
-}
-
-private extension SQLiteMailStore {
-    func messageIDs(accountID: AccountID, uid: Int) throws -> MessageID? {
-        try databasePool.read { database in
-            try String.fetchOne(
-                database,
-                sql: """
-                    SELECT message_id FROM mailbox_messages
-                    WHERE account_id = ? AND mailbox_path = 'INBOX' AND uid = ?
-                    """,
-                arguments: [accountID.rawValue, uid]
-            )
-        }.map { MessageID($0) }
-    }
-}
-
-/// An Inbox whose mail can arrive between passes.
-private final class ArrivingInboxIMAPClient: IMAPClientProtocol, @unchecked Sendable {
-    private let accountID: AccountID
-    private let lock = NSLock()
-    private var uids: [Int]
-    private var arrivals: [Int: Date] = [:]
-
-    init(accountID: AccountID, uids: [Int]) {
-        self.accountID = accountID
-        self.uids = uids
-    }
-
-    func arrive(uid: Int, at date: Date) {
-        lock.withLock {
-            uids.append(uid)
-            arrivals[uid] = date
-        }
-    }
-
-    func login(username: String, password: String) async throws {}
-
-    func listMailboxes() async throws -> [Mailbox] {
-        [Mailbox(
-            id: MailboxID("mbx_\(accountID.rawValue)_inbox"), accountID: accountID,
-            name: "INBOX", path: "INBOX", specialUse: "\\Inbox"
-        )]
-    }
-
-    func selectMailbox(_ path: String) async throws -> String {
-        let count = lock.withLock { uids.count }
-        return "* \(count) EXISTS\n* OK [UIDVALIDITY 7] UIDs valid"
-    }
-
-    func allMessageUIDs() async throws -> [Int] { lock.withLock { uids } }
-
-    func messageUIDs(after uid: Int?) async throws -> [Int] {
-        lock.withLock { uids.filter { $0 > (uid ?? 0) } }
-    }
-
-    func fetchHeader(uid: Int) async throws -> String {
-        "From: alice@example.com\r\nSubject: Arrival \(uid)\r\nDate: Tue, 6 Oct 2026 10:00:00 +0000\r\n\r\n"
-    }
-
-    func fetchBody(uid: Int) async throws -> String { "Body \(uid)" }
-
-    func fetchInternalDate(uid: Int) async throws -> Date? { lock.withLock { arrivals[uid] } }
-
-    func markRead(uid: Int) async throws {}
-    func markUnread(uid: Int) async throws {}
-    func archive(uid: Int, archiveMailbox: String) async throws {}
-    func delete(uid: Int) async throws {}
-
-    func appendMessage(to mailbox: String, flags: [String], data: String) async throws -> IMAPAppendResult {
-        IMAPAppendResult(mailbox: mailbox, uid: nil)
-    }
-}
+import PlainpostCoreNodeStore
+import PlainpostProtocolTypes
 
 private actor RecordingNotificationCenter: SystemNotificationCenterAdapting {
     private(set) var addedNotifications: [PlainpostNotification] = []
@@ -192,4 +23,105 @@ private actor RecordingNotificationCenter: SystemNotificationCenterAdapting {
 
 private extension Array {
     var only: Element? { count == 1 ? first : nil }
+}
+
+/// The iPhone's background refresh with its mail on its writer core (P4-f1): a Direct
+/// account registered with the core, synced over TLS from the core's own IMAP fixture
+/// (`DebugStartIMAPFixture`), the new message's alert queued from the core's change log
+/// (`newMail`) and delivered. The pull-to-refresh pass before it alerts for nothing.
+final class IOSCoreMailBackgroundRefreshTests: XCTestCase {
+    @MainActor func testCoreBackgroundRefreshAlertsForNewMailAndRefreshDoesNot() async throws {
+        // As on the phone: the app DB, and its writer core in `Core/` beside it (a short folder: the
+        // Mac runtime's local API socket path is derived from the database's).
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("icr-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let directory = root.appendingPathComponent("Core", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = InMemoryCredentialVault()
+        let host = CoreSecretHost(vault: vault)
+        let core = try PlainpostCore(
+            configuration: .init(dataDirectory: directory, role: .writer, debugHooks: true, allowTestAnchors: true,
+                                 newMailWindow: .seconds(24 * 60 * 60)),
+            hostHandler: { request in
+                guard let result = try await host.answer(request) else { throw CancellationError() }
+                return result
+            })
+        defer { core.close() }
+        let email = "reader@example.test"
+        guard case .debugIMAPFixtureStarted(let fixture) = try core.call(.debugStartIMAPFixture(.init(
+            username: email, password: "incoming", messageCount: 3))) else { return XCTFail("no IMAP fixture") }
+
+        let url = root.appendingPathComponent("p.sqlite")
+        // It seeds moved tables through the store: a test seeding attach (P4-f3).
+        CoreAttachSeedingForTesting.isOn = true
+        defer { CoreAttachSeedingForTesting.isOn = false }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let account = Account(
+            id: AccountID("acc_core_refresh_example_test"), displayName: "Reader", email: EmailAddress(email),
+            imapHost: fixture.host, imapPort: UInt16(fixture.port), smtpHost: fixture.host, smtpPort: fixture.smtpPort ?? 465)
+        try store.cacheAccountSetup(
+            account: account,
+            inbox: Mailbox(id: MailboxID("mbx_\(account.id.rawValue)_inbox"), accountID: account.id, name: "INBOX", path: "INBOX", specialUse: "\\Inbox"),
+            source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
+                                          logicalMailboxID: nil, providerIdentity: nil, generation: 1))
+        try await vault.store(Data("incoming".utf8), for: MailCredentialKeys.imapPassword(account.id))
+        try await vault.store(Data("incoming".utf8), for: MailCredentialKeys.smtpPassword(account.id))
+
+        let engine = IOSCoreMailEngine.shared(core: core)
+        try CoreTestRegistry.register(account, on: core, imap: .ssl, smtp: .implicitTLS)
+        let center = RecordingNotificationCenter()
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(
+                databaseURL: url,
+                runtimeDependencies: IOSLocalMailRuntimeDependencies(credentials: vault, coreMail: engine)),
+            notificationScheduler: NoopLocalNotificationScheduler(),
+            macNewMailDeliveryFactory: { store in
+                MacNewMailDelivery(store: store, center: center, previewEnabled: { true }, soundsEnabled: { false })
+            })
+        await engine.prepare(store: store)
+
+        // The user's refresh: the first import, silent.
+        XCTAssertEqual(store.deviceDirectSyncAccounts().map(\.id), [account.id])
+        let results = await runtime.syncAllDirectMailNow()
+        XCTAssertEqual(results.count, 1)
+        XCTAssertNoThrow(try results[account.id]?.get())
+        XCTAssertEqual(try store.mailboxListMessages(inMailboxPath: "INBOX").count, 3)
+        let silent = await center.addedNotifications
+        XCTAssertEqual(silent, [])
+
+        // A background window with nothing new alerts for nothing.
+        let quiet = await runtime.refreshDirectMailInBackground()
+        XCTAssertTrue(quiet)
+        let stillSilent = await center.addedNotifications
+        XCTAssertEqual(stillSilent, [])
+
+        // New mail on the server; the BGTask's window (RunFor) finds it and alerts.
+        let anchor = try XCTUnwrap(fixture.certificateDER.flatMap { Data(base64Encoded: $0) })
+        try await FixtureIMAPAppender.append(
+            host: fixture.host, port: UInt16(fixture.port), anchorDER: anchor, username: email, password: "incoming",
+            message:
+            "From: Sender <post@example.test>\r\nTo: \(email)\r\nSubject: Core arrival\r\nDate: \(Self.rfc822(Date().addingTimeInterval(-60)))\r\nMessage-ID: <core-arrival@example.test>\r\n\r\nArrived\r\n")
+        let synced = await runtime.refreshDirectMailInBackground()
+        await runtime.shutdown()
+
+        XCTAssertTrue(synced)
+        XCTAssertTrue(try store.mailboxListMessages(inMailboxPath: "INBOX").map(\.subject).contains("Core arrival"))
+        let added = await center.addedNotifications
+        XCTAssertEqual(added.count, 1, "one alert for the arrival: \(added)")
+        XCTAssertEqual(added.first?.categoryIdentifier, "new_mail")
+        let arrival = try XCTUnwrap(try store.mailboxListMessages(inMailboxPath: "INBOX").first { $0.subject == "Core arrival" })
+        XCTAssertEqual(
+            added.first?.userInfo["plainpost.openToken"],
+            NotificationOpaqueIdentities.messageToken(for: arrival.id.rawValue)
+        )
+    }
+
+    private static func rfc822(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        return formatter.string(from: date)
+    }
 }

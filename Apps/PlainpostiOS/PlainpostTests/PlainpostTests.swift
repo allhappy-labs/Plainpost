@@ -8,40 +8,21 @@ import PlainpostAccounts
 import PlainpostSecrets
 import PlainpostAccountProtocol
 import PlainpostAccountRuntime
-import PlainpostNotificationRuntime
-import PlainpostUI
+@testable import PlainpostUI
+@testable import PlainpostIOSRuntime
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
 import PlainpostNodeTransport
 import PlainpostNodeMailMode
+import PlainpostCoreNodeStore
+import PlainpostProtocolTypes
 import SQLite3
 @testable import Plainpost
-
-private final class MobileRecordingNotificationPermission: NotificationPermissionProviding, @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var requests: Int { lock.lock(); defer { lock.unlock() }; return count }
-    func requestAuthorization() async throws -> Bool { record(); return true }
-    private func record() { lock.lock(); count += 1; lock.unlock() }
-}
-
-@MainActor
-private final class MobileRegistrationBox: @unchecked Sendable {
-    var registration: NotificationRegistrationModel?
-}
-
-private struct MobileFailingAPNSToken: APNSTokenProviding {
-    func token() async throws -> Data { throw CancellationError() }
-}
-
-private struct MobileFailingNotificationRemote: NotificationRegistrationRemote {
-    func issueChallenge() async throws -> Data { throw AccountRuntimeError.untrustedResponse }
-    func registerAttestation(_ request: NotificationAttestationRegistrationRequest) async throws -> NotificationRegistrationResponse { throw AccountRuntimeError.untrustedResponse }
-    func registerAssertion(_ request: NotificationAssertionRegistrationRequest) async throws -> NotificationRegistrationResponse { throw AccountRuntimeError.untrustedResponse }
-    func revoke(routingHandle: Data) async throws { throw AccountRuntimeError.untrustedResponse }
-}
+@testable import PlainpostUI
+import WebKit
+import PlainpostNodeSeeding
 
 private struct MobileSetupNoopSyncer: AccountInboxSyncOrchestrating {
     func syncInbox(for account: Account, reason: AccountInboxSyncReason) async throws -> IMAPSyncResult {
@@ -64,465 +45,13 @@ private final class MobileSetupSMTPClient: SMTPClientProtocol, @unchecked Sendab
     }
 }
 
-private final class MobileSetupIMAPClient: IMAPClientProtocol, @unchecked Sendable {
-    private let recorder: MobileSetupVerificationRecorder
-    init(recorder: MobileSetupVerificationRecorder) { self.recorder = recorder }
-    func login(username: String, password: String) async throws {}
-    func listMailboxes() async throws -> [Mailbox] {
-        [Mailbox(id: MailboxID("setup-inbox"), accountID: AccountID("acc_me_example_com"), name: "INBOX", path: "INBOX", specialUse: "\\Inbox")]
-    }
-    func selectMailbox(_ path: String) async throws -> String { "* 1 EXISTS\n* OK [UIDVALIDITY 1] UIDs valid" }
-    func allMessageUIDs() async throws -> [Int] { [7] }
-    func messageUIDs(after uid: Int?) async throws -> [Int] { recorder.read() == nil ? [] : [8] }
-    func fetchHeader(uid: Int) async throws -> String {
-        guard let message = recorder.read() else { throw PlainpostError.validationFailed("Verification mail missing") }
-        return message.components(separatedBy: "\r\n\r\n")[0]
-    }
-    func fetchBody(uid: Int) async throws -> String {
-        guard let message = recorder.read() else { throw PlainpostError.validationFailed("Verification mail missing") }
-        return message
-    }
-    func markRead(uid: Int) async throws {}
-    func markUnread(uid: Int) async throws {}
-    func archive(uid: Int, archiveMailbox: String) async throws {}
-    func delete(uid: Int) async throws {}
-    func appendMessage(to mailbox: String, flags: [String], data: String) async throws -> IMAPAppendResult {
-        IMAPAppendResult(mailbox: mailbox, uid: nil)
-    }
-}
-
-@MainActor
-private final class MobileAccountFlowRecorder {
-    private(set) var starts = 0
-    private(set) var refreshes = 0
-    private(set) var begins = 0
-    private(set) var cancels = 0
-    func start() { starts += 1 }
-    func refresh() { refreshes += 1 }
-    func begin() { begins += 1 }
-    func cancel() { cancels += 1 }
-}
-private struct MobileAllowingAccountAuthenticator: LocalApprovalAuthenticating {
-    func authenticate(reason: String) async throws {}
-}
-
-private actor MobileAccountApprovalRecorder {
-    private(set) var count = 0
-    func record() { count += 1 }
-}
-
-private actor MobileSecurityActionGate {
-    private var started = false
-    private var release: CheckedContinuation<Void, Never>?
-
-    func run(_ action: MobileAccountSecurityModel.Action) async throws {
-        guard action == .deleteAccount else { throw CancellationError() }
-        started = true
-        await withCheckedContinuation { release = $0 }
-    }
-
-    /// Bounded, so a regression that never starts the action fails instead of hanging.
-    func waitUntilStarted(timeout: Duration = .seconds(3)) async {
-        await mobileWaitOrFail("security action never started", timeout: timeout) { started }
-    }
-
-    func finish() {
-        release?.resume()
-        release = nil
-    }
-}
-
-private final class MobilePurgeRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var events: [String] = []
-    func record(_ event: String) { lock.lock(); events.append(event); lock.unlock() }
-    func snapshot() -> [String] { lock.lock(); defer { lock.unlock() }; return events }
-}
-
-private final class MobileBootstrapProfileMemoryStore: SyncNodeBootstrapProfileStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var profile: SyncNodeBootstrapProfile?
-    private var loadFails = false
-    init(profile: SyncNodeBootstrapProfile? = nil) { self.profile = profile }
-    /// Models a Keychain read error for `load()`.
-    var failsLoad: Bool {
-        get { lock.withLock { loadFails } }
-        set { lock.withLock { loadFails = newValue } }
-    }
-    func load() throws -> SyncNodeBootstrapProfile? {
-        try lock.withLock {
-            if loadFails { throw AccountRuntimeError.secretUnavailable }
-            return profile
-        }
-    }
-    func importProfile(_ profile: SyncNodeBootstrapProfile) throws { lock.withLock { self.profile = profile } }
-    func retire(expectedCapabilityID: Data) throws { lock.withLock { if profile?.capabilityID == expectedCapabilityID { profile = nil } } }
-}
-
-private func writeMobileServerSetup() throws -> URL {
-    let document = #"{"capability":"paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU","capabilityID":"AQIDBAUGBwgJCgsMDQ4PEA","canonicalOrigin":"https://node.tail1234.ts.net:18443","centralAudience":"plainpost-central-private-beta","kind":"sync-node.bootstrap-profile.v2","nodeDeviceID":"11111111-1111-4111-8111-111111111111","signingKeyDigest":"ERERERERERERERERERERERERERERERERERERERERERE"}"# + "\n"
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("plainpost-sync-node-\(UUID().uuidString).plainpostserver")
-    try Data(document.utf8).write(to: url, options: .withoutOverwriting)
-    return url
-}
-
-/// Inert coordinator dependencies: the owner-gate tests never run a flow.
-private struct MobileInertEnrollmentRemote: SyncNodeEnrollmentRemote {
-    func lookupSyncNodeClaim(setupCode: String) async throws -> AccountNodeEnrollmentPublicClaimV1 { throw AccountRuntimeError.secretUnavailable }
-    func cancelSyncNodeClaim(claimID: NodeEnrollmentClaimID, setupCode: String) async throws { throw AccountRuntimeError.secretUnavailable }
-    func issueSyncNodeStepUp(action: AccountNodeEnrollmentAction, claim: AccountNodeEnrollmentPublicClaimV1, replacedNodeID: AccountDeviceID?, authorization: SyncNodeEnrollmentAppleAuthorization, credentials: AccountSessionCredentials, device: AccountDeviceIdentity, trustCommit: AccountTrustStateCommit, now: Date) async throws -> AccountStepUpAuthorizationV1 { throw AccountRuntimeError.secretUnavailable }
-    func commitSyncNodeAdmission(_ request: SyncNodeEnrollmentAdmissionRequest, credentials: AccountSessionCredentials, device: AccountDeviceIdentity, now: Date) async throws -> SyncNodeEnrollmentAdmissionResponse { throw AccountRuntimeError.secretUnavailable }
-}
-
-private struct MobileInertEnrollmentDependencies: SyncNodeEnrollmentLocalAuthenticating, SyncNodeEnrollmentResponseVerifying, SyncNodeEnrollmentTrustCoordinating, SyncNodeEnrollmentActivating {
-    func authenticateSyncNodeEnrollment() async throws { throw AccountRuntimeError.secretUnavailable }
-    func verify(response: SyncNodeEnrollmentAdmissionResponse, request: SyncNodeEnrollmentAdmissionRequest, centralAudience: String, now: Date) throws { throw AccountRuntimeError.untrustedResponse }
-    func currentTrustCommit() async throws -> AccountTrustStateCommit? { nil }
-    func makeSyncNodeEnrollmentCommit(evidence: AccountNodeEnrollmentAdmissionEvidenceV1) async throws -> AccountTrustStateCommit { throw AccountRuntimeError.secretUnavailable }
-    func acceptSyncNodeEnrollmentCommit(_ commit: AccountTrustStateCommit, evidence: AccountNodeEnrollmentAdmissionEvidenceV1) async throws { throw AccountRuntimeError.secretUnavailable }
-    func activate(response: AccountNodeEnrollmentAdmissionResponseV2, request: SyncNodeEnrollmentAdmissionRequest, claim: AccountNodeEnrollmentPublicClaimV1, setupCode: Data, expectedOrigin: NodeEndpointURL) async throws { throw AccountRuntimeError.secretUnavailable }
-    func retryUncertainActivation() async throws { throw AccountRuntimeError.secretUnavailable }
-    func cancelPendingActivation() async {}
-}
-
-@MainActor
-private func makeMobileEnrollmentModel(owner: SyncNodeEnrollmentOwner, activeNodeID: AccountDeviceID? = nil, connection: SyncNodeEnrollmentViewModel.ConnectionPresentation = .ready) throws -> SyncNodeEnrollmentViewModel {
-    let credentials = try AccountSessionCredentials(accountID: owner.accountID, deviceID: owner.deviceID, accessToken: "token", accessExpiresAt: Date().addingTimeInterval(60), refreshCredential: Data(repeating: 6, count: 32), offlineLease: "lease")
-    let inert = MobileInertEnrollmentDependencies()
-    let coordinator = SyncNodeEnrollmentCoordinator(
-        remote: MobileInertEnrollmentRemote(),
-        localAuthenticator: inert,
-        responseVerifier: inert,
-        trust: inert,
-        activation: inert,
-        credentials: credentials,
-        credentialsProvider: { [credentials] in credentials },
-        device: try AccountDeviceIdentity.generate(),
-        activeNodeID: activeNodeID
-    )
-    return SyncNodeEnrollmentViewModel(coordinator: coordinator, owner: owner, initialConnectionPresentation: connection)
-}
-
-/// A Node that answers once `isAvailable` is set, counting session attempts
-/// and account-session prepares.
-@MainActor
-private final class MobileRetryNodeGate {
-    var isAvailable = false
-    var sessionAttempts = 0
-    var holdsFirstSession = false
-    private(set) var prepares = 0
-    private var held: CheckedContinuation<Void, Never>?
-    var isHoldingFirstSession: Bool { held != nil }
-    func waitForRelease() async {
-        guard holdsFirstSession else { return }
-        await withCheckedContinuation { held = $0 }
-    }
-    func release() {
-        held?.resume()
-        held = nil
-    }
-    func recordPrepare() -> AccountSessionState {
-        prepares += 1
-        return .active
-    }
-}
-
-@MainActor
-private final class MobileEnrollmentOwnerReader {
-    enum Outcome { case owner(SyncNodeEnrollmentOwner), none, failure }
-    var outcome: Outcome
-    private(set) var reads = 0
-    init(_ owner: SyncNodeEnrollmentOwner) { outcome = .owner(owner) }
-    func read() throws -> SyncNodeEnrollmentOwner? {
-        reads += 1
-        switch outcome {
-        case .owner(let owner): return owner
-        case .none: return nil
-        case .failure: throw AccountRuntimeError.secretUnavailable
-        }
-    }
-}
-
-@MainActor
-private final class MobileEnrollmentModelQueue {
-    private(set) var models: [SyncNodeEnrollmentViewModel]
-    private(set) var calls = 0
-    init(_ models: [SyncNodeEnrollmentViewModel]) { self.models = models }
-    /// An unexpected extra factory call fails like the production factory.
-    func next() throws -> SyncNodeEnrollmentViewModel {
-        calls += 1
-        guard !models.isEmpty else { throw AccountRuntimeError.secretUnavailable }
-        return models.removeFirst()
-    }
-}
-
-/// The first build suspends until released, so a newer build can publish
-/// before the stale result arrives.
-@MainActor
-private final class MobileSuspendedEnrollmentFactory {
-    private let models: [SyncNodeEnrollmentViewModel]
-    private var release: CheckedContinuation<Void, Never>?
-    private(set) var calls = 0
-    init(_ models: [SyncNodeEnrollmentViewModel]) { self.models = models }
-    func make() async throws -> SyncNodeEnrollmentViewModel {
-        let index = calls
-        calls += 1
-        guard index < models.count else { throw AccountRuntimeError.secretUnavailable }
-        if index == 0 { await withCheckedContinuation { release = $0 } }
-        return models[index]
-    }
-    var isFirstBuildSuspended: Bool { release != nil }
-    func releaseFirstBuild() {
-        release?.resume()
-        release = nil
-    }
-}
-
-/// A provisioned Sync Node connection whose commit response is always lost,
-/// so the model retains the exact admission replay. Mirrors the PlainpostUI
-/// test fixture with public API only.
-private struct MobileRetainedEnrollmentFixture {
-    let trustCommit: AccountTrustStateCommit
-    let identity: AccountDeviceIdentity
-    let claim: AccountNodeEnrollmentPublicClaimV1
-    let profile: SyncNodeBootstrapProfile
-    let presentation: SyncNodeEnrollmentPresentation
-
-    var owner: SyncNodeEnrollmentOwner {
-        SyncNodeEnrollmentOwner(accountID: trustCommit.state.accountID, deviceID: trustCommit.state.members[0].deviceID)
-    }
-
-    init() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let vectors = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("Protocol/account-v1/fixtures/crypto-vectors-v1.json"))) as? [String: Any])
-        let genesis = try XCTUnwrap(((vectors["bootstrapFinalize"] as? [String: Any])?["genesis"] as? [String: Any])?["message"] as? [String: Any])
-        let decoded = try AccountWireCodec.decodeTrustCommit(JSONSerialization.data(withJSONObject: try XCTUnwrap(genesis["genesisCommit"])))
-        identity = try AccountDeviceIdentity.generate()
-        let deviceID = decoded.state.members[0].deviceID
-        let member = try AccountDeviceTrustRecord(accountID: decoded.state.accountID, epoch: decoded.state.epoch, revision: decoded.state.revision, deviceID: deviceID, platform: decoded.state.members[0].platform, publicBundle: identity.publicBundle, signerDeviceID: deviceID, signature: Data(repeating: 1, count: 64))
-        let state = try AccountTrustState(accountID: decoded.state.accountID, epoch: decoded.state.epoch, revision: decoded.state.revision, previousCommitDigest: decoded.state.previousCommitDigest, transition: decoded.state.transition, keyGeneration: decoded.state.keyGeneration, keyCommitment: decoded.state.keyCommitment, members: [member], signerDeviceID: deviceID, signature: Data(repeating: 1, count: 64))
-        let template = try XCTUnwrap(decoded.keyPackages.first)
-        let package = try AccountGroupKeyPackage(accountID: state.accountID, epoch: state.epoch, stateRevision: state.revision, keyGeneration: state.keyGeneration, stateDigest: Data(SHA256.hash(data: AccountTranscript.signedTrustState(state))), keyCommitment: state.keyCommitment, recipientDeviceID: deviceID, senderDeviceID: deviceID, senderEphemeralPublicKey: template.senderEphemeralPublicKey, nonce: template.nonce, encryptedKeyMaterial: template.encryptedKeyMaterial, signature: Data(repeating: 1, count: 64))
-        trustCommit = try AccountTrustStateCommit(state: state, keyPackages: [package])
-        let signing = P256.Signing.PrivateKey().publicKey.x963Representation
-        claim = try AccountNodeEnrollmentPublicClaimV1(
-            claimID: NodeEnrollmentClaimID("90000000-0000-4000-8000-000000000001"),
-            nodeDeviceID: AccountDeviceID("90000000-0000-4000-8000-000000000002"),
-            signingPublicKey: signing,
-            agreementPublicKey: P256.KeyAgreement.PrivateKey().publicKey.x963Representation,
-            noiseStaticPublicKey: Data(repeating: 9, count: 32),
-            endpointDigest: Data(repeating: 4, count: 32),
-            createdAt: mobileEnrollmentTimestamp(Date().addingTimeInterval(-30)),
-            expiresAt: mobileEnrollmentTimestamp(Date().addingTimeInterval(240))
-        )
-        profile = try SyncNodeBootstrapProfile(
-            canonicalOrigin: NodeEndpointURL("https://node.tail1234.ts.net:18443"),
-            nodeDeviceID: claim.nodeDeviceID,
-            signingKeyDigest: Data(SHA256.hash(data: claim.signingPublicKey)),
-            capabilityID: Data(repeating: 7, count: 16),
-            capability: Data(repeating: 8, count: 32),
-            centralAudience: "plainpost-central-private-beta"
-        )
-        presentation = try SyncNodeEnrollmentPresentation(
-            setupCode: NodeSessionWire.encodeBase64URL(Data(repeating: 1, count: 32)),
-            expiresAt: try XCTUnwrap(AccountWireCodec.parseTimestamp(claim.expiresAt)),
-            claimProofSignature: Data(repeating: 10, count: 64),
-            claimFingerprint: "123456"
-        )
-    }
-
-    /// Drives a model owned by `owner` to `.commitResponseUncertain`. Generic
-    /// over the remote so a loss-only remote and a loss-then-install remote
-    /// can share this setup.
-    @MainActor
-    func uncertainCommitModel<Remote: SyncNodeEnrollmentRemote>(remote: Remote, retireProfile: @escaping @MainActor (Data) throws -> Void = { _ in }) async throws -> SyncNodeEnrollmentViewModel {
-        let credentials = try AccountSessionCredentials(accountID: owner.accountID, deviceID: owner.deviceID, accessToken: "token", accessExpiresAt: Date().addingTimeInterval(600), refreshCredential: Data(repeating: 6, count: 32), offlineLease: "lease")
-        let dependencies = MobileRetainedEnrollmentDependencies(commit: trustCommit, origin: profile.canonicalOrigin, presentation: presentation)
-        let coordinator = SyncNodeEnrollmentCoordinator(
-            remote: remote,
-            presenter: dependencies,
-            bootstrapVerifier: dependencies,
-            localAuthenticator: dependencies,
-            responseVerifier: dependencies,
-            trust: dependencies,
-            activation: dependencies,
-            credentials: credentials,
-            credentialsProvider: { [credentials] in credentials },
-            device: identity,
-            activeNodeID: nil
-        )
-        let model = SyncNodeEnrollmentViewModel(coordinator: coordinator, profile: profile, owner: owner, nonceGenerator: { Data(repeating: 4, count: 32) }, retireProfile: retireProfile)
-        let attempt = try model.beginConnectAppleAuthorization()
-        model.submitAppleIdentityToken(Data("apple-token".utf8), for: attempt.id)
-        for _ in 0 ..< 400 {
-            if case .matchingStringConfirmation = model.state, model.connectionPresentation == .ready { break }
-            await Task.yield()
-        }
-        await model.approvePinnedTarget()
-        XCTAssertEqual(model.state, .commitResponseUncertain)
-        XCTAssertTrue(model.retainsInstallationReplay)
-        return model
-    }
-}
-
-private func mobileEnrollmentTimestamp(_ date: Date) -> String {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime]
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    return formatter.string(from: date)
-}
-
-/// Every admission commit loses its response, so Central may have committed.
-/// A claim cancel answers 204 (`cancelSucceeds`) or refuses.
-private actor MobileCommitLossRemote: SyncNodeEnrollmentRemote {
-    private let claim: AccountNodeEnrollmentPublicClaimV1
-    private let identity: AccountDeviceIdentity
-    private let cancelSucceeds: Bool
-    private(set) var commits = 0
-    private(set) var cancels = 0
-
-    init(fixture: MobileRetainedEnrollmentFixture, cancelSucceeds: Bool) {
-        claim = fixture.claim
-        identity = fixture.identity
-        self.cancelSucceeds = cancelSucceeds
-    }
-
-    func lookupSyncNodeClaim(setupCode: String) async throws -> AccountNodeEnrollmentPublicClaimV1 { claim }
-    func cancelSyncNodeClaim(claimID: NodeEnrollmentClaimID, setupCode: String) async throws {
-        cancels += 1
-        guard cancelSucceeds else { throw AccountRuntimeError.untrustedResponse }
-    }
-    func issueSyncNodeStepUp(action: AccountNodeEnrollmentAction, claim: AccountNodeEnrollmentPublicClaimV1, replacedNodeID: AccountDeviceID?, authorization: SyncNodeEnrollmentAppleAuthorization, credentials: AccountSessionCredentials, device: AccountDeviceIdentity, trustCommit: AccountTrustStateCommit, now: Date) async throws -> AccountStepUpAuthorizationV1 {
-        try AccountStepUpAuthorizationV1(
-            authorizationID: AccountAuthorizationID("90000000-0000-4000-8000-000000000003"),
-            accountID: credentials.accountID,
-            actorDeviceID: credentials.deviceID,
-            targetDeviceID: claim.nodeDeviceID,
-            action: .enrollSyncNode,
-            currentCommitDigest: AccountTranscript.trustCommitDigest(trustCommit),
-            requestDigest: Data(repeating: 6, count: 32),
-            issuedAt: mobileEnrollmentTimestamp(now.addingTimeInterval(-1)),
-            expiresAt: mobileEnrollmentTimestamp(now.addingTimeInterval(240)),
-            serverKeyID: "test-key",
-            serverSignature: try identity.signature(for: Data("step-up".utf8))
-        )
-    }
-    func commitSyncNodeAdmission(_ request: SyncNodeEnrollmentAdmissionRequest, credentials: AccountSessionCredentials, device: AccountDeviceIdentity, now: Date) async throws -> SyncNodeEnrollmentAdmissionResponse {
-        commits += 1
-        throw AccountRuntimeError.transportFailure
-    }
-}
-
-/// The first admission commit loses its response, exactly like
-/// `MobileCommitLossRemote`, so the model reaches `.commitResponseUncertain`.
-/// Every later commit (a Retry) succeeds and installs, so this drives an
-/// install-success convergence instead of a Stop and Start Over one.
-private actor MobileCommitInstallRemote: SyncNodeEnrollmentRemote {
-    private let claim: AccountNodeEnrollmentPublicClaimV1
-    private let identity: AccountDeviceIdentity
-    private(set) var commits = 0
-
-    init(fixture: MobileRetainedEnrollmentFixture) {
-        claim = fixture.claim
-        identity = fixture.identity
-    }
-
-    func lookupSyncNodeClaim(setupCode: String) async throws -> AccountNodeEnrollmentPublicClaimV1 { claim }
-    func cancelSyncNodeClaim(claimID: NodeEnrollmentClaimID, setupCode: String) async throws {
-        throw AccountRuntimeError.untrustedResponse
-    }
-    func issueSyncNodeStepUp(action: AccountNodeEnrollmentAction, claim: AccountNodeEnrollmentPublicClaimV1, replacedNodeID: AccountDeviceID?, authorization: SyncNodeEnrollmentAppleAuthorization, credentials: AccountSessionCredentials, device: AccountDeviceIdentity, trustCommit: AccountTrustStateCommit, now: Date) async throws -> AccountStepUpAuthorizationV1 {
-        try AccountStepUpAuthorizationV1(
-            authorizationID: AccountAuthorizationID("90000000-0000-4000-8000-000000000003"),
-            accountID: credentials.accountID,
-            actorDeviceID: credentials.deviceID,
-            targetDeviceID: claim.nodeDeviceID,
-            action: .enrollSyncNode,
-            currentCommitDigest: AccountTranscript.trustCommitDigest(trustCommit),
-            requestDigest: Data(repeating: 6, count: 32),
-            issuedAt: mobileEnrollmentTimestamp(now.addingTimeInterval(-1)),
-            expiresAt: mobileEnrollmentTimestamp(now.addingTimeInterval(240)),
-            serverKeyID: "test-key",
-            serverSignature: try identity.signature(for: Data("step-up".utf8))
-        )
-    }
-    func commitSyncNodeAdmission(_ request: SyncNodeEnrollmentAdmissionRequest, credentials: AccountSessionCredentials, device: AccountDeviceIdentity, now: Date) async throws -> SyncNodeEnrollmentAdmissionResponse {
-        commits += 1
-        guard commits > 1 else { throw AccountRuntimeError.transportFailure }
-        let issuedAt = mobileEnrollmentTimestamp(now)
-        let expiresAt = mobileEnrollmentTimestamp(now.addingTimeInterval(3600))
-        let cleanupCapability = try AccountSyncNodeCleanupCapabilityV1(
-            accountID: request.evidence.accountID,
-            claimID: request.evidence.claimID,
-            nodeDeviceID: request.evidence.nodeDeviceID,
-            targetHandle: Data(repeating: 5, count: 32),
-            cleanupCredential: Data(repeating: 6, count: 32),
-            deletionGeneration: try PositiveUInt64(1),
-            issuedAt: issuedAt
-        )
-        let cleanupDigest = Data(SHA256.hash(data: try AccountWireCodec.encodeSyncNodeCleanupCapability(cleanupCapability)))
-        let base = try AccountNodeOperationBindingV1(
-            accountID: request.evidence.accountID,
-            trustEpoch: request.evidence.trustEpoch,
-            claimID: request.evidence.claimID,
-            nodeDeviceID: request.evidence.nodeDeviceID,
-            centralAudience: request.expectedCentralAudience ?? "plainpost-central-private-beta",
-            action: request.evidence.action,
-            replacedNodeID: request.evidence.replacedNodeID,
-            replacementRevocationDigest: nil,
-            admissionEvidenceDigest: Data(repeating: 1, count: 32),
-            issuanceDigest: Data(repeating: 2, count: 32)
-        )
-        let binding = try AccountNodeOperationBindingV2(base: base, cleanupCapabilityDigest: cleanupDigest)
-        let result = try AccountNodeEnrollmentResultV2(binding: binding, committedAt: issuedAt)
-        let refreshCredential = try AccountNodeRefreshCredentialV2(binding: binding, credentialID: "90000000-0000-4000-8000-000000000005", issuedAt: issuedAt, expiresAt: expiresAt, credential: Data(repeating: 7, count: 32))
-        let offlineLease = try AccountNodeOfflineLeaseV2(binding: binding, leaseID: "90000000-0000-4000-8000-000000000006", issuedAt: issuedAt, expiresAt: expiresAt, serverKeyID: "test-key", signature: try identity.signature(for: Data("offline-lease".utf8)))
-        let v2 = try AccountNodeEnrollmentAdmissionResponseV2(result: result, refreshCredential: refreshCredential, offlineLease: offlineLease, cleanupCapability: cleanupCapability)
-        return try SyncNodeEnrollmentAdmissionResponse(v2: v2)
-    }
-}
-
-private struct MobileRetainedEnrollmentDependencies: SyncNodeEnrollmentPresenting, SyncNodeBootstrapClaimVerifying, SyncNodeEnrollmentLocalAuthenticating, SyncNodeEnrollmentResponseVerifying, SyncNodeEnrollmentTrustCoordinating, SyncNodeEnrollmentActivating {
-    let commit: AccountTrustStateCommit
-    let origin: NodeEndpointURL
-    let presentation: SyncNodeEnrollmentPresentation
-
-    func fetchPresentation(for profile: SyncNodeBootstrapProfile) async throws -> SyncNodeEnrollmentPresentation { presentation }
-    func verify(profile: SyncNodeBootstrapProfile, presentation: SyncNodeEnrollmentPresentation, claim: AccountNodeEnrollmentPublicClaimV1, setupCode: Data) throws -> NodeEndpointURL { origin }
-    func authenticateSyncNodeEnrollment() async throws {}
-    func verify(response: SyncNodeEnrollmentAdmissionResponse, request: SyncNodeEnrollmentAdmissionRequest, centralAudience: String, now: Date) throws {}
-    func currentTrustCommit() async throws -> AccountTrustStateCommit? { commit }
-    func makeSyncNodeEnrollmentCommit(evidence: AccountNodeEnrollmentAdmissionEvidenceV1) async throws -> AccountTrustStateCommit {
-        let prior = commit
-        let revision = try PositiveUInt64(prior.state.revision.value + 1)
-        let node = try AccountDeviceTrustRecord(accountID: prior.state.accountID, epoch: prior.state.epoch, revision: revision, deviceID: evidence.nodeDeviceID, platform: .syncNode, publicBundle: AccountPublicKeyBundle(signingKey: evidence.signingPublicKey, agreementKey: evidence.agreementPublicKey), signerDeviceID: prior.state.signerDeviceID, signature: Data(repeating: 1, count: 64))
-        let transition = try AccountTrustTransition(kind: .admission, targetDeviceIDs: [evidence.nodeDeviceID], priorRecordDigests: [], handshakeDigest: Data(repeating: 3, count: 32), pendingDeviceDigest: Data(repeating: 4, count: 32))
-        let state = try AccountTrustState(accountID: prior.state.accountID, epoch: prior.state.epoch, revision: revision, previousCommitDigest: AccountTranscript.trustCommitDigest(prior), transition: transition, keyGeneration: prior.state.keyGeneration, keyCommitment: prior.state.keyCommitment, members: (prior.state.members + [node]).sorted { $0.deviceID.rawValue < $1.deviceID.rawValue }, signerDeviceID: prior.state.signerDeviceID, signature: Data(repeating: 1, count: 64))
-        let digest = Data(SHA256.hash(data: AccountTranscript.signedTrustState(state)))
-        let template = try XCTUnwrap(prior.keyPackages.first)
-        let packages = try state.members.map { member in
-            try AccountGroupKeyPackage(accountID: state.accountID, epoch: state.epoch, stateRevision: state.revision, keyGeneration: state.keyGeneration, stateDigest: digest, keyCommitment: state.keyCommitment, recipientDeviceID: member.deviceID, senderDeviceID: state.signerDeviceID, senderEphemeralPublicKey: template.senderEphemeralPublicKey, nonce: template.nonce, encryptedKeyMaterial: template.encryptedKeyMaterial, signature: Data(repeating: 1, count: 64))
-        }
-        return try AccountTrustStateCommit(state: state, keyPackages: packages)
-    }
-    func acceptSyncNodeEnrollmentCommit(_ commit: AccountTrustStateCommit, evidence: AccountNodeEnrollmentAdmissionEvidenceV1) async throws {}
-    func activate(response: AccountNodeEnrollmentAdmissionResponseV2, request: SyncNodeEnrollmentAdmissionRequest, claim: AccountNodeEnrollmentPublicClaimV1, setupCode: Data, expectedOrigin: NodeEndpointURL) async throws {}
-    func retryUncertainActivation() async throws {}
-    func cancelPendingActivation() async {}
-}
-
-private final class MobileSessionStateBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value: AccountSessionState
-    init(_ value: AccountSessionState) { self.value = value }
-    var state: AccountSessionState {
-        get { lock.withLock { value } }
-        set { lock.withLock { value = newValue } }
-    }
-}
-
 @MainActor
 final class PlainpostTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        MobileRecordingComposerSender.log.reset()
+    }
+
     func testGoogleSignInAcceptsDocumentedExtraCallbackParameters() throws {
         let redirect = "com.googleusercontent.apps.fixture:/oauth2redirect"
         let state = String(repeating: "s", count: 43)
@@ -534,65 +63,6 @@ final class PlainpostTests: XCTestCase {
             redirectURI: redirect, expectedState: state))
     }
 
-    func testSelectedNodeSendJournalReservesExactBytesAndRejectsForeignOperation() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = IOSLocalDatabaseProtection.databaseURL(in: directory)
-        try IOSLocalDatabaseProtection.prepare(url: url)
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let account = Account(id: AccountID("local-mail"), displayName: "Mail",
-                              email: EmailAddress("mail@example.test"),
-                              imapHost: "imap.example.test", smtpHost: "smtp.example.test")
-        let direct = try AccountMailSource(accountID: account.id, kind: .direct, mode: nil,
-                                           nodeID: nil, logicalMailboxID: nil,
-                                           providerIdentity: nil, generation: 1)
-        try store.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(id: MailboxID("local-inbox"), accountID: account.id,
-                           name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
-            source: direct
-        )
-        let plainpostID = try PlainpostAccountID("11111111-1111-4111-8111-111111111111")
-        let nodeID = "a5be1f45-6473-4d29-bc58-18b63f13b1ea"
-        let mailbox = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 7, count: 32)))
-        let source = try direct.nodeBacked(nodeID: nodeID,
-                                       logicalMailboxID: try NodeSyncCodec.encodeLogicalMailboxID(mailbox),
-                                       providerIdentity: account.email.rawValue)
-        try store.replaceMailSource(source, expectedGeneration: 1)
-        let journal = MobileNodeSendJournal(databaseURL: url, accountID: account.id,
-                                             plainpostAccountID: plainpostID, source: source)
-        func signedOperation(nodeID: String, idempotencyKey: String = "send-one") throws -> Data {
-            let unsigned = try NodeSyncUnsignedOperation(
-                accountID: plainpostID.rawValue, authorityEpoch: "1",
-                clientID: "22222222-2222-4222-8222-222222222222", idempotencyKey: idempotencyKey,
-                issuedAt: "2026-09-27T12:00:00Z", logicalMailboxID: mailbox,
-                nodeID: nodeID, operation: .send(draftID: "draft-one", expectedRevision: "1"),
-                trustEpoch: "1"
-            )
-            return try NodeSyncCodec.encodeOperation(NodeSyncOperation(
-                unsigned: unsigned, signature: Data(repeating: 1, count: 64)))
-        }
-        let operation = try signedOperation(nodeID: nodeID)
-        try journal.reserveSend(canonicalOperation: operation)
-        XCTAssertEqual(try journal.unresolvedSendOperations(accountID: account.id), [operation])
-        XCTAssertThrowsError(try journal.reserveSend(canonicalOperation: signedOperation(
-            nodeID: "33333333-3333-4333-8333-333333333333")))
-        XCTAssertThrowsError(try journal.unresolvedSendOperations(accountID: AccountID("foreign")))
-        try journal.settleSend(canonicalOperation: operation, state: .applied)
-        XCTAssertTrue(try journal.unresolvedSendOperations(accountID: account.id).isEmpty)
-        let conflict = try signedOperation(nodeID: nodeID, idempotencyKey: "send-conflict")
-        try journal.reserveSend(canonicalOperation: conflict)
-        try journal.settleSend(canonicalOperation: conflict, state: .conflicted)
-        XCTAssertTrue(try journal.unresolvedSendOperations(accountID: account.id).isEmpty,
-                      "An authenticated terminal conflict must not wedge later account work")
-        XCTAssertThrowsError(try journal.reserveSend(canonicalOperation: conflict),
-                             "A terminal conflict must not be submitted again with the same key")
-        try journal.requireCurrentSource()
-        _ = try store.replaceMailSource(source.withMode(.fallback), expectedGeneration: source.generation)
-        XCTAssertThrowsError(try journal.requireCurrentSource(),
-                             "A previously opened authority must reject a later source CAS")
-    }
 
     func testDirectSyncPendingNoticeDoesNotClaimServerFailure() {
         XCTAssertNil(MobileDirectSyncRetryPolicy.message(isPending: true, elapsed: .seconds(11)))
@@ -610,17 +80,30 @@ final class PlainpostTests: XCTestCase {
         let url = IOSLocalDatabaseProtection.databaseURL(in: directory)
         try IOSLocalDatabaseProtection.prepare(url: url)
         let store = try SQLiteMailStore(path: url.path)
+        // Split first, as the phone's store is before setup (setup's own migrate never splits): the source it
+        // publishes is then the core's, where its reads look (P5-r5).
+        try store.migrate()
         let credentials = InMemoryCredentialVault()
         let recorder = MobileSetupVerificationRecorder()
-        let imap = MobileSetupIMAPClient(recorder: recorder)
         let smtp = MobileSetupSMTPClient(recorder: recorder)
+        // The IMAP check is the mail core's (`VerifyIMAP`); this stands in for it.
+        let imapVerifier: AccountSetupIMAPVerifier = { _, _, _, authentication in
+            guard authentication == .password("imap-secret") else {
+                throw PlainpostError.validationFailed("bad IMAP login")
+            }
+            return 7
+        }
+        // The core's `AddAccount` (CR-6), standing in for it on this seeding store with the same IMAP check.
+        let registry = MobileSetupRegistryStandIn(store: store, credentials: credentials, imapVerifier: imapVerifier)
+        AccountRegistryStandIns.install(registry, forCoreFile: try XCTUnwrap(store.coreStorePath))
+        defer { AccountRegistryStandIns.install(nil, forCoreFile: store.coreStorePath ?? "") }
         let handler = AccountSetupService(
             store: store,
             credentials: credentials,
             inboxSyncOrchestrator: MobileSetupNoopSyncer(),
-            imapClientFactory: { _, _ in imap },
             smtpClientFactory: { _, _ in smtp },
-            publishDirectMailSource: true
+            publishDirectMailSource: true,
+            imapVerifier: imapVerifier
         )
         let result = try await handler.addAccount(
             AccountSetupRequest(
@@ -736,7 +219,7 @@ final class PlainpostTests: XCTestCase {
         XCTAssertEqual(choices.map(\.title), [
             "Personal (a@example.test) · Direct",
             "Work (b@example.test) · Direct",
-            "Archive (c@example.test) · Sync Node"
+            "Archive (c@example.test) · Plainpost Sync"
         ])
         XCTAssertEqual(choices.map(\.id), [first.id, second.id, node.id])
         XCTAssertEqual(try model.selectedAccountID(), first.id)
@@ -755,6 +238,92 @@ final class PlainpostTests: XCTestCase {
         }
     }
 
+    func testASyncNodeAccountInFallbackOpensInTheDeviceRuntime() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = IOSLocalDatabaseProtection.databaseURL(in: directory)
+        try IOSLocalDatabaseProtection.prepare(url: url)
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let node = Account(id: AccountID("fallback-node"), displayName: "Archive", email: EmailAddress("c@example.test"), imapHost: "imap.example.test", smtpHost: "smtp.example.test")
+        try store.cacheAccountSetup(
+            account: node,
+            inbox: Mailbox(id: MailboxID("fallback-node-inbox"), accountID: node.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
+            source: try AccountMailSource(accountID: node.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1)
+        )
+        let nodeSource = try AccountMailSource(accountID: node.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1)
+            .nodeBacked(nodeID: "a5be1f45-6473-4d29-bc58-18b63f13b1ea", logicalMailboxID: String(repeating: "A", count: 43), providerIdentity: "c@example.test")
+        try store.replaceMailSource(nodeSource, expectedGeneration: 1)
+        // The Node was unreachable: the account moved to fallback.
+        try store.replaceMailSource(nodeSource.withMode(.fallback), expectedGeneration: nodeSource.generation)
+
+        let model = MobileLocalMailLaunchModel(databaseURL: url)
+        // Without a Node client the account has nowhere to open (P6-h1: no one-account Node route).
+        guard case .nodeUnavailable(node.id) = try model.route(for: node.id) else {
+            return XCTFail("A Plainpost Sync account without the phone's Node client is unavailable")
+        }
+        model.nodeClient = Self.unattachedNodeClient()
+        // Its runtime serves it directly and the core moves it back to its Node; it is never a dead end.
+        guard case .allDirect = try model.route(for: node.id) else {
+            return XCTFail("A Plainpost Sync account in fallback must open in the device-wide runtime")
+        }
+    }
+
+    /// A Node client with no session yet (the phone before it joins a Node account).
+    static func unattachedNodeClient() -> IOSCoreNodeClient {
+        IOSCoreNodeClient(sessions: .init(
+            host: CoreNodeSessionHost { _ in .none }, nodeAccountID: { nil }, refusal: { "noSession" }, trustedNode: { nil }))
+    }
+
+    /// The per-answer trust check on the iPhone (P6-h2's `NodeTrustSignal`): the core's lane answers reach the
+    /// phone's trust monitor through the client, this device's Node only.
+    func testTheLanesTrustSignalsReachTheIPhonesTrustMonitor() {
+        let node = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        let client = IOSCoreNodeClient(sessions: .init(
+            host: CoreNodeSessionHost { _ in .none }, nodeAccountID: { nil }, refusal: { nil }, trustedNode: { nil },
+            nodeID: { node }))
+        let seen = MobileTrustActions()
+        client.trustActionObserver = { seen.add($0) }
+        client.observe(.nodeTrustSignal(.init(nodeID: node, reason: .deviceRemoved)))
+        client.observe(.nodeTrustSignal(.init(nodeID: "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee", reason: .unauthorized)))
+        client.observe(.nodeTrustSignal(.init(nodeID: node, reason: .statusHead, commitDigest: String(repeating: "A", count: 43),
+                                              epoch: "1", revision: "2")))
+        XCTAssertEqual(seen.all.count, 3)
+        XCTAssertEqual(seen.all.first, .sync, "a removal syncs the chain at once")
+        XCTAssertEqual(seen.all[1], .ignore, "another Node's answer")
+        guard case .compare = seen.all[2] else { return XCTFail("a status head is compared: \(seen.all)") }
+    }
+
+    /// One sequence owner in the process (P6-h1, the plan's risk table): the phone's launch builds no
+    /// `NodeSessionBroker`; its Node traffic goes through the core's lane (the Node client's app sender), and with
+    /// no session the app's requests fail in the core without a broker to fall back to.
+    func testTheLaunchModelHasNoBrokerAndTheAppSenderGoesThroughTheCore() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = MobileLocalMailLaunchModel(databaseURL: IOSLocalDatabaseProtection.databaseURL(in: directory))
+        let children = Mirror(reflecting: model).children.map { String(describing: type(of: $0.value)) }
+        XCTAssertFalse(children.contains { $0.contains("NodeSessionBroker") || $0.contains("DeviceNodeMailBridge") }, "\(children)")
+        let client = Self.unattachedNodeClient()
+        do {
+            _ = try await client.appSender.send(method: "GET", path: "/v1/status", body: Data(), maximumResponseBytes: 1 << 20)
+            XCTFail("no session, no answer")
+        } catch {
+            XCTAssertEqual(error as? NodeSessionError, .nodeUnreachable)
+        }
+        XCTAssertNil(try? client.hostSender, "no current client without a membership")
+    }
+
+    /// G3: a launch with mail to show leaves the Node client's start (and its first mirror pass) to the runtime's
+    /// foreground start; setup, a failed or unavailable route, and any later attempt start it before.
+    func testTheNodeClientStartsBeforeForegroundOnlyWithoutMailToShow() {
+        typealias Model = MobileLocalMailLaunchModel
+        XCTAssertFalse(Model.startsNodeClientBeforeForeground(attempt: 0, route: .success(.allDirect)))
+        XCTAssertTrue(Model.startsNodeClientBeforeForeground(attempt: 0, route: .success(.localSetup)))
+        XCTAssertTrue(Model.startsNodeClientBeforeForeground(attempt: 0, route: .success(.nodeUnavailable(AccountID("a")))))
+        XCTAssertTrue(Model.startsNodeClientBeforeForeground(attempt: 0, route: .failure(PlainpostError.permissionDenied("x"))))
+        XCTAssertTrue(Model.startsNodeClientBeforeForeground(attempt: 1, route: .success(.allDirect)))
+    }
+
     func testLocalAccountSwitchIsBlockedWhileDraftOrSendIsActive() {
         XCTAssertFalse(MobileLocalAccountSwitchPolicy.isBlocked(
             hasUnsavedComposer: false, isSendPending: false
@@ -767,154 +336,127 @@ final class PlainpostTests: XCTestCase {
         ))
     }
 
-    func testSelectedDirectAttachChangesOnlySelectedSourceAndRejectsStaleProposal() async throws {
-        let selectionKey = "plainpost.ios.selected-provider-account"
-        let previousSelection = UserDefaults.standard.string(forKey: selectionKey)
-        defer {
-            if let previousSelection { UserDefaults.standard.set(previousSelection, forKey: selectionKey) }
-            else { UserDefaults.standard.removeObject(forKey: selectionKey) }
-        }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = IOSLocalDatabaseProtection.databaseURL(in: directory)
-        try IOSLocalDatabaseProtection.prepare(url: url)
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let selected = Account(id: AccountID("attach-a"), displayName: "A", email: EmailAddress("ada@example.test"), imapHost: "imap.example.test", smtpHost: "smtp.example.test")
-        let other = Account(id: AccountID("attach-b"), displayName: "B", email: EmailAddress("grace@example.test"), imapHost: "imap.example.test", smtpHost: "smtp.example.test")
-        for account in [selected, other] {
-            try store.cacheAccountSetup(
-                account: account,
-                inbox: Mailbox(id: MailboxID("\(account.id.rawValue)-inbox"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
-                source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1)
-            )
-        }
-        let client = NodeSyncClient(sender: MobileTwoAccountNodeSender())
-        let catalog = try await NodeMailAccountCatalog.load(client)
-        let nodeAccount = try XCTUnwrap(catalog.accounts.first { $0.providerIdentity == selected.email.rawValue })
-        let authority = try PlainpostNodeMailAuthorityFactory.make(
-            client: client, accountID: selected.id, mailAccount: nodeAccount,
-            multiAccount: true, access: .authorized
+
+
+    /// Use Sync Node finds the Node's copy of the account by address. A Node without it says
+    /// so by name, instead of a generic "error 3".
+    func testUseSyncNodeNamesAnAccountTheNodeDoesNotHave() async throws {
+        let catalog = try await NodeMailAccountCatalog.load(NodeSyncClient(sender: MobileTwoAccountNodeSender()))
+        let served = try XCTUnwrap(catalog.accounts.first)
+        XCTAssertEqual(
+            try MobileLocalMailLaunchModel.nodeAccount(for: EmailAddress(served.providerIdentity.uppercased()), in: catalog.accounts),
+            served, "the address matches case-insensitively"
         )
-        let source = try store.mailSource(accountID: selected.id)
-        let proposal = source.nodeBacked(
-            nodeID: "00112233-4455-6677-8899-aabbccddeeff",
-            logicalMailboxID: try NodeSyncCodec.encodeLogicalMailboxID(nodeAccount.logicalMailboxID),
-            providerIdentity: nodeAccount.providerIdentity
-        )
-        let launch = MobileLocalMailLaunchModel(databaseURL: url, nodeAuthority: { accountID in
-            accountID == selected.id ? authority : nil
-        })
-        try launch.selectAccountID(other.id)
-        XCTAssertThrowsError(try launch.attachSelectedNode(proposal, expectedGeneration: source.generation, authority: authority))
-        XCTAssertEqual(try store.mailSource(accountID: selected.id), source)
-        try launch.selectAccountID(selected.id)
-        let runtime = try XCTUnwrap(launch.attachSelectedNode(proposal, expectedGeneration: source.generation, authority: authority))
-        XCTAssertEqual(runtime.configuration.databaseURL, url)
-        XCTAssertEqual(runtime.configuration.selectedAccountID, selected.id)
-        XCTAssertEqual(try store.mailSource(accountID: selected.id), proposal)
-        XCTAssertEqual(try store.mailSource(accountID: other.id).kind, .direct)
-        guard case .allDirect = try launch.route(for: other.id) else { return XCTFail("Other Direct source changed") }
-        let otherRuntime = try launch.makeLocalRuntime()
-        XCTAssertEqual(Set(otherRuntime.makeAccountSetupViewModel().accounts.map(\.id)), [selected.id, other.id],
-                       "the attached account stays in the one runtime, now mirrored from the Node")
-        let disconnected = MobileLocalMailLaunchModel(databaseURL: url)
-        guard case .nodeUnavailable(selected.id) = try disconnected.route(for: selected.id) else {
-            return XCTFail("Node loss must not restore Direct provider I/O")
+        XCTAssertThrowsError(try MobileLocalMailLaunchModel.nodeAccount(for: EmailAddress("olga@example.test"), in: catalog.accounts)) { error in
+            XCTAssertEqual(error as? MobileLocalMailLaunchModel.NodeAttachFailure, .accountNotOnNode(email: "olga@example.test"))
         }
-        XCTAssertThrowsError(try launch.attachSelectedNode(proposal, expectedGeneration: source.generation, authority: authority))
-        await otherRuntime.shutdown()
-        await runtime.shutdown()
+        XCTAssertThrowsError(try MobileLocalMailLaunchModel.nodeAccount(for: EmailAddress(served.providerIdentity), in: [served, served])) { error in
+            XCTAssertEqual(error as? MobileLocalMailLaunchModel.NodeAttachFailure, .ambiguousAccount(email: served.providerIdentity))
+        }
     }
 
-    /// With the device's Node session, Use Sync Node switches the account and the shared
-    /// runtime mirrors it: the attach succeeds without a runtime of its own (it used to throw
-    /// after the switch had committed).
-    func testAttachWithANodeSessionSucceedsIntoTheSharedRuntime() async throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("attach-shared-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        try IOSLocalDatabaseProtection.prepare(url: url)
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let account = Account(id: AccountID("attach-shared"), displayName: "A", email: EmailAddress("ada@example.test"),
-                              imapHost: "imap.example.test", smtpHost: "smtp.example.test")
-        try store.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(id: MailboxID("attach-shared-inbox"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
-            source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1)
+    /// The message above the mail after Use Sync Node fails is plain language, never an
+    /// internal error name or number.
+    func testUseSyncNodeFailureMessagesArePlain() {
+        let missing = MobileLocalMailLaunchModel.attachFailureMessage(
+            MobileLocalMailLaunchModel.NodeAttachFailure.accountNotOnNode(email: "olga@example.test")
         )
-        let client = NodeSyncClient(sender: MobileTwoAccountNodeSender())
-        let catalog = try await NodeMailAccountCatalog.load(client)
-        let nodeAccount = try XCTUnwrap(catalog.accounts.first { $0.providerIdentity == account.email.rawValue })
-        let authority = try PlainpostNodeMailAuthorityFactory.make(
-            client: client, accountID: account.id, mailAccount: nodeAccount, multiAccount: true, access: .authorized
-        )
-        let source = try store.mailSource(accountID: account.id)
-        let proposal = source.nodeBacked(
-            nodeID: "00112233-4455-6677-8899-aabbccddeeff",
-            logicalMailboxID: try NodeSyncCodec.encodeLogicalMailboxID(nodeAccount.logicalMailboxID),
-            providerIdentity: nodeAccount.providerIdentity
-        )
-        let launch = MobileLocalMailLaunchModel(databaseURL: url, nodeAuthority: { $0 == account.id ? authority : nil })
-        launch.nodeBroker = NodeSessionBroker(
-            resolveSender: { throw NodeSessionBrokerError.unavailable },
-            check: { throw NodeSessionBrokerError.notAdmitted }
-        )
-        try launch.selectAccountID(account.id)
-        let runtime = try launch.attachSelectedNode(proposal, expectedGeneration: source.generation, authority: authority)
-        XCTAssertNil(runtime)
-        XCTAssertEqual(try store.mailSource(accountID: account.id), proposal)
-        guard case .allDirect = try launch.route(for: account.id) else { return XCTFail("the shared runtime serves it") }
+        XCTAssertTrue(missing.contains("olga@example.test"), missing)
+        XCTAssertTrue(missing.contains("doesn’t have"), missing)
+        for error: Error in [NodeSessionBrokerError.unavailable, NodeSessionBrokerError.notAdmitted, NodeSessionBrokerError.noEnrolledNode,
+                             MobileLocalMailLaunchModel.NodeAttachFailure.ambiguousAccount(email: "a@example.test"), CocoaError(.fileNoSuchFile),
+                             NodeAccountMove.Failure.passwordMissing, NodeAccountMove.Failure.separateSMTPPassword,
+                             NodeAccountMove.Failure.unsupportedPort("IMAP"), NodeAccountMove.Failure.mailboxRoleMissing("Drafts"),
+                             NodeAccountMove.Failure.invalidAccount, NodeAccountMove.Failure.googleSignInRequired,
+                             NodeAccountMove.Failure.unsupportedProvider, NodeAccountMove.Failure.nodeCannotImport,
+                             NodeAccountMove.Failure.identityMismatch(nodeIdentity: "b@example.test"),
+                             NodeAccountMove.Failure.googleSignInRefused, NodeAccountMove.Failure.googleSignInCancelled,
+                             NodeAccountMove.Failure.providerUnreachable, NodeAccountMove.Failure.nodeStillSyncing,
+                             NodeAccountMove.Failure.nodeNeedsSignIn, NodeAccountMove.Failure.nodeAccountProblem,
+                             NodeAccountMove.Failure.providerSignInRefused, NodeAccountMove.Failure.nodeRefusedAccount,
+                             NodeAccountMove.Failure.nodeBusyWithAccount, NodeAccountMove.Failure.mailboxLimitReached(limit: 10),
+                             NodeSyncClientError.problem(.unauthorized), NodeSyncClientError.transportAfterDispatch,
+                             NodeSyncClientError.problem(.unknown), NodeSyncClientError.invalidResponse] {
+            let message = MobileLocalMailLaunchModel.attachFailureMessage(error, email: "pat@example.test")
+            XCTAssertFalse(message.contains("error") || message.contains("NodeSessionBroker") || message.contains("operation couldn")
+                           || message.contains("Failure"), message)
+            XCTAssertFalse(message.isEmpty)
+        }
     }
 
-    func testExplicitAttachPreservesDirectWhenBrokerIsNotAdmitted() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = IOSLocalDatabaseProtection.databaseURL(in: directory)
-        try IOSLocalDatabaseProtection.prepare(url: url)
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let account = Account(id: AccountID("attach-denied"), displayName: "Direct",
-                              email: EmailAddress("direct@example.test"),
-                              imapHost: "imap.example.test", smtpHost: "smtp.example.test")
-        let source = try AccountMailSource(accountID: account.id, kind: .direct, mode: nil,
-                                           nodeID: nil, logicalMailboxID: nil,
-                                           providerIdentity: nil, generation: 1)
-        try store.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(id: MailboxID("attach-denied-inbox"), accountID: account.id,
-                           name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
-            source: source
-        )
-        let launch = MobileLocalMailLaunchModel(databaseURL: url)
-        try launch.selectAccountID(account.id)
-        let broker = NodeSessionBroker(
-            resolveSender: { throw NodeSessionBrokerError.unavailable },
-            check: { throw NodeSessionBrokerError.notAdmitted }
-        )
-        let secrets = InMemoryAccountSecretStore()
-        let manifest = try SessionKeyManifestStore(
-            bundledDocument: SessionKeyManifestStore.bundledManifest,
-            offlineRootKeyID: SessionKeyManifestStore.bundledOfflineRootKeyID,
-            offlineRootPublicKey: SessionKeyManifestStore.bundledOfflineRootPublicKey,
-            secretStore: secrets
-        ).verifier()
-        do {
-            _ = try await launch.attachSelectedDirectAccount(
-                broker: broker,
-                accountCredentials: AccountCredentialStore(secretStore: secrets),
-                endpointStore: try SyncNodeEndpointStore(secretStore: secrets),
-                manifest: manifest
-            )
-            XCTFail("Attach must require broker admission")
-        } catch let error as NodeSessionBrokerError {
-            XCTAssertEqual(error, .notAdmitted)
+    /// Every error the switch itself can throw has its own words instead of the generic
+    /// "couldn't be switched", and one the words can't explain shows a code to report.
+    func testUseSyncNodeSaysWhichSwitchCheckFailed() {
+        let generic = MobileLocalMailLaunchModel.attachFailureMessage(Self.UnmappedSwitchError(), email: "pat@example.test")
+        XCTAssertTrue(generic.contains("couldn’t be switched"), generic)
+        let errors: [Error] = [
+            AccountRuntimeError.untrustedResponse, AccountRuntimeError.corruptSecret, AccountRuntimeError.secretUnavailable,
+            NodeAttachAdmission.Refusal.sourceChanged, NodeAttachAdmission.Refusal.nodeAccountNotReady, NodeAttachAdmission.Refusal.providerKind,
+            NodeAttachAdmission.Refusal.identityMismatch, NodeAttachAdmission.Refusal.invalidMailboxes(.duplicateRole),
+            NodeMailModeStoreError.generationConflict, NodeMailModeStoreError.directSendUnresolved,
+            NodeMailModeStoreError.nodeSendUnresolved, NodeMailModeStoreError.operationUnresolved,
+            NodeMailModeStoreError.schemaUnavailable, CocoaError(.fileReadNoPermission),
+            PlainpostError.permissionDenied("Selected mail source changed."),
+        ] + VerifiedNodeAttachContextLoader.Refusal.allCases
+        for error in errors {
+            let message = MobileLocalMailLaunchModel.attachFailureMessage(error, email: "pat@example.test")
+            XCTAssertNotEqual(message, generic, "\(error)")
+            XCTAssertFalse(message.contains("Selected mail source"), message)
         }
-        XCTAssertEqual(try store.mailSource(accountID: account.id), source)
-        guard case .allDirect = try launch.route(for: account.id) else {
-            return XCTFail("Failed verification must leave Direct usable")
+        XCTAssertEqual(MobileLocalMailLaunchModel.attachFailureCode(NodeAttachAdmission.Refusal.providerKind), "provider_kind")
+        XCTAssertEqual(MobileLocalMailLaunchModel.attachFailureCode(AccountRuntimeError.untrustedResponse), "account_runtime.untrustedResponse")
+        XCTAssertNil(MobileLocalMailLaunchModel.attachFailureCode(NodeAccountMove.Failure.passwordMissing), "the words say what to do")
+        XCTAssertNil(MobileLocalMailLaunchModel.attachFailureCode(MobileLocalMailLaunchModel.NodeAttachFailure.accountNotOnNode(email: "a@example.test")))
+    }
+
+    private struct UnmappedSwitchError: Error {}
+
+    /// Only a refused sign-in asks about the password; every other Node problem says what
+    /// actually happened.
+    func testUseSyncNodeNamesTheNodeProblemNotThePassword() {
+        func message(_ error: Error) -> String { MobileLocalMailLaunchModel.attachFailureMessage(error, email: "pat@example.test") }
+        XCTAssertTrue(message(NodeAccountMove.Failure.providerSignInRefused).contains("password"))
+        let notPassword: [(Error, String)] = [
+            (NodeAccountMove.Failure.nodeRefusedAccount, "hit a limit"),
+            (NodeSyncClientError.problem(.invalidRequest), "needs an update"),
+            (NodeSyncClientError.problem(.unavailable), "right now"),
+            (NodeAccountMove.Failure.providerUnreachable, "couldn’t reach the mail server"),
+            (NodeAccountMove.Failure.nodeBusyWithAccount, "already changing"),
+            (NodeSyncClientError.conflict, "already changing"),
+            (NodeSyncClientError.problem(.conflict), "already changing"),
+            (NodeSyncClientError.transport, "connection to your own server dropped"),
+            (NodeSyncClientError.problem(.unknown), "doesn’t recognize"),
+            (NodeSyncClientError.invalidResponse, "can’t read"),
+            (NodeSyncClientError.problem(.unauthorized), "didn’t accept this iPhone’s request"),
+            (NodeSyncClientError.problem(.unauthorized), "still uses your server"),
+            (NodeAccountMove.Failure.nodeAccountProblem, "Update Plainpost"),
+            (NodeAccountMove.Failure.mailboxLimitReached(limit: 10), "holds up to 10 email accounts"),
+        ]
+        for (error, expected) in notPassword {
+            let text = message(error)
+            XCTAssertFalse(text.contains("password"), "\(error): \(text)")
+            XCTAssertTrue(text.contains(expected), "\(error): \(text)")
+            XCTAssertNotEqual(text, message(CocoaError(.fileNoSuchFile)), "\(error) falls back to the generic message")
         }
     }
+
+    /// When the Node says why the mail server failed, Use Sync Node says that; a reason only
+    /// a newer app knows falls back to what the problem's category means.
+    func testUseSyncNodeSaysWhyTheMailServerFailed() throws {
+        func message(_ error: Error) -> String { MobileLocalMailLaunchModel.attachFailureMessage(error, email: "pat@example.test") }
+        for reason in NodeSyncProblemReason.allCases where reason != .unknown {
+            // Hosted refusals have copy of their own where they're shown; here the category speaks.
+            guard let expected = reason.plainMessage else {
+                XCTAssertEqual(message(NodeSyncClientError.problem(.unavailable, reason: reason)), message(NodeSyncClientError.problem(.unavailable)))
+                continue
+            }
+            XCTAssertEqual(message(NodeAccountMove.Failure.providerProblem(reason)), expected)
+            XCTAssertEqual(message(NodeSyncClientError.problem(.unavailable, reason: reason)), expected)
+        }
+        XCTAssertTrue(message(NodeAccountMove.Failure.providerProblem(.providerDNS)).contains("find the mail server"))
+        XCTAssertEqual(message(NodeSyncClientError.problem(.unavailable, reason: .unknown)), message(NodeSyncClientError.problem(.unavailable)))
+    }
+
 
     func testMixedSourceCatalogKeepsSelectedDirectRuntimeInEitherInsertionOrder() async throws {
         for nodeFirst in [true, false] {
@@ -946,114 +488,7 @@ final class PlainpostTests: XCTestCase {
         }
     }
 
-    func testSelectedNodeRouteOpensProtectedLocalCatalogWithMatchingAuthority() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = IOSLocalDatabaseProtection.databaseURL(in: directory)
-        try IOSLocalDatabaseProtection.prepare(url: url)
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let account = Account(
-            id: AccountID("selected-node"), displayName: "Node",
-            email: EmailAddress("ada@example.test"),
-            imapHost: "imap.example.test", smtpHost: "smtp.example.test"
-        )
-        try store.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(id: MailboxID("node-inbox"), accountID: account.id,
-                           name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
-            source: try AccountMailSource(
-                accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
-                logicalMailboxID: nil, providerIdentity: nil, generation: 1
-            )
-        )
-        let client = NodeSyncClient(sender: MobileTwoAccountNodeSender())
-        let catalog = try await NodeMailAccountCatalog.load(client)
-        let mailAccount = try XCTUnwrap(catalog.accounts.first)
-        let source = try store.mailSource(accountID: account.id)
-        _ = try store.replaceMailSource(source.nodeBacked(
-            nodeID: "00112233-4455-6677-8899-aabbccddeeff",
-            logicalMailboxID: try NodeSyncCodec.encodeLogicalMailboxID(mailAccount.logicalMailboxID),
-            providerIdentity: mailAccount.providerIdentity
-        ), expectedGeneration: source.generation)
-        let authority = try PlainpostNodeMailAuthorityFactory.make(
-            client: client, accountID: account.id, mailAccount: mailAccount,
-            multiAccount: true, access: .authorized
-        )
-        let launch = MobileLocalMailLaunchModel(
-            databaseURL: url, nodeAuthority: { selected in
-                selected == account.id ? authority : nil
-            }
-        )
-        try launch.selectAccountID(account.id)
-        XCTAssertEqual(try launch.selectedAccountID(), account.id)
-        guard case .node = try launch.route(for: account.id) else {
-            return XCTFail("Selected matching account should use its Node authority")
-        }
-        let runtime = try launch.makeNodeRuntime(
-            for: account.id, authority: authority, readOnly: false
-        )
-        XCTAssertEqual(runtime.configuration.databaseURL, url)
-        XCTAssertEqual(runtime.configuration.selectedAccountID, account.id)
-        try IOSLocalDatabaseProtection.verify(url: url)
-        await runtime.shutdown()
 
-        let replacementMailboxID = try NodeSyncCodec.encodeLogicalMailboxID(
-            MobileTwoAccountNodeSender.graceLogicalMailboxID
-        )
-        var swappedSource = false
-        let swappingLaunch = MobileLocalMailLaunchModel(
-            databaseURL: url, nodeAuthority: { selected in
-                guard selected == account.id else { return nil }
-                if !swappedSource {
-                    swappedSource = true
-                    let current = try? store.mailSource(accountID: account.id)
-                    if let current {
-                        let replacement = current.nodeBacked(
-                            nodeID: "11112222-3333-4444-5555-666677778888",
-                            logicalMailboxID: replacementMailboxID,
-                            providerIdentity: "grace@example.test"
-                        )
-                        _ = try? store.replaceMailSource(
-                            replacement, expectedGeneration: current.generation
-                        )
-                    }
-                }
-                return authority
-            }
-        )
-        XCTAssertThrowsError(try swappingLaunch.makeNodeRuntime(
-            for: account.id, authority: authority, readOnly: false
-        ), "A Node source CAS during authority resolution must not open the new source with the old authority")
-        XCTAssertTrue(swappedSource)
-
-        let stale = try store.mailSource(accountID: account.id)
-        _ = try store.replaceMailSource(stale.withMode(.fallback), expectedGeneration: stale.generation)
-        guard case .nodeUnavailable(account.id) = try launch.route(for: account.id) else {
-            return XCTFail("iOS fallback requires a checked provider transition before mail can open")
-        }
-        XCTAssertThrowsError(try launch.makeNodeRuntime(
-            for: account.id, authority: authority, readOnly: false
-        ))
-    }
-
-    func testUnregisteredCentralNodeKeepsLegacyRuntimeUntilCatalogMigration() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let localURL = IOSLocalDatabaseProtection.databaseURL(in: directory)
-        let accountID = AccountID("unregistered-node")
-        let authority = PlainpostNodeMailAuthority(
-            client: NodeSyncClient(sender: MobileNoopNodeSender()), accountID: accountID
-        )
-        let launch = MobileLocalMailLaunchModel(databaseURL: localURL)
-        let runtime = try launch.makeNodeRuntime(
-            for: accountID, authority: authority, readOnly: false
-        )
-        XCTAssertEqual(runtime.configuration.databaseURL, PlainpostAppRuntimeConfiguration.defaultDatabaseURL())
-        XCTAssertNil(runtime.configuration.selectedAccountID)
-        XCTAssertTrue(runtime.mailAuthority as AnyObject === authority)
-        await runtime.shutdown()
-    }
 
     /// Every Direct account shares one runtime: preparing the route again keeps it.
     func testAllDirectRouteKeepsOneRuntimeAndNodeLossClosesIt() async throws {
@@ -1069,6 +504,40 @@ final class PlainpostTests: XCTestCase {
         XCTAssertNil(controller.runtime)
         XCTAssertNotNil(controller.failure)
     }
+    /// A phone with no mail account yet: a push tap's open waits on the setup runtime, and the Sync Node's accounts
+    /// arriving replace it. The open is resolved again on the runtime now on screen, within the first one's deadline,
+    /// and published there, instead of falling back to All Inboxes.
+    func testANotificationOpenOutlivesTheRuntimeItWaitedOn() async throws {
+        let controller = Self.fakeRuntimeController()
+        await controller.prepare(readOnly: false, route: .localSetup)
+        let setup = try XCTUnwrap(controller.runtime)
+        let token = controller.beginNotificationOpen()
+        let deadline = ContinuousClock.now + .seconds(120)
+        var asked: [ObjectIdentifier] = []
+        var deadlines: [ContinuousClock.Instant] = []
+        let resolved = await controller.resolveNotificationOpen(until: deadline) { runtime, until in
+            asked.append(ObjectIdentifier(runtime))
+            deadlines.append(until)
+            if runtime === setup {
+                // The accounts arrive while the open waits: the route changes and a new runtime takes over. The open's
+                // first answer comes back while that is still under way (no runtime for a moment, or the new one).
+                Task { await controller.prepare(readOnly: false, route: .allDirect) }
+                for _ in 0..<100 where controller.runtime === setup { try? await Task.sleep(for: .milliseconds(10)) }
+                return .messageUnavailable
+            }
+            return .message("msg_node_1")
+        }
+        let (destination, resolver) = try XCTUnwrap(resolved)
+        let current = try XCTUnwrap(controller.runtime)
+        XCTAssertFalse(current === setup, "the setup runtime was replaced")
+        XCTAssertTrue(resolver === current)
+        XCTAssertEqual(asked, [ObjectIdentifier(setup), ObjectIdentifier(current)])
+        XCTAssertEqual(deadlines, [deadline, deadline], "one wait across the retries")
+        XCTAssertEqual(destination, .message("msg_node_1"))
+        controller.finishNotificationOpen(destination, token: token, resolvedBy: resolver)
+        XCTAssertEqual(controller.notificationOpen?.destination, .message("msg_node_1"))
+    }
+
     func testLocalDatabaseFileProtection() throws {
         let applicationSupport = try XCTUnwrap(
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -1098,7 +567,7 @@ final class PlainpostTests: XCTestCase {
     }
 
     func testServerSetupTypeIsExportedForTheFileImporter() throws {
-        let declarations = try XCTUnwrap(Bundle(for: MobileAccountModel.self).object(forInfoDictionaryKey: "UTExportedTypeDeclarations") as? [[String: Any]])
+        let declarations = try XCTUnwrap(Bundle(for: MobileNotificationTapGate.self).object(forInfoDictionaryKey: "UTExportedTypeDeclarations") as? [[String: Any]])
         let declaration = try XCTUnwrap(declarations.first { $0["UTTypeIdentifier"] as? String == "com.marynavdovenko.plainpost.server-setup" })
         XCTAssertEqual(declaration["UTTypeConformsTo"] as? [String], ["public.json"])
         let tags = try XCTUnwrap(declaration["UTTypeTagSpecification"] as? [String: Any])
@@ -1110,1608 +579,128 @@ final class PlainpostTests: XCTestCase {
     // application-identifier Keychain group, not in the notifications group
     // that the Notification Service extension shares.
     func testServerSetupProfileStoreUsesTheAppOwnKeychainGroup() throws {
-        let bundle = Bundle(for: MobileAccountModel.self)
+        let bundle = Bundle(for: MobileNotificationTapGate.self)
         let bundleIdentifier = try XCTUnwrap(bundle.bundleIdentifier)
-        let store = MobileAccountModel.makeSyncNodeBootstrapProfileStore()
+        let store = MobileSyncNodeKeychain.bootstrapProfileStore()
         XCTAssertEqual(store.accessGroup, PlainpostIOSAppKeychain.accessGroup)
         XCTAssertEqual(PlainpostIOSAppKeychain.accessGroup, "9XN7WN8JN2.\(bundleIdentifier)")
         XCTAssertFalse(try XCTUnwrap(store.accessGroup).hasSuffix("com.marynavdovenko.Plainpost.notifications"))
         XCTAssertNotEqual(store.accessGroup, bundle.object(forInfoDictionaryKey: "PLAINPOST_NOTIFICATION_KEYCHAIN_GROUP") as? String)
     }
 
-    func testImportedServerSetupRebuildsSyncNodeEnrollmentModel() async throws {
-        let factoryCalls = MobileAccountApprovalRecorder()
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore())
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            syncNodeEnrollmentFactory: {
-                await factoryCalls.record()
-                // What production throws with no Node and no Server Setup.
-                throw SyncNodeEnrollmentAssembly.LoadError.noSyncNode
-            },
-            syncNodeBootstrapImportModel: importModel
-        )
-
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobileCount(factoryCalls, equalTo: 1)
-        try await waitForMobile { model.syncNodeEnrollmentLoadPresentation == .noSyncNode }
-        let url = try writeMobileServerSetup()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        model.handleSyncNodeBootstrapFileImporter(.success([url]))
-
-        try await waitForMobileCount(factoryCalls, equalTo: 2)
-        XCTAssertEqual(importModel.presentation, .imported(origin: "https://node.tail1234.ts.net:18443", nodeFingerprint: "11:11:11:11:11:11"))
-        XCTAssertTrue(model.syncNodeBootstrapImportModel === importModel)
-    }
-
-    func testFailedServerSetupImportDoesNotRebuildEnrollment() async throws {
-        let factoryCalls = MobileAccountApprovalRecorder()
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore())
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { await factoryCalls.record(); throw SyncNodeEnrollmentAssembly.LoadError.noSyncNode }, syncNodeBootstrapImportModel: importModel)
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobileCount(factoryCalls, equalTo: 1)
-
-        model.handleSyncNodeBootstrapFileImporter(.failure(CocoaError(.fileReadNoPermission)))
-        try await Task.sleep(for: .milliseconds(100))
-
-        let count = await factoryCalls.count
-        XCTAssertEqual(count, 1)
-    }
-
-    // A retained Sync Node connection renders only while its owner's session
-    // is the active one, matching macOS. The owner is read when the
-    // presentation or the model changes, never while a view renders.
-    func testRetainedSyncNodeConnectionIsPresentableOnlyForItsOwnersActiveSession() async throws {
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let owner = fixture.owner
-        let enrollment = try await fixture.uncertainCommitModel(remote: MobileCommitLossRemote(fixture: fixture, cancelSucceeds: false))
-        let reader = MobileEnrollmentOwnerReader(owner)
-        let session = MobileSessionStateBox(.active)
-        let model = MobileAccountModel(
-            prepareSession: { _ in session.state },
-            syncNodeEnrollmentFactory: { enrollment },
-            syncNodeEnrollmentOwnerReader: { try reader.read() }
-        )
-        func renderReads() -> Int {
-            let before = reader.reads
-            for _ in 0 ..< 20 {
-                _ = model.presentableSyncNodeEnrollmentModel
-                _ = model.syncNodeEnrollmentAwaitsOwner
-            }
-            return reader.reads - before
-        }
-
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.syncNodeEnrollmentModel === enrollment }
-        XCTAssertTrue(model.presentableSyncNodeEnrollmentModel === enrollment)
-        XCTAssertFalse(model.syncNodeEnrollmentAwaitsOwner)
-        XCTAssertEqual(renderReads(), 0)
-
-        // Signed out: the model stays in memory but nothing renders.
-        reader.outcome = .none
-        session.state = .signInRequired
-        model.prepare()
-        try await waitForMobile { model.presentation == .signInRequired }
-        XCTAssertTrue(model.syncNodeEnrollmentModel === enrollment)
-        XCTAssertNil(model.presentableSyncNodeEnrollmentModel)
-        XCTAssertTrue(model.syncNodeEnrollmentAwaitsOwner)
-        XCTAssertEqual(AccountSessionViewModel.syncNodeEnrollmentOwnerRequiredMessage, "Finish this Sync Node connection when the account that started it is signed in and active.")
-
-        // The owner is signed in but not active.
-        reader.outcome = .owner(owner)
-        session.state = .suspended
-        model.prepare()
-        try await waitForMobile { model.presentation == .suspended }
-        XCTAssertNil(model.presentableSyncNodeEnrollmentModel)
-        XCTAssertTrue(model.syncNodeEnrollmentAwaitsOwner)
-
-        // An active session whose owner can't be read hides it, and opening
-        // Account Security keeps it: an unreadable owner proves nothing.
-        reader.outcome = .failure
-        session.state = .active
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        XCTAssertNil(model.presentableSyncNodeEnrollmentModel)
-        model.prepareSyncNodeEnrollment()
-        XCTAssertTrue(model.syncNodeEnrollmentModel === enrollment)
-        XCTAssertEqual(renderReads(), 0)
-
-        // The owner's session is active again.
-        reader.outcome = .owner(owner)
-        model.prepare()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === enrollment }
-        XCTAssertFalse(model.syncNodeEnrollmentAwaitsOwner)
-        XCTAssertEqual(renderReads(), 0)
-        XCTAssertEqual(enrollment.state, .commitResponseUncertain)
-        XCTAssertTrue(enrollment.retainsInstallationReplay)
-    }
-
-    // Another account's connection can never finish on this session, so
-    // opening Account Security replaces it with the current owner's.
-    func testAnotherOwnersSyncNodeConnectionIsReplacedWhenSecurityOpens() async throws {
-        let first = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("aaaaaaaa-1111-4111-8111-111111111111"), deviceID: try AccountDeviceID("bbbbbbbb-2222-4222-8222-222222222222"))
-        let second = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("cccccccc-3333-4333-8333-333333333333"), deviceID: try AccountDeviceID("dddddddd-4444-4444-8444-444444444444"))
-        let firstModel = try makeMobileEnrollmentModel(owner: first)
-        let secondModel = try makeMobileEnrollmentModel(owner: second)
-        let built = MobileEnrollmentModelQueue([firstModel, secondModel])
-        let reader = MobileEnrollmentOwnerReader(first)
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            syncNodeEnrollmentFactory: { try built.next() },
-            syncNodeEnrollmentOwnerReader: { try reader.read() }
-        )
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === firstModel }
-
-        reader.outcome = .owner(second)
-        model.prepare()
-        try await waitForMobile { model.syncNodeEnrollmentAwaitsOwner }
-        XCTAssertTrue(model.syncNodeEnrollmentModel === firstModel)
-
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === secondModel }
-        XCTAssertTrue(built.models.isEmpty)
-    }
-
-    // Opening Account Security while a connection belongs to nobody that
-    // can be read keeps it: a signed-out session proves nothing.
-    func testAccountSecurityOpenKeepsTheModelWhenTheOwnerReadsNil() async throws {
-        let owner = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("aaaaaaaa-1111-4111-8111-111111111111"), deviceID: try AccountDeviceID("bbbbbbbb-2222-4222-8222-222222222222"))
-        let enrollment = try makeMobileEnrollmentModel(owner: owner)
-        let built = MobileEnrollmentModelQueue([enrollment])
-        let reader = MobileEnrollmentOwnerReader(owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === enrollment }
-
-        reader.outcome = .none
-        model.prepareSyncNodeEnrollment()
-        try await Task.sleep(for: .milliseconds(100))
-
-        XCTAssertTrue(model.syncNodeEnrollmentModel === enrollment)
-        XCTAssertTrue(model.syncNodeEnrollmentAwaitsOwner)
-        XCTAssertEqual(built.calls, 1)
-    }
-
-    // A one-off Keychain error while reading the owner hides the owner's own
-    // connection. Opening Account Security reads the owner again, so it shows
-    // without waiting for the next session change.
-    func testOpeningAccountSecurityRereadsTheOwnerAfterATransientReadError() async throws {
-        let owner = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("aaaaaaaa-1111-4111-8111-111111111111"), deviceID: try AccountDeviceID("bbbbbbbb-2222-4222-8222-222222222222"))
-        let enrollment = try makeMobileEnrollmentModel(owner: owner)
-        let built = MobileEnrollmentModelQueue([enrollment])
-        let reader = MobileEnrollmentOwnerReader(owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === enrollment }
-
-        reader.outcome = .failure
-        let readsBefore = reader.reads
-        model.prepare()
-        try await waitForMobile { reader.reads > readsBefore && model.presentableSyncNodeEnrollmentModel == nil }
-        reader.outcome = .owner(owner)
-        XCTAssertNil(model.presentableSyncNodeEnrollmentModel, "the cached verdict is still the failed read")
-
-        model.prepareSyncNodeEnrollment()
-
-        XCTAssertTrue(model.presentableSyncNodeEnrollmentModel === enrollment)
-        XCTAssertFalse(model.syncNodeEnrollmentAwaitsOwner)
-        XCTAssertEqual(built.calls, 1)
-    }
-
-    // The session can change while the factory builds a model. A model built
-    // for a positively different owner is never published; a nil or unreadable
-    // owner proves nothing, so the model is published but not presentable.
-    func testEnrollmentModelForAnotherOwnerIsNeverPublished() async throws {
-        let first = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("aaaaaaaa-1111-4111-8111-111111111111"), deviceID: try AccountDeviceID("bbbbbbbb-2222-4222-8222-222222222222"))
-        let second = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("cccccccc-3333-4333-8333-333333333333"), deviceID: try AccountDeviceID("dddddddd-4444-4444-8444-444444444444"))
-        let outcomes: [(MobileEnrollmentOwnerReader.Outcome, Bool)] = [(.owner(second), false), (.none, true), (.failure, true), (.owner(first), true)]
-        for (outcome, published) in outcomes {
-            let enrollment = try makeMobileEnrollmentModel(owner: first)
-            let built = MobileEnrollmentModelQueue([enrollment])
-            let reader = MobileEnrollmentOwnerReader(first)
-            let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeEnrollmentOwnerReader: { try reader.read() })
-            model.prepare()
-            try await waitForMobile { model.presentation == .active }
-            reader.outcome = outcome
-
-            model.prepareSyncNodeEnrollment()
-            try await waitForMobile { built.calls == 1 }
-            try await Task.sleep(for: .milliseconds(100))
-
-            XCTAssertEqual(model.syncNodeEnrollmentModel === enrollment, published, "\(outcome)")
-            if !published { XCTAssertNil(model.syncNodeEnrollmentModel) }
-        }
-    }
-
-    // While the model holds the only exact replay of a possibly committed
-    // admission, a new Server Setup never replaces it: the same model stays
-    // and the factory is not called.
-    func testServerSetupImportDuringRetainedReplayKeepsTheSameModel() async throws {
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let remote = MobileCommitLossRemote(fixture: fixture, cancelSucceeds: false)
-        let retained = try await fixture.uncertainCommitModel(remote: remote)
-        let built = MobileEnrollmentModelQueue([retained, try makeMobileEnrollmentModel(owner: fixture.owner)])
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore(profile: fixture.profile))
-        let reader = MobileEnrollmentOwnerReader(fixture.owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeBootstrapImportModel: importModel, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === retained }
-        let url = try writeMobileServerSetup()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        model.handleSyncNodeBootstrapFileImporter(.success([url]))
-        try await Task.sleep(for: .milliseconds(100))
-
-        XCTAssertEqual(importModel.presentation, .imported(origin: "https://node.tail1234.ts.net:18443", nodeFingerprint: "11:11:11:11:11:11"))
-        XCTAssertTrue(model.syncNodeEnrollmentModel === retained)
-        XCTAssertEqual(built.calls, 1)
-        XCTAssertEqual(retained.state, .commitResponseUncertain)
-        XCTAssertTrue(retained.retainsInstallationReplay)
-        XCTAssertTrue(retained.canRetryCommit)
-        let cancels = await remote.cancels
-        XCTAssertEqual(cancels, 0)
-    }
-
-    // A build that started before a newer import can finish after the build
-    // for that import. Its result is discarded, never published.
-    func testStaleEnrollmentFactoryResultAfterANewerImportIsDiscarded() async throws {
-        let owner = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("aaaaaaaa-1111-4111-8111-111111111111"), deviceID: try AccountDeviceID("bbbbbbbb-2222-4222-8222-222222222222"))
-        let stale = try makeMobileEnrollmentModel(owner: owner)
-        let current = try makeMobileEnrollmentModel(owner: owner)
-        let factory = MobileSuspendedEnrollmentFactory([stale, current])
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore())
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try await factory.make() }, syncNodeBootstrapImportModel: importModel)
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { factory.isFirstBuildSuspended }
-        let url = try writeMobileServerSetup()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        model.handleSyncNodeBootstrapFileImporter(.success([url]))
-        try await waitForMobile { model.syncNodeEnrollmentModel === current }
-        factory.releaseFirstBuild()
-        try await Task.sleep(for: .milliseconds(150))
-
-        XCTAssertTrue(model.syncNodeEnrollmentModel === current)
-        XCTAssertEqual(factory.calls, 2)
-    }
-
-    // A Server Setup imported while a replay was retained is applied once the
-    // model converges; a proven Stop and Start Over (claim cancel 204) is one
-    // such convergence.
-    func testServerSetupImportedDuringRetainedReplayIsAppliedAfterProvenStopAndStartOver() async throws {
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let remote = MobileCommitLossRemote(fixture: fixture, cancelSucceeds: true)
-        let retained = try await fixture.uncertainCommitModel(remote: remote)
-        let rebuilt = try makeMobileEnrollmentModel(owner: fixture.owner)
-        let built = MobileEnrollmentModelQueue([retained, rebuilt])
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore(profile: fixture.profile))
-        let reader = MobileEnrollmentOwnerReader(fixture.owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeBootstrapImportModel: importModel, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === retained }
-        let url = try writeMobileServerSetup()
-        defer { try? FileManager.default.removeItem(at: url) }
-        model.handleSyncNodeBootstrapFileImporter(.success([url]))
-        XCTAssertTrue(model.syncNodeEnrollmentModel === retained)
-
-        await retained.stopAndStartOver()
-
-        XCTAssertEqual(retained.state, .enterCode)
-        let cancels = await remote.cancels
-        XCTAssertEqual(cancels, 1)
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === rebuilt }
-        XCTAssertEqual(built.calls, 2)
-    }
-
-    // The convergence rebuild can miss, for example on a Keychain read error.
-    // Opening Account Security then applies the newer Server Setup.
-    func testServerSetupImportedDuringRetainedReplayIsAppliedWhenSecurityOpensAfterConvergence() async throws {
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let remote = MobileCommitLossRemote(fixture: fixture, cancelSucceeds: true)
-        let retained = try await fixture.uncertainCommitModel(remote: remote)
-        let rebuilt = try makeMobileEnrollmentModel(owner: fixture.owner)
-        let built = MobileEnrollmentModelQueue([retained, rebuilt])
-        let store = MobileBootstrapProfileMemoryStore(profile: fixture.profile)
-        let importModel = SyncNodeBootstrapImportViewModel(store: store)
-        let reader = MobileEnrollmentOwnerReader(fixture.owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeBootstrapImportModel: importModel, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === retained }
-        let url = try writeMobileServerSetup()
-        defer { try? FileManager.default.removeItem(at: url) }
-        model.handleSyncNodeBootstrapFileImporter(.success([url]))
-
-        store.failsLoad = true
-        await retained.stopAndStartOver()
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(model.syncNodeEnrollmentModel === retained)
-        XCTAssertEqual(built.calls, 1)
-        store.failsLoad = false
-
-        model.prepareSyncNodeEnrollment()
-
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === rebuilt }
-        XCTAssertEqual(built.calls, 2)
-    }
-
-    // Opening Account Security never applies a newer Server Setup while the
-    // replay is still retained, including after a refused claim cancel.
-    func testServerSetupImportedDuringRetainedReplayWaitsWhileTheReplayIsRetained() async throws {
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let remote = MobileCommitLossRemote(fixture: fixture, cancelSucceeds: false)
-        let retained = try await fixture.uncertainCommitModel(remote: remote)
-        let built = MobileEnrollmentModelQueue([retained, try makeMobileEnrollmentModel(owner: fixture.owner)])
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore(profile: fixture.profile))
-        let reader = MobileEnrollmentOwnerReader(fixture.owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeBootstrapImportModel: importModel, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === retained }
-        let url = try writeMobileServerSetup()
-        defer { try? FileManager.default.removeItem(at: url) }
-        model.handleSyncNodeBootstrapFileImporter(.success([url]))
-
-        model.prepareSyncNodeEnrollment()
-        await retained.stopAndStartOver()
-        model.prepareSyncNodeEnrollment()
-        try await Task.sleep(for: .milliseconds(100))
-
-        XCTAssertEqual(retained.startOverFailureMessage, SyncNodeEnrollmentViewModel.startOverUnconfirmedMessage)
-        XCTAssertTrue(model.syncNodeEnrollmentModel === retained)
-        XCTAssertEqual(built.calls, 1)
-        XCTAssertEqual(retained.state, .commitResponseUncertain)
-        XCTAssertTrue(retained.retainsInstallationReplay)
-    }
-
-    // A Server Setup imported while a replay was retained is applied once a
-    // Retry installs it directly, not only through Stop and Start Over.
-    func testServerSetupImportedDuringRetainedReplayIsAppliedWhenTheInstallSucceeds() async throws {
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let remote = MobileCommitInstallRemote(fixture: fixture)
-        let retained = try await fixture.uncertainCommitModel(remote: remote)
-        let rebuilt = try makeMobileEnrollmentModel(owner: fixture.owner)
-        let built = MobileEnrollmentModelQueue([retained, rebuilt])
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore(profile: fixture.profile))
-        let reader = MobileEnrollmentOwnerReader(fixture.owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeBootstrapImportModel: importModel, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === retained }
-        let url = try writeMobileServerSetup()
-        defer { try? FileManager.default.removeItem(at: url) }
-        model.handleSyncNodeBootstrapFileImporter(.success([url]))
-        XCTAssertTrue(model.syncNodeEnrollmentModel === retained)
-
-        await retained.retryCommit()
-
-        // The install replaces `retained` with the rebuilt model for the
-        // newly imported profile, which resets `retained`'s own coordinator
-        // (`invalidateForReplacement`) back to `.enterCode` as it is retired
-        // — the same thing a Replace does to any model it supersedes. The
-        // install succeeding is proven by the rebuild itself, not by
-        // `retained`'s state afterward.
-        let commits = await remote.commits
-        XCTAssertEqual(commits, 2)
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === rebuilt }
-        XCTAssertTrue(model.syncNodeEnrollmentModel === rebuilt)
-        XCTAssertEqual(built.calls, 2)
-    }
-
-    // The model's own post-install retirement of its profile must not be
-    // mistaken for a newer Server Setup: an install with nothing imported
-    // rebuilds nothing.
-    func testInstallSucceedingWithNoImportRebuildsNothing() async throws {
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let remote = MobileCommitInstallRemote(fixture: fixture)
-        let importModel = SyncNodeBootstrapImportViewModel(store: MobileBootstrapProfileMemoryStore(profile: fixture.profile))
-        let retained = try await fixture.uncertainCommitModel(remote: remote, retireProfile: { capabilityID in try importModel.retireProfile(expectedCapabilityID: capabilityID) })
-        let built = MobileEnrollmentModelQueue([retained])
-        let reader = MobileEnrollmentOwnerReader(fixture.owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeBootstrapImportModel: importModel, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === retained }
-
-        // No Server Setup is imported; the install now succeeds and retires
-        // the model's own profile, which by itself changes the import
-        // model's generation exactly like a newer import would.
-        await retained.retryCommit()
-
-        guard case .installed = retained.state else { return XCTFail("expected installed, got \(retained.state)") }
-        try await waitForMobile { model.syncNodeEnrollmentModel === retained }
-        XCTAssertEqual(built.calls, 1)
-    }
-
-    // iOS may end Plainpost once it leaves the screen, which loses the
-    // in-memory replay just as quitting does, so every retained state says so.
-    func testRetainedAdmissionGuidanceAsksToKeepPlainpostOnScreen() async throws {
-        XCTAssertEqual(SyncNodeEnrollmentViewModel.keepOpenMessage, "Keep Plainpost on screen while this finishes.")
-        XCTAssertEqual(SyncNodeEnrollmentViewModel.activationResumesGuidance, SyncNodeEnrollmentViewModel.keepOpenMessage)
-        let guidance = [
-            SyncNodeEnrollmentViewModel.keepOpenMessage,
-            SyncNodeEnrollmentViewModel.stopAndStartOverGuidance,
-            SyncNodeEnrollmentViewModel.quittingLosesApprovalGuidance,
-            SyncNodeEnrollmentViewModel.activationResumesGuidance,
-        ]
-        for copy in guidance {
-            XCTAssertFalse(copy.contains("Keep Plainpost open"), copy)
-            XCTAssertFalse(copy.contains("Quitting"), copy)
-        }
-        XCTAssertEqual(SyncNodeEnrollmentViewModel.stopAndStartOverGuidance, "If retrying keeps failing, choose Stop and Start Over.")
-        let fixture = try MobileRetainedEnrollmentFixture()
-        let retained = try await fixture.uncertainCommitModel(remote: MobileCommitLossRemote(fixture: fixture, cancelSucceeds: true))
-        XCTAssertEqual(retained.retainedAdmissionGuidance, "Keep Plainpost on screen while this finishes. If retrying keeps failing, choose Stop and Start Over.")
-    }
-
-    // The production wiring must build the store with the app's own Keychain
-    // access group, not the notifications group. This must never touch the
-    // real Keychain (see "No automated test uses the user's real Keychain",
-    // docs/superpowers/specs/2026-07-26-plainpost-clean-break-migration-design.md:574) —
-    // `SyncNodeBootstrapProfileStore.init(accessGroup:)` only records the
-    // group on an `AccountSecretKey`; it performs no Keychain I/O by itself,
-    // so reading `.accessGroup` here is a pure source-contract check.
-    func testProductionWiringBuildsTheStoreWithTheAppOwnKeychainGroup() throws {
-        let store = MobileAccountModel.makeSyncNodeBootstrapProfileStore()
-        XCTAssertEqual(store.accessGroup, PlainpostIOSAppKeychain.accessGroup)
-        XCTAssertEqual(SyncNodeBootstrapProfileStore(accessGroup: PlainpostIOSAppKeychain.accessGroup).accessGroup, PlainpostIOSAppKeychain.accessGroup)
-    }
-
-    // The Node refresh credential and cached endpoint must stay out of the
-    // notifications group the Notification Service extension shares; records
-    // an earlier build wrote there move to the app group. Constructing the
-    // store records the groups only and performs no Keychain I/O.
+    // The Node session and cached endpoint must stay out of the notifications
+    // group the Notification Service extension shares. Constructing the store
+    // records the group only and performs no Keychain I/O.
     func testSyncNodeEndpointStoreUsesTheAppOwnKeychainGroup() throws {
-        let bundle = Bundle(for: MobileAccountModel.self)
-        let store = try MobileAccountModel.makeSyncNodeEndpointStore()
+        let bundle = Bundle(for: MobileNotificationTapGate.self)
+        let store = try MobileSyncNodeKeychain.endpointStore()
         XCTAssertEqual(store.accessGroup, PlainpostIOSAppKeychain.accessGroup)
-        XCTAssertEqual(store.legacyAccessGroup, PlainpostIOSAppKeychain.notificationsAccessGroup)
         XCTAssertEqual(PlainpostIOSAppKeychain.notificationsAccessGroup, bundle.object(forInfoDictionaryKey: "PLAINPOST_NOTIFICATION_KEYCHAIN_GROUP") as? String)
-        XCTAssertNotEqual(store.accessGroup, store.legacyAccessGroup)
+        XCTAssertNotEqual(store.accessGroup, PlainpostIOSAppKeychain.notificationsAccessGroup)
     }
 
-    // MARK: - Account-mode mail with no Sync Node authority
+    // MARK: - New-mail pushes
 
-    // The copy names the cause only when the enrollment state proves it: a
-    // loaded connection with no Node in the trust commit, or a Node whose
-    // connection check failed. A Node that checks out (or needs recovery)
-    // proves nothing about why the authority failed, so the line is neutral.
-    func testAccountMailUnavailabilityCopyFollowsTheEnrollmentState() async throws {
-        let owner = SyncNodeEnrollmentOwner(accountID: try PlainpostAccountID("aaaaaaaa-1111-4111-8111-111111111111"), deviceID: try AccountDeviceID("bbbbbbbb-2222-4222-8222-222222222222"))
-        let nodeID = try AccountDeviceID("90000000-0000-4000-8000-000000000002")
-
-        XCTAssertEqual(MobileAccountMailUnavailability(enrollment: nil), .undetermined)
-        XCTAssertEqual(MobileAccountMailUnavailability(enrollment: try makeMobileEnrollmentModel(owner: owner)), .noSyncNode)
-        XCTAssertEqual(MobileAccountMailUnavailability(enrollment: try makeMobileEnrollmentModel(owner: owner, activeNodeID: nodeID, connection: .connectionFailed)), .syncNodeUnreachable)
-        for connection: SyncNodeEnrollmentViewModel.ConnectionPresentation in [.connected, .recoveryRequired, .ready, .checking, .failed] {
-            XCTAssertEqual(
-                MobileAccountMailUnavailability(enrollment: try makeMobileEnrollmentModel(owner: owner, activeNodeID: nodeID, connection: connection)),
-                .undetermined, "\(connection)"
-            )
-        }
-        XCTAssertEqual(MobileAccountMailUnavailability.noSyncNode.message, "Set up a Sync Node to read mail in your Plainpost account.")
-        XCTAssertEqual(MobileAccountMailUnavailability.syncNodeUnreachable.message, "Can't reach your Sync Node. Check your connection and try again.")
-        XCTAssertEqual(MobileAccountMailUnavailability.undetermined.message, "Mail comes from your Sync Node. Set it up or try again.")
-
-        // The account model reads it from the enrollment it may present.
-        let enrolled = try makeMobileEnrollmentModel(owner: owner, activeNodeID: nodeID, connection: .connectionFailed)
-        let built = MobileEnrollmentModelQueue([enrolled])
-        let reader = MobileEnrollmentOwnerReader(owner)
-        let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { try built.next() }, syncNodeEnrollmentOwnerReader: { try reader.read() })
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        XCTAssertEqual(model.mailUnavailability, .undetermined)
-        model.prepareSyncNodeEnrollment()
-        try await waitForMobile { model.presentableSyncNodeEnrollmentModel === enrolled }
-        XCTAssertEqual(model.mailUnavailability, .syncNodeUnreachable)
-
-        XCTAssertEqual(MobileAccountMailUnavailability(enrollment: nil, load: .noSyncNode), .noSyncNode)
-        XCTAssertEqual(MobileAccountMailUnavailability(enrollment: nil, load: .failed(message: "x")), .undetermined)
+    func testANewMailPushSoundsInTheForegroundAndALocalAlertStaysQuiet() {
+        XCTAssertEqual(MobilePushMailWake.presentationOptions(isPush: true), [.banner, .list, .sound])
+        XCTAssertEqual(MobilePushMailWake.presentationOptions(isPush: false), [.banner, .list])
+        XCTAssertTrue(MobilePushMailWake.isNewMailPush(["plainpost.envelope": "AAAA"]))
+        XCTAssertTrue(MobilePushMailWake.isNewMailPush(["plainpost": ["envelope": "AAAA"]]))
+        XCTAssertFalse(MobilePushMailWake.isNewMailPush(["aps": ["content-available": 1]]))
     }
 
-    // Only the factory's deliberate "no Node and no Server Setup" error means No Sync Node;
-    // any other load failure leaves it unknown whether the account has one.
-    func testSyncNodeLoadTellsNoSyncNodeFromARealFailure() async throws {
-        typealias Load = AccountSessionViewModel.SyncNodeEnrollmentLoadPresentation
-        let cases: [(any Error, Load, MobileAccountMailUnavailability)] = [
-            (SyncNodeEnrollmentAssembly.LoadError.noSyncNode, .noSyncNode, .noSyncNode),
-            (AccountRuntimeError.secretUnavailable, .failed(message: Load.failureMessage), .undetermined),
-            (AccountRuntimeError.transportFailure, .failed(message: Load.unreachableMessage), .undetermined),
-        ]
-        for (error, load, unavailability) in cases {
-            let model = MobileAccountModel(prepareSession: { _ in .active }, syncNodeEnrollmentFactory: { throw error })
-            model.prepare()
-            try await waitForMobile { model.presentation == .active }
-            model.prepareSyncNodeEnrollment()
-            try await waitForMobile { model.syncNodeEnrollmentLoadPresentation == load }
-            XCTAssertEqual(model.mailUnavailability, unavailability, "\(error)")
-        }
-    }
-
-    // The first authority attempt is reported while it runs, and a Retry in
-    // that window waits for it instead of discarding its result.
-    func testRetryDuringTheFirstAuthorityAttemptKeepsItsResult() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let client = NodeSyncClient(sender: MobileTwoAccountNodeSender())
-        let node = MobileRetryNodeGate()
-        node.isAvailable = true
-        node.holdsFirstSession = true
-        let model = MobileAccountModel(
-            prepareSession: { _ in await node.recordPrepare() },
-            nodeMailSessionFactory: { _ in
-                node.sessionAttempts += 1
-                if node.sessionAttempts == 1 { await node.waitForRelease() }
-                guard node.isAvailable else { throw AccountRuntimeError.secretUnavailable }
-                return MobileNodeMailSession(client: client, accountID: MobileAccountModel.testingNodeAccountID)
-            },
-            mailSelectionDefaults: defaults,
-            requiresMailAuthority: true
-        )
-        XCTAssertFalse(model.isPreparingMailAuthority)
-        model.prepare()
-        try await waitForMobile { node.isHoldingFirstSession }
-        XCTAssertTrue(model.isPreparingMailAuthority)
-
-        let retry = Task { await model.retryMailAuthority() }
-        try await Task.sleep(for: .milliseconds(50))
-        node.release()
-        await retry.value
-
-        XCTAssertNotNil(model.mailAuthority)
-        XCTAssertFalse(model.isPreparingMailAuthority)
-        XCTAssertEqual(node.sessionAttempts, 1, "Retry waits for the first attempt and keeps its authority")
-    }
-
-    // Account mode re-prepares the account authority; local mode and a
-    // runtime that failed to open re-run the route.
-    func testMailUnavailableRecoveryRebuildsTheAccountAuthorityOnlyInAccountMode() {
-        let unavailable = MobileMailRoute.nodeUnavailable(AccountID("plainpost-node"))
-        XCTAssertEqual(
-            MobileMailUnavailableRecovery(route: unavailable, isAccountMode: true, offersSyncNodeSetup: true),
-            .accountAuthority(offersSyncNodeSetup: true)
-        )
-        XCTAssertEqual(
-            MobileMailUnavailableRecovery(route: unavailable, isAccountMode: true, offersSyncNodeSetup: false),
-            .accountAuthority(offersSyncNodeSetup: false)
-        )
-        XCTAssertEqual(MobileMailUnavailableRecovery(route: unavailable, isAccountMode: false, offersSyncNodeSetup: true), .route)
-        XCTAssertEqual(MobileMailUnavailableRecovery(route: .localSetup, isAccountMode: true, offersSyncNodeSetup: true), .route)
-    }
-
-    // Retry rebuilds the authority a failed Node session left nil, without
-    // re-running the account session or resetting its presentation.
-    func testRetryMailAuthorityRebuildsAFailedAuthorityWithoutResettingTheSession() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let client = NodeSyncClient(sender: MobileTwoAccountNodeSender())
-        let node = MobileRetryNodeGate()
-        let model = MobileAccountModel(
-            prepareSession: { _ in await node.recordPrepare() },
-            nodeMailSessionFactory: { _ in
-                node.sessionAttempts += 1
-                guard node.isAvailable else { throw AccountRuntimeError.secretUnavailable }
-                return MobileNodeMailSession(client: client, accountID: MobileAccountModel.testingNodeAccountID)
-            },
-            mailSelectionDefaults: defaults,
-            requiresMailAuthority: true
-        )
-        model.prepare()
-        try await waitForMobile { model.presentation == .active }
-        await model.settleMailAuthorityPreparation()
-        XCTAssertNil(model.mailAuthority)
-        XCTAssertEqual(node.sessionAttempts, 1)
-
-        node.isAvailable = true
-        await model.retryMailAuthority()
-
-        XCTAssertNotNil(model.mailAuthority)
-        XCTAssertEqual(node.sessionAttempts, 2)
-        XCTAssertEqual(node.prepares, 1, "Retry must not re-run the account session")
-        XCTAssertEqual(model.presentation, .active)
-    }
-
-    private func waitForMobile(_ condition: () -> Bool) async throws {
-        for _ in 0 ..< 200 {
-            if condition() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertTrue(condition(), "condition not reached")
-    }
-
-    private func waitForMobileCount(_ recorder: MobileAccountApprovalRecorder, equalTo expected: Int) async throws {
-        for _ in 0 ..< 200 {
-            if await recorder.count == expected { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let actual = await recorder.count
-        XCTFail("expected \(expected) factory calls, observed \(actual)")
-    }
-
-    func testMobileSecurityAppleAttemptIsCanonicalStaleSafeAndTokenLocal() async throws {
-        var actions: [MobileAccountSecurityModel.Action] = []
-        var stateChanges = 0
-        let model = MobileAccountSecurityModel(
-            loadSnapshot: { ([], []) },
-            performAction: { action, identityToken, nonce in
-                XCTAssertEqual(identityToken, "identity.token")
-                XCTAssertEqual(nonce, Data(repeating: 0xA7, count: 32))
-                actions.append(action)
-                return nil
-            },
-            saveLabel: { _, _ in },
-            stateChanged: { stateChanges += 1 },
-            nonceGenerator: { Data(repeating: 0xA7, count: 32) }
-        )
-        let target = try AccountDeviceID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
-        let provider = ASAuthorizationAppleIDProvider()
-        let staleRequest = provider.createRequest()
-        let staleID = try XCTUnwrap(model.configure(staleRequest, action: .revoke(target)))
-        let currentRequest = provider.createRequest()
-        let currentID = try XCTUnwrap(model.configure(currentRequest, action: .revoke(target)))
-
-        XCTAssertEqual(try AccountWireCodec.decodeBase64URL(try XCTUnwrap(currentRequest.nonce)), Data(repeating: 0xA7, count: 32))
-        XCTAssertFalse(try XCTUnwrap(currentRequest.nonce).contains("="))
-        model.submitAppleIdentityToken(Data("stale.token".utf8), id: staleID)
-        XCTAssertTrue(model.hasPendingAppleAuthorization)
-        model.submitAppleIdentityToken(Data("identity.token".utf8), id: currentID)
-        await model.waitUntilIdle()
-
-        XCTAssertEqual(actions, [.revoke(target)])
-        XCTAssertEqual(stateChanges, 1)
-        XCTAssertFalse(model.hasPendingAppleAuthorization)
-        XCTAssertNil(model.errorMessage)
-    }
-
-    /// Recovery right after sign-in reuses that Apple sign-in: no second Apple sheet.
-    func testMobileRecoveryReusesTheRecentAppleSignIn() async throws {
-        var received: [(MobileAccountSecurityModel.Action, String, Data)] = []
-        let model = MobileAccountSecurityModel(
-            loadSnapshot: { ([], []) },
-            performAction: { action, identityToken, nonce in
-                received.append((action, identityToken, nonce))
-                return nil
-            },
-            saveLabel: { _, _ in },
-            stateChanged: {},
-            nonceGenerator: { Data(repeating: 0xA7, count: 32) }
-        )
-        let nonce = Data(repeating: 0x42, count: 32)
-
-        model.recover(with: RecentAppleSignIn(identityToken: "first.sign.in", rawNonce: nonce, obtainedAt: Date()))
-        await model.waitUntilIdle()
-
-        XCTAssertEqual(received.map(\.0), [.recoverAccount])
-        XCTAssertEqual(received.first?.1, "first.sign.in")
-        XCTAssertEqual(received.first?.2, nonce)
-        XCTAssertNil(model.errorMessage)
-    }
-
-    func testMobileSecurityCancellationInvalidatesAttemptAndLateActionCompletion() async throws {
-        let gate = MobileSecurityActionGate()
-        var stateChanges = 0
-        let model = MobileAccountSecurityModel(
-            loadSnapshot: { ([], []) },
-            performAction: { action, _, _ in try await gate.run(action); return nil },
-            saveLabel: { _, _ in },
-            stateChanged: { stateChanges += 1 },
-            nonceGenerator: { Data(repeating: 0xB8, count: 32) }
-        )
-        let provider = ASAuthorizationAppleIDProvider()
-        let request = provider.createRequest()
-        let attemptID = try XCTUnwrap(model.configure(request, action: .deleteAccount))
-        model.submitAppleIdentityToken(Data("identity.token".utf8), id: attemptID)
-        await gate.waitUntilStarted()
-
-        model.cancel()
-        await gate.finish()
-        await model.waitUntilIdle()
-
-        XCTAssertEqual(stateChanges, 0)
-        XCTAssertFalse(model.isWorking)
-        XCTAssertFalse(model.hasPendingAppleAuthorization)
-        XCTAssertNil(model.deletionResult)
-    }
-
-    func testMobileAppleNonceIsFreshCanonicalAndStaleCompletionCannotClearCurrentAttempt() throws {
-        let model = MobileAccountModel(prepareSession: { _ in .signInRequired })
-        let provider = ASAuthorizationAppleIDProvider()
-        let firstRequest = provider.createRequest()
-        let firstID = try XCTUnwrap(model.configureAppleRequest(firstRequest))
-        let firstNonce = try XCTUnwrap(firstRequest.nonce)
-        let secondRequest = provider.createRequest()
-        let secondID = try XCTUnwrap(model.configureAppleRequest(secondRequest))
-        let secondNonce = try XCTUnwrap(secondRequest.nonce)
-
-        XCTAssertNotEqual(firstID, secondID)
-        XCTAssertNotEqual(firstNonce, secondNonce)
-        XCTAssertFalse(firstNonce.contains("="))
-        XCTAssertEqual(try AccountWireCodec.decodeBase64URL(firstNonce).count, 32)
-        XCTAssertEqual(try AccountWireCodec.decodeBase64URL(secondNonce).count, 32)
-
-        model.completeAppleAuthorization(
-            .failure(ASAuthorizationError(.canceled)),
-            attemptID: firstID
-        )
-        XCTAssertTrue(model.isAppleSignInInFlight)
-        model.completeAppleAuthorization(
-            .failure(ASAuthorizationError(.canceled)),
-            attemptID: secondID
-        )
-        XCTAssertFalse(model.isAppleSignInInFlight)
-        XCTAssertEqual(model.presentation, .signInRequired)
-    }
-
-    func testAppleBootstrapFailureIsVisibleAndNewAttemptClearsIt() async throws {
-        let gate = MobileAppleBootstrapGate()
-        let model = MobileAccountModel(
-            prepareSession: { _ in .signInRequired },
-            bootstrap: { _, _ in
-                await gate.hold()
-                throw PlainpostError.validationFailed("private server detail")
-            }
-        )
-        let provider = ASAuthorizationAppleIDProvider()
-        let firstID = try XCTUnwrap(model.configureAppleRequest(provider.createRequest()))
-
-        model.submitAppleIdentityToken(Data("identity-token".utf8), attemptID: firstID)
-        await gate.waitUntilStarted()
-        XCTAssertTrue(model.isAppleSignInInFlight)
-        XCTAssertNil(model.configureAppleRequest(provider.createRequest()), "A pending bootstrap must not be replaced")
-        await gate.release()
-        await model.waitForAppleSignInToSettle()
-
-        XCTAssertEqual(model.presentation, .signInRequired)
-        XCTAssertEqual(model.appleSignInErrorMessage, "Plainpost could not connect your account. Try signing in with Apple again.")
-        XCTAssertFalse(try XCTUnwrap(model.appleSignInErrorMessage).contains("private server detail"))
-
-        let retryID = try XCTUnwrap(model.configureAppleRequest(provider.createRequest()))
-        XCTAssertNotEqual(firstID, retryID)
-        XCTAssertNil(model.appleSignInErrorMessage)
-        XCTAssertTrue(model.isAppleSignInInFlight)
-    }
-
-    func testMobileShutdownPermanentlyRejectsNewAndLateAppleAttempts() async throws {
-        let model = MobileAccountModel(prepareSession: { _ in .signInRequired })
-        let provider = ASAuthorizationAppleIDProvider()
-        let request = provider.createRequest()
-        let attemptID = try XCTUnwrap(model.configureAppleRequest(request))
-        await model.shutdownForServerChange()
-        model.completeAppleAuthorization(
-            .failure(ASAuthorizationError(.unknown)),
-            attemptID: attemptID
-        )
-        XCTAssertFalse(model.isAppleSignInInFlight)
-        XCTAssertNil(model.configureAppleRequest(provider.createRequest()))
-    }
-
-    func testNotificationProducerSelectionRequiresAuthenticatedStepUp() {
-        let model = MobileAccountModel(prepareSession: { _ in .active })
-
-        XCTAssertEqual(model.notificationProducerSelectionState, .idle)
-        model.selectNotificationProducer()
-        XCTAssertEqual(model.notificationProducerSelectionState, .unavailable)
-        XCTAssertNil(model.notificationProducerAuthority)
-        model.finishNotificationProducerEnrollment()
-        XCTAssertEqual(model.notificationProducerSelectionState, .idle)
-    }
-
-    func testDirectNotificationMailboxRowsUseGenericLabels() async {
-        let mailbox = Data(repeating: 0x4A, count: 32)
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            notificationProducerMailboxesFactory: { [mailbox] }
-        )
-
-        await model.loadNotificationProducerMailboxes()
-
-        XCTAssertEqual(model.directNotificationMailboxRows.map(\.label), ["Mailbox 1"])
-        XCTAssertEqual(model.directNotificationMailboxRows.first?.logicalMailboxID.rawValue, mailbox)
-    }
-
-    /// Each Direct account derives the mailbox a Mac with the same account names; Settings
-    /// shows which a Mac sends instant alerts for, labelled by email, and "Fix" picks the
-    /// first one without.
-    func testDirectAccountsDeriveTheirMailboxAndShowWhichAMacAlertsFor() async throws {
-        let alice = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 0x61, count: 32)))
-        let bob = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 0x62, count: 32)))
-        let mac = try AccountDeviceID("22222222-3333-4444-5555-777777777777")
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            notificationProducerAssignmentsFactory: {
-                [NotificationProducerAssignment(
-                    logicalMailboxID: alice.rawValue, producerDeviceID: mac, kind: .mac,
-                    generation: 1, trustEpoch: 1, trustRevision: 1, trustHead: Data(repeating: 0x01, count: 32)
-                )]
-            },
-            directInboxMailboxIDFactory: { host, email in
-                XCTAssertEqual(host, "imap.example.com")
-                return email == "alice@example.com" ? alice : bob
-            }
-        )
-        model.prepare(now: Date())
-        for _ in 0..<200 where !model.presentation.allowsMailbox { try await Task.sleep(for: .milliseconds(10)) }
-
-        await model.setDirectMailAccounts([
-            (id: AccountID("acc_alice"), email: "alice@example.com", imapHost: "imap.example.com"),
-            (id: AccountID("acc_bob"), email: "bob@example.com", imapHost: "imap.example.com"),
-        ])
-        _ = await model.refreshNotificationProducerAssignments()
-
-        XCTAssertEqual(model.directMacAlertAccounts.map(\.email), ["alice@example.com", "bob@example.com"])
-        XCTAssertEqual(model.directMacAlertAccounts.map(\.usesMac), [true, false])
-        XCTAssertEqual(model.directNotificationMailboxRows.map(\.label), ["alice@example.com"])
-        XCTAssertEqual(model.firstDirectMailboxWithoutMac, bob.rawValue)
-    }
-
-    func testNotificationPolicyRowsFollowCurrentAuthorityAndClearStaleRows() throws {
-        let directMailbox = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 0x4B, count: 32)))
-        let nodeMailbox = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 0x4C, count: 32)))
-        let directRows = [NotificationDirectMailboxRow(logicalMailboxID: directMailbox, label: "Mailbox 1")]
-        let providerRows = [SyncNodeProviderMailbox(displayName: "Provider Inbox", mailboxHandle: "inbox", role: "inbox", logicalMailboxID: nodeMailbox)]
-
-        let macRows = MobileMailRootView.notificationPolicyRows(authority: .mac, assignedMailboxes: providerRows, directMailboxes: directRows)
-        XCTAssertEqual(macRows.map(\.label), ["Mailbox 1"])
-        XCTAssertEqual(macRows.first?.id, directMailbox)
-
-        let syncRows = MobileMailRootView.notificationPolicyRows(authority: .syncNode, assignedMailboxes: providerRows, directMailboxes: directRows)
-        XCTAssertEqual(syncRows.map(\.label), ["Provider Inbox"])
-        XCTAssertEqual(syncRows.first?.id, nodeMailbox)
-        let mixedRows = MobileMailRootView.notificationPolicyRows(authority: .mixed, assignedMailboxes: providerRows, directMailboxes: directRows)
-        XCTAssertEqual(mixedRows.map(\.label), ["Mailbox 1", "Provider Inbox"])
-        XCTAssertEqual(mixedRows.map(\.id), [directMailbox, nodeMailbox])
-        XCTAssertTrue(MobileMailRootView.notificationPolicyRows(authority: nil, assignedMailboxes: providerRows, directMailboxes: directRows).isEmpty)
-    }
-
-    func testNotificationProducerTargetWaitsForAppleStepUpBeforePublishingAuthority() async throws {
-        let target = NotificationProducerTarget(
-            deviceID: try AccountDeviceID("22222222-3333-4444-5555-666666666666"), kind: .syncNode
-        )
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            notificationProducerTargetsFactory: { [target] }
-        )
-        let mailbox = Data(repeating: 0x42, count: 32)
-        model.selectNotificationProducer()
-        await Task.yield()
-        model.beginNotificationProducerEnrollment(target: target, logicalMailboxID: mailbox)
-        XCTAssertEqual(model.notificationProducerSelectionState, .authenticating(authority: .syncNode))
-        XCTAssertNil(model.notificationProducerAuthority)
-
-        let request = ASAuthorizationAppleIDProvider().createRequest()
-        let attempt = try XCTUnwrap(model.configureNotificationProducerAppleRequest(request))
-        XCTAssertEqual(try AccountWireCodec.decodeBase64URL(request.nonce ?? "").count, 32)
-        model.completeNotificationProducerAppleAuthorization(.failure(ASAuthorizationError(.canceled)), attemptID: attempt)
-        XCTAssertEqual(model.notificationProducerSelectionState, .unavailable)
-        XCTAssertNil(model.notificationProducerAuthority)
-    }
-
-    func testNotificationProducerSwitchUsesReturnedCurrentGenerationForSuccessor() throws {
-        let successor = NotificationProducerTarget(
-            deviceID: try AccountDeviceID("22222222-3333-4444-8555-666666666666"), kind: .syncNode,
-            expectedGeneration: 999
-        )
-        let current = NotificationProducerAssignment(
-            logicalMailboxID: Data(repeating: 0x42, count: 32),
-            producerDeviceID: try AccountDeviceID("11111111-2222-3333-8444-555555555555"),
-            kind: .mac, generation: 7, trustEpoch: 2, trustRevision: 3,
-            trustHead: Data(repeating: 0xA1, count: 32)
-        )
-        let resolved = MobileAccountModel.targetUsingAuthoritativeAssignment(successor, assignment: current)
-
-        XCTAssertEqual(resolved.deviceID, successor.deviceID)
-        XCTAssertEqual(resolved.kind, successor.kind)
-        XCTAssertEqual(resolved.expectedGeneration, 7)
-        XCTAssertNotEqual(resolved.expectedGeneration, successor.expectedGeneration)
-    }
-
-    func testNotificationProducerClearThenSuccessorUsesZeroCASGeneration() throws {
-        let successor = NotificationProducerTarget(
-            deviceID: try AccountDeviceID("22222222-3333-4444-8555-666666666666"), kind: .syncNode,
-            expectedGeneration: 123
-        )
-        let resolved = MobileAccountModel.targetUsingAuthoritativeAssignment(successor, assignment: nil)
-
-        XCTAssertEqual(resolved.deviceID, successor.deviceID)
-        XCTAssertEqual(resolved.kind, successor.kind)
-        XCTAssertEqual(resolved.expectedGeneration, 0)
-    }
-
-    /// Settings ▸ Notifications' Turn On: the shown detail (here the default Full, which the
-    /// picker never "changes" to) is saved and registration runs, in one sequence. The
-    /// simulator-only App Attest provider ends registration at `.unavailable`, after the
-    /// permission prompt, which proves `configure()` ran.
-    func testEnableNotificationsWithPolicySavesItAndRegistersInOneSequence() async throws {
-        for policy in [NotificationPreviewPolicy.rich, .generic] {
-            let permission = MobileRecordingNotificationPermission()
-            let created = MobileRegistrationBox()
-            let model = MobileAccountModel(
-                prepareSession: { _ in .active },
-                mailAuthorityFactory: { _ in
-                    PlainpostNodeMailAuthority(
-                        client: NodeSyncClient(sender: MobileNoopNodeSender()),
-                        accountID: AccountID("00112233-4455-6677-8899-aabbccddeeff")
-                    )
-                },
-                notificationRegistrationFactory: {
-                    let registration = try NotificationRegistrationModel(
-                        trust: { throw AccountRuntimeError.untrustedResponse },
-                        identitySignature: { _ in Data(repeating: 0x77, count: 64) },
-                        permission: permission,
-                        apns: MobileFailingAPNSToken(),
-                        attest: UnsupportedAppAttestProvider(),
-                        remote: MobileFailingNotificationRemote(),
-                        store: InMemoryNotificationRegistrationStore(),
-                        topic: "com.marynavdovenko.Plainpost.iOS", environment: .sandbox,
-                        mailPairingState: .unpaired
-                    )
-                    created.registration = registration
-                    return registration
+    /// A background push runs the mirror once, bounded, and stops it again.
+    @MainActor
+    func testABackgroundPushRunsOneBoundedMirrorPass() async {
+        var events: [String] = []
+        let result = await MobilePushMailWake.backgroundPass(
+            start: { events.append("start") },
+            stop: { events.append("stop") },
+            isActive: { false },
+            subscribe: {
+                events.append("subscribe")
+                return { limit in
+                    events.append("wait \(limit)")
+                    return true
                 }
-            )
-            model.prepare(now: Date())
-            for _ in 0..<200 where model.mailAuthority == nil || created.registration == nil { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertEqual(model.notificationStatus, .unconfigured)
-
-            model.enableNotifications(policy: policy)
-            for _ in 0..<200 where model.notificationStatus == .unconfigured || model.notificationStatus == .registering {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-
-            XCTAssertEqual(permission.requests, 1, "\(policy): registration ran once")
-            XCTAssertEqual(model.notificationStatus, .unavailable(.appAttestUnsupported), "\(policy)")
-            XCTAssertEqual(created.registration?.previewPolicy, policy)
-            XCTAssertEqual(model.notificationPreviewPolicy, policy)
-            XCTAssertTrue(model.notificationPolicySelected)
-        }
-    }
-
-    /// Off saves the detail but never registers.
-    func testEnableNotificationsWithOffDoesNotRegister() async throws {
-        let permission = MobileRecordingNotificationPermission()
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            mailAuthorityFactory: { _ in
-                PlainpostNodeMailAuthority(
-                    client: NodeSyncClient(sender: MobileNoopNodeSender()),
-                    accountID: AccountID("00112233-4455-6677-8899-aabbccddeeff")
-                )
             },
-            notificationRegistrationFactory: {
-                try NotificationRegistrationModel(
-                    trust: { throw AccountRuntimeError.untrustedResponse },
-                    identitySignature: { _ in Data(repeating: 0x77, count: 64) },
-                    permission: permission, apns: MobileFailingAPNSToken(),
-                    attest: UnsupportedAppAttestProvider(), remote: MobileFailingNotificationRemote(),
-                    store: InMemoryNotificationRegistrationStore(),
-                    topic: "com.marynavdovenko.Plainpost.iOS", environment: .sandbox,
-                    mailPairingState: .unpaired
-                )
-            }
+            limit: .seconds(3)
         )
-        model.prepare(now: Date())
-        for _ in 0..<200 where model.mailAuthority == nil { try await Task.sleep(for: .milliseconds(10)) }
-        model.enableNotifications(policy: .off)
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(permission.requests, 0)
-        XCTAssertEqual(model.notificationPreviewPolicy, .off)
-        XCTAssertEqual(model.notificationStatus, .unconfigured)
+        XCTAssertEqual(result, .newData)
+        // Watching starts before the mirror, so a pass that commits at once is seen.
+        XCTAssertEqual(events, ["subscribe", "start", "wait 3.0 seconds", "stop"])
     }
 
-    /// An iPhone another device's recovery suspended can sign in again like a new one.
-    func testASuspendedIPhoneCanSignInAgain() async throws {
-        let model = MobileAccountModel(
-            prepareSession: { _ in .suspended },
-            discardSuspendedSession: { _ in .signInRequired }
-        )
-        model.prepare(now: Date())
-        for _ in 0..<200 where model.presentation != .suspended { try await Task.sleep(for: .milliseconds(5)) }
-        XCTAssertEqual(model.presentation, .suspended)
-        XCTAssertTrue(model.canSignInAgainAfterSuspension)
+    /// A push wake reports new data when the core said a pass committed mail during it (`NodeMirrorCommitted`), even
+    /// when the pass then ran past its deadline or the event trails the pass's answer; otherwise no data.
+    func testAPushWakeReportsNewDataWhenTheCoreCommittedMail() async {
+        let client = IOSCoreNodeClient(sessions: .init(
+            host: CoreNodeSessionHost { _ in .none }, nodeAccountID: { nil }, refusal: { nil }, trustedNode: { nil }))
+        let before = client.mirrorCommits
+        client.observe(.nodeMirrorCommitted(.init(nodeID: "node", accountIDs: ["a"])))
+        XCTAssertEqual(client.mirrorCommits, before + 1)
 
-        model.signInAgainAfterSuspension()
-        for _ in 0..<200 where model.presentation != .signInRequired { try await Task.sleep(for: .milliseconds(5)) }
-
-        XCTAssertEqual(model.presentation, .signInRequired)
+        let quiet = { MobileMirroredMailWatch(center: NotificationCenter()) }
+        // Committed, though the pass didn't finish before the deadline.
+        var got = await MobilePushMailWake.passCommitted(pass: { false }, committed: { client.mirrorCommits > before }, watch: quiet())
+        XCTAssertTrue(got)
+        // The event arrives a moment after the pass answered.
+        let late = LateCommit()
+        got = await MobilePushMailWake.passCommitted(
+            pass: { late.arm(); return true }, committed: { late.landed }, watch: quiet(), grace: .seconds(2))
+        XCTAssertTrue(got)
+        // Nothing committed: no data, and the wait is bounded.
+        let started = Date()
+        got = await MobilePushMailWake.passCommitted(pass: { true }, committed: { false }, watch: quiet(), grace: .milliseconds(200))
+        XCTAssertFalse(got)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        got = await MobilePushMailWake.passCommitted(pass: { false }, committed: { false }, watch: quiet())
+        XCTAssertFalse(got)
     }
 
-    func testNotificationReapprovalWithoutPendingAdmissionSurfacesRegistrationAttempt() {
-        let model = MobileAccountModel(prepareSession: { _ in .active })
-        model.prepare(now: Date())
+    /// Mail mirrored between subscribing and waiting still counts; without any, the wait ends
+    /// at its limit.
+    func testMirroredMailWatchSeesACommitBeforeTheWait() async {
+        let center = NotificationCenter()
+        let watch = MobileMirroredMailWatch(center: center)
+        center.post(name: MailStoreChangeSignal.notificationName, object: nil, userInfo: [MailStoreChangeSignal.scopeUserInfoKey: MailStoreChangeScope.mailbox.rawValue])
+        let seen = await watch.wait(limit: .seconds(5))
+        XCTAssertTrue(seen)
 
-        model.reapproveNotifications()
-
-        XCTAssertEqual(model.notificationStatus, .degraded(.unavailable))
+        let quiet = MobileMirroredMailWatch(center: NotificationCenter())
+        let started = Date()
+        let timedOut = await quiet.wait(limit: .milliseconds(50))
+        XCTAssertFalse(timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
     }
 
-    func testMobileRootOwnsPendingFlowThroughSASAndCancellation() async throws {
-        let subject = PassthroughSubject<AccountAdmissionController.State, Never>()
-        let lifecycle = MobileAccountFlowRecorder()
-        let activation = AccountActivation(
-            accountID: try PlainpostAccountID("00112233-4455-6677-8899-aabbccddeeff"),
-            deviceID: try AccountDeviceID("aaaaaaaa-bbbb-cccc-dddd-00000000000c"),
-            mode: .pending
-        )
-        let model = MobileAccountModel(
-            prepareSession: { _ in .provisional(activation) },
-            admissionFactory: { _ in
-                AccountPendingAdmissionFlow(
-                    states: subject.eraseToAnyPublisher(),
-                    start: { _ in lifecycle.start() },
-                    cancel: { lifecycle.cancel() }
-                )
-            }
-        )
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where lifecycle.starts == 0 { await Task.yield() }
-        subject.send(.matchingCode("123456"))
-        XCTAssertEqual(model.presentation.matchingCodeDisplay, "123 456")
-        model.cancelPendingApproval()
-        XCTAssertEqual(model.presentation, .recoveryRequired)
-        XCTAssertEqual(lifecycle.cancels, 1)
-    }
-
-    func testMobileRootOwnsActiveDiscoveryAndSingleUseBiometricApproval() async throws {
-        let subject = PassthroughSubject<AccountActiveAdmissionController.State, Never>()
-        let lifecycle = MobileAccountFlowRecorder()
-        let approvals = MobileAccountApprovalRecorder()
-        let context = try AccountDeviceApprovalContext(
-            pendingID: "pending-mobile-flow",
-            offerDigest: Data(repeating: 0x41, count: 32),
-            responseDigest: Data(repeating: 0x42, count: 32),
-            generation: 1,
-            matchingCode: "654321",
-            expiresAt: Date(timeIntervalSince1970: 1_900_000_060)
-        )
-        let capability = AccountDeviceApprovalCapability(
-            context: context,
-            approve: { await approvals.record() },
-            cancel: {}
-        )
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            activeAdmissionFactory: {
-                AccountActiveAdmissionFlow(
-                    states: subject.eraseToAnyPublisher(),
-                    refresh: { lifecycle.refresh() },
-                    begin: { _ in lifecycle.begin() },
-                    currentApprovalCapability: { capability },
-                    cancel: { lifecycle.cancel() }
-                )
-            },
-            localApprovalAuthenticator: MobileAllowingAccountAuthenticator()
-        )
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where lifecycle.refreshes == 0 { await Task.yield() }
-        let pending = AccountActiveAdmissionController.PendingPrompt(selection: 0, platform: .macos, requestID: "request-mobile-flow")
-        subject.send(.idle([pending]))
-        model.beginApproval()
-        XCTAssertEqual(lifecycle.begins, 1)
-        subject.send(.awaitingResponse)
-        subject.send(.awaitingConfirmation(.init(matchingCode: context.matchingCode, expiresAt: context.expiresAt)))
-        model.confirmApproval()
-        await model.waitForDeviceApprovalToSettle()
-        let approvalCount = await approvals.count
-        XCTAssertEqual(approvalCount, 1)
-    }
-
-    func testMobilePendingDeviceReviewShowsProgressFailureAndPerRequestDismissal() async throws {
-        let subject = PassthroughSubject<AccountActiveAdmissionController.State, Never>()
-        let lifecycle = MobileAccountFlowRecorder()
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            activeAdmissionFactory: {
-                AccountActiveAdmissionFlow(
-                    states: subject.eraseToAnyPublisher(),
-                    refresh: { lifecycle.refresh() },
-                    begin: { _ in lifecycle.begin() },
-                    currentApprovalCapability: { nil },
-                    cancel: { lifecycle.cancel() }
-                )
-            },
-            localApprovalAuthenticator: MobileAllowingAccountAuthenticator()
-        )
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where lifecycle.refreshes == 0 { await Task.yield() }
-
-        let expired = AccountActiveAdmissionController.PendingPrompt(selection: 0, platform: .macos, requestID: "request-mobile-expired")
-        let other = AccountActiveAdmissionController.PendingPrompt(selection: 1, platform: .ios, requestID: "request-mobile-other")
-        subject.send(.idle([expired, other]))
-        XCTAssertEqual(model.pendingDeviceApproval, .review(expired))
-        model.beginApproval()
-        subject.send(.awaitingResponse)
-        model.beginApproval()
-        XCTAssertEqual(lifecycle.begins, 1)
-        XCTAssertEqual(model.pendingDeviceApproval, .contacting(expired))
-
-        subject.send(.failed(.expired))
-        XCTAssertNil(model.pendingApprovalPrompt)
-        XCTAssertEqual(model.pendingDeviceApproval, .failed(.expired, retry: nil))
-        model.dismissPendingDeviceApproval()
-        XCTAssertEqual(lifecycle.refreshes, 2)
-        XCTAssertEqual(model.pendingDeviceApproval, .review(other))
-
-        model.dismissPendingDeviceApproval()
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden)
-        subject.send(.idle([expired, other]))
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden)
-    }
-
-    func testPostAdmissionMailAuthorityPreparationIsCancelledWithoutLatePublication() async throws {
-        let started = XCTestExpectation(description: "authority preparation started")
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            mailAuthorityFactory: { _ in
-                started.fulfill()
-                try await Task.sleep(for: .seconds(10))
-                throw CancellationError()
-            }
-        )
-
-        model.prepare(now: Date())
-        await fulfillment(of: [started], timeout: 1)
-        model.cancel()
-        try await Task.sleep(for: .milliseconds(20))
-
-        XCTAssertNil(model.mailAuthority)
-    }
-
-    func testNonCooperativeLateMailAuthorityFactoryCannotCrossGenerationFence() async throws {
-        let started = XCTestExpectation(description: "authority preparation started")
-        let model = MobileAccountModel(
-            prepareSession: { _ in .active },
-            mailAuthorityFactory: { _ in
-                started.fulfill()
-                try? await Task.sleep(for: .seconds(10))
-                return PlainpostNodeMailAuthority(
-                    client: NodeSyncClient(sender: MobileNoopNodeSender()),
-                    accountID: AccountID("00112233-4455-6677-8899-aabbccddeeff")
-                )
-            }
-        )
-
-        model.prepare(now: Date())
-        await fulfillment(of: [started], timeout: 1)
-        model.cancel()
-        try await Task.sleep(for: .milliseconds(20))
-
-        XCTAssertNil(model.mailAuthority)
-        XCTAssertNil(model.syncNodeProviderController)
-    }
-
+    /// The app opened during the pass: the mail screen's mirror keeps running.
     @MainActor
-    func testOfflineLeaseExpiresIntoRecoveryWithoutForegroundOrWake() async throws {
-        let expiry = Date().addingTimeInterval(0.05)
-        let model = MobileAccountModel(prepareSession: { _ in .offlineLease(expiresAt: expiry) })
-        model.prepare(now: Date())
-        try await Task.sleep(for: .milliseconds(20))
-        XCTAssertEqual(model.presentation, .offlineLease(expiresAt: expiry))
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertEqual(model.presentation, .recoveryRequired)
-    }
-
-    func testMobileAccountRootBlocksMailboxExceptForActiveAndVerifiedOfflineLease() {
-        XCTAssertFalse(MobileAccountPresentation.signInRequired.allowsMailbox)
-        XCTAssertFalse(MobileAccountPresentation.pendingApproval(matchingCode: nil).allowsMailbox)
-        XCTAssertTrue(MobileAccountPresentation.active.allowsMailbox)
-        XCTAssertTrue(MobileAccountPresentation.offlineLease(expiresAt: Date(timeIntervalSince1970: 1_900_000_000)).allowsMailbox)
-        XCTAssertFalse(MobileAccountPresentation.suspended.allowsMailbox)
-        XCTAssertFalse(MobileAccountPresentation.cleanupRequired.allowsMailbox)
-        XCTAssertFalse(MobileAccountPresentation.deleted.allowsMailbox)
-        XCTAssertFalse(MobileAccountPresentation.recoveryRequired.allowsMailbox)
-    }
-
-    func testMobilePendingAccountRootExposesOnlyAValidatedMatchingCode() {
-        XCTAssertEqual(MobileAccountPresentation.pendingApproval(matchingCode: "654321").matchingCodeDisplay, "654 321")
-        XCTAssertNil(MobileAccountPresentation.pendingApproval(matchingCode: "identity-token").matchingCodeDisplay)
-    }
-
-    func testIncompleteGenesisNeverUsesMobilePendingApprovalPresentation() throws {
-        let activation = AccountActivation(
-            accountID: try PlainpostAccountID("00112233-4455-6677-8899-aabbccddeeff"),
-            deviceID: try AccountDeviceID("aaaaaaaa-bbbb-cccc-dddd-00000000000c"),
-            mode: .genesis
+    func testABackgroundPushLeavesTheMirrorRunningWhenTheAppOpened() async {
+        var active = false
+        var stopped = false
+        let result = await MobilePushMailWake.backgroundPass(
+            start: {}, stop: { stopped = true }, isActive: { active },
+            subscribe: { { _ in active = true; return false } }
         )
-        XCTAssertEqual(
-            MobileAccountModel.presentation(
-                for: .provisional(activation),
-                now: Date(timeIntervalSince1970: 1_900_000_000)
-            ),
-            .recoveryRequired
-        )
-    }
-
-    func testMobileLaunchRequiresConfigurationBeforeConstructingAccount() async throws {
-        let secrets = InMemoryAccountSecretStore()
-        let credentials = AccountCredentialStore(secretStore: secrets, service: "test.mobile.launch.empty")
-        let store = KeychainCentralServerConfigurationStore(secretStore: secrets)
-        var factoryCalls = 0
-        let launch = MobileAccountLaunchModel(
-            resolver: CentralServerConfigurationResolver(store: store),
-            store: store,
-            credentials: credentials,
-            bundledDocument: nil,
-            makeAccountModel: { _ in
-                factoryCalls += 1
-                return MobileAccountModel(prepareSession: { _ in .signInRequired })
-            }
-        )
-
-        XCTAssertTrue(launch.showsSetup)
-        XCTAssertNil(launch.accountModel)
-        XCTAssertEqual(factoryCalls, 0)
-
-        await launch.save(originText: "https://mobile.example")
-        XCTAssertEqual(launch.selectedServer, try CentralServerConfiguration(originText: "https://mobile.example"))
-        XCTAssertEqual(factoryCalls, 1)
-    }
-
-    func testMobileChangeServerTearsDownBeforePristineReplacement() async throws {
-        let secrets = InMemoryAccountSecretStore()
-        let credentials = AccountCredentialStore(secretStore: secrets, service: "test.mobile.launch.change")
-        let store = KeychainCentralServerConfigurationStore(secretStore: secrets)
-        let first = try CentralServerConfiguration(originText: "https://first.example")
-        var factoryCalls = 0
-        var shutdownCalls = 0
-        let launch = MobileAccountLaunchModel(
-            resolver: CentralServerConfigurationResolver(store: store),
-            store: store,
-            credentials: credentials,
-            bundledDocument: first.canonicalDocument,
-            makeAccountModel: { _ in
-                factoryCalls += 1
-                return MobileAccountModel(prepareSession: { _ in .signInRequired })
-            },
-            shutdownAccountModel: { model in
-                model.cancel()
-                shutdownCalls += 1
-            }
-        )
-
-        await launch.changeServer()
-        XCTAssertNil(launch.accountModel)
-        XCTAssertEqual(shutdownCalls, 1)
-        await launch.save(originText: "https://second.example")
-        XCTAssertEqual(launch.selectedServer, try CentralServerConfiguration(originText: "https://second.example"))
-        XCTAssertEqual(factoryCalls, 2)
-    }
-
-    func testMobileChangeServerImmediatelyRetiresOldModelWhileShutdownDrains() async throws {
-        let secrets = InMemoryAccountSecretStore()
-        let credentials = AccountCredentialStore(secretStore: secrets, service: "test.mobile.launch.race")
-        let store = KeychainCentralServerConfigurationStore(secretStore: secrets)
-        let server = try CentralServerConfiguration(originText: "https://first.example")
-        let gate = MobileLaunchShutdownGate()
-        var factoryCalls = 0
-        let launch = MobileAccountLaunchModel(
-            resolver: CentralServerConfigurationResolver(store: store),
-            store: store,
-            credentials: credentials,
-            bundledDocument: server.canonicalDocument,
-            makeAccountModel: { _ in
-                factoryCalls += 1
-                return MobileAccountModel(prepareSession: { _ in .signInRequired })
-            },
-            shutdownAccountModel: { _ in await gate.drain() }
-        )
-
-        let change = Task { await launch.changeServer() }
-        await gate.waitUntilStarted()
-        XCTAssertTrue(launch.isChangingServer)
-        XCTAssertNil(launch.accountModel)
-        XCTAssertFalse(launch.showsSetup)
-        await launch.save(originText: "https://second.example")
-        XCTAssertEqual(try store.loadSelection(), server.canonicalSelectionRecord)
-        XCTAssertEqual(factoryCalls, 1)
-        await gate.finish()
-        await change.value
-        XCTAssertTrue(launch.showsSetup)
-    }
-
-    // MARK: - Sync Node mail accounts
-
-    @MainActor
-    func testMobileMailAccountsSelectionRoutesAuthorityToOwningAccountAndFallsBackToPrimary() async throws {
-        UserDefaults(suiteName: #function)!.removePersistentDomain(forName: #function)
-        let sender = MobileTwoAccountNodeSender()   // pre-approved copy of Task 7's TwoAccountNodeSender (ruling C7)
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: UserDefaults(suiteName: #function)!)
-        await model.refreshMailAccounts()
-        XCTAssertEqual(model.mailAccounts.map(\.providerIdentity), ["ada@example.test", "grace@example.test"])
-        XCTAssertEqual(model.selectedMailAccountID, model.mailAccounts.first { $0.isPrimary }?.logicalMailboxID)
-
-        let grace = try XCTUnwrap(model.mailAccounts.first { $0.providerIdentity == "grace@example.test" })
-        await model.selectMailAccount(grace.logicalMailboxID)
-        let authority = try XCTUnwrap(model.mailAuthority as? PlainpostNodeMailAuthority)
-        XCTAssertEqual(authority.mailAccount?.logicalMailboxID, grace.logicalMailboxID)
-        _ = try await authority.mutations.perform(.archive(messageIDs: [MessageID("gm2.0123456789abcdef0123456789abcdef01234567")]))
-        let routedLogicalMailboxID = try await sender.lastMutationLogicalMailboxID()
-        XCTAssertEqual(routedLogicalMailboxID, grace.logicalMailboxID)
-
-        await sender.removeAccount(grace.logicalMailboxID)
-        await model.refreshMailAccounts()
-        XCTAssertEqual(model.selectedMailAccountID, model.mailAccounts.first { $0.isPrimary }?.logicalMailboxID)
-    }
-
-    @MainActor
-    func testMobileMailAccountSelectionPersistsRawBase64URLAndComposerSenderFollowsSelection() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let sender = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-        await model.refreshMailAccounts()
-        XCTAssertEqual(model.mailAuthority?.senderAddress, EmailAddress("ada@example.test"))
-
-        await model.selectMailAccount(MobileTwoAccountNodeSender.graceLogicalMailboxID)
-        XCTAssertEqual(
-            defaults.string(forKey: Self.selectionKey),
-            AccountWireCodec.encodeBase64URL(MobileTwoAccountNodeSender.graceLogicalMailboxID.rawValue)
-        )
-        XCTAssertEqual(model.mailAuthority?.senderAddress, EmailAddress("grace@example.test"))
-
-        // A new model (next launch) restores the persisted account.
-        let relaunched = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-        await relaunched.refreshMailAccounts()
-        XCTAssertEqual(relaunched.selectedMailAccountID, MobileTwoAccountNodeSender.graceLogicalMailboxID)
-        XCTAssertEqual(relaunched.mailAuthority?.senderAddress, EmailAddress("grace@example.test"))
-
-        // Selecting an account the Node does not list changes nothing.
-        let unknown = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 9, count: 32)))
-        let before = try XCTUnwrap(relaunched.mailAuthority)
-        await relaunched.selectMailAccount(unknown)
-        XCTAssertEqual(relaunched.selectedMailAccountID, MobileTwoAccountNodeSender.graceLogicalMailboxID)
-        XCTAssertTrue(relaunched.mailAuthority as AnyObject === before as AnyObject)
-    }
-
-    @MainActor
-    func testMobileCachedReadOnlyMailAccessKeepsLastSelectionAndCannotMutate() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        defaults.set(
-            AccountWireCodec.encodeBase64URL(MobileTwoAccountNodeSender.graceLogicalMailboxID.rawValue),
-            forKey: Self.selectionKey
-        )
-        let sender = MobileTwoAccountNodeSender()
-        let expiry = Date().addingTimeInterval(3600)
-        let model = MobileAccountModel.testing(
-            nodeSender: sender, defaults: defaults,
-            prepareSession: { _ in .offlineLease(expiresAt: expiry) }
-        )
-        model.prepare(now: Date())
-        try await Self.waitUntil { model.mailAuthority != nil }
-
-        XCTAssertEqual(model.selectedMailAccountID, MobileTwoAccountNodeSender.graceLogicalMailboxID)
-        let authority = try XCTUnwrap(model.mailAuthority)
-        XCTAssertNil(authority as? PlainpostNodeMailAuthority, "cached access must publish the read-only wrapper")
-        XCTAssertEqual(authority.senderAddress, EmailAddress("grace@example.test"))
-        do {
-            _ = try await authority.mutations.perform(.archive(messageIDs: [MessageID("gm2.0123456789abcdef0123456789abcdef01234567")]))
-            XCTFail("cached read-only access must not mutate")
-        } catch PlainpostError.permissionDenied {
-        }
-        let mutations = await sender.mutationLogicalMailboxIDs()
-        XCTAssertTrue(mutations.isEmpty)
-        XCTAssertEqual(
-            defaults.string(forKey: Self.selectionKey),
-            AccountWireCodec.encodeBase64URL(MobileTwoAccountNodeSender.graceLogicalMailboxID.rawValue)
-        )
-    }
-
-    @MainActor
-    func testMobileOlderSyncNodeShowsOneAccountWithoutSwitcherOrUpdatePrompt() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let sender = MobileLegacySingleAccountNodeSender(identity: "ada@example.test")
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-        await model.refreshMailAccounts()
-
-        XCTAssertEqual(model.mailAccounts.map(\.providerIdentity), ["ada@example.test"])
-        XCTAssertEqual(model.selectedMailAccountID, MobileLegacySingleAccountNodeSender.logicalMailboxID)
-        let authority = try XCTUnwrap(model.mailAuthority as? PlainpostNodeMailAuthority)
-        _ = try await authority.snapshots.snapshot(after: nil, limit: 50)
-        let paths = await sender.requests().map(\.path)
-        XCTAssertTrue(paths.contains("/v1/snapshot"))
-        XCTAssertFalse(paths.contains("/v1/mail/snapshot"))
-        _ = try await authority.mutations.perform(.archive(messageIDs: [MessageID("message-1")]))
-        let routed = try await sender.lastMutationLogicalMailboxID()
-        XCTAssertEqual(routed, MobileLegacySingleAccountNodeSender.logicalMailboxID)
-        // iOS never prompts to update an older Node; nothing is persisted either.
-        XCTAssertNil(defaults.string(forKey: Self.selectionKey))
-    }
-
-    @MainActor
-    func testMobileMailAccountRefreshDuringInFlightAuthorityPreparationIsFenced() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let base = MobileTwoAccountNodeSender()
-        let sender = MobileScriptedNodeSender(base: base, gateFirstAccountsRead: true)
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-
-        model.prepare(now: Date())
-        await sender.waitUntilGateStarted()
-        await model.refreshMailAccounts()
-        let refreshed = try XCTUnwrap(model.mailAuthority)
-        XCTAssertEqual(model.selectedMailAccountID, MobileTwoAccountNodeSender.adaLogicalMailboxID)
-
-        await model.selectMailAccount(MobileTwoAccountNodeSender.graceLogicalMailboxID)
-        let selected = try XCTUnwrap(model.mailAuthority as? PlainpostNodeMailAuthority)
-        XCTAssertFalse(selected === refreshed as AnyObject)
-
-        await sender.releaseGate()
-        // The held catalog read reaches the Node only after the release; wait
-        // for it in the request log, then for the stale preparation to finish.
-        try await Self.waitUntilAsync {
-            await base.requests().filter { $0.path == "/v1/mail/accounts" }.count == 2
-        }
-        await model.settleMailAuthorityPreparation()
-        XCTAssertTrue(model.mailAuthority as AnyObject === selected)
-        XCTAssertEqual(model.selectedMailAccountID, MobileTwoAccountNodeSender.graceLogicalMailboxID)
-
-        // The runtime model fences preparation the same way: while the previous
-        // runtime's shutdown is held, a newer preparation wins and the stale
-        // preparation never builds or publishes a runtime.
-        let recorder = MobileFakeRuntimeRecorder()
-        let controller = Self.fakeRuntimeController(recorder: recorder)
-        await controller.prepare(readOnly: false, mailAuthority: refreshed, requiresMailAuthority: true)
-        let shutdownGate = MobileLaunchShutdownGate()
-        recorder.nextShutdownGate = shutdownGate
-        let stale = Task { await controller.prepare(readOnly: false, mailAuthority: selected, requiresMailAuthority: true) }
-        await shutdownGate.waitUntilStarted()
-        await controller.prepare(readOnly: false, mailAuthority: refreshed, requiresMailAuthority: true)
-        await shutdownGate.finish()
-        await stale.value
-        XCTAssertTrue(controller.runtime?.mailAuthority as AnyObject === refreshed as AnyObject)
-        XCTAssertEqual(recorder.madeAuthorities, [ObjectIdentifier(refreshed as AnyObject), ObjectIdentifier(refreshed as AnyObject)])
-        XCTAssertFalse(recorder.madeAuthorities.contains(ObjectIdentifier(selected)))
-    }
-
-    @MainActor
-    func testMobileMailAccountNeedingAttentionIsSelectableReadOnly() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let sender = MobileTwoAccountNodeSender(graceState: .authenticationRequired)
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-        await model.refreshMailAccounts()
-        let grace = try XCTUnwrap(model.mailAccounts.first { $0.logicalMailboxID == MobileTwoAccountNodeSender.graceLogicalMailboxID })
-
-        await model.selectMailAccount(grace.logicalMailboxID)
-        XCTAssertEqual(model.selectedMailAccountID, grace.logicalMailboxID)
-        let authority = try XCTUnwrap(model.mailAuthority as? PlainpostNodeMailAuthority)
-        _ = try await authority.snapshots.snapshot(after: nil, limit: 50)
-        do {
-            _ = try await authority.mutations.perform(.archive(messageIDs: [MessageID("gm2.0123456789abcdef0123456789abcdef01234567")]))
-            XCTFail("an account needing attention must stay read-only")
-        } catch PlainpostError.permissionDenied {
-        }
-        let mutations = await sender.mutationLogicalMailboxIDs()
-        XCTAssertTrue(mutations.isEmpty)
-    }
-
-    @MainActor
-    func testMobileRemovingSelectedPrimaryAccountSelectsPromotedAccount() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let ada = MobileTwoAccountNodeSender.adaLogicalMailboxID
-        let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
-        let sender = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-        await model.refreshMailAccounts()
-        await model.selectMailAccount(ada)
-        XCTAssertNotNil(defaults.string(forKey: Self.selectionKey))
-
-        await sender.removeAccount(ada)
-        await model.refreshMailAccounts()
-
-        XCTAssertEqual(model.mailAccounts.map(\.providerIdentity), ["grace@example.test"])
-        XCTAssertEqual(model.mailAccounts.first?.isPrimary, true)
-        XCTAssertEqual(model.selectedMailAccountID, grace)
-        let authority = try XCTUnwrap(model.mailAuthority as? PlainpostNodeMailAuthority)
-        XCTAssertEqual(authority.mailAccount?.logicalMailboxID, grace)
-        XCTAssertEqual(authority.senderAddress, EmailAddress("grace@example.test"))
-        XCTAssertNil(defaults.string(forKey: Self.selectionKey), "a removed account's selection is dropped")
-        _ = try await authority.mutations.perform(.archive(messageIDs: [MessageID("gm2.0123456789abcdef0123456789abcdef01234567")]))
-        let routed = try await sender.lastMutationLogicalMailboxID()
-        XCTAssertEqual(routed, grace)
-    }
-
-    @MainActor
-    func testMobileMailAccountSelectionIsPersistedPerPlainpostAccountAndPurged() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let ada = MobileTwoAccountNodeSender.adaLogicalMailboxID
-        let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
-        let first = MobileAccountModel.testingNodeAccountID
-        let second = AccountID("ffeeddcc-bbaa-9988-7766-554433221100")
-        let firstKey = MobileAccountModel.selectedMailAccountDefaultsKey(for: first)
-        let secondKey = MobileAccountModel.selectedMailAccountDefaultsKey(for: second)
-        XCTAssertNotEqual(firstKey, secondKey)
-        XCTAssertNotEqual(firstKey, MobileAccountModel.legacySelectedMailAccountDefaultsKey)
-        XCTAssertFalse(firstKey.contains(first.rawValue), "the key must not carry the raw account ID")
-
-        // The old device-global key may belong to another Plainpost account: ignore and drop it.
-        defaults.set(AccountWireCodec.encodeBase64URL(grace.rawValue), forKey: MobileAccountModel.legacySelectedMailAccountDefaultsKey)
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults, accountID: first)
-        await model.refreshMailAccounts()
-        XCTAssertEqual(model.selectedMailAccountID, ada)
-        XCTAssertNil(defaults.string(forKey: MobileAccountModel.legacySelectedMailAccountDefaultsKey))
-
-        await model.selectMailAccount(grace)
-        XCTAssertEqual(defaults.string(forKey: firstKey), AccountWireCodec.encodeBase64URL(grace.rawValue))
-
-        // Another Plainpost account signed in on this device does not inherit it.
-        let other = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults, accountID: second)
-        await other.refreshMailAccounts()
-        XCTAssertEqual(other.selectedMailAccountID, ada)
-        await other.selectMailAccount(ada)
-
-        defaults.set("unrelated", forKey: "plainpost.ios.selectedMailAccountTheme")
-        defaults.set(AccountWireCodec.encodeBase64URL(grace.rawValue), forKey: MobileAccountModel.legacySelectedMailAccountDefaultsKey)
-        MobileManagedDataPurger.clearMailAccountSelections(in: defaults)
-        XCTAssertNil(defaults.string(forKey: firstKey))
-        XCTAssertNil(defaults.string(forKey: secondKey))
-        XCTAssertNil(defaults.string(forKey: MobileAccountModel.legacySelectedMailAccountDefaultsKey))
-        XCTAssertEqual(defaults.string(forKey: "plainpost.ios.selectedMailAccountTheme"), "unrelated")
-    }
-
-    @MainActor
-    func testMobileNotificationPolicyMailboxesAndGoogleOnboardingFollowSelectedCatalogAccount() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let ada = MobileTwoAccountNodeSender.adaLogicalMailboxID
-        let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
-        let sender = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-        await model.refreshMailAccounts()
-        let assigned: Set<Data> = [ada.rawValue, grace.rawValue]
-
-        XCTAssertTrue(model.allowsGoogleProviderOnboarding)
-        XCTAssertEqual(model.selectedAccountNotificationPolicyMailboxes(syncNodeMailboxIDs: assigned)?.map(\.logicalMailboxID), [ada])
-
-        let statusReads = await sender.requests().filter { $0.path == "/v1/status" }.count
-        await model.selectMailAccount(grace)
-        // Rows for a non-primary account come from the authenticated catalog,
-        // never from the primary-only /v1/status.
-        let rows = try XCTUnwrap(model.selectedAccountNotificationPolicyMailboxes(syncNodeMailboxIDs: assigned))
-        XCTAssertEqual(rows.map(\.logicalMailboxID), [grace])
-        XCTAssertEqual(rows.map(\.displayName), ["grace@example.test"])
-        let statusReadsAfter = await sender.requests().filter { $0.path == "/v1/status" }.count
-        XCTAssertEqual(statusReadsAfter, statusReads)
-        // Google onboarding configures the primary account only.
-        XCTAssertFalse(model.allowsGoogleProviderOnboarding)
-        // Without a Sync Node producer assignment the account has no row.
-        XCTAssertEqual(model.selectedAccountNotificationPolicyMailboxes(syncNodeMailboxIDs: [ada.rawValue])?.isEmpty, true)
-
-        // No catalog account (no Node accounts): the caller keeps the provider path.
-        let unscoped = MobileAccountModel(prepareSession: { _ in .active })
-        XCTAssertNil(unscoped.selectedAccountNotificationPolicyMailboxes(syncNodeMailboxIDs: assigned))
-        XCTAssertTrue(unscoped.allowsGoogleProviderOnboarding)
+        XCTAssertEqual(result, .noData)
+        XCTAssertFalse(stopped)
     }
 
     // MARK: Notification opens and pending sends across account switches
 
     @MainActor
     func testMobilePendingUndoSendSurvivesAccountSwitchAndIsDeliveredOnceByItsOwner() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let ada = MobileTwoAccountNodeSender.adaLogicalMailboxID
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
         let base = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: base, defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: base)
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let gate = MobileUndoSendGate()
         let recorder = MobileFakeRuntimeRecorder()
         let controller = Self.fakeRuntimeController(recorder: recorder, undoSendSleep: { _ in try await gate.wait() })
         await controller.prepare(readOnly: false, mailAuthority: adaAuthority, requiresMailAuthority: true)
-        _ = try await adaAuthority.mutations.perform(.saveDraft(Self.draft(from: "ada@example.test")))
         // No strong reference to the runtime is kept here: only the controller owns it.
         XCTAssertEqual(controller.runtime?.undoSend.schedule(draft: Self.draft(from: "ada@example.test"), restoring: Self.restoreSnapshot), true)
         XCTAssertTrue(controller.isSendPending)
@@ -2739,16 +728,14 @@ final class PlainpostTests: XCTestCase {
 
     @MainActor
     func testMobilePendingUndoSendCanStillBeUndoneWhileAccountSwitchWaits() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
         let base = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: base, defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: base)
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let gate = MobileUndoSendGate()
         let controller = Self.fakeRuntimeController(undoSendSleep: { _ in try await gate.wait() })
         await controller.prepare(readOnly: false, mailAuthority: adaAuthority, requiresMailAuthority: true)
-        _ = try await adaAuthority.mutations.perform(.saveDraft(Self.draft(from: "ada@example.test")))
         XCTAssertEqual(controller.runtime?.undoSend.schedule(draft: Self.draft(from: "ada@example.test"), restoring: Self.restoreSnapshot), true)
         await gate.waitUntilWaiting()
 
@@ -2783,10 +770,9 @@ final class PlainpostTests: XCTestCase {
     /// history replaced elsewhere).
     @MainActor
     func testMobileSwitchCommitsMailActionsAfterItsWaitAndBeforeTheSwap() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
         let base = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: base, defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: base)
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let gate = MobileUndoSendGate()
@@ -2828,10 +814,9 @@ final class PlainpostTests: XCTestCase {
 
     @MainActor
     func testMobileFailedSendKeepsDeferredSwitchAndItsNoticeUntilDismissed() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
         let base = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: base, defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: base)
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let gate = MobileUndoSendGate()
@@ -2869,10 +854,9 @@ final class PlainpostTests: XCTestCase {
 
     @MainActor
     func testMobileEarlierFailedSendHoldsSwitchUntilItsDraftIsReopened() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
         let base = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: base, defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: base)
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let controller = Self.fakeRuntimeController(undoSendSleep: { _ in }, sender: MobileFailingComposerSender())
@@ -2899,8 +883,7 @@ final class PlainpostTests: XCTestCase {
     /// flip, a lost authority or a refreshed session replaces the runtime.
     @MainActor
     func testMobileFailedSendReleasesHoldForReplacementsThatAreNotAUserSwitch() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: MobileTwoAccountNodeSender())
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         XCTAssertFalse(model.isUserSelectedMailAuthority(adaAuthority), "the initial binding is not a user switch")
@@ -2924,10 +907,7 @@ final class PlainpostTests: XCTestCase {
 
         // A session refresh: another authority for the same account that no
         // user switch bound.
-        let refreshed = try PlainpostNodeMailAuthorityFactory.make(
-            client: NodeSyncClient(sender: MobileTwoAccountNodeSender()), accountID: MobileAccountModel.testingNodeAccountID,
-            mailAccount: try XCTUnwrap(model.mailAccounts.first), multiAccount: true, access: .authorized
-        )
+        let refreshed = MobileScopedTestAuthority(accountID: MobileTestNodeAuthorities.accountID, mailAccount: try XCTUnwrap(model.mailAccounts.first))
         failed = try await failSend()
         let refresh = Task { await controller.prepare(readOnly: false, mailAuthority: refreshed, requiresMailAuthority: true, isUserAccountSwitch: model.isUserSelectedMailAuthority(refreshed)) }
         try await Self.waitUntil { controller.runtime !== failed && controller.runtime != nil }
@@ -2949,8 +929,7 @@ final class PlainpostTests: XCTestCase {
     /// had already failed or failed while the replacement waited on it.
     @MainActor
     func testMobileFailedSendReleasedByAReplacementLeavesANoticeUntilDismissed() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: MobileTwoAccountNodeSender())
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let gate = MobileUndoSendGate()
@@ -3003,9 +982,8 @@ final class PlainpostTests: XCTestCase {
     /// like a lost authority, leave the notice, and build the new runtime.
     @MainActor
     func testMobileFailedSendHoldIsReleasedWhenTheNodeStopsListingItsAccount() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: MobileTwoAccountNodeSender())
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let listed = MobileListedAccountsBox([
@@ -3048,8 +1026,7 @@ final class PlainpostTests: XCTestCase {
     /// when it appears rather than on every reappearance.
     @MainActor
     func testMobileReleasedFailedSendNoticeNamesTheAccountAndAnnouncesOnce() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: MobileTwoAccountNodeSender())
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let announcer = MobileAccessibilityAnnouncementRecorder()
@@ -3084,17 +1061,15 @@ final class PlainpostTests: XCTestCase {
     /// the user acknowledged, leave no released-send notice.
     @MainActor
     func testMobileReleasedFailedSendNoticeIsNotShownForUserSwitchesOrDeliveredSends() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
         let base = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: base, defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: base)
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
 
         // Delivered, then a read-only flip.
         let delivered = Self.fakeRuntimeController(undoSendSleep: { _ in })
         await delivered.prepare(readOnly: false, mailAuthority: adaAuthority, requiresMailAuthority: true)
-        _ = try await adaAuthority.mutations.perform(.saveDraft(Self.draft(from: "ada@example.test")))
         let deliveredRuntime = try XCTUnwrap(delivered.runtime)
         XCTAssertEqual(deliveredRuntime.undoSend.schedule(draft: Self.draft(from: "ada@example.test"), restoring: Self.restoreSnapshot), true)
         try await Self.waitUntilAsync { !deliveredRuntime.isSendPending }
@@ -3125,9 +1100,8 @@ final class PlainpostTests: XCTestCase {
     /// even though the authority is still the one the user selected.
     @MainActor
     func testMobileRebuildingTheSwitchedToAccountsRuntimeIsNotAUserSwitch() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: MobileTwoAccountNodeSender())
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let recorder = MobileFakeRuntimeRecorder()
@@ -3157,10 +1131,7 @@ final class PlainpostTests: XCTestCase {
         XCTAssertNil(controller.switchHold)
 
         // A refreshed grace authority, even if flagged as the user's switch.
-        let refreshed = try PlainpostNodeMailAuthorityFactory.make(
-            client: NodeSyncClient(sender: MobileTwoAccountNodeSender()), accountID: MobileAccountModel.testingNodeAccountID,
-            mailAccount: try XCTUnwrap(model.mailAccounts.first { $0.logicalMailboxID == grace }), multiAccount: true, access: .authorized
-        )
+        let refreshed = MobileScopedTestAuthority(accountID: MobileTestNodeAuthorities.accountID, mailAccount: try XCTUnwrap(model.mailAccounts.first { $0.logicalMailboxID == grace }))
         failed = try await failSend()
         let refresh = Task { await controller.prepare(readOnly: false, mailAuthority: refreshed, requiresMailAuthority: true, isUserAccountSwitch: true) }
         try await Self.waitUntil { controller.runtime !== failed && controller.runtime != nil }
@@ -3179,28 +1150,8 @@ final class PlainpostTests: XCTestCase {
     }
 
     @MainActor
-    func testMobileOnlyTheSwitcherSelectionIsAUserAccountSwitch() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let graceMessageID = "gm2.0123456789abcdef0123456789abcdef01234567"
-        let ada = MobileTwoAccountNodeSender.adaLogicalMailboxID
-        let grace = MobileTwoAccountNodeSender.graceLogicalMailboxID
-        let base = MobileTwoAccountNodeSender()
-        let sender = MobileScriptedNodeSender(base: base, messages: [grace: [Self.nodeMessage(id: graceMessageID)]])
-        let model = MobileAccountModel.testing(nodeSender: sender, defaults: defaults)
-        await model.refreshMailAccounts()
-        XCTAssertFalse(model.isUserSelectedMailAuthority(model.mailAuthority))
-
-        await model.selectMailAccount(grace)
-        let graceAuthority = try XCTUnwrap(model.mailAuthority)
-        XCTAssertTrue(model.isUserSelectedMailAuthority(graceAuthority))
-        XCTAssertFalse(model.isUserSelectedMailAuthority(nil))
-
-    }
-
-    @MainActor
     func testMobileControllerPublishesTheCurrentRuntimesUnsavedComposer() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: MobileTwoAccountNodeSender())
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let controller = Self.fakeRuntimeController()
@@ -3227,46 +1178,33 @@ final class PlainpostTests: XCTestCase {
         XCTAssertFalse(controller.hasUnsavedComposer)
     }
 
-    /// A notification tap rebuilds the mail session and may switch to the
-    /// message's owner. Both discard an open composer, so the tap waits until
-    /// the composer is saved or closed.
+    /// A notification tap waits until an unsaved composer is saved or closed, and then
+    /// opens once; a newer tap replaces the waiting one.
     @MainActor
     func testMobileNotificationTapWaitsUntilTheUnsavedComposerIsSavedOrClosed() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let prepares = MobilePrepareCounter()
-        let model = MobileAccountModel.testing(
-            nodeSender: MobileTwoAccountNodeSender(), defaults: defaults,
-            prepareSession: { _ in await prepares.increment(); return .active }
-        )
-        await model.refreshMailAccounts()
         var opened: [MobileNotificationOpenRequest] = []
-        let observer = NotificationCenter.default.addObserver(forName: .plainpostOpenNotification, object: nil, queue: nil) { notification in
-            guard let request = notification.object as? MobileNotificationOpenRequest else { return }
-            MainActor.assumeIsolated { opened.append(request) }
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        let gate = MobileNotificationTapGate { opened.append($0) }
         let request = MobileNotificationOpenRequest(token: "token-1", logicalMailboxID: MobileTwoAccountNodeSender.graceLogicalMailboxID)
 
-        model.setMailComposerHasUnsavedChanges(true)
-        let authority = model.mailAuthority
-        model.handleNotificationTap(request)
-        try await Task.sleep(for: .milliseconds(50))
+        gate.setComposerHasUnsavedChanges(true)
+        gate.handle(request)
         XCTAssertTrue(opened.isEmpty)
-        XCTAssertTrue(model.hasDeferredNotificationOpen)
-        XCTAssertTrue(model.mailAuthority as AnyObject === authority as AnyObject, "the session was not rebuilt under the composer")
-        let preparedBefore = await prepares.count
-        XCTAssertEqual(preparedBefore, 0)
+        XCTAssertTrue(gate.hasDeferredOpen)
 
         // A newer tap replaces the waiting one.
         let newer = MobileNotificationOpenRequest(token: "token-2", logicalMailboxID: nil)
-        model.handleNotificationTap(newer)
-        model.setMailComposerHasUnsavedChanges(false)
+        gate.handle(newer)
+        gate.setComposerHasUnsavedChanges(false)
         XCTAssertEqual(opened, [newer])
-        XCTAssertFalse(model.hasDeferredNotificationOpen)
+        XCTAssertFalse(gate.hasDeferredOpen)
 
-        model.setMailComposerHasUnsavedChanges(true)
-        model.setMailComposerHasUnsavedChanges(false)
+        gate.setComposerHasUnsavedChanges(true)
+        gate.setComposerHasUnsavedChanges(false)
         XCTAssertEqual(opened, [newer], "a waiting tap opens once")
+        // With no unsaved composer a tap opens at once; a malformed token never does.
+        gate.handle(request)
+        gate.handle(MobileNotificationOpenRequest(token: "bad\ntoken", logicalMailboxID: nil))
+        XCTAssertEqual(opened, [newer, request])
     }
 
     func testMobileSwitchHoldStatusNamesTheWaitAndOffersDismissOnlyForFailure() {
@@ -3280,12 +1218,10 @@ final class PlainpostTests: XCTestCase {
 
     @MainActor
     func testMobilePendingSendSwitchHoldIsPublishedUntilTheSendSettles() async throws {
-        let defaults = try Self.freshDefaults(#function)
         let base = MobileTwoAccountNodeSender()
-        let model = MobileAccountModel.testing(nodeSender: base, defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: base)
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
-        _ = try await adaAuthority.mutations.perform(.saveDraft(Self.draft(from: "ada@example.test")))
         let gate = MobileUndoSendGate()
         let controller = Self.fakeRuntimeController(undoSendSleep: { _ in try await gate.wait() })
         await controller.prepare(readOnly: false, mailAuthority: adaAuthority, requiresMailAuthority: true)
@@ -3305,8 +1241,7 @@ final class PlainpostTests: XCTestCase {
 
     @MainActor
     func testMobileRuntimeGenerationAdvancesWheneverThePublishedRuntimeChanges() async throws {
-        let defaults = try Self.freshDefaults(#function)
-        let model = MobileAccountModel.testing(nodeSender: MobileTwoAccountNodeSender(), defaults: defaults)
+        let model = MobileTestNodeAuthorities(sender: MobileTwoAccountNodeSender())
         await model.refreshMailAccounts()
         let adaAuthority = try XCTUnwrap(model.mailAuthority)
         let controller = Self.fakeRuntimeController()
@@ -3429,8 +1364,6 @@ final class PlainpostTests: XCTestCase {
         XCTAssertNil(MobileNotificationOpenRequest(userInfo: [:]))
     }
 
-    private static let selectionKey = MobileAccountModel.selectedMailAccountDefaultsKey(for: MobileAccountModel.testingNodeAccountID)
-
     private static let restoreSnapshot = ComposerRestoreSnapshot(
         to: "recipient@example.test", cc: "", bcc: "", subject: "Pending", bodyMarkdown: "body",
         presentationMode: .newMessage, replyContext: nil, includesQuotedHistory: false
@@ -3460,13 +1393,10 @@ final class PlainpostTests: XCTestCase {
         )
     }
 
-    /// Logical mailboxes of every signed send operation sent to the Node, in order.
+    /// The logical mailbox of every delivery the stand-in runtimes made, in order (`MobileRecordingComposerSender`).
     private static func sendOperations(_ sender: MobileTwoAccountNodeSender) async throws -> [LogicalMailboxID] {
-        try await sender.requests().filter { $0.path == "/v1/mutations" }.compactMap {
-            let operation = try NodeSyncCodec.decodeOperation(NodeSyncCodec.decodeMutationRequest($0.body).canonicalOperation)
-            guard case .send = operation.unsigned.operation else { return nil }
-            return operation.unsigned.logicalMailboxID
-        }
+        _ = sender
+        return MobileRecordingComposerSender.log.sends
     }
 
     /// Logical mailboxes of every scoped snapshot read, in request order.
@@ -3488,13 +1418,6 @@ final class PlainpostTests: XCTestCase {
         }
     }
 
-    private static func freshDefaults(_ name: String) throws -> UserDefaults {
-        let suite = "plainpost.tests.\(name)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defaults.removePersistentDomain(forName: suite)
-        return defaults
-    }
-
     private static func waitUntil(timeout: Duration = .seconds(3), _ condition: @MainActor () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
@@ -3509,7 +1432,7 @@ final class PlainpostTests: XCTestCase {
 
     static func nodeMessage(id: String) -> NodeSyncMessage {
         NodeSyncMessage(
-            attachments: [], bcc: [], cc: [], flags: [],
+            attachments: [], bcc: [], cc: [], conversationKey: "cv1_0123456789abcdef0123456789abcdef01234567", flags: [],
             from: [NodeSyncAddress(displayName: "Sender", mailbox: "sender@example.com")],
             htmlBody: NodeSyncBody(state: .absent, value: nil), id: id,
             inReplyTo: [], labels: ["inbox"], receivedAt: "2026-09-14T10:00:00Z", references: [],
@@ -3636,9 +1559,10 @@ private final class MobileFakeMailRuntime: MobileMailRuntime {
         self.mailAuthority = mailAuthority
         self.recorder = recorder
         undoSend = UndoSendCoordinator(
-            sender: sender
-                ?? mailAuthority.map { NodeAuthorityDirectComposerSender(mutations: $0.mutations) }
-                ?? NodeAuthorityDirectComposerSender(),
+            // A Node authority signs no mail of its own since P6-h1 (the core's client sends): the stand-in
+            // records which account's runtime delivered.
+            sender: sender ?? MobileRecordingComposerSender(
+                logicalMailboxID: MobileMailAuthorityReference.scopedAccount(of: mailAuthority)?.logicalMailboxID),
             sleep: undoSendSleep
         )
         recorder.made(mailAuthority)
@@ -3713,6 +1637,25 @@ private func mobileWaitOrFail(
 }
 
 /// A delivery that always fails, as a Node rejecting the send would.
+/// Records the account (logical mailbox) of the runtime that delivered each send.
+private struct MobileRecordingComposerSender: DirectComposerSending {
+    final class Log: @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [LogicalMailboxID] = []
+        var sends: [LogicalMailboxID] { lock.withLock { recorded } }
+        func record(_ id: LogicalMailboxID) { lock.withLock { recorded.append(id) } }
+        func reset() { lock.withLock { recorded = [] } }
+    }
+    static let log = Log()
+
+    let logicalMailboxID: LogicalMailboxID?
+
+    func send(draft: Draft) async throws -> DirectComposerSendResult {
+        if let logicalMailboxID { Self.log.record(logicalMailboxID) }
+        return DirectComposerSendResult(messageID: "sent-\(draft.id.rawValue)", remoteSentCopyAppended: true)
+    }
+}
+
 private struct MobileFailingComposerSender: DirectComposerSending {
     func send(draft: Draft) async throws -> DirectComposerSendResult {
         throw PlainpostError.validationFailed("delivery rejected")
@@ -3763,6 +1706,38 @@ private struct MobileScopedHostView: View {
 
 private final class MobileAuthorityStandIn {}
 
+/// A scoped Node authority (`NodeScopedMailAuthority`) as the account switch binds one: its account, nothing behind it
+/// (P6-n2 deleted `PlainpostNodeMailAuthority`, which no production route built any more).
+private final class MobileScopedTestAuthority: NodeScopedMailAuthority, @unchecked Sendable {
+    let accountID: AccountID?
+    let mailAccount: NodeMailAccount?
+    var senderAddress: EmailAddress? { mailAccount.map { EmailAddress($0.providerIdentity) } }
+    let snapshots: any MailSnapshotServing = Unused()
+    let search: any MailSearchService = Unused()
+    let messages: any MailMessageServing = Unused()
+    let mutations: any MailMutationServing = Unused()
+    let attachments: any MailAttachmentServing = Unused()
+
+    init(accountID: AccountID, mailAccount: NodeMailAccount) {
+        self.accountID = accountID
+        self.mailAccount = mailAccount
+    }
+
+    private struct Unused: MailSnapshotServing, MailSearchService, MailMessageServing, MailMutationServing, MailAttachmentServing {
+        func snapshot(after cursor: MailSearchCursor?, limit: Int) async throws -> MailSnapshotPage {
+            MailSnapshotPage(messages: [], nextCursor: nil, revision: "0")
+        }
+        func search(_ request: MailSearchRequest) async throws -> MailSearchResponse { throw MailSearchError.unavailable }
+        func suggestions(_ request: MailSearchSuggestionRequest) async throws -> [MailSearchSuggestionSection] { [] }
+        func indexState() async -> MailSearchIndexState { .unavailable }
+        func rebuildIndex() async throws {}
+        func performMaintenanceIfDue(now: Date) async throws {}
+        func message(id: MessageID) async throws -> MessageSummary { throw PlainpostError.notFound("none") }
+        func apply(canonicalOperation: Data) async throws -> MailMutationResult { throw PlainpostError.notFound("none") }
+        func attachment(id: String) async throws -> MailAttachmentStream { throw PlainpostError.notFound("none") }
+    }
+}
+
 private actor MobileLaunchShutdownGate {
     private var started = false
     private var continuation: CheckedContinuation<Void, Never>?
@@ -3785,30 +1760,51 @@ private actor MobileNoopNodeSender: NodeSessionRequestSending {
     }
 }
 
-private actor MobilePrepareCounter {
-    private(set) var count = 0
-    func increment() { count += 1 }
-}
+/// The fixture Node's accounts as the Node path binds them: one scoped authority per
+/// account (the primary until another is selected), kept while its account stays selected.
+@MainActor
+private final class MobileTestNodeAuthorities {
+    static let accountID = AccountID("00112233-4455-6677-8899-aabbccddeeff")
+    private let client: NodeSyncClient
+    private(set) var mailAccounts: [NodeMailAccount] = []
+    private var multiAccount = false
+    private var selectedID: LogicalMailboxID?
+    private var bound: [LogicalMailboxID: any PlainpostMailAuthority] = [:]
+    /// The authority bound by the user's own account switch.
+    private var userSelected = MobileMailAuthorityReference(nil)
 
-private actor MobileAppleBootstrapGate {
-    private var started = false
-    private var released = false
-    private var releaseWaiter: CheckedContinuation<Void, Never>?
-
-    func hold() async {
-        started = true
-        guard !released else { return }
-        await withCheckedContinuation { releaseWaiter = $0 }
+    init(sender: any NodeSessionRequestSending) {
+        client = NodeSyncClient(sender: sender)
     }
 
-    func waitUntilStarted(timeout: Duration = .seconds(3)) async {
-        await mobileWaitOrFail("Apple bootstrap never started", timeout: timeout) { started }
+    /// The selected account's authority, nil before the catalog loads.
+    var mailAuthority: (any PlainpostMailAuthority)? {
+        guard let selected = mailAccounts.first(where: { $0.logicalMailboxID == selectedID })
+            ?? mailAccounts.first(where: \.isPrimary) ?? mailAccounts.first else { return nil }
+        if let authority = bound[selected.logicalMailboxID] { return authority }
+        let authority: any PlainpostMailAuthority = MobileScopedTestAuthority(accountID: Self.accountID, mailAccount: selected)
+        bound[selected.logicalMailboxID] = authority
+        return authority
     }
 
-    func release() {
-        released = true
-        releaseWaiter?.resume()
-        releaseWaiter = nil
+    func refreshMailAccounts() async {
+        guard let catalog = try? await NodeMailAccountCatalog.load(client) else { return }
+        mailAccounts = catalog.accounts
+        multiAccount = catalog.multiAccount
+    }
+
+    /// The user's own account switch: only a newly bound authority counts as one.
+    func selectMailAccount(_ id: LogicalMailboxID) async {
+        guard mailAccounts.contains(where: { $0.logicalMailboxID == id }) else { return }
+        let previous = MobileMailAuthorityReference(mailAuthority)
+        selectedID = id
+        if let current = mailAuthority, !previous.refers(to: current) {
+            userSelected = MobileMailAuthorityReference(current)
+        }
+    }
+
+    func isUserSelectedMailAuthority(_ authority: (any PlainpostMailAuthority)?) -> Bool {
+        authority != nil && userSelected.refers(to: authority)
     }
 }
 
@@ -3866,7 +1862,7 @@ final class MobileMailHostTests: XCTestCase {
         XCTAssertEqual(
             MobileMailRootView.hostActivities(accountTitle: "me@x.example", isSyncing: true, failure: nil,
                                               historyMailbox: "INBOX", downloaded: 10, total: 40),
-            [MobileHostActivity(kind: .syncing, accountTitle: "me@x.example", detail: "INBOX · 10 of 40", fraction: 0.25)]
+            [MobileHostActivity(kind: .syncing, accountTitle: "me@x.example", detail: "Inbox · 10 of 40", fraction: 0.25)]
         )
         XCTAssertEqual(
             MobileMailRootView.hostActivities(accountTitle: "me@x.example", isSyncing: false, failure: nil,
@@ -3906,3 +1902,1252 @@ final class MobileMailHostTests: XCTestCase {
         )
     }
 }
+
+@MainActor
+private final class ReaderFoldHeight: ObservableObject {
+    @Published var value: CGFloat = 180
+}
+
+/// The reader as the conversation lays it out: as tall as the page last asked to be.
+private struct ReaderFoldHost: View {
+    let html: String
+    var allowsRemoteContent = false
+    @ObservedObject var height: ReaderFoldHeight
+
+    var body: some View {
+        ScrollView {
+            HTMLMessageView(
+                html: html,
+                allowsRemoteContent: allowsRemoteContent,
+                foldsQuotedHistory: true,
+                contentHeight: $height.value
+            )
+                .frame(maxWidth: .infinity)
+                .frame(height: height.value)
+        }
+    }
+}
+
+final class ReaderQuotedHistoryFoldTests: XCTestCase {
+    /// Showing a message's quoted history and folding it again leaves the message as short as
+    /// it was, whether the mail lays out in standards mode or, with its own `<html>` and no
+    /// doctype, in quirks mode, where the page is always as tall as its view.
+    @MainActor
+    func testFoldingTheQuotedHistoryAgainGivesItsSpaceBack() async throws {
+        let reply = "<p>Guten Tag, der Termin ist gebucht.</p><hr><p><b>Von:</b> Oleh<br><b>Gesendet:</b> Mittwoch</p>"
+            + String(repeating: "<p>Earlier message line</p>", count: 60)
+        for html in [reply, "<html><body>\(reply)</body></html>"] {
+            let height = ReaderFoldHeight()
+            let hosting = UIHostingController(rootView: ReaderFoldHost(html: html, height: height))
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = hosting
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+
+            func webView(in view: UIView) -> WKWebView? {
+                (view as? WKWebView) ?? view.subviews.lazy.compactMap(webView(in:)).first
+            }
+            func settledHeight() async throws -> CGFloat {
+                var last = CGFloat.nan
+                for _ in 0..<40 {
+                    try await Task.sleep(for: .milliseconds(250))
+                    if height.value == last { return last }
+                    last = height.value
+                }
+                return last
+            }
+            let toggle = "document.querySelector('[data-plainpost-quoted-history]')"
+            var loaded: WKWebView?
+            for _ in 0..<100 where loaded == nil {
+                try await Task.sleep(for: .milliseconds(100))
+                guard let candidate = webView(in: hosting.view),
+                      (try? await candidate.evaluateJavaScript("\(toggle) !== null") as? Bool) == true else { continue }
+                loaded = candidate
+            }
+            let reader = try XCTUnwrap(loaded, "the message never loaded with a fold")
+
+            let folded = try await settledHeight()
+            XCTAssertLessThan(folded, 400, html)
+            _ = try await reader.evaluateJavaScript("\(toggle).click(); true")
+            let shown = try await settledHeight()
+            XCTAssertGreaterThan(shown, folded + 1_000, html)
+            _ = try await reader.evaluateJavaScript("\(toggle).click(); true")
+            let refolded = try await settledHeight()
+            XCTAssertEqual(refolded, folded, accuracy: 2, html)
+        }
+    }
+}
+
+final class ReaderProcessEndTests: XCTestCase {
+    /// iOS ends a suspended app's web content process. Back in the app, the open message shows
+    /// again instead of an empty reader at its old height.
+    @MainActor
+    func testTheOpenMessageShowsAgainAfterItsWebContentProcessEnds() async throws {
+        let hosting = UIHostingController(rootView: ReaderFoldHost(html: "<p>Quick question about the API</p>", height: ReaderFoldHeight()))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = hosting
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        func webView(in view: UIView) -> WKWebView? {
+            (view as? WKWebView) ?? view.subviews.lazy.compactMap(webView(in:)).first
+        }
+        func shows(_ reader: WKWebView) async -> Bool {
+            let text = try? await reader.evaluateJavaScript("document.body?.innerText || ''") as? String
+            return text?.contains("Quick question") == true
+        }
+        var loaded: WKWebView?
+        for _ in 0..<100 where loaded == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            if let candidate = webView(in: hosting.view), await shows(candidate) { loaded = candidate }
+        }
+        let reader = try XCTUnwrap(loaded, "the message never loaded")
+
+        let pid = try XCTUnwrap(reader.value(forKey: "_webProcessIdentifier") as? pid_t)
+        XCTAssertGreaterThan(pid, 0)
+        kill(pid, SIGKILL)
+        // A script sent before WebKit reports the ended process never answers.
+        try await Task.sleep(for: .milliseconds(500))
+        var shownAgain = false
+        for _ in 0..<50 where !shownAgain {
+            shownAgain = await shows(reader)
+            if !shownAgain { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        XCTAssertTrue(shownAgain, "the reader stayed empty after its web content process ended")
+    }
+}
+
+final class ReaderBrokenImageTests: XCTestCase {
+    /// A shown image that fails to load leaves no broken-image glyph: the reader hides it, as
+    /// it does Kaffeemacher's logo, whose address is the shop's home page.
+    @MainActor
+    func testAShownImageThatFailsToLoadIsHidden() async throws {
+        for html in ["<img class=\"logo\" src=\"https://plainpost-test.invalid/\" width=\"160\"><p>Wie zufrieden bist du?</p>"] {
+            let hosting = UIHostingController(rootView: ReaderFoldHost(html: html, allowsRemoteContent: true, height: ReaderFoldHeight()))
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = hosting
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+
+            func webView(in view: UIView) -> WKWebView? {
+                (view as? WKWebView) ?? view.subviews.lazy.compactMap(webView(in:)).first
+            }
+            let logo = "document.querySelector('img.logo')"
+            var settled: WKWebView?
+            for _ in 0..<150 where settled == nil {
+                try await Task.sleep(for: .milliseconds(100))
+                guard let candidate = webView(in: hosting.view),
+                      (try? await candidate.evaluateJavaScript("\(logo) !== null && \(logo).complete") as? Bool) == true
+                else { continue }
+                settled = candidate
+            }
+            let reader = try XCTUnwrap(settled, "the logo never finished loading")
+            // `complete` turns true before the error handler has run.
+            var display: String?
+            for _ in 0..<50 where display != "none" {
+                display = try await reader.evaluateJavaScript("getComputedStyle(\(logo)).display") as? String
+                if display != "none" { try await Task.sleep(for: .milliseconds(100)) }
+            }
+            XCTAssertEqual(display, "none", "the reader drew a broken-image glyph for the logo")
+        }
+    }
+
+    /// However an image fails, and whether it fails before the reader's script runs or after:
+    /// through the app's own fetch, through WebKit, undecodable, or a name that means nothing.
+    @MainActor
+    func testEveryKindOfFailedImageIsHidden() async throws {
+        func webView(in view: UIView) -> WKWebView? {
+            (view as? WKWebView) ?? view.subviews.lazy.compactMap(webView(in:)).first
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+        let sources = ["https://plainpost-test.invalid/", "http://plainpost-test.invalid/", "data:image/png;base64,AAAA", "cid:nothing@here",
+                       "plainpost-image:notaurl", "https://127.0.0.1:1/x.png"]
+        for source in sources + sources {
+            let html = "<img class=\"logo\" src=\"\(source)\" width=\"160\"><p>Wie zufrieden bist du?</p>"
+            let hosting = UIHostingController(rootView: ReaderFoldHost(html: html, allowsRemoteContent: true, height: ReaderFoldHeight()))
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = hosting
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            var display: String?
+            for _ in 0..<100 where display != "none" {
+                try await Task.sleep(for: .milliseconds(50))
+                guard let reader = webView(in: hosting.view) else { continue }
+                display = (try? await reader.evaluateJavaScript("getComputedStyle(document.querySelector('img.logo')).display")) as? String
+            }
+            XCTAssertEqual(display, "none", source)
+        }
+    }
+}
+
+@MainActor
+private final class ReaderFitWidth: ObservableObject {
+    @Published var value: CGFloat
+    @Published var height: CGFloat = 180
+    init(_ value: CGFloat) { self.value = value }
+}
+
+/// The reader in a column whose width can change after the message has loaded.
+private struct ReaderFitHost: View {
+    let html: String
+    @ObservedObject var width: ReaderFitWidth
+
+    var body: some View {
+        ScrollView {
+            HTMLMessageView(html: html, allowsRemoteContent: false, contentHeight: $width.height)
+                .frame(width: width.value, height: width.height)
+        }
+    }
+}
+
+final class HeldSendRowTests: XCTestCase {
+    /// A send a pause held, as iPhone's row gets it: not sent, with the Node's words and Send Now.
+    @MainActor
+    func testAHeldSendReadsNotSentOnTheRow() throws {
+        let content = ScheduledMailContent.send(ScheduledSendPayload(draftID: "drf_a", to: ["a@x.test"], subject: "S"))
+        let job = ScheduledMailJob(jobID: "1", dueAt: Date(timeIntervalSince1970: 1_800_000_000), content: content,
+                                   state: "failed", lastError: "Plainpost Sync was paused.")
+        let problem = try XCTUnwrap(ScheduledMailModel.sendOutcomes([job])[DraftID("drf_a")]?.problem)
+        XCTAssertEqual(problem, .notSent(reason: "Plainpost Sync was paused."))
+        XCTAssertEqual("\(problem.title). \(problem.detail)", "Not sent. Plainpost Sync was paused.")
+        XCTAssertTrue(problem.offersSendNow)
+    }
+}
+
+/// The banner's Erase on iPhone: it sets `.confirming`, pushes Settings, and the real section's
+/// dialog is what a person sees. Going back or closing the dialog leaves nothing confirming.
+final class PlainpostSyncBannerEraseHostedTests: XCTestCase {
+    @MainActor
+    private final class Route: ObservableObject { @Published var path: [Int] = [] }
+
+    private struct Shell: View {
+        @ObservedObject var route: Route
+        let sync: PlainpostSyncModel
+
+        var body: some View {
+            NavigationStack(path: $route.path) {
+                Text("Mail").navigationDestination(for: Int.self) { _ in
+                    Form { PlainpostSyncSettingsPanel(sync: sync, nodeAccounts: [], nodeFeatures: nil) }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func spin(until done: () -> Bool, _ seconds: TimeInterval = 8) {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+
+    @MainActor
+    private func presented(over root: UIViewController) -> UIViewController? {
+        var found = root.presentedViewController
+        for child in root.children where found == nil { found = presented(over: child) }
+        return found
+    }
+
+    @MainActor
+    func testTheBannersEraseShowsTheDialogAndNothingStaysConfirming() throws {
+        let sync = PlainpostSyncTurnOnPreview.makeModel(stepDelay: .zero, platform: .ios, turnOnOffered: true)
+        let route = Route()
+        sync.openSettings = { route.path = [1] }
+        let hosting = UIHostingController(rootView: Shell(route: route, sync: sync))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = hosting
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        spin(until: { false }, 0.3)
+
+        sync.eraseFromBanner()
+        XCTAssertEqual(sync.settingsModel().erase, .confirming)
+        spin { presented(over: hosting) != nil }
+        let dialog = try XCTUnwrap(presented(over: hosting), "the dialog appears on arriving at Settings")
+
+        // The dialog's own Cancel.
+        let alert = try XCTUnwrap(dialog as? UIAlertController, "\(type(of: dialog))")
+        XCTAssertEqual(alert.title, PlainpostSyncCopy.eraseTitle)
+        let cancel = try XCTUnwrap(alert.actions.first { $0.style == .cancel })
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let handler = unsafeBitCast(cancel.value(forKey: "handler") as AnyObject, to: Handler.self)
+        alert.dismiss(animated: false) { handler(cancel) }
+        spin { presented(over: hosting) == nil && sync.settingsModel().erase == .idle }
+        XCTAssertNil(presented(over: hosting))
+        XCTAssertEqual(sync.settingsModel().erase, .idle, "Cancel leaves nothing confirming")
+
+        // Arrived, then back out of Settings: a later visit must not open an erase nobody asked for.
+        sync.eraseFromBanner()
+        spin(until: { false }, 0.1)
+        route.path = []
+        spin { sync.settingsModel().erase == .idle }
+        XCTAssertEqual(sync.settingsModel().erase, .idle, "leaving Settings leaves nothing confirming")
+        // iOS keeps a dialog already up when its page is taken away. Its Erase then does nothing.
+        var finished = false
+        let task = sync.settingsModel().requestErase()
+        Task { await task.value; finished = true }
+        spin { finished }
+        XCTAssertEqual(sync.settingsModel().erase, .idle)
+        presented(over: hosting)?.dismiss(animated: false)
+    }
+}
+
+final class ReaderFitToWidthTests: XCTestCase {
+    /// A wide email that loads before the reader has its final width (no width yet, or a
+    /// wider one mid-transition) is fitted to the width it ends up with, nothing cut off.
+    @MainActor
+    func testAWideEmailRefitsWhenTheReaderWidthChangesAfterLoading() async throws {
+        let html = "<table width=\"600\"><tr><td style=\"height:600px\">Wide newsletter</td></tr></table>"
+        for initialWidth: CGFloat in [0, 1, 700] {
+            let width = ReaderFitWidth(initialWidth)
+            let hosting = UIHostingController(rootView: ReaderFitHost(html: html, width: width))
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = hosting
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+
+            func webView(in view: UIView) -> WKWebView? {
+                (view as? WKWebView) ?? view.subviews.lazy.compactMap(webView(in:)).first
+            }
+            var loaded: WKWebView?
+            for _ in 0..<100 where loaded == nil {
+                try await Task.sleep(for: .milliseconds(100))
+                guard let candidate = webView(in: hosting.view),
+                      (try? await candidate.evaluateJavaScript("document.readyState === 'complete' && document.querySelector('table') !== null") as? Bool) == true else { continue }
+                loaded = candidate
+            }
+            let reader = try XCTUnwrap(loaded, "the message never loaded")
+            try await Task.sleep(for: .milliseconds(300))
+
+            width.value = 390
+            try await Task.sleep(for: .milliseconds(800))
+            let fitted = try await reader.evaluateJavaScript(
+                "document.querySelector('table').getBoundingClientRect().right <= window.innerWidth + 1"
+            ) as? Bool
+            let detail = try await reader.evaluateJavaScript(
+                "JSON.stringify({inner: window.innerWidth, right: document.querySelector('table').getBoundingClientRect().right, fit: document.body.style.transform})"
+            ) as? String
+            XCTAssertEqual(fitted, true, "loaded at width \(initialWidth): \(detail ?? "")")
+            XCTAssertLessThan(width.height, 600, "loaded at width \(initialWidth): the reported height is the scaled email's")
+        }
+    }
+}
+
+/// Answers like the device Keychain before first unlock while `isLocked` is set.
+private final class LockableAccountSecretStore: AccountSecretStoring, @unchecked Sendable {
+    private let backing = InMemoryAccountSecretStore()
+    var isLocked = false
+    func load(_ key: AccountSecretKey) throws -> AccountSecretRecord? {
+        if isLocked { throw AccountRuntimeError.secretUnavailable }
+        return try backing.load(key)
+    }
+    func replace(_ value: Data, key: AccountSecretKey, attributes: AccountSecretAttributes) throws {
+        if isLocked { throw AccountRuntimeError.secretUnavailable }
+        try backing.replace(value, key: key, attributes: attributes)
+    }
+    func compareAndSwap(expected: Data?, replacement: Data, key: AccountSecretKey, attributes: AccountSecretAttributes) throws -> Bool {
+        if isLocked { throw AccountRuntimeError.secretUnavailable }
+        return try backing.compareAndSwap(expected: expected, replacement: replacement, key: key, attributes: attributes)
+    }
+    func delete(_ key: AccountSecretKey) throws {
+        if isLocked { throw AccountRuntimeError.secretUnavailable }
+        try backing.delete(key)
+    }
+}
+
+/// A Sync Node account next to a Direct one on the iPhone: read state shows at once and an
+/// HTML-only newsletter translates, as the Direct account's mail does.
+@MainActor
+final class SyncNodeAccountReadAndTranslateTests: XCTestCase {
+    /// A device Sync Node whose answer to each change waits until `answer` is called.
+    private actor HeldNodeMail: DeviceNodeMailBridging {
+        private(set) var performed: [MailIntentKind] = []
+        private var outcome: DeviceNodeMailOutcome = .confirmed
+        private var waiter: CheckedContinuation<Void, Never>?
+        private var holds = false
+
+        func hold() { holds = true }
+        func setOutcome(_ outcome: DeviceNodeMailOutcome) { self.outcome = outcome }
+        func answer() { holds = false; waiter?.resume(); waiter = nil }
+
+        func start() async {}
+        func stop() async {}
+        func wake() async {}
+        func perform(_ kind: MailIntentKind, messageID: MessageID, folder: String?) async throws -> DeviceNodeMailOutcome {
+            performed.append(kind)
+            if holds { await withCheckedContinuation { waiter = $0 } }
+            return outcome
+        }
+        func saveDraft(_ draft: Draft) async throws -> DeviceNodeMailOutcome { outcome }
+        func send(_ draft: Draft) async throws -> DeviceNodeMailOutcome { outcome }
+        func downloadCompleteHistory(for accountID: AccountID) async throws {}
+        func accountStates() async -> [AccountID: DeviceNodeAccountState] { [:] }
+    }
+
+    private static let html = """
+        <html><head><style>body{margin:0}</style></head><body><table width="600">
+        \(String(repeating: "<tr><td><img src=\"https://img.example.com/schuh.jpg\"><h2>Neue Sneaker für den Herbst</h2><p>Entdecke jetzt die neuesten Modelle und sichere dir zehn Prozent Rabatt.</p></td></tr>", count: 60))
+        </table></body></html>
+        """
+
+    private func fixture() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("node-read-\(UUID().uuidString).sqlite")
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        for (id, kind) in [("acc_direct", AccountMailSourceKind.direct), ("acc_node", .nodeBacked)] {
+            let account = Account(id: AccountID(id), displayName: id, email: EmailAddress("\(id)@example.com"),
+                                  imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+            let source = try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
+                                               logicalMailboxID: nil, providerIdentity: nil, generation: 1)
+            try store.cacheAccountSetup(
+                account: account,
+                inbox: Mailbox(id: MailboxID("mb_\(id)"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
+                source: source
+            )
+            // An HTML-only newsletter: no text part.
+            _ = try store.commitIncomingMessage(
+                MessageSummary(id: MessageID("msg_\(id)"), threadID: ThreadID("thr_\(id)"),
+                               from: EmailAddress("club@example.com"), subject: "Ochsner Shoes Club",
+                               preview: "Neue Sneaker für den Herbst", smartCategory: .newsletter, labels: [],
+                               isSeen: false, mailboxPath: "INBOX", isDeleted: false, body: "", bodyHTML: Self.html,
+                               sentAt: Date(timeIntervalSince1970: 1_800_000_000)),
+                metadata: IncomingMessageSearchMetadata(to: [account.email], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                accountID: account.id, mailboxPath: "INBOX", uidValidity: 1, uid: 1, notificationEligible: false
+            )
+            if kind == .nodeBacked {
+                // Moved to Sync Node, as an attach does.
+                _ = try store.replaceMailSource(source.nodeBacked(
+                    nodeID: "00112233-4455-6677-8899-aabbccddeeff",
+                    logicalMailboxID: String(repeating: "A", count: 43),
+                    providerIdentity: account.email.rawValue
+                ), expectedGeneration: source.generation)
+            }
+        }
+        return url
+    }
+
+    private func runtime(_ url: URL, _ bridge: HeldNodeMail) throws -> PlainpostAppRuntime {
+        try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(
+                databaseURL: url,
+                // A test double for the bridge: the Node writes go through the store's DEBUG-only Swift
+                // writer (the app's runtime gets the bridge's core writer, R4-F4).
+                runtimeDependencies: IOSLocalMailRuntimeDependencies(
+                    credentials: InMemoryCredentialVault(), deviceNodeMail: bridge, nodeMailWriter: { $0 }
+                )
+            ),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+    }
+
+    /// Opening a Sync Node message is the person's `mail.mark_read` on the phone's writer core (which shows it read at
+    /// once and holds it in its journal until the Node takes it), never a change through the device's Node session: a
+    /// Node this iPhone has no session for alerted "Unable to mark as read" on every open. This runtime has no core,
+    /// so the open fails as "Mail can't start" does, and nothing reaches the Node session.
+    func testOpeningASyncNodeMessageGoesToTheCoreNotTheNodeSession() async throws {
+        let url = try fixture()
+        let bridge = HeldNodeMail()
+        let runtime = try runtime(url, bridge)
+        defer { Task { await runtime.shutdown() } }
+        _ = await runtime.makeInboxSelectionViewModelAsync(selectedMessageID: nil)
+
+        do {
+            try await runtime.openOwnedDirectMessage(MessageID("msg_acc_node"))
+            XCTFail("opened without a core")
+        } catch {
+            // "Mail can't start" (`LocalOperationRuntime.mailRunsInCore`), in its own words.
+            XCTAssertNotNil(error as? PlainpostError, "\(error)")
+            XCTAssertNotEqual(MailSessionLog.readFailureMessage(for: error), "Plainpost couldn’t mark this message as read.")
+        }
+        let performed = await bridge.performed
+        XCTAssertEqual(performed, [], "the open never goes through the device's Node session")
+    }
+
+    func testARefusedReadOnASyncNodeMessageShowsItUnreadAgain() async throws {
+        let url = try fixture()
+        let bridge = HeldNodeMail()
+        await bridge.setOutcome(.failed("Your server refused this change."))
+        let runtime = try runtime(url, bridge)
+        defer { Task { await runtime.shutdown() } }
+        _ = await runtime.makeInboxSelectionViewModelAsync(selectedMessageID: nil)
+        let outcome = await runtime.makeInboxMailActionViewModel().perform(.markRead, messageID: "msg_acc_node")
+        guard case .failed = outcome else { return XCTFail("\(outcome)") }
+        let store = try SQLiteMailStore(path: url.path)
+        XCTAssertEqual(try store.messageSummary(id: MessageID("msg_acc_node"))?.isSeen, false)
+        XCTAssertNil(try store.desiredSeenState(messageID: MessageID("msg_acc_node")))
+    }
+
+    func testASyncNodeNewsletterTranslatesLikeADirectOne() async throws {
+        let url = try fixture()
+        let previous = ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_AI_PROVIDER"]
+        setenv("PLAINPOST_UI_TEST_AI_PROVIDER", "deterministic", 1)
+        defer {
+            if let previous { setenv("PLAINPOST_UI_TEST_AI_PROVIDER", previous, 1) } else { unsetenv("PLAINPOST_UI_TEST_AI_PROVIDER") }
+        }
+        let runtime = try runtime(url, HeldNodeMail())
+        defer { Task { await runtime.shutdown() } }
+        let service = runtime.makeThreadTranslationService()
+        for id in ["msg_acc_direct", "msg_acc_node"] {
+            let start = Date()
+            do {
+                let result = try await service.translate(messageID: MessageID(id), targetLanguageID: "en", targetLanguageName: "English")
+                XCTAssertTrue(result.isComplete, id)
+            } catch {
+                XCTFail("\(id) after \(Date().timeIntervalSince(start))s: \(error)")
+                continue
+            }
+            XCTAssertLessThan(Date().timeIntervalSince(start), 10, id)
+            XCTAssertNotNil(try service.cachedTranslation(messageID: MessageID(id), targetLanguageID: "en"), id)
+        }
+    }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Bool
+    init(_ value: Bool) { stored = value }
+    var value: Bool {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// "Badge doesn't update after I read mail or delete what was unread": only a Sync Node push
+/// ever set the iPhone's badge. The app's badge reader over its own database follows reading
+/// and moving unread inbox mail, with a windowed Sync Node account counting the Node's unread
+/// conversations (its Inbox scrolls to all of them).
+@MainActor
+final class MobileAppIconBadgeTests: XCTestCase {
+    private let actor = PlainpostCore.Actor(id: "local-user", kind: .user, displayName: "Local User", permissions: .guiUser)
+
+    func testTheBadgeFollowsReadingAndMovingUnreadInboxMail() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = IOSLocalDatabaseProtection.databaseURL(in: directory)
+        try IOSLocalDatabaseProtection.prepare(url: url)
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let direct = Account(id: AccountID("badge-direct"), displayName: "Personal", email: EmailAddress("a@example.test"), imapHost: "imap.example.test", smtpHost: "smtp.example.test")
+        let node = Account(id: AccountID("badge-node"), displayName: "Purelymail", email: EmailAddress("p@example.test"), imapHost: "imap.example.test", smtpHost: "smtp.example.test")
+        for account in [direct, node] {
+            try store.cacheAccountSetup(
+                account: account,
+                inbox: Mailbox(id: MailboxID("\(account.id.rawValue)-inbox"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
+                source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1)
+            )
+        }
+        for (uid, seed) in [(direct, "badge_direct_1"), (direct, "badge_direct_2"), (node, "badge_node_1")].enumerated() {
+            _ = try store.commitIncomingMessage(
+                MessageSummary(id: MessageID(seed.1), threadID: ThreadID("thr_\(seed.1)"), from: EmailAddress("sender@example.test"),
+                               subject: "Hello", preview: "Hello", smartCategory: .personal, sentAt: Date(timeIntervalSince1970: Double(uid))),
+                metadata: IncomingMessageSearchMetadata(to: [seed.0.email], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                accountID: seed.0.id, mailboxPath: "INBOX", uidValidity: 1, uid: uid + 1, notificationEligible: false
+            )
+        }
+        let nodeID = "a5be1f45-6473-4d29-bc58-18b63f13b1ea"
+        let logicalMailboxID = String(repeating: "A", count: 43)
+        let nodeSource = try store.mailSource(accountID: node.id)
+        try store.replaceMailSource(nodeSource.nodeBacked(nodeID: nodeID, logicalMailboxID: logicalMailboxID, providerIdentity: node.email.rawValue),
+                                    expectedGeneration: nodeSource.generation)
+        // The phone keeps 1 of the 40 unread inbox messages (30 conversations) the Node counts.
+        try store.saveNodeMirrorUnreadCounts([NodeMirrorUnreadCount(mailboxPath: "INBOX", unread: 40, inbox: true, conversations: 30)],
+                                             scope: NodeMirrorScope(accountID: node.id, nodeID: nodeID, logicalMailboxID: logicalMailboxID))
+
+        let reader = MobileAppIconBadgeCount(databaseURL: url)
+        var set: [Int] = []
+        let controller = AppIconBadgeController(count: { reader.read() }, isAuthorized: { true }, setBadge: { set.append($0); return true })
+        await controller.refresh()
+        // Read here before the Node confirms, then archived.
+        _ = try store.markSeen(MessageID("badge_node_1"), seen: true, actor: actor, schedulesDirectFlag: false)
+        await controller.refresh()
+        _ = try store.moveMessage(MessageID("badge_direct_1"), toMailboxPath: "Archive", actor: actor)
+        await controller.refresh()
+        await controller.refresh()
+
+        // Every Inbox's unread conversations, as the Inbox lists them now that it scrolls to all of
+        // the mail: 2 Direct and the Node's 30, then one read here, then one archived.
+        XCTAssertEqual(set, [32, 31, 30])
+    }
+
+    func testNoDatabaseYetReadsNoCount() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertNil(MobileAppIconBadgeCount(databaseURL: IOSLocalDatabaseProtection.databaseURL(in: directory)).read())
+    }
+}
+
+
+final class MobileAttachmentStagingTests: XCTestCase {
+    func testACameraPhotoAttachesAsAJPEGNamedForWhenItWasTaken() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
+        }
+        var components = DateComponents()
+        (components.year, components.month, components.day) = (2026, 10, 23)
+        (components.hour, components.minute, components.second) = (14, 5, 9)
+        let date = try XCTUnwrap(Calendar.current.date(from: components))
+
+        let url = try MobileAttachmentStaging.photo(image, takenAt: date)
+        let attachment = try AttachmentImport.attachment(from: url)
+        MobileAttachmentStaging.remove([url])
+
+        XCTAssertEqual(attachment.filename, "Photo 2026-10-23 at 14.05.09.jpg")
+        XCTAssertEqual(attachment.mimeType, "image/jpeg")
+        XCTAssertFalse(attachment.data.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
+    }
+
+    func testCopiesKeepTheirNameInSeparateFolders() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("IMG_0001.jpeg")
+        try Data("x".utf8).write(to: source)
+        addTeardownBlock { try? FileManager.default.removeItem(at: source) }
+
+        let first = try MobileAttachmentStaging.copy(source)
+        let second = try MobileAttachmentStaging.copy(source)
+        addTeardownBlock { MobileAttachmentStaging.remove([first, second]) }
+
+        XCTAssertEqual(first.lastPathComponent, "IMG_0001.jpeg")
+        XCTAssertEqual(second.lastPathComponent, "IMG_0001.jpeg")
+        XCTAssertNotEqual(first, second)
+    }
+}
+
+/// The iPhone body editor's Undo (shake, the keyboard's undo, ⌘Z) after the composer replaces
+/// the body wholesale: a template or kept AI text is one step Undo takes back; nothing can be
+/// undone while AI ghost text shows; another draft starts the history afresh.
+@MainActor
+final class ComposeEditorUndoHostedTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() {
+        windows.forEach { $0.isHidden = true }
+        windows.removeAll()
+        super.tearDown()
+    }
+
+    func testATemplateIsOneUndoableStep() throws {
+        let (composer, controller, textView) = makeEditor()
+        type("Hello", into: textView)
+        XCTAssertEqual(composer.bodyMarkdown, "Hello")
+
+        composer.applyTemplate(MailTemplate(id: "tpl_thanks", name: "Thanks", bodyMarkdown: "Thanks!",
+                                            createdAt: Date(timeIntervalSince1970: 0)))
+        controller.sync()
+        XCTAssertTrue(textView.text.contains("Thanks!"))
+        endEvent()
+
+        let undo = try XCTUnwrap(textView.undoManager)
+        XCTAssertTrue(undo.canUndo)
+        undo.undo()
+        XCTAssertEqual(textView.text, "Hello", "one Undo takes the template back, and only it")
+        XCTAssertEqual(composer.bodyMarkdown, "Hello")
+    }
+
+    func testKeepingAIGhostTextIsOneUndoableStepAndUndoIsOffWhileItShows() throws {
+        let (composer, controller, textView) = makeEditor()
+        type("Draft", into: textView)
+        let proposed = "Draft, finished by AI."
+        composer.body.ghost = ComposeGhost(source: "Draft", proposed: proposed, range: NSRange(location: 5, length: 17),
+                                           selectionAfterKeep: nil, keptMessage: "Finished")
+        controller.sync()
+        XCTAssertEqual(textView.text, proposed)
+        XCTAssertNil(textView.undoManager, "no Undo while the ghost shows")
+
+        composer.body.ghost = nil
+        XCTAssertTrue(composer.applyAIDraftBody(proposed))
+        controller.sync()
+        endEvent()
+        XCTAssertEqual(textView.text, proposed)
+        let undo = try XCTUnwrap(textView.undoManager)
+        undo.undo()
+        XCTAssertEqual(textView.text, "Draft", "Undo takes the AI's text back in one step")
+        XCTAssertEqual(composer.bodyMarkdown, "Draft")
+    }
+
+    func testAnotherDraftStartsTheHistoryAfresh() throws {
+        let (composer, controller, textView) = makeEditor()
+        type("Typed into the first draft", into: textView)
+        composer.restore(from: ComposerRestoreSnapshot(
+            to: "", cc: "", bcc: "", subject: "", bodyMarkdown: "Another draft", presentationMode: .newMessage,
+            replyContext: nil, includesQuotedHistory: true))
+        controller.sync()
+        XCTAssertEqual(textView.text, "Another draft")
+        XCTAssertEqual(textView.undoManager?.canUndo, false, "nothing recorded against the old text can be undone")
+    }
+
+    private func makeEditor() -> (ComposerViewModel, ComposeEditorController, ComposeUITextView) {
+        let composer = ComposerViewModel.preview()
+        composer.prepareNewMessage()
+        composer.bodyMarkdown = ""
+        let controller = ComposeEditorController()
+        let textView = ComposeUITextView(usingTextLayoutManager: true)
+        textView.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        let host = UIViewController()
+        host.view.addSubview(textView)
+        window.rootViewController = host
+        window.isHidden = false
+        windows.append(window)
+        controller.attach(textView, composer: composer)
+        XCTAssertTrue(textView.becomeFirstResponder())
+        return (composer, controller, textView)
+    }
+
+    /// Typing, as the keyboard does it: through the text view, which records Undo.
+    private func type(_ text: String, into textView: UITextView) {
+        for character in text { textView.insertText(String(character)) }
+        endEvent()
+    }
+
+    /// Ends the current event, as the run loop does between key presses and taps: the undo
+    /// manager closes its group for it.
+    private func endEvent() {
+        RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+}
+
+/// Compose's hardware-keyboard shortcuts on the real iPhone/iPad compose sheet: the hidden
+/// buttons are key commands iPadOS lists by name in the ⌘-hold overlay, and running them sends
+/// (⌘↩) or reveals Bcc and moves to it (⇧⌘B). XCUITest can't press them: UI tests run with the
+/// software keyboard, which types a synthesized ⇧⌘B as "b", so the key commands are run here.
+@MainActor
+final class ComposeKeyboardShortcutsHostedTests: XCTestCase {
+    private var windows: [UIWindow] = []
+
+    override func tearDown() {
+        windows.forEach { $0.isHidden = true }
+        windows.removeAll()
+        super.tearDown()
+    }
+
+    func testTheShortcutsAreListedOnlyForWhatCanBeDone() throws {
+        let (host, _, _) = makeSheet()
+        let commands = keyCommands(in: host)
+        func title(_ input: String, _ flags: UIKeyModifierFlags) -> String? {
+            commands.first { $0.input == input && $0.modifierFlags == flags }.map { $0.discoverabilityTitle ?? $0.title }
+        }
+        XCTAssertEqual(title("\r", .command), "Send")
+        XCTAssertEqual(title("b", [.command, .shift]), "Add Bcc")
+        XCTAssertEqual(title("c", [.command, .shift]), "Add Cc")
+        XCTAssertEqual(title("a", [.command, .shift]), "Attach Files")
+        XCTAssertEqual(title("k", .command), "Compose Commands")
+        XCTAssertEqual(title(UIKeyCommand.inputEscape, []), "Close")
+        XCTAssertNil(title("l", [.command, .shift]), "no Send Later without your own server")
+        XCTAssertNil(title("h", [.command, .shift]), "no Remind Me without your own server")
+        XCTAssertNil(title("f", [.command, .shift]), "no Change From with one account")
+        XCTAssertNil(title("j", .command), "no AI when AI is off")
+        XCTAssertNil(title(";", .command), "no snippets without templates")
+    }
+
+    func testCommandReturnSends() throws {
+        let (host, composer, scheduler) = makeSheet()
+        try run("\r", .command, in: host)
+        XCTAssertTrue(waitUntil { scheduler.drafts.count == 1 }, "⌘↩ sent")
+        XCTAssertEqual(scheduler.drafts.first?.to.map(\.rawValue), ["ada@example.test"])
+        XCTAssertTrue(composer.isSendScheduled)
+    }
+
+    /// ⇧⌘B runs Add Bcc (the sheet then shows Bcc and moves to it, as the palette's Add Bcc
+    /// does). A test window doesn't build SwiftUI's text fields until one is edited, so the
+    /// command is checked at the shortcut layer the sheet uses.
+    func testShiftCommandBRunsAddBcc() throws {
+        var ran: [String] = []
+        let shortcuts = ComposeKeyboardShortcuts(
+            available: [.addBcc, .addCc], canSend: false,
+            run: { ran.append($0.rawValue) }, send: { ran.append("send") },
+            togglePalette: { ran.append("palette") }, escape: { ran.append("escape") }
+        )
+        let host = UIHostingController(rootView: Color.clear.background { shortcuts })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        windows.append(window)
+        _ = waitUntil(timeout: 0.5) { false }
+        try run("b", [.command, .shift], in: host)
+        XCTAssertTrue(waitUntil { ran == ["addBcc"] }, "ran \(ran)")
+    }
+
+    // MARK: Helpers
+
+    private func makeSheet() -> (UIViewController, ComposerViewModel, RecordingSendScheduler) {
+        let scheduler = RecordingSendScheduler()
+        let composer = ComposerViewModel(
+            composer: OneDraftHandler(), sendScheduler: scheduler,
+            to: "ada@example.test", subject: "Plans", bodyPlain: "See you there")
+        let sheet = MobileComposeSheet(
+            composer: composer, suggestions: RecipientSuggestionProvider(contacts: nil, history: { .empty }),
+            fromAddress: nil, aiMenu: ComposeAIMenuModel(composer: composer, services: .unavailable),
+            readOnlyReason: nil, banner: nil, close: {}
+        )
+        let host = UIHostingController(rootView: sheet)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        windows.append(window)
+        _ = waitUntil(timeout: 1) { false }
+        return (host, composer, scheduler)
+    }
+
+    private func run(_ input: String, _ flags: UIKeyModifierFlags, in host: UIViewController) throws {
+        let command = try XCTUnwrap(keyCommands(in: host).first { $0.input == input && $0.modifierFlags == flags })
+        let action = try XCTUnwrap(command.action)
+        let target = host.target(forAction: action, withSender: command)
+        XCTAssertTrue(UIApplication.shared.sendAction(action, to: target, from: command, for: nil))
+    }
+
+    /// Every key command in the hosting controller's views and up its responder chain.
+    private func keyCommands(in host: UIViewController) -> [UIKeyCommand] {
+        var found: [UIKeyCommand] = []
+        var stack: [UIView] = [host.view]
+        while let view = stack.popLast() {
+            found += view.keyCommands ?? []
+            stack += view.subviews
+        }
+        var responder: UIResponder? = host
+        while let current = responder {
+            found += current.keyCommands ?? []
+            responder = current.next
+        }
+        return found
+    }
+
+    private func waitUntil(timeout: TimeInterval = 3, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        return condition()
+    }
+}
+
+/// The responder that has the keyboard, found by sending an action to the first responder.
+private enum KeyboardFocusProbe {
+    @MainActor static func current() -> UIResponder? {
+        UIResponder.probedFirstResponder = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.probeFirstResponder), to: nil, from: nil, for: nil)
+        return UIResponder.probedFirstResponder
+    }
+}
+
+private extension UIResponder {
+    @MainActor static weak var probedFirstResponder: UIResponder?
+    @objc func probeFirstResponder() { UIResponder.probedFirstResponder = self }
+}
+
+private final class RecordingSendScheduler: ComposerSendScheduling {
+    var isSendPending = false
+    private(set) var drafts: [Draft] = []
+
+    func schedule(draft: Draft, restoring snapshot: ComposerRestoreSnapshot) -> Bool {
+        drafts.append(draft)
+        return true
+    }
+}
+
+private struct OneDraftHandler: ComposerHandling {
+    func saveDraft(input: ComposerDraftInput) throws -> Draft {
+        try ComposerDraftBuilder.makeDraft(
+            input: input, id: DraftID("drf_keyboard"), accountID: AccountID("acc"), from: EmailAddress("me@example.test"),
+            actor: Actor(id: "local-user", kind: .user, displayName: "Local User", permissions: .guiUser))
+    }
+}
+
+/// P2-5: an Outlook move on iPhone signs in against the Node's own client, and the checklist row
+/// follows.
+@MainActor
+final class PlainpostOutlookMoveTests: XCTestCase {
+    private let nodeClient = "5b0e8c1a-1f4e-4c9e-9a59-0d3f1f6a7b21"
+    private let appClient = MicrosoftOAuthPublicClient(
+        clientID: "00000000-0000-0000-0000-000000000000", redirectURI: "msauth.plainpost-test://auth",
+        registeredSchemes: ["msauth.plainpost-test"], supportsPersonalAccounts: true)
+
+    func testTheSignInUsesTheNodesClientAndScopesWithThisAppsRedirect() async throws {
+        let session = IOSMailOAuthSession { url, scheme in
+            XCTAssertEqual(scheme, "msauth.plainpost-test")
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            func value(_ name: String) -> String? { query.first { $0.name == name }?.value }
+            XCTAssertEqual(value("client_id"), self.nodeClient)
+            XCTAssertEqual(value("scope"), NodeSyncMicrosoftProviderCapabilities.consentScopes.joined(separator: " "))
+            XCTAssertEqual(value("login_hint"), "ada@contoso.example")
+            return URL(string: "msauth.plainpost-test://auth?state=\(try XCTUnwrap(value("state")))&code=opaque-code")!
+        }
+        let code = try await IOSNodeMicrosoftSignIn(session: session, appClient: appClient).authorize(
+            clientID: nodeClient, loginHint: "ada@contoso.example", scopes: NodeSyncMicrosoftProviderCapabilities.consentScopes)
+        XCTAssertEqual(code.code, "opaque-code")
+        XCTAssertEqual(code.redirectURI, "msauth.plainpost-test://auth")
+        XCTAssertNoThrow(try NodeSyncMicrosoftAuthorizeRequest(
+            authorizationCode: code.code, codeVerifier: code.verifier, expectedProviderIdentity: "ada@contoso.example",
+            logicalMailboxID: LogicalMailboxID(rawValue: Data(repeating: 7, count: 32))!, redirectURI: code.redirectURI))
+    }
+
+    func testABlockedConsentIsTheOrganizationsApproval() async throws {
+        let session = IOSMailOAuthSession { url, _ in
+            let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            let state = try XCTUnwrap(query.first { $0.name == "state" }?.value)
+            return URL(string: "msauth.plainpost-test://auth?state=\(state)&error=consent_required&error_description=AADSTS65001")!
+        }
+        do {
+            _ = try await IOSNodeMicrosoftSignIn(session: session, appClient: appClient).authorize(
+                clientID: nodeClient, loginHint: "ada@contoso.example", scopes: NodeSyncMicrosoftProviderCapabilities.consentScopes)
+            XCTFail("a blocked consent returned a code")
+        } catch {
+            XCTAssertEqual(error as? MicrosoftConsentBlocked, MicrosoftConsentBlocked(tenant: nil))
+        }
+    }
+
+    func testTheChecklistRowMovesAndAsksTheAdminWhenBlocked() async throws {
+        let outlook = SyncNodeAccountMoveModel.Account(id: AccountID("oli"), email: "oli@contoso.example", kind: .outlook)
+        var answer = SyncNodeAccountMoveModel.Outcome.adminConsentRequired(tenant: "contoso.example", clientID: nodeClient)
+        let moves = SyncNodeAccountMoveModel { _ in answer }
+        moves.refresh(directAccounts: [outlook])
+        let model = PlainpostSyncChecklistModel(moves: moves, connectCalendar: nil, journal: PlainpostOutlookMoveJournal())
+        XCTAssertEqual(model.rows.first?.isEnabled, true)
+        await model.connectSelected()
+        guard case let .needsAdminConsent(link)? = model.rows.first?.state else { return XCTFail("\(String(describing: model.rows.first?.state))") }
+        XCTAssertEqual(link.absoluteString, "https://login.microsoftonline.com/contoso.example/adminconsent?client_id=\(nodeClient)")
+        answer = .moved
+        await model.connectSelected()
+        XCTAssertEqual(model.rows.first?.state, .connected)
+    }
+}
+
+private final class PlainpostOutlookMoveJournal: PlainpostSyncJournalStoring, @unchecked Sendable {
+    private var value = PlainpostSyncJournal()
+    func load() -> PlainpostSyncJournal { value }
+    func save(_ journal: PlainpostSyncJournal) { value = journal }
+}
+
+/// P2-13: the warning email's Settings rows and form lay out on iPhone, in each state, and the model
+/// reaches the code step through a stand-in Central. Sent nowhere.
+@MainActor
+final class PlainpostSyncWarningEmailIOSTests: XCTestCase {
+    private final class Central: HostedCentralServing, @unchecked Sendable {
+        var email: HostedEmail?
+        init(email: HostedEmail?) { self.email = email }
+        func beginAppleSignIn(platform: AccountPlatform) async throws -> HostedSessionChallenge { throw HostedCentralError.untrusted }
+        func finishAppleSignIn(challengeID: String, identityToken: String) async throws -> HostedSession { throw HostedCentralError.untrusted }
+        func hasSession() async -> Bool { true }
+        func session() async throws -> HostedSession { throw HostedCentralError.untrusted }
+        func status() async throws -> HostedStatus { HostedStatus(account: .trial, entitlements: [], tenant: nil, trialEndsAt: nil, renewsAt: nil, email: email) }
+        func redeemInvite(_ code: String) async throws -> HostedStatus { throw HostedCentralError.untrusted }
+        func createTenant(clientRequestID: UUID) async throws -> HostedTenant { throw HostedCentralError.untrusted }
+        func tenant(id: String) async throws -> HostedTenant { throw HostedCentralError.untrusted }
+        func eraseTenant(id: String, eraseAuthorization: Data?, deletionOrder: NodeSignedDocumentV1?) async throws -> HostedTenant { throw HostedCentralError.untrusted }
+        func accessAudit(tenantID: String) async throws -> HostedAccessAudit { throw HostedCentralError.untrusted }
+        func startOver(tenantID: String) async throws -> HostedTenant { throw HostedCentralError.untrusted }
+        func signOut() async {}
+        func beginEmail(address: String) async throws -> HostedEmail { HostedEmail(state: .pending, address: nil, pendingAddress: address) }
+    }
+
+    private func hosted(_ model: PlainpostSyncWarningEmailModel) -> CGSize {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let controller = UIHostingController(rootView: List { PlainpostSyncWarningEmailRows(model: model) })
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        defer { window.isHidden = true }
+        return controller.view.bounds.size
+    }
+
+    func testEveryStateLaysOutAndTheFlowReachesTheCode() async {
+        for email in [HostedEmail(state: .none, address: nil, pendingAddress: nil),
+                      HostedEmail(state: .pending, address: nil, pendingAddress: "a@example.test"),
+                      HostedEmail(state: .verified, address: "a@example.test", pendingAddress: nil),
+                      HostedEmail(state: .undeliverable, address: "a@example.test", pendingAddress: nil)] {
+            let central = Central(email: email)
+            let model = PlainpostSyncWarningEmailModel(central: { central }, candidates: { ["a@example.test", "b@example.test"] })
+            await model.load()
+            XCTAssertTrue(model.isOffered)
+            XCTAssertEqual(hosted(model).width, 390)
+        }
+        let central = Central(email: HostedEmail(state: .none, address: nil, pendingAddress: nil))
+        let model = PlainpostSyncWarningEmailModel(central: { central }, candidates: { ["a@example.test"] })
+        await model.load()
+        XCTAssertEqual(model.address, "a@example.test")
+        await model.sendCode()
+        XCTAssertEqual(model.phase, .code)
+        XCTAssertEqual(hosted(model).width, 390)
+    }
+}
+
+/// Hosted Sync P3-4, on iPhone: on or off, with no price and no way to buy (§8.3).
+final class OwnServerNotificationsCopyTests: XCTestCase {
+    func testIPhoneNeverOffersAPurchase() {
+        XCTAssertFalse(PlainpostSyncCopy.ownServerOffersTurnOn(platform: .iPhone, offered: true))
+        XCTAssertEqual(PlainpostSyncCopy.ownServerNotifications(on: true), "Notifications for your own server are on")
+        XCTAssertEqual(PlainpostSyncCopy.ownServerNotifications(on: false), "Notifications for your own server are off")
+    }
+}
+
+/// The iPhone's row, hosted on iOS: a macOS pass proves nothing about a `#if os(iOS)` view.
+@MainActor
+final class MobileMessageRowHostedTests: XCTestCase {
+    private func row(returned: Date? = nil, labels: [String] = [], preview: String = "Good catch, updated.") -> MessageRowModel {
+        MessageRowModel.threadedRows(from: [MailboxListMessage(
+            id: MessageID("m"), threadID: ThreadID("t"), from: EmailAddress("maria@example.test"), subject: "Plan", preview: preview,
+            smartCategory: .personal, labels: labels, sentAt: Date(timeIntervalSince1970: 1_800_000_000), returnedReminderAt: returned
+        )])[0]
+    }
+
+    /// The height at an accessibility size, where the row's lines stack, so anything added shows.
+    private func height(_ row: MessageRowModel, replyDraftKeys: Set<String> = [], autoDraftKeys: Set<String> = []) -> CGFloat {
+        let hosting = UIHostingController(rootView: MobileMessageRow(row: row)
+            .environment(\.mailReplyDraftKeys, replyDraftKeys)
+            .environment(\.mailAutoDraftKeys, autoDraftKeys)
+            .environment(\.dynamicTypeSize, .accessibility3))
+        return hosting.sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
+    }
+
+    /// Done on every platform: the Mac's word used to stop at the Mac.
+    func testArchiveStatusIsDoneOnIOS() {
+        XCTAssertEqual(InboxMailAction.archive.statusMessage, "Done")
+        XCTAssertEqual(MailRemovalPolicy.title(for: .archive), "Done")
+        XCTAssertEqual(PlainpostDestination.archive.title, "Done")
+    }
+
+    func testRowShowsReminderChip() {
+        XCTAssertGreaterThan(height(row(returned: Date())), height(row()), "the Reminder chip shows at every text size")
+    }
+
+    func testRowShowsDraftMarker() {
+        XCTAssertGreaterThan(height(row(), replyDraftKeys: ["t"]), height(row()))
+        XCTAssertGreaterThan(height(row(), autoDraftKeys: ["t"]), height(row()))
+    }
+
+    func testRowShowsLabelChips() {
+        XCTAssertGreaterThan(height(row(labels: ["Work"])), height(row()))
+        XCTAssertEqual(height(row(labels: ["Pinned"])), height(row()), "Pinned is a state, not a label to show")
+    }
+
+    /// A long preview takes at most two lines at the standard size (ed3e3a2ad: previews run to
+    /// two lines; they took one before).
+    func testPreviewIsAtMostTwoLinesAtTheStandardSize() {
+        func height(preview: String) -> CGFloat {
+            let hosting = UIHostingController(rootView: MobileMessageRow(row: row(preview: preview)).environment(\.dynamicTypeSize, .large))
+            return hosting.sizeThatFits(in: CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
+        }
+        let oneLine = height(preview: "Short preview.")
+        let long = height(preview: String(repeating: "A long preview that would wrap. ", count: 8))
+        let longer = height(preview: String(repeating: "A long preview that would wrap. ", count: 16))
+        XCTAssertGreaterThan(long, oneLine, "a long preview runs on to a second line")
+        XCTAssertEqual(long, longer, accuracy: 0.5, "and stops there, however long it is")
+    }
+}
+
+@MainActor
+private final class MidPushReaderModel: ObservableObject {
+    @Published var path: [Int] = []
+    @Published var html: String?
+    @Published var height: CGFloat = 180
+}
+
+/// The iPhone's way into a message: a list pushes the conversation, whose HTML body arrives
+/// whenever it has been read, often while the push is still under way.
+private struct MidPushReaderShell: View {
+    @ObservedObject var model: MidPushReaderModel
+
+    var body: some View {
+        NavigationStack(path: $model.path) {
+            List { Text("Inbox") }
+                .navigationDestination(for: Int.self) { _ in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Delivered: Parcel from Digitec Galaxus AG").font(.title2.bold())
+                            if let html = model.html {
+                                HTMLMessageView(html: html, allowsRemoteContent: false, foldsQuotedHistory: true, contentHeight: $model.height)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: model.height)
+                            } else {
+                                ProgressView().frame(maxWidth: .infinity, minHeight: 120)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+        }
+    }
+}
+
+final class ReaderMidPushFitTests: XCTestCase {
+    /// A wide delivery notice: fixed-width tables around paragraphs, one that doesn't wrap.
+    private static func wideNotice(bodyStyle: String) -> String {
+        """
+        <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+        <html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+        <body style="\(bodyStyle)">
+        <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+        <table width="680" cellpadding="0" cellspacing="0" style="width:680px"><tr><td width="80">&nbsp;</td><td width="600">
+          <table width="600" bgcolor="#FFCC00"><tr><td style="padding:20px;font-size:40px">Your consignment <b>has arrived</b></td></tr></table>
+          <p style="font-size:16px;padding:0 20px">Hello Oleh Vdovenko</p>
+          <p style="font-size:16px;padding:0 20px;white-space:nowrap">We have delivered the following consignment to you.</p>
+          <p style="font-size:16px;height:1200px">Delivered on Tuesday</p>
+        </td></tr></table>
+        </td></tr></table></body></html>
+        """
+    }
+
+    private func webView(in view: UIView) -> WKWebView? {
+        (view as? WKWebView) ?? view.subviews.lazy.compactMap { self.webView(in: $0) }.first
+    }
+
+    /// The page reads 980 px wide while an image's load fits it, then its own width again, with
+    /// no resize event in between (the macOS twin is `HTMLMessageViewTests.fitAtAPassingWidth`).
+    private static let fitAtAPassingWidth = """
+        (() => {
+          const root = document.documentElement;
+          for (const [target, name] of [[window, 'innerWidth'], [root, 'clientWidth']]) {
+            Object.defineProperty(target, name, { get: () => 980, configurable: true });
+          }
+          window.dispatchEvent(new Event('load'));
+          delete window.innerWidth;
+          delete root.clientWidth;
+          return document.body.style.transform === '';
+        })()
+        """
+
+    /// WebKit lays a page out at a passing width (980 px before the view has its size, or a
+    /// moment's zoom) and is back at the reader's width by the next frame, without a resize
+    /// event. A fit taken then (as an image loads) took the scaling off, and Swiss Post's
+    /// delivery notice stayed cut off on the right until it was opened again. Here the page
+    /// reads 980 px wide for the length of one fit.
+    @MainActor
+    func testAFitTakenAtAPassingWidthIsFittedAgainToTheReader() async throws {
+        let model = MidPushReaderModel()
+        model.html = Self.wideNotice(bodyStyle: "width:100% !important;min-width:100%;margin:0")
+        let hosting = UIHostingController(rootView: MidPushReaderShell(model: model))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = hosting
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(300))
+        model.path = [1]
+        try await Task.sleep(for: .milliseconds(1500))
+        let reader = try XCTUnwrap(webView(in: hosting.view), "no reader")
+        let state = """
+            JSON.stringify({width: document.documentElement.clientWidth, fit: document.body.style.transform,
+              right: Math.max(...[...document.querySelectorAll('body *')].map(e => e.getBoundingClientRect().right))})
+            """
+        let fitsReader = "[...document.querySelectorAll('body *')].every(e => e.getBoundingClientRect().right <= document.documentElement.clientWidth + 1)"
+        let before = try await reader.evaluateJavaScript(state) as? String ?? ""
+        let fittedBefore = try await reader.evaluateJavaScript(fitsReader) as? Bool
+        XCTAssertEqual(fittedBefore, true, before)
+
+        let unfitted = try await reader.evaluateJavaScript(Self.fitAtAPassingWidth) as? Bool
+        XCTAssertEqual(unfitted, true, "the fit at 980 px takes the scaling off")
+        try await Task.sleep(for: .milliseconds(500))
+        let after = try await reader.evaluateJavaScript(state) as? String ?? ""
+        let fitted = try await reader.evaluateJavaScript(fitsReader) as? Bool
+        XCTAssertEqual(fitted, true, "before \(before); after \(after)")
+        XCTAssertLessThan(model.height, 1_000, "the reported height is the fitted email's")
+    }
+
+    /// iOS text autosizing enlarged a fitted email's text after the reader had fitted it, at
+    /// a moment no event reports, and text under a sender's -webkit-text-size-adjust ignored
+    /// the fit's scale altogether, so a body that arrived mid-push stayed wider than the reader,
+    /// cut off on the right, until the message was opened again. The email keeps the text sizes
+    /// its sender gave it and is drawn inside the reader.
+    @MainActor
+    func testAnEmailThatArrivesMidPushKeepsItsTextSizesAndFitsTheReader() async throws {
+        for bodyStyle in ["margin:0", "margin:0;-webkit-text-size-adjust:100%"] {
+            for delay in [0, 300] {
+                let html = Self.wideNotice(bodyStyle: bodyStyle)
+                let model = MidPushReaderModel()
+                if delay == 0 { model.html = html }
+                let hosting = UIHostingController(rootView: MidPushReaderShell(model: model))
+                let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first)
+                let window = UIWindow(windowScene: scene)
+                window.rootViewController = hosting
+                window.makeKeyAndVisible()
+                defer { window.isHidden = true }
+                try await Task.sleep(for: .milliseconds(300))
+
+                model.path = [1]
+                if delay > 0 {
+                    try await Task.sleep(for: .milliseconds(delay))
+                    model.html = html
+                }
+                try await Task.sleep(for: .milliseconds(2500))
+                let label = "body \(bodyStyle), arriving \(delay) ms into the push"
+                let reader = try XCTUnwrap(webView(in: hosting.view), "\(label): no reader")
+                let detail = try await reader.evaluateJavaScript("""
+                    JSON.stringify({inner: window.innerWidth, fit: document.body.style.transform,
+                      sizes: [...document.querySelectorAll('[style*="font-size"]')].map(e => e.style.fontSize + '→' + getComputedStyle(e).fontSize),
+                      right: Math.max(...[...document.querySelectorAll('body *')].map(e => e.getBoundingClientRect().right))})
+                    """) as? String ?? ""
+                let keepsSizes = try await reader.evaluateJavaScript(
+                    "[...document.querySelectorAll('[style*=\"font-size\"]')].every(e => getComputedStyle(e).fontSize === e.style.fontSize)"
+                ) as? Bool
+                XCTAssertEqual(keepsSizes, true, "\(label): \(detail)")
+                let fitted = try await reader.evaluateJavaScript(
+                    "[...document.querySelectorAll('body *')].every(e => e.getBoundingClientRect().right <= window.innerWidth + 1)"
+                ) as? Bool
+                XCTAssertEqual(fitted, true, "\(label): \(detail)")
+            }
+        }
+    }
+}
+
+private final class MobileTrustActions: @unchecked Sendable {
+    private let lock = NSLock()
+    private var actions: [CoreNodeTrustSignals.Action] = []
+    var all: [CoreNodeTrustSignals.Action] { lock.withLock { actions } }
+    func add(_ action: CoreNodeTrustSignals.Action) { lock.withLock { actions.append(action) } }
+}
+
+/// A commit event that lands 100 ms after `arm`.
+private final class LateCommit: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at: Date?
+    func arm() { lock.withLock { at = Date().addingTimeInterval(0.1) } }
+    var landed: Bool { lock.withLock { at.map { Date() >= $0 } ?? false } }
+}
+
+/// The core's `AddAccount` on a seeding store (CR-6): `imapVerifier` checks the login, the credentials go into the
+/// vault and the account is seeded as the core's transaction would write it.
+private final class MobileSetupRegistryStandIn: AccountRegistryWriting, @unchecked Sendable {
+    let store: SQLiteMailStore
+    let credentials: any CredentialVault
+    let imapVerifier: AccountSetupIMAPVerifier
+
+    init(store: SQLiteMailStore, credentials: any CredentialVault, imapVerifier: @escaping AccountSetupIMAPVerifier) {
+        self.store = store
+        self.credentials = credentials
+        self.imapVerifier = imapVerifier
+    }
+
+    func addAccount(_ request: CoreAPIV1.AddAccount) async throws -> CoreAPIV1.AccountAdded {
+        let profile = request.profile
+        guard case .password(let password) = request.credentials else { throw PlainpostError.validationFailed("not a password") }
+        _ = try await imapVerifier(profile.servers.imap.host, UInt16(profile.servers.imap.port), profile.username,
+                                   .password(password.imapPassword))
+        let id = AccountID.stableAccountID(email: EmailAddress(profile.email), scope: .personal)
+        try await credentials.store(Data(password.imapPassword.utf8), for: MailCredentialKeys.imapPassword(id))
+        try await credentials.store(Data((password.smtpPassword ?? password.imapPassword).utf8), for: MailCredentialKeys.smtpPassword(id))
+        let account = Account(
+            id: id, displayName: profile.displayName ?? "", email: EmailAddress(profile.email), username: profile.username,
+            imapHost: profile.servers.imap.host, imapPort: UInt16(profile.servers.imap.port),
+            smtpHost: profile.servers.smtp.host, smtpPort: profile.servers.smtp.port)
+        try store.cacheAccountSetup(
+            account: account,
+            inbox: Mailbox(id: MailboxID("mbx_\(id.rawValue)_inbox"), accountID: id, name: "INBOX", path: "INBOX", specialUse: "\\Inbox"),
+            source: try AccountMailSource(accountID: id, kind: .direct, mode: nil, nodeID: nil, logicalMailboxID: nil,
+                                          providerIdentity: nil, generation: 1))
+        return .init(accountID: id.rawValue, outcome: .added)
+    }
+
+    func updateAccount(_ request: CoreAPIV1.UpdateAccount) async throws {
+        throw PlainpostError.validationFailed("not in this test")
+    }
+
+    func deleteAccount(accountID: AccountID) async throws -> CoreAccountMailPurge {
+        throw PlainpostError.validationFailed("not in this test")
+    }
+}
+

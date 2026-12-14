@@ -1,8 +1,9 @@
+import PlainpostCoreBridge
 import Foundation
 import XCTest
 import PlainpostCore
 import PlainpostDB
-import PlainpostAccounts
+@testable import PlainpostAccounts
 import PlainpostLocalServer
 import PlainpostOperations
 import PlainpostOperationRuntime
@@ -11,37 +12,35 @@ import PlainpostSecrets
 import PlainpostRuntimeTestSupport
 import PlainpostTestSupport
 @testable import PlainpostUI
+import PlainpostNodeSeeding
 
 final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
-    func testCredentialRepairRestoresBothPreviousSecretsWhenSMTPWriteFails() async throws {
-        let accountID = AccountID("repair")
-        let imapKey = MailCredentialKeys.imapPassword(accountID)
-        let smtpKey = MailCredentialKeys.smtpPassword(accountID)
-        let credentials = RepairFaultingCredentialVault(initial: [
-            imapKey: Data("old-imap".utf8),
-            smtpKey: Data("old-smtp".utf8),
-        ])
-        let dependencies = IOSLocalMailRuntimeDependencies(credentials: credentials)
+    /// SMTP sends to the loopback fixtures go through the Go core, as in the apps.
+    override func setUp() async throws {
+        try await super.setUp()
+        PlainpostCoreRuntime.startForTesting()
+    }
 
+    /// The settings' new passwords are the core's `UpdateAccount` on the store's writer (CR-6): without a writer
+    /// (no core) they are refused before anything changes.
+    func testNewPasswordsWithoutTheCoreAreRefused() async throws {
+        let url = SQLiteTestFiles.databaseURL("ios-passwords-no-core")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let dependencies = IOSLocalMailRuntimeDependencies(credentials: InMemoryCredentialVault())
         do {
             try await dependencies.saveAccountCredentials(
-                accountID: accountID, imapPassword: "new-imap", smtpPassword: "new-smtp"
-            )
-            XCTFail("The injected SMTP write should fail")
-        } catch RepairVaultError.smtpWrite {
-            // The original write error remains visible to the caller.
+                accountID: AccountID("repair"), imapPassword: "new-imap", smtpPassword: "new-smtp", store: store)
+            XCTFail("saved without the core")
+        } catch let error as PlainpostError {
+            XCTAssertEqual(error, AccountSetupService.mailEngineUnavailable)
         }
-
-        let restoredIMAP = try await credentials.load(imapKey)
-        let restoredSMTP = try await credentials.load(smtpKey)
-        XCTAssertEqual(restoredIMAP, Data("old-imap".utf8))
-        XCTAssertEqual(restoredSMTP, Data("old-smtp".utf8))
     }
 
     @MainActor func testReopenedRuntimeSurfacesPersistedUncertainDirectSend() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-uncertain-reopen-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-uncertain-reopen")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let owner = account("uncertain")
@@ -62,56 +61,48 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
         try store.markDirectSendSubmitting(draftID: draft.id, contentHash: draft.contentHash)
         try store.markDirectSendUncertain(draftID: draft.id, contentHash: draft.contentHash)
         let runtime = try PlainpostAppRuntime(configuration: PlainpostAppRuntimeConfiguration(
-            databaseURL: url, selectedAccountID: owner.id,
+            databaseURL: url,
             runtimeDependencies: IOSLocalMailRuntimeDependencies(credentials: InMemoryCredentialVault())
         ))
         XCTAssertTrue(runtime.hasUncertainSend)
         await runtime.shutdown()
     }
-    @MainActor func testProductionIOSSetupPublishesDirectSourceBeforeRuntimeReopen() async throws {
-        let imap = LocalIMAPServer(username: "me@example.com", password: "imap-secret", message: PlainpostFixtures.aliceMessage)
+    /// Setup's IMAP check and first sync are the mail core's: without it setup refuses before
+    /// it stores an account or a password (the core-backed setup is IOSWriteBoundaryTests').
+    @MainActor func testProductionIOSSetupWithoutTheCoreRefusesBeforeAnyChange() async throws {
         let smtp = LocalSMTPServer(username: "me@example.com", password: "smtp-secret")
-        try await imap.start()
         try await smtp.start()
-        defer { imap.stop(); smtp.stop() }
+        defer { smtp.stop() }
 
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ios-setup-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-setup")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         let credentials = InMemoryCredentialVault()
         let dependencies = IOSLocalMailRuntimeDependencies(credentials: credentials)
         let handler = dependencies.makeAccountSetupHandler(store: store, inboxSyncOrchestrator: SuccessfulAccountInboxSyncer())
-        let result = try await handler.addAccount(
-            AccountSetupRequest(
-                displayName: "Personal", email: EmailAddress("me@example.com"),
-                imapHost: "127.0.0.1", imapPort: imap.port,
-                smtpHost: "127.0.0.1", smtpPort: smtp.port,
-                imapPassword: "imap-secret", smtpPassword: "smtp-secret"
-            ), progress: { _ in }
-        )
-
-        try store.requireDirectMailSource(accountID: result.account.id)
-        let reopened = try PlainpostAppRuntime(configuration: PlainpostAppRuntimeConfiguration(
-            databaseURL: url, selectedAccountID: result.account.id, runtimeDependencies: dependencies
-        ))
-        let composer = reopened.makeComposerViewModel()
-        composer.to = "friend@example.com"
-        composer.subject = "Ready"
-        composer.bodyMarkdown = "Hello"
-        try await composer.saveDraft()
-        let draftID = try XCTUnwrap(composer.lastDraftID)
-        composer.bodyMarkdown = "Hello again"
-        try await composer.saveDraft()
-        XCTAssertEqual(composer.lastDraftID, draftID, "editing must replace the same draft")
-        XCTAssertEqual(try reopened.store.draft(id: DraftID(draftID)).bodyMarkdown, "Hello again")
-        try await composer.discardDraft()
-        XCTAssertThrowsError(try reopened.store.draft(id: DraftID(draftID)))
-        await reopened.shutdown()
+        do {
+            _ = try await handler.addAccount(
+                AccountSetupRequest(
+                    displayName: "Personal", email: EmailAddress("me@example.com"),
+                    imapHost: "127.0.0.1", imapPort: 993,
+                    smtpHost: "127.0.0.1", smtpPort: smtp.port,
+                    imapPassword: "imap-secret", smtpPassword: "smtp-secret"
+                ), progress: { _ in }
+            )
+            XCTFail("setup ran without the mail core")
+        } catch {
+            XCTAssertEqual(error as? PlainpostError, AccountSetupService.mailEngineUnavailable)
+        }
+        try store.migrate()
+        XCTAssertTrue(store.accounts.isEmpty)
+        let accepted = await smtp.acceptedMessages()
+        XCTAssertTrue(accepted.isEmpty, "nothing was sent")
+        let storedIMAP = try await credentials.load(MailCredentialKeys.imapPassword(AccountID("acc_me_example_com")))
+        XCTAssertNil(storedIMAP)
     }
     @MainActor func testProductionConfigurationAssemblesLocalRuntimeWithoutServiceMonitor() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-local-runtime-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-local-runtime")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let credentials = InMemoryCredentialVault()
         let dependencies = IOSLocalMailRuntimeDependencies(credentials: credentials)
         let service = RuntimeServiceClientFake()
@@ -124,7 +115,7 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
         )
         try seededStore.cacheAccountSetup(account: existing, inbox: inbox(for: existing), source: direct)
         let configuration = PlainpostAppRuntimeConfiguration(
-            databaseURL: url, serviceClient: service, selectedAccountID: existing.id, runtimeDependencies: dependencies
+            databaseURL: url, serviceClient: service, runtimeDependencies: dependencies
         )
         let runtime = try PlainpostAppRuntime(configuration: configuration)
         let store = runtime.store
@@ -133,15 +124,14 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
             store: store, inboxSyncOrchestrator: NoopAccountInboxSyncer()
         )
         let sender = try dependencies.makeDirectComposerSender(store: store)
-        let actions = dependencies.makeInboxMailActionHandler(
-            store: store, mailboxFlagScheduler: NoopMailboxFlagScheduler()
-        )
+        let actions = dependencies.makeInboxMailActionHandler(store: store)
 
         XCTAssertFalse(hasMonitor)
         XCTAssertTrue(setup is IOSDirectGoogleAccountSetupHandler)
         XCTAssertTrue(sender is IOSDirectComposerSender)
         XCTAssertTrue(actions is IOSDirectInboxActionHandler)
         let accountSetup = runtime.makeAccountSetupViewModel()
+        accountSetup.reloadAccounts(selecting: existing.id)
         XCTAssertEqual(accountSetup.account?.id, existing.id)
         await accountSetup.deleteSelectedAccount()
         XCTAssertTrue(store.accounts.isEmpty)
@@ -152,45 +142,9 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
         XCTAssertTrue(calls.foregroundOperationKinds.isEmpty)
     }
 
-    func testLegacyIOSWorkerFactoryDoesNotClaimWithoutSelectedAccount() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-source-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let dependencies = IOSLocalMailRuntimeDependencies(credentials: InMemoryCredentialVault())
-        let runtime = dependencies.makeOperationRuntime(store: store, allowedJobKinds: [.inboxSync])
-
-        let legacy = account("legacy")
-        try store.cacheAccountSetup(account: legacy, inbox: inbox(for: legacy))
-        let legacyJob = try enqueueSync(for: legacy.id, in: store)
-        let firstClaim = try await runtime.processNextJob()
-        XCTAssertNil(firstClaim)
-        XCTAssertEqual(try store.job(id: legacyJob.id).state, .queued)
-
-        let nodeAccount = account("node")
-        let direct = try AccountMailSource(
-            accountID: nodeAccount.id, kind: .direct, mode: nil, nodeID: nil,
-            logicalMailboxID: nil, providerIdentity: nil, generation: 1
-        )
-        try store.cacheAccountSetup(account: nodeAccount, inbox: inbox(for: nodeAccount), source: direct)
-        let node = direct.nodeBacked(
-            nodeID: "A5BE1F45-6473-4D29-BC58-18B63F13B1EA",
-            logicalMailboxID: String(repeating: "A", count: 43),
-            providerIdentity: "node@example.com"
-        )
-        try store.replaceMailSource(node, expectedGeneration: 1)
-        let nodeJob = try enqueueSync(for: nodeAccount.id, in: store)
-        let secondClaim = try await runtime.processNextJob()
-        XCTAssertNil(secondClaim)
-        XCTAssertEqual(try store.job(id: legacyJob.id).state, .queued)
-        XCTAssertEqual(try store.job(id: nodeJob.id).state, .queued)
-    }
-
     func testLocalRuntimeNeverClaimsApprovedDeliveryBeforeDurableIntentExists() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-approval-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-approval-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -216,65 +170,9 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
         XCTAssertEqual(try store.job(id: job.id).state, .queued)
     }
 
-    func testSelectedWorkerWithoutAccountDoesNotFallBackToGlobalClaim() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-worker-unselected-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let account = PlainpostFixtures.personalAccount
-        try store.cacheAccounts([account])
-        let input = PlainpostInboxSyncInput(accountID: account.id, trigger: .manual)
-        let job = try store.enqueueJob(.init(
-            kind: .inboxSync,
-            payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-            idempotencyKey: UUID().uuidString
-        ))
-        let runtime = IOSLocalMailRuntimeDependencies(credentials: InMemoryCredentialVault())
-            .makeOperationRuntime(
-                store: store, allowedJobKinds: [.inboxSync],
-                selectedDirectAccountID: nil,
-                expectedDirectSourceGeneration: nil
-            )
-        let processed = try await runtime.processNextJob()
-        XCTAssertNil(processed)
-        XCTAssertEqual(try store.job(id: job.id).state, .queued)
-    }
-
-    /// The device-wide iOS worker claims a current-generation job for any Direct account.
-    func testUnselectedWorkerClaimsCurrentJobsForEveryDirectAccount() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-worker-every-direct-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let direct = account("every-direct")
-        try store.cacheAccountSetup(
-            account: direct, inbox: inbox(for: direct),
-            source: try AccountMailSource(
-                accountID: direct.id, kind: .direct, mode: nil, nodeID: nil,
-                logicalMailboxID: nil, providerIdentity: nil, generation: 1
-            )
-        )
-        let generation = try store.mailSource(accountID: direct.id).generation
-        let input = PlainpostInboxSyncInput(
-            accountID: direct.id, trigger: .manual, expectedDirectSourceGeneration: generation
-        )
-        let job = try store.enqueueJob(.init(
-            kind: .inboxSync,
-            payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-            idempotencyKey: UUID().uuidString
-        ))
-        let runtime = IOSLocalMailRuntimeDependencies(credentials: InMemoryCredentialVault())
-            .makeOperationRuntime(store: store, allowedJobKinds: [.inboxSync])
-        _ = try? await runtime.processNextJob()
-        XCTAssertNotEqual(try store.job(id: job.id).state, .queued, "the job was claimed")
-    }
-
     func testStrictDirectRuntimeRejectsApprovedDeliveryEvenIfKindIsExplicitlyAllowed() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-approval-execution-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-approval-execution-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -310,15 +208,11 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
     }
 
     func testDirectInboxActionFailsClosedUntilAccountOwnershipIsAvailable() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-action-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-action-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
-        let handler = IOSDirectInboxActionHandler(
-            store: store, mailboxFlagScheduler: NoopMailboxFlagScheduler(),
-            credentials: InMemoryCredentialVault()
-        )
+        let handler = IOSDirectInboxActionHandler(store: store, coreMail: nil)
         do {
             _ = try await handler.perform(.markRead, messageID: MessageID("unowned"))
             XCTFail("Unowned action must fail closed")
@@ -328,12 +222,11 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
     }
 
     func testDirectComposerFailsClosedUntilDurableSendIntentIsAvailable() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-send-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-send-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
-        let sender = IOSDirectComposerSender(store: store, credentials: InMemoryCredentialVault())
+        let sender = IOSDirectComposerSender(store: store, coreMail: nil)
         let draft = Draft(
             id: DraftID("unowned"), accountID: AccountID("unowned"),
             from: EmailAddress("from@example.com"), to: [EmailAddress("to@example.com")],
@@ -349,9 +242,8 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
     }
 
     func testLocalAccountDeletionRemovesOnlySelectedAccountAndCredentials() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-delete-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-delete")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let first = account("first")
@@ -364,12 +256,10 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
         }
         let credentials = InMemoryCredentialVault()
         let dependencies = IOSLocalMailRuntimeDependencies(credentials: credentials)
-        try await dependencies.saveAccountCredentials(
-            accountID: first.id, imapPassword: "first-imap", smtpPassword: "first-smtp"
-        )
-        try await dependencies.saveAccountCredentials(
-            accountID: second.id, imapPassword: "second-imap", smtpPassword: "second-smtp"
-        )
+        try await credentials.store(Data("first-imap".utf8), for: MailCredentialKeys.imapPassword(first.id))
+        try await credentials.store(Data("first-smtp".utf8), for: MailCredentialKeys.smtpPassword(first.id))
+        try await credentials.store(Data("second-imap".utf8), for: MailCredentialKeys.imapPassword(second.id))
+        try await credentials.store(Data("second-smtp".utf8), for: MailCredentialKeys.smtpPassword(second.id))
 
         try await dependencies.deleteLocalAccount(accountID: first.id, store: store)
 
@@ -382,10 +272,9 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
         XCTAssertEqual(secondIMAP, Data("second-imap".utf8))
     }
 
-    @MainActor func testSelectedDirectSettingsHideTheNodeAccountWhichDeletesFromThisDeviceOnly() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-settings-source-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    @MainActor func testDeviceWideSettingsRefuseAnExistingNodeIdentityAndDeleteItFromThisDeviceOnly() async throws {
+        let url = SQLiteTestFiles.databaseURL("ios-settings-source-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let directAccount = account("direct")
@@ -398,12 +287,11 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
         let credentials = InMemoryCredentialVault()
         let dependencies = IOSLocalMailRuntimeDependencies(credentials: credentials)
         let runtime = try PlainpostAppRuntime(configuration: PlainpostAppRuntimeConfiguration(
-            databaseURL: url, selectedAccountID: directAccount.id, runtimeDependencies: dependencies
+            databaseURL: url, runtimeDependencies: dependencies
         ))
         defer { Task { await runtime.shutdown() } }
 
-        // The runtime guard remains in force at construction. Add the Node
-        // projection afterward to exercise account-settings boundaries.
+        // Add the Node projection after construction to exercise account-settings boundaries.
         try store.cacheAccountSetup(
             account: nodeAccount, inbox: inbox(for: nodeAccount),
             source: try AccountMailSource(
@@ -417,17 +305,12 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
             providerIdentity: nodeAccount.email.rawValue
         )
         try store.replaceMailSource(nodeSource, expectedGeneration: 1)
-        try await dependencies.saveAccountCredentials(
-            accountID: nodeAccount.id, imapPassword: "node-imap", smtpPassword: "node-smtp"
-        )
+        try await credentials.store(Data("node-imap".utf8), for: MailCredentialKeys.imapPassword(nodeAccount.id))
+        try await credentials.store(Data("node-smtp".utf8), for: MailCredentialKeys.smtpPassword(nodeAccount.id))
 
         let settings = runtime.makeAccountSetupViewModel()
-        XCTAssertEqual(settings.accounts.map(\.id), [directAccount.id])
-        settings.selectAccount(id: nodeAccount.id)
-        XCTAssertEqual(settings.account?.id, directAccount.id)
         settings.reloadAccounts(selecting: nodeAccount.id)
-        XCTAssertEqual(settings.accounts.map(\.id), [directAccount.id])
-        XCTAssertEqual(settings.account?.id, directAccount.id)
+        XCTAssertEqual(Set(settings.accounts.map(\.id)), [directAccount.id, nodeAccount.id])
 
         let additional = settings.makeAdditionalAccountViewModel()
         additional.displayName = "Conflicting Node"
@@ -454,9 +337,8 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
     /// The device-wide runtime serves the Direct account only; the Node-backed one's leftover
     /// Direct-era state never reaches it, and building it contacts no service.
     @MainActor func testMixedSourceDeviceWideRuntimeServesTheDirectAndTheMirroredSyncNodeAccount() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ios-mixed-source-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("ios-mixed-source")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let nodeAccount = account("a-node")
@@ -501,55 +383,12 @@ final class IOSLocalMailRuntimeDependenciesTests: XCTestCase {
                 imapHost: "imap.example.com", smtpHost: "smtp.example.com")
     }
 
-    private func enqueueSync(for accountID: AccountID, in store: SQLiteMailStore) throws -> PlainpostDurableJob {
-        let input = PlainpostInboxSyncInput(accountID: accountID, trigger: .manual)
-        return try store.enqueueJob(PlainpostJobRequest(
-            kind: .inboxSync,
-            payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-            maxAttempts: 1,
-            idempotencyKey: "ios-source-\(accountID.rawValue)"
-        ))
-    }
-
     private func inbox(for account: Account) -> Mailbox {
         Mailbox(id: MailboxID("\(account.id.rawValue)-inbox"), accountID: account.id,
                 name: "Inbox", path: "INBOX", specialUse: "\\Inbox")
     }
 }
 
-private enum RepairVaultError: Error {
-    case smtpWrite
-}
-
-private actor RepairFaultingCredentialVault: CredentialVault {
-    private var values: [CredentialRecordKey: Data]
-    private var storeCount = 0
-
-    init(initial: [CredentialRecordKey: Data]) {
-        values = initial
-    }
-
-    func store(_ secret: Data, for key: CredentialRecordKey) throws {
-        storeCount += 1
-        if storeCount == 2 { throw RepairVaultError.smtpWrite }
-        values[key] = secret
-    }
-
-    func load(_ key: CredentialRecordKey) throws -> Data? { values[key] }
-
-    func remove(_ key: CredentialRecordKey) throws { values.removeValue(forKey: key) }
-
-    func loadOrCreate(
-        _ keys: [CredentialRecordKey],
-        create: @escaping @Sendable () throws -> [Data]
-    ) throws -> [Data?] {
-        let current = keys.map { values[$0] }
-        guard current.allSatisfy({ $0 == nil }) else { return current }
-        let created = try create()
-        for (key, value) in zip(keys, created) { values[key] = value }
-        return created.map(Optional.some)
-    }
-}
 
 private struct NoopAccountInboxSyncer: AccountInboxSyncOrchestrating {
     func syncInbox(for account: Account, reason: AccountInboxSyncReason) async throws -> IMAPSyncResult {
@@ -561,9 +400,4 @@ private struct SuccessfulAccountInboxSyncer: AccountInboxSyncOrchestrating {
     func syncInbox(for account: Account, reason: AccountInboxSyncReason) async throws -> IMAPSyncResult {
         IMAPSyncResult(syncedMessageCount: 0)
     }
-}
-
-private struct NoopMailboxFlagScheduler: MailboxFlagScheduling {
-    func schedule(_ input: PlainpostMailboxFlagInput) throws {}
-    func signalWork() async throws {}
 }

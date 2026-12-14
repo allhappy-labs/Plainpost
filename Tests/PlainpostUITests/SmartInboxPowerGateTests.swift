@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import PlainpostOperations
 @testable import PlainpostUI
@@ -19,6 +20,31 @@ final class SmartInboxPowerGateTests: XCTestCase {
         center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
         wait(for: [changed], timeout: 1)
         XCTAssertTrue(gate.allowsWork)
+    }
+
+    // From two iPhone crash reports: iOS posts the power-state change on a background queue,
+    // and the mail maintenance view model's main-actor closure ran there and trapped. The
+    // published changes arrive on the main thread, whatever thread posted them.
+    func testPowerChangesPostedOffTheMainThreadArriveOnIt() {
+        let center = NotificationCenter()
+        let lowPower = LockedFlag(false)
+        let gate = SmartInboxPowerGate(
+            isLowPowerModeEnabled: { lowPower.value }, notificationCenter: center, appliesLowPowerMode: true
+        )
+        let changed = expectation(description: "change")
+        let onMain = LockedFlag(false)
+        let subscription = gate.allowsWorkChanges.sink { allows in
+            XCTAssertFalse(allows)
+            onMain.value = Thread.isMainThread
+            changed.fulfill()
+        }
+        lowPower.value = true
+        DispatchQueue.global(qos: .userInteractive).async {
+            center.post(name: .NSProcessInfoPowerStateDidChange, object: nil)
+        }
+        wait(for: [changed], timeout: 1)
+        XCTAssertTrue(onMain.value, "a main-actor subscriber must not run on the posting queue")
+        subscription.cancel()
     }
 
     func testLowPowerModeIsIgnoredWhereItDoesNotApply() {

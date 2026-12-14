@@ -8,7 +8,9 @@ final class MailSearchContractTests: XCTestCase {
 
         XCTAssertNoThrow(try request.validate())
         XCTAssertEqual(request.scope, MailSearchSelectionScope())
-        XCTAssertEqual(try MailSearchQueryParser().parse(request).canonicalQuery, "project")
+        let grammar = StubGrammar()
+        XCTAssertEqual(try grammar.parse(request).canonicalQuery, "project")
+        XCTAssertEqual(grammar.parsedQueries, ["project"], "a nonblank request's query goes to the grammar")
     }
 
     func testStructuralScopeMakesWhitespaceQueryAValidatedMatchAllRequest() throws {
@@ -18,10 +20,12 @@ final class MailSearchContractTests: XCTestCase {
         )
 
         XCTAssertNoThrow(try request.validate())
-        let parsed = try MailSearchQueryParser().parse(request)
+        let grammar = StubGrammar()
+        let parsed = try grammar.parse(request)
         XCTAssertEqual(parsed.expression, .matchAll)
         XCTAssertEqual(parsed.canonicalQuery, "*")
         XCTAssertTrue(parsed.tokens.isEmpty)
+        XCTAssertTrue(grammar.parsedQueries.isEmpty, "a blank scoped request never reaches the grammar")
     }
 
     func testEmptyQueryAndEmptyScopeRemainInvalid() {
@@ -712,5 +716,22 @@ final class MailSearchContractTests: XCTestCase {
         } catch {
             XCTFail("Golden JSON round trip failed: \(error)", file: file, line: line)
         }
+    }
+}
+
+/// A grammar that answers every query as one term (the core parses for real; its vectors pin that), so these tests
+/// pin only `MailSearchQueryParsing.parse(_ request:)`'s request contract.
+private final class StubGrammar: MailSearchQueryParsing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var queries: [String] = []
+
+    var parsedQueries: [String] { lock.withLock { queries } }
+
+    func suggestionContext(in query: String, selection: MailSearchTextRange) -> MailSearchSuggestionContext? { nil }
+    func presentationTokens(in query: String) -> [MailSearchPresentationToken]? { nil }
+
+    func parse(_ query: String) throws -> MailSearchParsedQuery {
+        lock.withLock { queries.append(query) }
+        return MailSearchParsedQuery(expression: .term(query, prefix: false), tokens: [], canonicalQuery: query)
     }
 }

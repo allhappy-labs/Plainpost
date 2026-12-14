@@ -1,0 +1,1455 @@
+{
+  "kind": "node-sync-v1.vectors",
+  "schemaVersion": 1,
+  "description": "POST /v1/mail/view-page (mail_view_pages.v1): one provider account's mail that matches a view's filter (flagged, unseen in one folder, of some threads), newest received first, below a device's edge or after a continuation, with the account snapshot's exclusions and the mailbox page's order (mail-mode.md, \"View pages\"; design docs/plans/2026-12-02-scroll-past-window-design.md, \"Device views page too\"). input.messages are committed to the Node (each membership names its mailbox and its flags; rfcMessageID, inReplyTo and references are the headers as the provider wrote them; tombstoned is a provider-confirmed removal), then input.steps run in order: a request (filter is the request's; afterStep names the step whose nextCursor it continues; logicalMailbox foreign names one the account does not have), uidValidityChange (the mailbox's new epoch lists only messages, unflagged and unread) or deliver (one more message). expect.steps answers each: the page's message IDs and whether it has a cursor, or the problem and HTTP status; {} for an action. Reader: internal/node/clientapi TestVectorLiveViewPage (live Postgres, through the HTTP route). The request codec's own vectors are view-page-request-v1.json.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "flagged-newest-first-each-once",
+      "doc": "Flagged mail of the whole account, newest received first, two at a time: a message flagged in any folder (f3 is flagged only in Archive), once however many folders flag it (f2), without a provider-confirmed tombstone (t1) or unflagged mail (p1, p2).",
+      "input": {
+        "messages": [
+          {
+            "id": "f1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p1",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ]
+          },
+          {
+            "id": "f2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged",
+                  "seen"
+                ]
+              },
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "f3",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              },
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "answered",
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p2",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "f4",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 2
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 2,
+              "afterStep": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "f1",
+              "f2"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "f3",
+              "f4"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "flagged-below-an-edge",
+      "doc": "A device's edge (before) at f2, then at 10:00:00 with a greater ID than f3's: strictly below, compared at the wire's whole second, as on the mailbox page.",
+      "input": {
+        "messages": [
+          {
+            "id": "f1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p1",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ]
+          },
+          {
+            "id": "f2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged",
+                  "seen"
+                ]
+              },
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "f3",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              },
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "answered",
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p2",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "f4",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 50,
+              "before": {
+                "messageID": "f2",
+                "receivedAt": "2026-09-14T11:00:00Z"
+              }
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 50,
+              "before": {
+                "messageID": "zz",
+                "receivedAt": "2026-09-14T10:00:00Z"
+              }
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 50,
+              "before": {
+                "messageID": "a",
+                "receivedAt": "2026-09-14T10:00:00Z"
+              }
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "f3",
+              "f4"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "f4"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "f3",
+              "f4"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "unseen-inbox-in-any-case",
+      "doc": "Unread in the Inbox, which the provider spells Inbox: INBOX in any case names it. A membership neither seen nor deleted lists (u2 is answered and flagged); one seen or deleted doesn't, nor does a message unread only in another folder (x1), nor a tombstone; a message unread here and seen elsewhere lists (u3). A cursor continues under the spelling the request used.",
+      "input": {
+        "messages": [
+          {
+            "id": "u1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              }
+            ]
+          },
+          {
+            "id": "s1",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "u2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "answered",
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "d1",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "deleted"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "x1",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "seen"
+                ]
+              },
+              {
+                "mailbox": "Archive"
+              }
+            ]
+          },
+          {
+            "id": "u3",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              },
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              }
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "u4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              }
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "INBOX"
+              },
+              "limit": 2
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "INBOX"
+              },
+              "limit": 2,
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "inbox"
+              },
+              "limit": 50
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "Inbox"
+              },
+              "limit": 50
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "Archive"
+              },
+              "limit": 50
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "u1",
+              "u2"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "u3",
+              "u4"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "u1",
+              "u2",
+              "u3",
+              "u4"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "u1",
+              "u2",
+              "u3",
+              "u4"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "x1"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "unseen-unknown-folder-is-empty",
+      "doc": "Unread in a folder the account does not have is an empty page without a cursor.",
+      "input": {
+        "messages": [
+          {
+            "id": "u1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              }
+            ]
+          },
+          {
+            "id": "s1",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "u2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "answered",
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "d1",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "deleted"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "x1",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox",
+                "flags": [
+                  "seen"
+                ]
+              },
+              {
+                "mailbox": "Archive"
+              }
+            ]
+          },
+          {
+            "id": "u3",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              },
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              }
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "u4",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Inbox"
+              }
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "Nowhere"
+              },
+              "limit": 50
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "thread-roots-normalized",
+      "doc": "A thread view lists a message whose Message-ID (r1, r4), a References entry (r2, r7) or an In-Reply-To (r3, r6), trimmed of spaces and tabs, without every enclosing pair of angle brackets and ASCII lowercased, is a root: never a partial match (n1), never a tombstone (r5). Only ASCII letters fold: the root Ünï@x.test matches <Ünï@X.test>, not <ünï@x.test> (n2).",
+      "input": {
+        "messages": [
+          {
+            "id": "r1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "rfcMessageID": "<Root-A@Example.Test>"
+          },
+          {
+            "id": "r2",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "references": [
+              "<other@x.test>",
+              " <ROOT-a@example.test> "
+            ]
+          },
+          {
+            "id": "r3",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive"
+              }
+            ],
+            "inReplyTo": [
+              "<<root-a@example.test>>"
+            ]
+          },
+          {
+            "id": "r4",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "rfcMessageID": "root-a@example.test"
+          },
+          {
+            "id": "n1",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "rfcMessageID": "<root-a@example.test.other>",
+            "references": [
+              "<prefix.root-a@example.test>"
+            ]
+          },
+          {
+            "id": "r5",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive"
+              }
+            ],
+            "rfcMessageID": "<B@x.test>",
+            "tombstoned": true
+          },
+          {
+            "id": "r6",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "inReplyTo": [
+              "<Ünï@X.test>"
+            ]
+          },
+          {
+            "id": "n2",
+            "receivedAt": "2026-09-14T08:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "rfcMessageID": "<ünï@x.test>"
+          },
+          {
+            "id": "r7",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "references": [
+              "\t<b@X.TEST>"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "thread",
+                "roots": [
+                  "b@x.test",
+                  "root-a@example.test",
+                  "Ünï@x.test"
+                ]
+              },
+              "limit": 3
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "thread",
+                "roots": [
+                  "b@x.test",
+                  "root-a@example.test",
+                  "Ünï@x.test"
+                ]
+              },
+              "limit": 3,
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "thread",
+                "roots": [
+                  "root-a@example.test"
+                ]
+              },
+              "limit": 50
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "r1",
+              "r2",
+              "r3"
+            ],
+            "next": true
+          },
+          {
+            "messageIDs": [
+              "r4",
+              "r6",
+              "r7"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "r1",
+              "r2",
+              "r3",
+              "r4"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "cursor-is-the-filters-own",
+      "doc": "A cursor continues only its own filter at its own limit: another filter, another folder, other roots or another limit is stale_cursor, and it still continues its own.",
+      "input": {
+        "messages": [
+          {
+            "id": "f1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p1",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ]
+          },
+          {
+            "id": "f2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged",
+                  "seen"
+                ]
+              },
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "f3",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              },
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "answered",
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p2",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "f4",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "q1",
+            "receivedAt": "2026-09-14T08:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "rfcMessageID": "<q@x.test>"
+          },
+          {
+            "id": "q2",
+            "receivedAt": "2026-09-14T07:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ],
+            "references": [
+              "<q@x.test>"
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 1
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "INBOX"
+              },
+              "limit": 1,
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "INBOX"
+              },
+              "limit": 1
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "Archive"
+              },
+              "limit": 1,
+              "afterStep": 2
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "thread",
+                "roots": [
+                  "q@x.test"
+                ]
+              },
+              "limit": 1
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "thread",
+                "roots": [
+                  "q@x.test",
+                  "r@x.test"
+                ]
+              },
+              "limit": 1,
+              "afterStep": 4
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 2,
+              "afterStep": 0
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 1,
+              "afterStep": 0
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "f1"
+            ],
+            "next": true
+          },
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "messageIDs": [
+              "f1"
+            ],
+            "next": true
+          },
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "messageIDs": [
+              "q1"
+            ],
+            "next": true
+          },
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "messageIDs": [
+              "f2"
+            ],
+            "next": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "account-scope-change-stales-the-cursor",
+      "doc": "The cursor is bound to the account's served folders: mail in a folder the account didn't have (it joins the scope) or a UIDVALIDITY change of any folder is stale_cursor, and a new first page serves the new scope. Mail in a folder it has is not.",
+      "input": {
+        "messages": [
+          {
+            "id": "f1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p1",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ]
+          },
+          {
+            "id": "f2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged",
+                  "seen"
+                ]
+              },
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "f3",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              },
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "answered",
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p2",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "f4",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 1
+            }
+          },
+          {
+            "deliver": {
+              "id": "n1",
+              "receivedAt": "2026-09-14T08:00:00Z",
+              "memberships": [
+                {
+                  "mailbox": "INBOX",
+                  "flags": [
+                    "flagged"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 1,
+              "afterStep": 0
+            }
+          },
+          {
+            "deliver": {
+              "id": "n2",
+              "receivedAt": "2026-09-14T07:00:00Z",
+              "memberships": [
+                {
+                  "mailbox": "Later",
+                  "flags": [
+                    "flagged"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 1,
+              "afterStep": 2
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 50
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "INBOX"
+              },
+              "limit": 1
+            }
+          },
+          {
+            "uidValidityChange": {
+              "mailbox": "Archive",
+              "messages": [
+                "f4"
+              ]
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "INBOX"
+              },
+              "limit": 1,
+              "afterStep": 6
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 50
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "messageIDs": [
+              "f1"
+            ],
+            "next": true
+          },
+          {},
+          {
+            "messageIDs": [
+              "f2"
+            ],
+            "next": true
+          },
+          {},
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "messageIDs": [
+              "f1",
+              "f2",
+              "f3",
+              "f4",
+              "n1",
+              "n2"
+            ],
+            "next": false
+          },
+          {
+            "messageIDs": [
+              "f1"
+            ],
+            "next": true
+          },
+          {},
+          {
+            "problem": "stale_cursor",
+            "status": 409
+          },
+          {
+            "messageIDs": [
+              "f1",
+              "f2",
+              "n1",
+              "n2"
+            ],
+            "next": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "view-foreign-logical-mailbox",
+      "doc": "A logical mailbox the principal's account does not have is refused, as on the mailbox page.",
+      "input": {
+        "messages": [
+          {
+            "id": "f1",
+            "receivedAt": "2026-09-14T12:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p1",
+            "receivedAt": "2026-09-14T11:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              }
+            ]
+          },
+          {
+            "id": "f2",
+            "receivedAt": "2026-09-14T11:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged",
+                  "seen"
+                ]
+              },
+              {
+                "mailbox": "INBOX",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "receivedAt": "2026-09-14T10:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ],
+            "tombstoned": true
+          },
+          {
+            "id": "f3",
+            "receivedAt": "2026-09-14T10:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "INBOX"
+              },
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "answered",
+                  "flagged"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "p2",
+            "receivedAt": "2026-09-14T09:30:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "seen"
+                ]
+              }
+            ]
+          },
+          {
+            "id": "f4",
+            "receivedAt": "2026-09-14T09:00:00Z",
+            "memberships": [
+              {
+                "mailbox": "Archive",
+                "flags": [
+                  "flagged"
+                ]
+              }
+            ]
+          }
+        ],
+        "steps": [
+          {
+            "request": {
+              "filter": {
+                "kind": "flagged"
+              },
+              "limit": 5,
+              "logicalMailbox": "foreign"
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "unseen",
+                "mailboxPath": "INBOX"
+              },
+              "limit": 5,
+              "logicalMailbox": "foreign"
+            }
+          },
+          {
+            "request": {
+              "filter": {
+                "kind": "thread",
+                "roots": [
+                  "a@x.test"
+                ]
+              },
+              "limit": 5,
+              "logicalMailbox": "foreign"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "problem": "unauthorized",
+            "status": 403
+          },
+          {
+            "problem": "unauthorized",
+            "status": 403
+          },
+          {
+            "problem": "unauthorized",
+            "status": 403
+          }
+        ]
+      }
+    }
+  ]
+}

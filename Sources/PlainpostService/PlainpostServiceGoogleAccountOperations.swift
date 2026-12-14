@@ -17,7 +17,8 @@ extension PlainpostServiceOperations {
             grant: GoogleTokenGrant(
                 accessToken: input.accessToken,
                 refreshToken: input.refreshToken,
-                expiresAt: Date(timeIntervalSince1970: input.accessTokenExpiresAt)
+                expiresAt: Date(timeIntervalSince1970: input.accessTokenExpiresAt),
+                grantedScopes: GoogleOAuthScopes.granted(input.grantedScopes ?? [])
             )
         )
         let result = try await runtime.addGoogleAccount(
@@ -38,10 +39,28 @@ extension PlainpostServiceOperations {
             grant: GoogleTokenGrant(
                 accessToken: input.accessToken,
                 refreshToken: input.refreshToken,
-                expiresAt: Date(timeIntervalSince1970: input.accessTokenExpiresAt)
+                expiresAt: Date(timeIntervalSince1970: input.accessTokenExpiresAt),
+                grantedScopes: GoogleOAuthScopes.granted(input.grantedScopes ?? [])
             ),
             identity: input.identity
         )
         return .replaceGoogleAccountCredential
+    }
+
+    /// "Use an App Password": the service verifies the app password on IMAP and SMTP itself and is the only writer
+    /// of the password records.
+    static func performSwitchGoogleAccountToAppPassword(
+        _ input: PlainpostGoogleAppPasswordSwitchPayload,
+        runtime: AccountSetupService
+    ) async throws -> PlainpostForegroundOperationResult {
+        do {
+            try await runtime.switchGoogleAccountToAppPassword(
+                accountID: AccountID(input.accountID), appPassword: input.appPassword)
+        } catch {
+            // The reason crosses XPC, so the Mac words a failure as the iPhone does; a locked vault keeps its own.
+            guard let failure = GoogleAppPasswordSwitchFailure(error: error) else { throw error }
+            throw PlainpostServiceClientError.appPasswordSwitchFailed(failure)
+        }
+        return .switchGoogleAccountToAppPassword
     }
 }

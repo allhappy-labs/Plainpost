@@ -29,8 +29,16 @@ enum MailboxReadStateToggleLayout {
     static let hitTargetSize: CGFloat = 26
     static let actionPreviewSize: CGFloat = 20
     static let indicatorFootprint = MailboxListMetrics.unreadDotWidth
-    static let horizontalOffset = -(hitTargetSize - indicatorFootprint) / 2
-    static let narrowVerticalOffset = 13 - (hitTargetSize - indicatorFootprint) / 2
+}
+
+/// Bounds of the row's unread-indicator placeholder; the read-state toggle is
+/// centred on it from an overlay so it stays outside the row's main button.
+struct MailboxReadStateIndicatorAnchorKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
 }
 
 struct MailboxReadStateToggle: View {
@@ -58,7 +66,7 @@ struct MailboxReadStateToggle: View {
                         Circle()
                             .stroke(unreadColor.opacity(0.92), lineWidth: 1)
                         Image(systemName: presentation.hoverSystemImage)
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(PlainpostTokens.Typography.glyph(PlainpostTokens.Metrics.Glyph.xxs, weight: .semibold))
                             .foregroundStyle(unreadColor)
                     }
                     .frame(
@@ -74,7 +82,7 @@ struct MailboxReadStateToggle: View {
                         )
                 } else if isRowHovered {
                     Circle()
-                        .stroke(MailDesign.tertiaryText.opacity(0.72), lineWidth: 1)
+                        .stroke(PlainpostTokens.Palette.tertiaryText.opacity(0.72), lineWidth: 1)
                         .frame(
                             width: MailboxReadStateToggleLayout.indicatorFootprint,
                             height: MailboxReadStateToggleLayout.indicatorFootprint

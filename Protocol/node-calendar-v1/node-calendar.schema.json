@@ -562,6 +562,110 @@
         }
       }
     },
+    "create": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "calendarID",
+        "conference",
+        "end",
+        "guests",
+        "location",
+        "notes",
+        "repeat",
+        "start",
+        "title"
+      ],
+      "oneOf": [
+        {
+          "properties": {
+            "start": {
+              "properties": {
+                "kind": {
+                  "const": "date"
+                }
+              }
+            },
+            "end": {
+              "properties": {
+                "kind": {
+                  "const": "date"
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "start": {
+              "properties": {
+                "kind": {
+                  "const": "date_time"
+                }
+              }
+            },
+            "end": {
+              "properties": {
+                "kind": {
+                  "const": "date_time"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "calendarID": {
+          "$ref": "#/$defs/identifier"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 16000
+        },
+        "start": {
+          "$ref": "#/$defs/calendarTime"
+        },
+        "end": {
+          "$ref": "#/$defs/calendarTime"
+        },
+        "repeat": {
+          "enum": [
+            "none",
+            "daily",
+            "weekdays",
+            "weekly",
+            "monthly",
+            "yearly"
+          ]
+        },
+        "guests": {
+          "type": "array",
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 320,
+            "pattern": "^[^\\u0000]*$"
+          }
+        },
+        "conference": {
+          "enum": [
+            "none",
+            "google_meet"
+          ]
+        }
+      }
+    },
     "command": {
       "type": "object",
       "additionalProperties": false,
@@ -580,13 +684,28 @@
             "edit"
           ],
           "not": {
-            "required": [
-              "response"
+            "anyOf": [
+              {
+                "required": [
+                  "response"
+                ]
+              },
+              {
+                "required": [
+                  "create"
+                ]
+              }
             ]
           },
           "properties": {
+            "eventID": {
+              "$ref": "#/$defs/identifier"
+            },
             "invitationID": {
               "const": ""
+            },
+            "revision": {
+              "$ref": "#/$defs/identifier"
             }
           }
         },
@@ -595,12 +714,101 @@
             "response"
           ],
           "not": {
-            "required": [
-              "edit"
+            "anyOf": [
+              {
+                "required": [
+                  "edit"
+                ]
+              },
+              {
+                "required": [
+                  "create"
+                ]
+              }
             ]
           },
           "properties": {
+            "eventID": {
+              "$ref": "#/$defs/identifier"
+            },
             "invitationID": {
+              "$ref": "#/$defs/identifier"
+            },
+            "revision": {
+              "$ref": "#/$defs/identifier"
+            }
+          }
+        },
+        {
+          "required": [
+            "create"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "edit"
+                ]
+              },
+              {
+                "required": [
+                  "response"
+                ]
+              },
+              {
+                "required": [
+                  "targetCalendarID"
+                ]
+              }
+            ]
+          },
+          "properties": {
+            "eventID": {
+              "const": ""
+            },
+            "invitationID": {
+              "const": ""
+            },
+            "revision": {
+              "const": ""
+            },
+            "scope": {
+              "const": "occurrence"
+            }
+          }
+        },
+        {
+          "$comment": "A provider attendee's own answer (a Google event its attendee may answer, without its invitation email): no invitation, so no attendee copy and no destination.",
+          "required": [
+            "response"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "edit"
+                ]
+              },
+              {
+                "required": [
+                  "create"
+                ]
+              },
+              {
+                "required": [
+                  "targetCalendarID"
+                ]
+              }
+            ]
+          },
+          "properties": {
+            "eventID": {
+              "$ref": "#/$defs/identifier"
+            },
+            "invitationID": {
+              "const": ""
+            },
+            "revision": {
               "$ref": "#/$defs/identifier"
             }
           }
@@ -617,14 +825,16 @@
           "$ref": "#/$defs/counter"
         },
         "eventID": {
-          "$ref": "#/$defs/identifier"
+          "type": "string",
+          "maxLength": 512
         },
         "invitationID": {
           "type": "string",
           "maxLength": 512
         },
         "revision": {
-          "$ref": "#/$defs/identifier"
+          "type": "string",
+          "maxLength": 512
         },
         "scope": {
           "enum": [
@@ -642,6 +852,9 @@
             "tentative",
             "declined"
           ]
+        },
+        "create": {
+          "$ref": "#/$defs/create"
         },
         "targetCalendarID": {
           "$ref": "#/$defs/identifier"
@@ -1002,7 +1215,8 @@
         "connectionID",
         "calendarID",
         "recurrenceID",
-        "organizer"
+        "organizer",
+        "conferenceURL"
       ],
       "properties": {
         "id": {
@@ -1094,6 +1308,10 @@
         "organizer": {
           "type": "string",
           "maxLength": 512
+        },
+        "conferenceURL": {
+          "type": "string",
+          "maxLength": 2048
         }
       }
     },
@@ -1489,8 +1707,25 @@
           "enum": [
             "",
             "calendar_limit",
-            "calendar_metadata_limit"
+            "calendar_metadata_limit",
+            "access_not_granted",
+            "authorization_rejected",
+            "client_rejected",
+            "api_disabled",
+            "access_denied",
+            "unreachable",
+            "address_not_allowed",
+            "no_calendars",
+            "provider_error",
+            "origin_approval_required",
+            "account_mismatch"
           ]
+        },
+        "approvalOrigin": {
+          "$comment": "With code origin_approval_required only: the origin (https://host[:port]) the CalDAV server keeps the calendars on, which the person may approve; a retried setup lists it, spelled exactly so, in approvedRedirectOrigins (CAL-5).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
         }
       }
     },
@@ -1626,7 +1861,8 @@
         "color",
         "timezone",
         "writable",
-        "scheduling"
+        "scheduling",
+        "meet"
       ],
       "properties": {
         "id": {
@@ -1654,6 +1890,9 @@
           "type": "boolean"
         },
         "scheduling": {
+          "type": "boolean"
+        },
+        "meet": {
           "type": "boolean"
         }
       }

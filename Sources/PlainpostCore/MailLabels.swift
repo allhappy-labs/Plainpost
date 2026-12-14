@@ -27,6 +27,7 @@ public enum MailLabelValidationError: Error, Equatable, Sendable {
     case immutableScope
     case unknownLabel
     case outOfScopeLabel
+    case autoDoneNeedsSmartInbox
 }
 
 public struct MailLabelDefinition: Equatable, Codable, Identifiable, Sendable {
@@ -34,6 +35,8 @@ public struct MailLabelDefinition: Equatable, Codable, Identifiable, Sendable {
     public var title: String
     public var description: String
     public var isSmartInboxEnabled: Bool
+    /// New mail the Smart Inbox gives this label is marked Done. Needs `isSmartInboxEnabled`.
+    public var autoDone: Bool
     public let scope: MailLabelScope
     public let createdAt: Date
     public var updatedAt: Date
@@ -53,6 +56,7 @@ public struct MailLabelDefinition: Equatable, Codable, Identifiable, Sendable {
         title: String,
         description: String,
         isSmartInboxEnabled: Bool,
+        autoDone: Bool = false,
         scope: MailLabelScope,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -65,9 +69,10 @@ public struct MailLabelDefinition: Equatable, Codable, Identifiable, Sendable {
         guard !isSmartInboxEnabled || !description.isEmpty else {
             throw MailLabelValidationError.smartInboxDescriptionRequired
         }
+        guard !autoDone || isSmartInboxEnabled else { throw MailLabelValidationError.autoDoneNeedsSmartInbox }
         return .init(
             id: id, title: title, description: description,
-            isSmartInboxEnabled: isSmartInboxEnabled, scope: scope,
+            isSmartInboxEnabled: isSmartInboxEnabled, autoDone: autoDone, scope: scope,
             createdAt: createdAt, updatedAt: updatedAt
         )
     }
@@ -77,6 +82,7 @@ public struct MailLabelDefinition: Equatable, Codable, Identifiable, Sendable {
         title: String,
         description: String,
         isSmartInboxEnabled: Bool,
+        autoDone: Bool = false,
         scope: MailLabelScope,
         createdAt: Date,
         updatedAt: Date
@@ -85,9 +91,27 @@ public struct MailLabelDefinition: Equatable, Codable, Identifiable, Sendable {
         self.title = title
         self.description = description
         self.isSmartInboxEnabled = isSmartInboxEnabled
+        self.autoDone = autoDone
         self.scope = scope
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+}
+
+public extension MailLabelDefinition {
+    /// The labels every store starts with. Ordinary labels afterwards: they can be edited,
+    /// turned off or deleted. A fixed date, so two devices' seeds are the same record.
+    static let builtIns: [MailLabelDefinition] = [
+        ("builtin.marketing", "Marketing", "Promotions, sales, discounts and marketing campaigns from companies."),
+        ("builtin.news", "News", "Newsletters, news digests and articles from publications you follow."),
+        ("builtin.pitch", "Pitch", "Cold outreach from people you don't know: sales pitches, meeting requests, recruiting."),
+        ("builtin.social", "Social", "Notifications and messages from social networks and community sites."),
+    ].map { id, title, description in
+        let seededAt = Date(timeIntervalSince1970: 1_793_232_000)
+        return MailLabelDefinition(
+            id: id, title: title, description: description, isSmartInboxEnabled: true,
+            scope: .allAccounts, createdAt: seededAt, updatedAt: seededAt
+        )
     }
 }
 

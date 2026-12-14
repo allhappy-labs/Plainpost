@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/search-query-v1/vectors.schema.json",
+  "title": "search-query-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/search_query.py, expects captured from MailSearchQueryParser, the Swift grammar deleted in P5-f; a new case's expect is written by hand).",
+  "$defs": {
+    "utcSecond": {
+      "$comment": "RFC 3339 UTC, whole seconds. A five-digit year appears once: the exclusive end of 9999-12-31 is 10000-01-01.",
+      "type": "string",
+      "pattern": "^\\d{4,5}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "range": {
+      "$comment": "Where in the query a token or error sits, in UTF-16 code units (what NSRange and the UI's text fields count).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "length"],
+      "properties": { "start": { "type": "integer", "minimum": 0 }, "length": { "type": "integer", "minimum": 0 } }
+    },
+    "input": {
+      "$comment": "now and timeZone resolve today, yesterday, sinceN and calendar days; every case names them so no reader looks at the clock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query", "now", "timeZone"],
+      "properties": {
+        "query": { "type": "string" },
+        "now": { "$ref": "#/$defs/utcSecond" },
+        "timeZone": { "type": "string", "minLength": 1 }
+      }
+    },
+    "textField": { "enum": ["from", "to", "cc", "bcc", "participants", "subject", "filename", "mailbox"] },
+    "expression": {
+      "$comment": "The parsed, normalised expression: nested all/any are flattened and a one-item group is its item. A term is always a prefix term today.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["matchAll"], "properties": { "matchAll": { "const": true } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["term", "prefix"],
+          "properties": { "term": { "type": "string", "minLength": 1 }, "prefix": { "type": "boolean" } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["phrase"], "properties": { "phrase": { "type": "string", "minLength": 1 } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "expression"],
+          "properties": { "field": { "$ref": "#/$defs/textField" }, "expression": { "$ref": "#/$defs/expression" } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["content"], "properties": { "content": { "enum": ["attachment", "document"] } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": { "state": { "enum": ["unread", "read", "flagged", "delegated"] } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["location"], "properties": { "location": { "enum": ["inbox", "sent", "trash"] } } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["date"],
+          "properties": {
+            "date": {
+              "$comment": "start is inclusive, end exclusive; null is open.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["start", "end"],
+              "properties": {
+                "start": { "oneOf": [{ "$ref": "#/$defs/utcSecond" }, { "type": "null" }] },
+                "end": { "oneOf": [{ "$ref": "#/$defs/utcSecond" }, { "type": "null" }] }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["all"],
+          "properties": { "all": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/expression" } } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["any"],
+          "properties": { "any": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/expression" } } }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["not"], "properties": { "not": { "$ref": "#/$defs/expression" } } }
+      ]
+    },
+    "token": {
+      "$comment": "A presentation token for highlighting: a field name and its colon are filter, and/or/not words and a leading minus are boolean.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text", "range"],
+      "properties": {
+        "kind": { "enum": ["text", "phrase", "filter", "boolean", "grouping"] },
+        "text": { "type": "string" },
+        "range": { "$ref": "#/$defs/range" }
+      }
+    },
+    "error": {
+      "$comment": "MailSearchError's wire shape. reason is the user-visible message.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "reason", "range"],
+          "properties": {
+            "code": { "const": "INVALID_QUERY" },
+            "reason": { "type": "string", "minLength": 1 },
+            "range": { "oneOf": [{ "$ref": "#/$defs/range" }, { "type": "null" }] }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "name", "range"],
+          "properties": { "code": { "const": "UNSUPPORTED_FIELD" }, "name": { "type": "string" }, "range": { "$ref": "#/$defs/range" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "field", "range"],
+          "properties": { "code": { "const": "UNSUPPORTED_VALUE" }, "field": { "type": "string" }, "range": { "$ref": "#/$defs/range" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "maximum"],
+          "properties": { "code": { "const": "REQUEST_TOO_LARGE" }, "maximum": { "type": "integer", "minimum": 1 } }
+        }
+      ]
+    },
+    "expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["expression", "canonicalQuery", "tokens"],
+          "properties": {
+            "expression": { "$ref": "#/$defs/expression" },
+            "canonicalQuery": { "type": "string", "minLength": 1 },
+            "tokens": { "type": "array", "items": { "$ref": "#/$defs/token" } }
+          }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["error"], "properties": { "error": { "$ref": "#/$defs/error" } } }
+      ]
+    }
+  }
+}

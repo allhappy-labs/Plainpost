@@ -1,0 +1,1159 @@
+{
+  "kind": "folders-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Special-use folder detection (Spec E, E2 folders-v1). Input: one account's LIST response as mailboxes (path, LIST attributes in order, at most one role attribute each) with the server's hierarchy delimiter. Expect: the path of the account's Sent, Trash, Junk and Archive folders (null for none). Swift reads every field (Tests/PlainpostCoreTests/FoldersVectorTests.swift: SentMailbox, TrashMailbox, JunkMailbox, ArchiveMailbox over the mailboxes as IMAPClient.listMailboxes builds them). Go reads what the Node decides (Services/PlainpostGo/core/provider/folders_vector_test.go, from the LIST lines through mailboxCatalogFromList): on Gmail every field (selectGoogleImportCatalog; Archive is All Mail, as the Node's archive action resolves it), on iCloud and other IMAP servers only Junk (imapJunkMailbox, given the Sent, Trash and Archive roles the app sends in the import). A mailbox listed \\\\Noselect or \\\\NonExistent takes no role. Junk is picked in tiers: the first flagged \\Junk folder, else one named exactly Junk, then exactly Spam, then one whose last path component is Junk or Spam; a tie in the first tier with any leaves no Junk folder.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "gmail-flagged-folders",
+      "doc": "Gmail flags every role: Sent Mail, Trash and Spam by flag, and Archive is All Mail (archiving removes the Inbox label).",
+      "input": {
+        "provider": "gmail",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "[Gmail]",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          },
+          {
+            "path": "[Gmail]/All Mail",
+            "flags": [
+              "\\HasNoChildren",
+              "\\All"
+            ]
+          },
+          {
+            "path": "[Gmail]/Drafts",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Drafts"
+            ]
+          },
+          {
+            "path": "[Gmail]/Important",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Important"
+            ]
+          },
+          {
+            "path": "[Gmail]/Sent Mail",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "[Gmail]/Spam",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "[Gmail]/Starred",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Flagged"
+            ]
+          },
+          {
+            "path": "[Gmail]/Trash",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          },
+          {
+            "path": "Work",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "[Gmail]/Sent Mail",
+        "trash": "[Gmail]/Trash",
+        "junk": "[Gmail]/Spam",
+        "archive": "[Gmail]/All Mail"
+      }
+    },
+    {
+      "id": "gmail-google-mail-localized",
+      "doc": "A German Google Mail account: the [Google Mail] parent and localized names change nothing, since the flags decide.",
+      "input": {
+        "provider": "gmail",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "[Google Mail]",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          },
+          {
+            "path": "[Google Mail]/Alle Nachrichten",
+            "flags": [
+              "\\HasNoChildren",
+              "\\All"
+            ]
+          },
+          {
+            "path": "[Google Mail]/Entw&APw-rfe",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Drafts"
+            ]
+          },
+          {
+            "path": "[Google Mail]/Gesendet",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "[Google Mail]/Papierkorb",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          },
+          {
+            "path": "[Google Mail]/Spam",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "[Google Mail]/Gesendet",
+        "trash": "[Google Mail]/Papierkorb",
+        "junk": "[Google Mail]/Spam",
+        "archive": "[Google Mail]/Alle Nachrichten"
+      }
+    },
+    {
+      "id": "gmail-labels-named-like-roles",
+      "doc": "Gmail labels called Archive, Junk and Trash are ordinary labels: All Mail, Spam and Trash keep the roles.",
+      "input": {
+        "provider": "gmail",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Archive",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Junk",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Trash",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "[Gmail]",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          },
+          {
+            "path": "[Gmail]/All Mail",
+            "flags": [
+              "\\HasNoChildren",
+              "\\All"
+            ]
+          },
+          {
+            "path": "[Gmail]/Drafts",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Drafts"
+            ]
+          },
+          {
+            "path": "[Gmail]/Sent Mail",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "[Gmail]/Spam",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "[Gmail]/Trash",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "[Gmail]/Sent Mail",
+        "trash": "[Gmail]/Trash",
+        "junk": "[Gmail]/Spam",
+        "archive": "[Gmail]/All Mail"
+      }
+    },
+    {
+      "id": "generic-special-use-flags",
+      "doc": "A server's flags decide each role whatever the folder's name.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Outbox copies",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "Bin it",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          },
+          {
+            "path": "Bulk",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "Old mail",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Archive"
+            ]
+          },
+          {
+            "path": "Spam",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Drafts",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Drafts"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Outbox copies",
+        "trash": "Bin it",
+        "junk": "Bulk",
+        "archive": "Old mail"
+      }
+    },
+    {
+      "id": "generic-purelymail-no-flags",
+      "doc": "Purelymail flags nothing: the common names decide every role.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Archive"
+          },
+          {
+            "path": "Drafts"
+          },
+          {
+            "path": "Junk"
+          },
+          {
+            "path": "Sent"
+          },
+          {
+            "path": "Trash"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": "Junk",
+        "archive": "Archive"
+      }
+    },
+    {
+      "id": "generic-flagged-junk-beats-a-named-one",
+      "doc": "The folder flagged \\Junk is Junk; a Spam folder beside it is an ordinary folder.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Inbox"
+            ]
+          },
+          {
+            "path": "Spam",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Rubbish",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "Sent",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "Trash",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": "Rubbish",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-two-flagged-junk-first-wins",
+      "doc": "Of two folders flagged \\Junk the first listed is Junk, as with every role a server flags twice.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "A",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "B",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "Sent",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "Trash",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": "A",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-junk-beats-spam",
+      "doc": "Unflagged Junk and Spam at the top level: a folder named Junk comes before one named Spam.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Spam"
+          },
+          {
+            "path": "Junk"
+          },
+          {
+            "path": "Sent"
+          },
+          {
+            "path": "Trash"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": "Junk",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-exact-name-beats-nested",
+      "doc": "A top-level Junk comes before a nested Spam.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Junk"
+          },
+          {
+            "path": "Projects"
+          },
+          {
+            "path": "Projects/Spam"
+          },
+          {
+            "path": "Sent"
+          },
+          {
+            "path": "Trash"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": "Junk",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-spam-beats-nested-junk",
+      "doc": "A top-level Spam comes before a nested INBOX.Junk.",
+      "input": {
+        "provider": "generic",
+        "delimiter": ".",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "INBOX.Junk"
+          },
+          {
+            "path": "Spam"
+          },
+          {
+            "path": "INBOX.Sent"
+          },
+          {
+            "path": "INBOX.Trash"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "INBOX.Sent",
+        "trash": "INBOX.Trash",
+        "junk": "Spam",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-two-nested-junk-folders-tie",
+      "doc": "Two nested folders named Junk or Spam tie, so the account has no Junk folder.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "INBOX/Junk"
+          },
+          {
+            "path": "Projects/Spam"
+          },
+          {
+            "path": "Sent"
+          },
+          {
+            "path": "Trash"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": null,
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-inbox-dot-hierarchy",
+      "doc": "A Courier or Dovecot server that nests folders under INBOX with \".\": the folders' own names decide.",
+      "input": {
+        "provider": "generic",
+        "delimiter": ".",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasChildren"
+            ]
+          },
+          {
+            "path": "INBOX.Archive",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "INBOX.Junk",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "INBOX.Sent",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "INBOX.Trash",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "INBOX.Sent",
+        "trash": "INBOX.Trash",
+        "junk": "INBOX.Junk",
+        "archive": "INBOX.Archive"
+      }
+    },
+    {
+      "id": "generic-junk-flagged-as-trash",
+      "doc": "A folder named Junk that the server flags \\Trash is the Trash, and the account has no Junk folder.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Junk",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          },
+          {
+            "path": "Sent",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Junk",
+        "junk": null,
+        "archive": null
+      }
+    },
+    {
+      "id": "icloud-flagged-and-legacy-trash",
+      "doc": "iCloud flags Sent Messages, Deleted Messages, Junk and Archive; a legacy unflagged Trash beside the flagged one is an ordinary folder.",
+      "input": {
+        "provider": "icloud",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Archive",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Archive"
+            ]
+          },
+          {
+            "path": "Deleted Messages",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          },
+          {
+            "path": "Drafts",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Drafts"
+            ]
+          },
+          {
+            "path": "Junk",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "Sent Messages",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "Trash",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent Messages",
+        "trash": "Deleted Messages",
+        "junk": "Junk",
+        "archive": "Archive"
+      }
+    },
+    {
+      "id": "generic-outlook-names",
+      "doc": "Outlook-style names without flags: Sent Items and Deleted Items are known, Junk E-mail is not Junk.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Archive"
+          },
+          {
+            "path": "Deleted Items"
+          },
+          {
+            "path": "Drafts"
+          },
+          {
+            "path": "Junk E-mail"
+          },
+          {
+            "path": "Sent Items"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent Items",
+        "trash": "Deleted Items",
+        "junk": null,
+        "archive": "Archive"
+      }
+    },
+    {
+      "id": "generic-localized-trash-modified-utf7",
+      "doc": "A Russian Trash name in modified UTF-7 is decoded before its name is compared.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "&BBoEPgRABDcEOAQ9BDA-"
+          },
+          {
+            "path": "Sent"
+          },
+          {
+            "path": "Spam"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "&BBoEPgRABDcEOAQ9BDA-",
+        "junk": "Spam",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-archive-under-inbox-beats-virtual-all",
+      "doc": "An Archive under INBOX is the Archive; a nested Projects/Archive is not, and a virtual \\All folder is only a fallback.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasChildren"
+            ]
+          },
+          {
+            "path": "INBOX/Archive",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Projects/Archive",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Virtual/All",
+            "flags": [
+              "\\HasNoChildren",
+              "\\All"
+            ]
+          },
+          {
+            "path": "Sent",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "Trash",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": null,
+        "archive": "INBOX/Archive"
+      }
+    },
+    {
+      "id": "generic-only-a-virtual-all",
+      "doc": "With no Archive folder, a virtual \\All folder is where Archive goes.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Virtual/All",
+            "flags": [
+              "\\HasNoChildren",
+              "\\All"
+            ]
+          },
+          {
+            "path": "Sent",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "Trash",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": null,
+        "archive": "Virtual/All"
+      }
+    },
+    {
+      "id": "generic-no-archive",
+      "doc": "An account with no Archive folder and no \\All: no archive (the apps and the Node then create a top-level Archive once; never on Gmail).",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Sent"
+          },
+          {
+            "path": "Trash"
+          },
+          {
+            "path": "SPAM"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": "SPAM",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-nested-spam-alone",
+      "doc": "A single folder whose last component is Spam is Junk.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX"
+          },
+          {
+            "path": "Mail"
+          },
+          {
+            "path": "Mail/Spam"
+          },
+          {
+            "path": "Sent"
+          },
+          {
+            "path": "Trash"
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent",
+        "trash": "Trash",
+        "junk": "Mail/Spam",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-noselect-junk-parent",
+      "doc": "A Junk the server lists \\Noselect (RFC 3501 section 7.2.2: it only holds Junk/Spam) can't hold mail: the selectable Junk/Spam below it is the Junk folder, as on the Node (provider/import.go skips !Selectable).",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Junk",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          },
+          {
+            "path": "Junk/Spam",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": null,
+        "trash": null,
+        "junk": "Junk/Spam",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-noselect-flagged-junk",
+      "doc": "A \\Junk flag on a folder that can't be selected gives it no role: the next tier decides.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Bulk",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "Bulk/Spam",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": null,
+        "trash": null,
+        "junk": "Bulk/Spam",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-nonexistent-spam",
+      "doc": "A \\NonExistent folder (RFC 5258: LIST-EXTENDED) is never Junk either: INBOX/Spam is.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasChildren"
+            ]
+          },
+          {
+            "path": "Spam",
+            "flags": [
+              "\\NonExistent"
+            ]
+          },
+          {
+            "path": "INBOX/Spam",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": null,
+        "trash": null,
+        "junk": "INBOX/Spam",
+        "archive": null
+      }
+    },
+    {
+      "id": "generic-noselect-sent-trash-archive",
+      "doc": "Sent, Trash and Archive skip folders that can't be selected too, as the Node's role pickers do: the selectable Sent Items and Deleted Items take the roles, and a \\Noselect Archive leaves none.",
+      "input": {
+        "provider": "generic",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Sent",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          },
+          {
+            "path": "Sent Items",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Trash",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          },
+          {
+            "path": "Deleted Items",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "Archive",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "Sent Items",
+        "trash": "Deleted Items",
+        "junk": null,
+        "archive": null
+      }
+    },
+    {
+      "id": "gmail-noselect-spam",
+      "doc": "On Gmail too, a \\Junk folder listed \\Noselect takes no role (selectGoogleImportCatalog skips it), and nothing else is Junk.",
+      "input": {
+        "provider": "gmail",
+        "delimiter": "/",
+        "mailboxes": [
+          {
+            "path": "INBOX",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          },
+          {
+            "path": "[Gmail]",
+            "flags": [
+              "\\HasChildren",
+              "\\Noselect"
+            ]
+          },
+          {
+            "path": "[Gmail]/All Mail",
+            "flags": [
+              "\\HasNoChildren",
+              "\\All"
+            ]
+          },
+          {
+            "path": "[Gmail]/Drafts",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Drafts"
+            ]
+          },
+          {
+            "path": "[Gmail]/Important",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Important"
+            ]
+          },
+          {
+            "path": "[Gmail]/Sent Mail",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Sent"
+            ]
+          },
+          {
+            "path": "[Gmail]/Spam",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Noselect",
+              "\\Junk"
+            ]
+          },
+          {
+            "path": "[Gmail]/Starred",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Flagged"
+            ]
+          },
+          {
+            "path": "[Gmail]/Trash",
+            "flags": [
+              "\\HasNoChildren",
+              "\\Trash"
+            ]
+          },
+          {
+            "path": "Work",
+            "flags": [
+              "\\HasNoChildren"
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "sent": "[Gmail]/Sent Mail",
+        "trash": "[Gmail]/Trash",
+        "junk": null,
+        "archive": "[Gmail]/All Mail"
+      }
+    }
+  ]
+}

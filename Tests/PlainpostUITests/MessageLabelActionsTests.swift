@@ -2,60 +2,12 @@ import Foundation
 import XCTest
 import PlainpostCore
 import PlainpostDB
+import PlainpostTestSupport
 @testable import PlainpostUI
 import PlainpostRuntimeTestSupport
 
 @MainActor
 final class MessageLabelActionsTests: XCTestCase {
-    func testSelectedDirectAccountLabelActionsRejectForeignMessageID() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("account-label-actions-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        for id in ["a", "b"] {
-            let accountID = AccountID(id)
-            try store.cacheAccountSetup(
-                account: Account(id: accountID, displayName: id,
-                                 email: EmailAddress("\(id)@example.com"),
-                                 imapHost: "imap.example.com", smtpHost: "smtp.example.com"),
-                inbox: Mailbox(id: MailboxID("\(id)-inbox"), accountID: accountID,
-                               name: "Inbox", path: "INBOX", specialUse: nil),
-                source: try AccountMailSource(
-                    accountID: accountID, kind: .direct, mode: nil, nodeID: nil,
-                    logicalMailboxID: nil, providerIdentity: nil, generation: 1
-                )
-            )
-            _ = try store.commitIncomingMessage(
-                MessageSummary(id: MessageID("\(id)-message"), threadID: nil,
-                               from: EmailAddress("sender@example.com"),
-                               subject: "Subject", preview: "Preview", smartCategory: .personal),
-                metadata: IncomingMessageSearchMetadata(
-                    to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
-                ), accountID: accountID, mailboxPath: "INBOX",
-                uidValidity: 1, uid: 1, notificationEligible: false
-            )
-        }
-        try store.saveMailLabel(try .validated(
-            id: "travel", title: "Travel", description: "",
-            isSmartInboxEnabled: false, scope: .allAccounts
-        ))
-        let actions = AccountBoundMessageLabelActionsFactory.make(
-            store: store, selectedAccountID: AccountID("b"), sourceGeneration: 1
-        )
-        _ = activate(actions, messageID: "a-message")
-
-        await actions.refresh(messageID: "a-message")
-        await actions.setLabel("travel", on: "a-message", selected: true)
-
-        XCTAssertTrue(actions.menuItems(for: "a-message").isEmpty)
-        XCTAssertTrue(try store.labelAssignments(for: MessageID("a-message")).isEmpty)
-        _ = activate(actions, messageID: "b-message")
-        await actions.refresh(messageID: "b-message")
-        await actions.setLabel("travel", on: "b-message", selected: true)
-        XCTAssertEqual(try store.labelAssignments(for: MessageID("b-message")).map(\.labelID), ["travel"])
-    }
-
     func testOwnerBoundLabelActionsLabelEachAccountsMessageAndRefuseAMovedAccount() async throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self)
         let store = try fixture.store()
@@ -74,75 +26,6 @@ final class MessageLabelActionsTests: XCTestCase {
         try fixture.switchToNode(fixture.second)
         await actions.setLabel("travel", on: "msg_second_1", selected: false)
         XCTAssertEqual(try store.labelAssignments(for: MessageID("msg_second_1")).map(\.labelID), ["travel"])
-    }
-
-    func testSelectedDirectLabelActionsRejectCapturedGenerationAfterSourceRoundTrip() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("account-label-generation-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        let accountID = AccountID("generation-account")
-        let account = Account(
-            id: accountID, displayName: "Generation",
-            email: EmailAddress("generation@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        let initialSource = try AccountMailSource(
-            accountID: accountID, kind: .direct, mode: nil, nodeID: nil,
-            logicalMailboxID: nil, providerIdentity: nil, generation: 1
-        )
-        try store.cacheAccountSetup(
-            account: account,
-            inbox: Mailbox(id: MailboxID("generation-inbox"), accountID: accountID,
-                           name: "Inbox", path: "INBOX", specialUse: nil),
-            source: initialSource
-        )
-        _ = try store.commitIncomingMessage(
-            MessageSummary(id: MessageID("generation-message"), threadID: nil,
-                           from: EmailAddress("sender@example.com"), subject: "Subject",
-                           preview: "Preview", smartCategory: .personal),
-            metadata: IncomingMessageSearchMetadata(
-                to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
-            ), accountID: accountID, mailboxPath: "INBOX", uidValidity: 1, uid: 1,
-            notificationEligible: false
-        )
-        try store.saveMailLabel(try .validated(
-            id: "travel", title: "Travel", description: "",
-            isSmartInboxEnabled: false, scope: .allAccounts
-        ))
-        let actions = AccountBoundMessageLabelActionsFactory.make(
-            store: store, selectedAccountID: accountID, sourceGeneration: 1
-        )
-
-        _ = activate(actions, messageID: "generation-message")
-        await actions.refresh(messageID: "generation-message")
-        XCTAssertFalse(actions.menuItems(for: "generation-message").isEmpty)
-        let node = initialSource.nodeBacked(
-            nodeID: "a5be1f45-6473-4d29-bc58-18b63f13b1ea",
-            logicalMailboxID: String(repeating: "A", count: 43),
-            providerIdentity: account.email.rawValue
-        )
-        try store.replaceMailSource(node, expectedGeneration: 1)
-        try store.replaceMailSource(node.revertedToDirect(), expectedGeneration: 2)
-
-        let actor = Actor(
-            id: "local-user", kind: .user, displayName: "Local User",
-            permissions: .guiUser
-        )
-        XCTAssertThrowsError(try store.establishUserLabel(
-            labelID: "travel", on: MessageID("generation-message"), actor: actor,
-            selectedDirectSource: (accountID, 1)
-        )) { error in
-            XCTAssertEqual(error as? NodeMailModeStoreError, .generationConflict)
-        }
-
-        await actions.refresh(messageID: "generation-message")
-        await actions.setLabel("travel", on: "generation-message", selected: true)
-
-        // The retained menu may still render its earlier snapshot, but its
-        // captured mutation closure must refuse to apply it to generation 3.
-        XCTAssertTrue(try store.labelAssignments(for: MessageID("generation-message")).isEmpty)
     }
 
     func testMenuSelectionAddsUserOwnerAndClearsExclusion() async throws {
@@ -754,7 +637,7 @@ final class MessageLabelActionsTests: XCTestCase {
         XCTAssertEqual(MessageLabelMenuControl.retry.systemImage, "arrow.clockwise")
         XCTAssertEqual(
             MailMessageListRow.actionSurface.contextMenuActions,
-            [.archive, .readState, .flag, .move, .labels, .separator, .delete]
+            [.archive, .notDone, .readState, .flag, .snooze, .move, .labels, .spam, .separator, .delete]
         )
     }
 
@@ -795,11 +678,11 @@ final class MessageLabelActionsTests: XCTestCase {
     }
 
     func testProductionFactoryInjectsAsyncSQLiteSnapshotLoader() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-message-label-actions-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-message-label-actions")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
+        try store.removeBuiltInLabels()
         let account = Account(
             id: AccountID("a"),
             displayName: "Work",

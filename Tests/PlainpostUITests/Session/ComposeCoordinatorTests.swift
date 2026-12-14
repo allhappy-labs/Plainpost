@@ -24,13 +24,12 @@ final class ComposeCoordinatorTests: XCTestCase {
         policy: ComposerPresentationPolicy,
         thread: ThreadDetailModel?,
         undoSend: UndoSendCoordinator = .preview(state: .sent),
-        aiAssistant: ThreadAIAssistantViewModel = .preview(),
         ownAddresses: Set<String> = [],
         loadForwardAttachments: @escaping (String) async -> (attachments: [DraftAttachment], unavailable: [String]) = { _ in ([], []) }
     ) -> ComposeCoordinator {
         ComposeCoordinator(
             composer: .preview(), undoSend: undoSend, policy: policy,
-            aiAssistant: aiAssistant, thread: { thread },
+            thread: { thread },
             ownAddresses: { ownAddresses },
             loadForwardAttachments: loadForwardAttachments
         )
@@ -59,7 +58,7 @@ final class ComposeCoordinatorTests: XCTestCase {
         )
         let coordinator = ComposeCoordinator(
             composer: composer, undoSend: .preview(state: .sent), policy: .embedded,
-            aiAssistant: .preview(), thread: { nil }
+            thread: { nil }
         )
         _ = await coordinator.request(.new)
         return coordinator
@@ -136,6 +135,53 @@ final class ComposeCoordinatorTests: XCTestCase {
         XCTAssertFalse(coordinator.isPresented)
     }
 
+    /// The Reply menu's Draft with AI opens a reply whose sheet starts Draft reply once; a plain
+    /// Reply, a second read or a close leaves nothing to start.
+    func testReplyDraftingWithAIOpensAReplyThatStartsTheDraftOnce() async {
+        let coordinator = make(policy: .embedded, thread: planningThread())
+
+        let presentation = await coordinator.request(.replyDraftingWithAI(messageID: "m1"))
+
+        XCTAssertEqual(presentation, .embedded)
+        XCTAssertEqual(coordinator.composer.replyContext?.sourceMessageID, MessageID("m1"))
+        XCTAssertTrue(coordinator.takeAIDraftOnOpen())
+        XCTAssertFalse(coordinator.takeAIDraftOnOpen(), "it starts only once")
+
+        _ = await coordinator.request(.replyDraftingWithAI(messageID: "m1"))
+        coordinator.isPresented = false
+        XCTAssertFalse(coordinator.takeAIDraftOnOpen(), "a closed composer starts nothing")
+
+        _ = await coordinator.request(.replyDraftingWithAI(messageID: "m1"))
+        _ = await coordinator.request(.reply(messageID: "m1"))
+        XCTAssertFalse(coordinator.takeAIDraftOnOpen(), "a plain Reply doesn't draft")
+    }
+
+    func testReplyDraftingWithAIWithoutTheMessageStartsNothing() async {
+        let coordinator = make(policy: .embedded, thread: nil)
+        let presentation = await coordinator.request(.replyDraftingWithAI(messageID: "m1"))
+        XCTAssertEqual(presentation, ComposePresentation.none)
+        XCTAssertFalse(coordinator.takeAIDraftOnOpen())
+    }
+
+    /// The source reader over the Ask Mail chat replies to a message the mailbox doesn't have selected.
+    func testReplyCanUseAThreadTheReaderDoesNotShow() async {
+        let coordinator = make(policy: .embedded, thread: nil)
+        let presentation = await coordinator.request(.reply(messageID: "m1"), in: planningThread())
+        XCTAssertEqual(presentation, .embedded)
+        XCTAssertEqual(coordinator.composer.replyContext?.recipient, "maria@northwind.example")
+        XCTAssertEqual(coordinator.composer.subject, "Re: Planning")
+    }
+
+    func testReplyAllAndForwardUseTheGivenThreadToo() async {
+        let coordinator = make(policy: .embedded, thread: nil)
+        let replyAll = await coordinator.request(.replyAll(messageID: "m1"), in: planningThread())
+        XCTAssertEqual(replyAll, .embedded)
+        XCTAssertEqual(coordinator.composer.subject, "Re: Planning")
+        let forward = await coordinator.request(.forward(messageID: "m1"), in: planningThread())
+        XCTAssertEqual(forward, .embedded)
+        XCTAssertEqual(coordinator.composer.subject, "Fwd: Planning")
+    }
+
     func testRuntimeWindowPolicyAsksForAWindow() async {
         let coordinator = make(policy: .runtimeWindow, thread: nil)
         guard case .window = await coordinator.request(.new) else {
@@ -206,131 +252,6 @@ final class ComposeCoordinatorTests: XCTestCase {
         )
     }
 
-    // MARK: ✦ Draft with AI inside an open composer (Ruling 23)
-
-    func testDraftBodyWithAIFillsOnlyTheBody() async throws {
-        let backend = RecordingDraftAssistant(body: "Tuesday at 10 works.")
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread(),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: backend)
-        )
-        _ = await coordinator.request(.reply(messageID: "m1"))
-        let composer = coordinator.composer
-        composer.to = "maria@northwind.example, lee@northwind.example"
-        composer.cc = "ops@northwind.example"
-        composer.bcc = "me@example.com"
-        composer.subject = "Re: Planning — agenda"
-        composer.attachments = [DraftAttachment(id: "a1", filename: "agenda.pdf", mimeType: "application/pdf", data: Data([1]))]
-        composer.bodyMarkdown = "My own words"
-        try await composer.saveDraft()
-        let draftID = try XCTUnwrap(composer.lastDraftID)
-        let context = composer.replyContext
-
-        let result = await coordinator.draftBodyWithAI()
-
-        XCTAssertEqual(result, .filled(previousBody: "My own words"))
-        XCTAssertTrue(composer.bodyMarkdown.contains("Tuesday at 10 works."), composer.bodyMarkdown)
-        XCTAssertEqual(composer.to, "maria@northwind.example, lee@northwind.example")
-        XCTAssertEqual(composer.cc, "ops@northwind.example")
-        XCTAssertEqual(composer.bcc, "me@example.com")
-        XCTAssertEqual(composer.subject, "Re: Planning — agenda")
-        XCTAssertEqual(composer.attachments.map(\.id), ["a1"])
-        XCTAssertEqual(composer.lastDraftID, draftID, "the saved draft keeps its identity")
-        XCTAssertEqual(composer.replyContext, context)
-        XCTAssertTrue(composer.hasUnsavedChanges, "the new body is an edit to save")
-    }
-
-    func testDraftBodyWithAIDraftsForTheRepliedToMessageNotTheSelection() async {
-        let backend = RecordingDraftAssistant(body: "Reply to the second one")
-        let assistant = ThreadAIAssistantViewModel(assistant: backend)
-        // The reader shows m1, so the assistant is prepared for it; the reply is to m2.
-        assistant.prepareSummary(for: EmailSummaryContext(messageID: MessageID("m1"), contentFingerprint: "v1"))
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread([message(id: "m1"), message(id: "m2", from: "lee@northwind.example")]),
-            aiAssistant: assistant
-        )
-        _ = await coordinator.request(.reply(messageID: "m2"))
-
-        let result = await coordinator.draftBodyWithAI()
-
-        XCTAssertEqual(result, .filled(previousBody: ""))
-        let requested = await backend.requestedMessageIDs
-        XCTAssertEqual(requested, [MessageID("m2")])
-        XCTAssertEqual(coordinator.composer.to, "lee@northwind.example")
-    }
-
-    func testDraftBodyWithAIFailureLeavesTheBodyAndSaysWhy() async {
-        let backend = RecordingDraftAssistant(body: nil)
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread(),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: backend)
-        )
-        _ = await coordinator.request(.reply(messageID: "m1"))
-        coordinator.composer.bodyMarkdown = "Keep me"
-
-        let result = await coordinator.draftBodyWithAI()
-
-        XCTAssertEqual(result, .failed("Reply draft unavailable. Try again."))
-        XCTAssertEqual(coordinator.composer.bodyMarkdown, "Keep me")
-    }
-
-    func testDraftBodyWithAIReportsUnavailableAI() async {
-        let backend = RecordingDraftAssistant(body: "unused")
-        let assistant = ThreadAIAssistantViewModel(assistant: backend) { _ in
-            AIActionAvailability(isAvailable: false, reason: "Apple Intelligence is off.")
-        }
-        let coordinator = make(policy: .embedded, thread: planningThread(), aiAssistant: assistant)
-        _ = await coordinator.request(.reply(messageID: "m1"))
-
-        let result = await coordinator.draftBodyWithAI()
-
-        XCTAssertEqual(result, .failed("Apple Intelligence is off."))
-        let requested = await backend.requestedMessageIDs
-        XCTAssertEqual(requested, [])
-        XCTAssertEqual(coordinator.composer.bodyMarkdown, "")
-    }
-
-    func testDraftBodyWithAINeedsAReplyContext() async {
-        let backend = RecordingDraftAssistant(body: "unused")
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread(),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: backend)
-        )
-        _ = await coordinator.request(.new)
-        coordinator.composer.bodyMarkdown = "Hello"
-
-        let result = await coordinator.draftBodyWithAI()
-
-        XCTAssertEqual(result, .failed("Draft with AI needs a message to reply to."))
-        let requested = await backend.requestedMessageIDs
-        XCTAssertEqual(requested, [])
-        XCTAssertEqual(coordinator.composer.bodyMarkdown, "Hello")
-    }
-
-    func testDraftBodyWithAIIsDroppedWhenTheComposerMovesOnWhileDrafting() async {
-        let backend = GatedDraftAssistant()
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread([message(id: "m1"), message(id: "m2")]),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: backend)
-        )
-        _ = await coordinator.request(.reply(messageID: "m1"))
-
-        let pending = Task { await coordinator.draftBodyWithAI() }
-        await backend.waitForRequest()
-        _ = await coordinator.request(.reply(messageID: "m2"))
-        await backend.resolve()
-
-        let result = await pending.value
-        XCTAssertEqual(result, .failed("The message changed while the AI was writing, so its draft wasn't used."))
-        XCTAssertEqual(coordinator.composer.bodyMarkdown, "")
-        XCTAssertEqual(coordinator.composer.replyContext?.sourceMessageID, MessageID("m2"))
-    }
-
     func testClosingTheSheetDropsAnAttachmentImportInProgress() async {
         let coordinator = make(policy: .embedded, thread: nil)
         _ = await coordinator.request(.new)
@@ -348,98 +269,6 @@ final class ComposeCoordinatorTests: XCTestCase {
         XCTAssertTrue(composer.attachments.isEmpty, "a file read after the sheet closed isn't attached")
         XCTAssertNil(composer.attachmentImport)
         XCTAssertFalse(composer.hasUnsavedChanges)
-    }
-
-    /// Ledger Task 21: closing the sheet mid-draft (Save Draft, say) leaves the composer as
-    /// it was; the AI text doesn't land in it unseen.
-    func testDraftBodyWithAIIsDroppedWhenTheComposerClosesWhileDrafting() async {
-        let backend = GatedDraftAssistant()
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread(),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: backend)
-        )
-        _ = await coordinator.request(.reply(messageID: "m1"))
-        coordinator.composer.bodyMarkdown = "Mine"
-
-        let pending = Task { await coordinator.draftBodyWithAI() }
-        await backend.waitForRequest()
-        coordinator.isPresented = false
-        await backend.resolve()
-
-        let result = await pending.value
-        XCTAssertEqual(result, .failed("The message was closed while the AI was writing, so its draft wasn't used."))
-        XCTAssertEqual(coordinator.composer.bodyMarkdown, "Mine")
-    }
-
-    /// Ledger Task 21: Send is off while Draft with AI writes the body.
-    func testSendWaitsWhileDraftWithAIWrites() async {
-        let backend = GatedDraftAssistant()
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread(),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: backend)
-        )
-        _ = await coordinator.request(.reply(messageID: "m1"))
-        let composer = coordinator.composer
-        composer.bodyMarkdown = "Ready to send"
-        XCTAssertTrue(composer.canSend)
-
-        let pending = Task { await coordinator.draftBodyWithAI() }
-        await backend.waitForRequest()
-        XCTAssertTrue(composer.isDraftingAIBody)
-        XCTAssertFalse(composer.canSend, "the body is about to change")
-        let second = await coordinator.draftBodyWithAI()
-        XCTAssertEqual(second, .failed("Draft with AI is already writing this message."))
-        await backend.resolve()
-        _ = await pending.value
-
-        XCTAssertFalse(composer.isDraftingAIBody)
-        XCTAssertTrue(composer.canSend)
-    }
-
-    /// Ledger Task 21: Undo of an AI body on a saved draft leaves the draft saved.
-    func testUndoingAnAIBodyOnASavedDraftLeavesItSaved() async throws {
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread(),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: RecordingDraftAssistant(body: "AI words"))
-        )
-        _ = await coordinator.request(.reply(messageID: "m1"))
-        let composer = coordinator.composer
-        composer.bodyMarkdown = "My own words"
-        try await composer.saveDraft()
-        XCTAssertFalse(composer.hasUnsavedChanges)
-
-        guard case let .filled(previous) = await coordinator.draftBodyWithAI() else { return XCTFail("no AI body") }
-        XCTAssertTrue(composer.hasUnsavedChanges)
-        composer.undoAIDraftBody(previous)
-
-        XCTAssertEqual(composer.bodyMarkdown, "My own words")
-        XCTAssertFalse(composer.hasUnsavedChanges, "the draft is back to what was saved")
-        XCTAssertNotNil(composer.lastDraftID)
-    }
-
-    func testUndoingAnAIBodyAfterAnotherEditOrASaveStaysUnsaved() async throws {
-        let coordinator = make(
-            policy: .embedded,
-            thread: planningThread(),
-            aiAssistant: ThreadAIAssistantViewModel(assistant: RecordingDraftAssistant(body: "AI words"))
-        )
-        _ = await coordinator.request(.reply(messageID: "m1"))
-        let composer = coordinator.composer
-        composer.bodyMarkdown = "My own words"
-        try await composer.saveDraft()
-
-        guard case let .filled(previous) = await coordinator.draftBodyWithAI() else { return XCTFail("no AI body") }
-        composer.subject = "Re: Planning, edited"
-        composer.undoAIDraftBody(previous)
-        XCTAssertTrue(composer.hasUnsavedChanges, "the subject edit is still unsaved")
-
-        guard case let .filled(again) = await coordinator.draftBodyWithAI() else { return XCTFail("no AI body") }
-        try await composer.saveDraft()
-        composer.undoAIDraftBody(again)
-        XCTAssertTrue(composer.hasUnsavedChanges, "the saved draft holds the AI body, so Undo is an edit")
     }
 
     func testUndoLatestSendRestoresTheDraft() async {
@@ -614,74 +443,159 @@ final class ComposeCoordinatorTests: XCTestCase {
         XCTAssertEqual(presentation, ComposePresentation.none)
         XCTAssertFalse(coordinator.isPresented)
     }
-}
 
-/// Records which messages it drafts for; answers with `body`, or fails when it's nil.
-private actor RecordingDraftAssistant: ThreadAIAssistantHandling {
-    private struct Unused: Error {}
-    private struct Failed: Error {}
-    private let body: String?
-    private(set) var requestedMessageIDs: [MessageID] = []
+    // MARK: - Quick Reply
 
-    init(body: String?) { self.body = body }
-
-    func summarize(messageID: MessageID) async throws -> ThreadAIAssistantSummaryResult {
-        throw Unused()
+    private func thanksLibrary() -> SnippetsViewModel {
+        .preview(templates: [MailTemplate(id: "tpl_thanks", name: "Thanks",
+                                          subject: "Ignored", bodyMarkdown: "Hi {{recipient.first_name}}, thanks!",
+                                          createdAt: Date(timeIntervalSince1970: 0))])
     }
 
-    func draftReply(messageID: MessageID, tone: DraftTone, instructions: String) async throws -> Draft {
-        requestedMessageIDs.append(messageID)
-        guard let body else { throw Failed() }
-        return Draft(
-            id: DraftID("drf_ai"),
-            accountID: AccountID("acc_test"),
-            from: EmailAddress("me@example.com"),
-            to: [EmailAddress("someone-else@example.com")],
-            cc: [],
-            bcc: [],
-            subject: "AI subject",
-            bodyPlain: body,
-            createdBy: "local-user",
-            aiGenerated: true,
-            sourceThreadID: ThreadID("t1")
+    func testQuickReplyOpensAReplyWithTheTemplateApplied() async {
+        let coordinator = make(policy: .embedded, thread: planningThread())
+        let library = thanksLibrary()
+        coordinator.composer.templates = library
+
+        let presentation = await coordinator.request(.quickReply(messageID: "m1", templateID: "tpl_thanks"))
+
+        XCTAssertEqual(presentation, .embedded)
+        XCTAssertTrue(coordinator.isPresented)
+        XCTAssertEqual(coordinator.composer.replyContext?.sourceMessageID, MessageID("m1"))
+        XCTAssertEqual(coordinator.composer.subject, "Re: Planning")
+        XCTAssertEqual(coordinator.composer.bodyMarkdown, "Hi Maria, thanks!")
+        XCTAssertNotNil(library.template(id: "tpl_thanks")?.lastUsedAt)
+    }
+
+    func testAIReplySourceIsTheNewestIncomingMessageEvenWhenYouWroteLast() {
+        let coordinator = make(policy: .embedded, thread: nil, ownAddresses: ["me@northwind.example"])
+        let thread = planningThread([message(id: "m1"), message(id: "m2", from: "me@northwind.example")])
+        XCTAssertEqual(coordinator.aiReplySourceMessageID(in: thread), "m1")
+    }
+
+    func testAIReplySourceSkipsAMessageFiledInSent() {
+        let coordinator = make(policy: .embedded, thread: nil, ownAddresses: ["me@northwind.example"])
+        coordinator.isInSentFolder = { $0 == "m2" }
+        let thread = planningThread([message(id: "m1"), message(id: "m2", from: "alias@other.example")])
+        XCTAssertEqual(coordinator.aiReplySourceMessageID(in: thread), "m1")
+    }
+
+    func testAIReplySourceIsNilWithoutIncomingMail() {
+        let coordinator = make(policy: .embedded, thread: nil, ownAddresses: ["me@northwind.example"])
+        XCTAssertNil(coordinator.aiReplySourceMessageID(in: planningThread([message(id: "m1", from: "me@northwind.example")])))
+    }
+
+    func testReplyDraftingWithAIOnTheMacOpensAWindowThatDrafts() async {
+        let thread = planningThread([message(id: "m1"), message(id: "m2", from: "me@northwind.example")])
+        let coordinator = make(policy: .runtimeWindow, thread: thread, ownAddresses: ["me@northwind.example"])
+        let presentation = await coordinator.request(.replyDraftingWithAI(messageID: "m2"))
+        XCTAssertEqual(presentation, .window(.replyDraftingWithAI(sourceMessageID: "m1")), "it answers the newest message sent to you")
+    }
+
+    func testReplyDraftingWithAIOnTheIPhoneRepliesToTheNewestIncomingMessage() async {
+        let thread = planningThread([message(id: "m1"), message(id: "m2", from: "me@northwind.example")])
+        let coordinator = make(policy: .embedded, thread: thread, ownAddresses: ["me@northwind.example"])
+        let presentation = await coordinator.request(.replyDraftingWithAI(messageID: "m2"))
+        XCTAssertEqual(presentation, .embedded)
+        XCTAssertEqual(coordinator.composer.replyContext?.sourceMessageID, MessageID("m1"))
+        XCTAssertTrue(coordinator.takeAIDraftOnOpen())
+    }
+
+    func testQuickReplyToYourOwnMessageAnswersThePeopleYouWroteTo() async {
+        let own = ThreadMessageModel(
+            id: "m1", sender: "me@northwind.example", senderDisplayName: "Me", replyTo: nil, dateLabel: "Sep 26",
+            body: .plainText("Hello"), sourceThreadID: ThreadID("t1"), rfcMessageID: "<m1@x>",
+            inReplyTo: nil, references: [], attachments: [], to: ["tom@northwind.example"], cc: []
+        )
+        let coordinator = make(policy: .embedded, thread: planningThread([own]), ownAddresses: ["me@northwind.example"])
+        coordinator.composer.templates = thanksLibrary()
+
+        _ = await coordinator.request(.quickReply(messageID: "m1", templateID: "tpl_thanks"))
+
+        XCTAssertEqual(coordinator.composer.to, "tom@northwind.example")
+    }
+
+    func testQuickReplyInTheMacRuntimeOpensAWindowForTheTemplate() async {
+        let coordinator = make(policy: .runtimeWindow, thread: nil)
+        let presentation = await coordinator.request(.quickReply(messageID: "m1", templateID: "tpl_thanks"))
+        XCTAssertEqual(presentation, .window(.quickReply(sourceMessageID: "m1", templateID: "tpl_thanks")))
+    }
+
+    func testQuickReplyWithADeletedTemplateStillOpensTheReplyAndSaysSo() async {
+        let coordinator = make(policy: .embedded, thread: planningThread())
+        coordinator.composer.templates = thanksLibrary()
+
+        let presentation = await coordinator.request(.quickReply(messageID: "m1", templateID: "tpl_gone"))
+
+        XCTAssertEqual(presentation, .embedded)
+        XCTAssertEqual(coordinator.composer.bodyMarkdown, "")
+        XCTAssertEqual(coordinator.composer.statusMessage, ComposerViewModel.templateUnavailableStatus)
+    }
+
+    func testQuickReplyToUnknownMessagePresentsNothing() async {
+        let coordinator = make(policy: .embedded, thread: planningThread())
+        let presentation = await coordinator.request(.quickReply(messageID: "missing", templateID: "tpl_thanks"))
+        XCTAssertEqual(presentation, ComposePresentation.none)
+        XCTAssertFalse(coordinator.isPresented)
+    }
+}
+
+// MARK: - mailto links (Plainpost as the default mail app)
+
+@MainActor
+final class ComposeCoordinatorMailtoTests: XCTestCase {
+    private let link = MailtoLink(
+        to: ["anna@example.com", "bo@example.org"], cc: ["cy@example.net"], bcc: ["di@example.com"],
+        subject: "Lunch on Friday?", body: "Hi Anna,\n\nSee you there."
+    )
+
+    private func composer() -> ComposerViewModel {
+        let accounts = [
+            Account(id: AccountID("home"), displayName: "Home", email: EmailAddress("me@home.example"),
+                    imapHost: "imap.example.com", smtpHost: "smtp.example.com"),
+            Account(id: AccountID("work"), displayName: "Work", email: EmailAddress("me@work.example"),
+                    imapHost: "imap.example.com", smtpHost: "smtp.example.com"),
+        ]
+        return ComposerViewModel(
+            composer: UnavailableComposerDraftHandler(),
+            fromAccounts: ComposerFromAccounts(
+                accounts: { accounts }, defaultAccountID: { AccountID("work") },
+                owner: { _ in nil }, makeComposer: { _ in UnavailableComposerDraftHandler() }
+            )
         )
     }
-}
 
-/// Holds the AI draft until the test resolves it, so the selection can change mid-draft.
-private actor GatedDraftAssistant: ThreadAIAssistantHandling {
-    private struct Unused: Error {}
-    private var continuation: CheckedContinuation<Draft, Error>?
+    func testMailtoOpensNewDraftWithFields() async {
+        let embedded = ComposeCoordinator(composer: composer(), undoSend: .preview(state: .sent), policy: .embedded, thread: { nil })
+        let presentation = await embedded.request(.mailto(link))
+        XCTAssertEqual(presentation, .embedded)
+        XCTAssertTrue(embedded.isPresented)
+        let draft = embedded.composer
+        XCTAssertEqual(draft.to, "anna@example.com, bo@example.org")
+        XCTAssertEqual(draft.cc, "cy@example.net")
+        XCTAssertEqual(draft.bcc, "di@example.com")
+        XCTAssertEqual(draft.subject, "Lunch on Friday?")
+        XCTAssertTrue(draft.bodyMarkdown.contains("See you there."))
+        XCTAssertNil(draft.replyContext, "a new message, not a reply")
+        XCTAssertEqual(draft.fromAccountID, AccountID("work"), "from the default account")
 
-    func summarize(messageID: MessageID) async throws -> ThreadAIAssistantSummaryResult {
-        throw Unused()
-    }
-
-    func draftReply(messageID: MessageID, tone: DraftTone, instructions: String) async throws -> Draft {
-        try await withCheckedThrowingContinuation { continuation = $0 }
-    }
-
-    func waitForRequest() async {
-        while continuation == nil {
-            await Task.yield()
+        // The Mac: a window of its own, and an inline reply open in the thread is left alone.
+        let mac = ComposeCoordinator(composer: composer(), undoSend: .preview(state: .sent), policy: .inlineReplies, thread: { nil })
+        mac.composer.to = "someone@example.com"
+        guard case .window(.restore(let snapshot)) = await mac.request(.mailto(link)) else {
+            return XCTFail("a mailto draft opens a window")
         }
-    }
-
-    func resolve() {
-        continuation?.resume(returning: Draft(
-            id: DraftID("drf_gated"),
-            accountID: AccountID("acc_test"),
-            from: EmailAddress("me@example.com"),
-            to: [EmailAddress("maria@northwind.example")],
-            cc: [],
-            bcc: [],
-            subject: "Re: Planning",
-            bodyPlain: "Gated reply",
-            createdBy: "local-user",
-            aiGenerated: true,
-            sourceThreadID: ThreadID("t1")
-        ))
-        continuation = nil
+        XCTAssertEqual(snapshot.to, "anna@example.com, bo@example.org")
+        XCTAssertEqual(snapshot.cc, "cy@example.net")
+        XCTAssertEqual(snapshot.bcc, "di@example.com")
+        XCTAssertEqual(snapshot.subject, "Lunch on Friday?")
+        XCTAssertTrue(snapshot.bodyMarkdown.contains("See you there."))
+        XCTAssertEqual(snapshot.presentationMode, .newMessage)
+        XCTAssertNil(snapshot.replyContext)
+        XCTAssertNil(snapshot.draftID)
+        XCTAssertEqual(snapshot.fromAccountID, AccountID("work"))
+        XCTAssertEqual(snapshot.signatureWasChosen, false, "a new draft takes the account's default signature")
+        XCTAssertEqual(mac.composer.to, "someone@example.com", "the main window's composer is untouched")
     }
 }
 

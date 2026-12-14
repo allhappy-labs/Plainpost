@@ -1,0 +1,11 @@
+From: Eve <eve@example.test>
+To: me@example.test
+Subject: Base64 text part
+Date: Thu, 08 Oct 2026 12:00:00 +0000
+Message-ID: <base64-17@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+VGhpcyBib2R5IHRyYXZlbHMgYXMgYmFzZTY0LgpTZWNvbmQgbGluZSB3aXRoIGFuIGVtb2ppOiDi
+mJUK

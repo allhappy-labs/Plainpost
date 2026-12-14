@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostAI
 import PlainpostCore
@@ -104,32 +105,29 @@ public struct AskMailHostActions {
     public var openMessage: @MainActor (MailKnowledgeSource) -> Void
     public var reply: @MainActor (MessageID) -> Void
     public var openDraft: @MainActor (AskMailDraftBlock) -> Void
-    public var mailAction: @MainActor (InboxMailAction, MessageID) async -> Bool
+    /// A bulk action on a section's messages, the person's: how many changed.
+    public var mailAction: @MainActor (InboxMailAction, [MessageID]) async -> Int
     public var allowsMutations: @MainActor () -> Bool
-    /// Called once after each bulk-action section finishes, so the host refreshes once per batch.
-    public var mailActionsSettled: @MainActor () -> Void
 
     public init(
         openMessage: @escaping @MainActor (MailKnowledgeSource) -> Void,
         reply: @escaping @MainActor (MessageID) -> Void,
         openDraft: @escaping @MainActor (AskMailDraftBlock) -> Void,
-        mailAction: @escaping @MainActor (InboxMailAction, MessageID) async -> Bool,
-        allowsMutations: @escaping @MainActor () -> Bool,
-        mailActionsSettled: @escaping @MainActor () -> Void = {}
+        mailAction: @escaping @MainActor (InboxMailAction, [MessageID]) async -> Int,
+        allowsMutations: @escaping @MainActor () -> Bool
     ) {
         self.openMessage = openMessage
         self.reply = reply
         self.openDraft = openDraft
         self.mailAction = mailAction
         self.allowsMutations = allowsMutations
-        self.mailActionsSettled = mailActionsSettled
     }
 
     public static let preview = AskMailHostActions(
         openMessage: { _ in },
         reply: { _ in },
         openDraft: { _ in },
-        mailAction: { _, _ in true },
+        mailAction: { _, ids in ids.count },
         allowsMutations: { true }
     )
 
@@ -138,7 +136,7 @@ public struct AskMailHostActions {
         openMessage: { _ in },
         reply: { _ in },
         openDraft: { _ in },
-        mailAction: { _, _ in false },
+        mailAction: { _, _ in 0 },
         allowsMutations: { false }
     )
 }
@@ -207,10 +205,9 @@ public final class AskMailViewModel: ObservableObject {
     /// the panel is open still runs to completion after the panel closes.
     public private(set) lazy var actions: AskMailActionCoordinator = AskMailActionCoordinator(
         graceDelay: actionGraceDelay,
-        perform: { [weak self] action, messageID in
-            await self?.host.mailAction(action, messageID) ?? false
-        },
-        onBatchSettled: { [weak self] in self?.host.mailActionsSettled() }
+        perform: { [weak self] action, messageIDs in
+            await self?.host.mailAction(action, messageIDs) ?? 0
+        }
     )
     /// Undo window for bulk actions; read once when `actions` is first used (tests shorten it).
     var actionGraceDelay: Duration = .seconds(5)
@@ -386,20 +383,7 @@ public final class AskMailViewModel: ObservableObject {
         } catch {
             guard generation == requestGeneration else { return }
             if input.isEmpty { input = question }
-            if let providerError = error as? AIProviderError {
-                switch providerError {
-                case .unsupportedLanguageOrLocale:
-                    statusMessage = "This language is not supported by the selected AI provider. Try another language or provider."
-                case .guardrailViolation:
-                    statusMessage = "The selected AI provider could not complete this request. Edit the question and try again."
-                case .remoteEndpointDisallowed:
-                    statusMessage = "Remote AI is disabled. Choose a local AI provider."
-                default:
-                    statusMessage = "Answer unavailable. Try again."
-                }
-            } else {
-                statusMessage = "Answer unavailable. Try again."
-            }
+            statusMessage = AIFailureText.message(for: error, fallback: "Answer unavailable. Try again.")
             isWorking = false
             pendingQuestion = nil
         }
@@ -411,6 +395,8 @@ public final class AskMailViewModel: ObservableObject {
         do {
             try await calendarWriter.addEvent(item)
             calendarStatuses[key] = .eventAdded
+        } catch AskMailCalendarError.plainpostCalendar(let message) {
+            calendarStatuses[key] = .failed(message)
         } catch AskMailCalendarError.accessDenied {
             calendarStatuses[key] = .failed("Allow calendar access in Settings to add events.")
         } catch {

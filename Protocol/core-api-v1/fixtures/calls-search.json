@@ -1,0 +1,1617 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The search requests through pp_core_call / pp_core_submit (Spec A phase 5, P5-S1): Search, SearchSuggestions, SearchIndexState, ParseSearchQuery, SearchRefinements, KnowledgeSearch, ParseReminderDate and RepairSearch on a fresh core, their roles and refusals. Search over stored mail is pinned by Protocol/search-results-v1. Read by core/ffi (TestVectorCoreAPICalls) and, once P5-r0b moves it to every calls file, the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "search-call",
+      "doc": "P5-S1: Search is a read call; an empty store has no hits. The index revision digests no account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchResult",
+          "parsedQuery": {
+            "expression": {
+              "type": "term",
+              "text": "invoice",
+              "prefix": true
+            },
+            "tokens": [
+              {
+                "kind": "text",
+                "text": "invoice",
+                "range": {
+                  "location": 0,
+                  "length": 7
+                }
+              }
+            ],
+            "canonicalQuery": "invoice"
+          },
+          "mode": "messages",
+          "scope": {
+            "accountIDs": [],
+            "mailboxIDs": []
+          },
+          "hits": [],
+          "indexRevision": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    },
+    {
+      "id": "search-submit",
+      "doc": "A submitted Search answers the same, in a CallResult event.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchResult",
+          "parsedQuery": {
+            "expression": {
+              "type": "term",
+              "text": "invoice",
+              "prefix": true
+            },
+            "tokens": [
+              {
+                "kind": "text",
+                "text": "invoice",
+                "range": {
+                  "location": 0,
+                  "length": 7
+                }
+              }
+            ],
+            "canonicalQuery": "invoice"
+          },
+          "mode": "messages",
+          "scope": {
+            "accountIDs": [],
+            "mailboxIDs": []
+          },
+          "hits": [],
+          "indexRevision": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    },
+    {
+      "id": "search-conversations-scope",
+      "doc": "A blank query with a scope matches everything; the scope comes back deduplicated and sorted.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "  ",
+            "scope": {
+              "accountIDs": [
+                "b",
+                "a",
+                "b"
+              ],
+              "mailboxIDs": []
+            },
+            "mode": "conversations",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchResult",
+          "parsedQuery": {
+            "expression": {
+              "type": "matchAll"
+            },
+            "tokens": [],
+            "canonicalQuery": "*"
+          },
+          "mode": "conversations",
+          "scope": {
+            "accountIDs": [
+              "a",
+              "b"
+            ],
+            "mailboxIDs": []
+          },
+          "hits": [],
+          "indexRevision": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    },
+    {
+      "id": "search-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "search-empty-query",
+      "doc": "A blank query without a scope is INVALID_QUERY: search_failed.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": " ",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "search_failed"
+      }
+    },
+    {
+      "id": "search-unsupported-field",
+      "doc": "An unknown field is UNSUPPORTED_FIELD: search_failed.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "colour:red",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "search_failed"
+      }
+    },
+    {
+      "id": "search-oversized-scope",
+      "doc": "65 accounts are REQUEST_TOO_LARGE (the engine's 64), within the schema's bound: search_failed.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [
+                "x0",
+                "x1",
+                "x2",
+                "x3",
+                "x4",
+                "x5",
+                "x6",
+                "x7",
+                "x8",
+                "x9",
+                "x10",
+                "x11",
+                "x12",
+                "x13",
+                "x14",
+                "x15",
+                "x16",
+                "x17",
+                "x18",
+                "x19",
+                "x20",
+                "x21",
+                "x22",
+                "x23",
+                "x24",
+                "x25",
+                "x26",
+                "x27",
+                "x28",
+                "x29",
+                "x30",
+                "x31",
+                "x32",
+                "x33",
+                "x34",
+                "x35",
+                "x36",
+                "x37",
+                "x38",
+                "x39",
+                "x40",
+                "x41",
+                "x42",
+                "x43",
+                "x44",
+                "x45",
+                "x46",
+                "x47",
+                "x48",
+                "x49",
+                "x50",
+                "x51",
+                "x52",
+                "x53",
+                "x54",
+                "x55",
+                "x56",
+                "x57",
+                "x58",
+                "x59",
+                "x60",
+                "x61",
+                "x62",
+                "x63",
+                "x64"
+              ],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "search_failed"
+      }
+    },
+    {
+      "id": "search-invalid-cursor",
+      "doc": "A cursor that doesn't authenticate is INVALID_CURSOR: search_failed.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "cursor": "AAAA"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "search_failed"
+      }
+    },
+    {
+      "id": "search-selected-account-mismatch",
+      "doc": "A selected account with a scope naming another is INVALID_QUERY.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [
+                "a2"
+              ],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "selectedAccountID": "a1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "search_failed"
+      }
+    },
+    {
+      "id": "search-unknown-zone",
+      "doc": "timeZone must be an IANA zone.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Mars/Olympus"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "search-local-zone",
+      "doc": "The process's Local zone isn't one: the core never reads its own zone.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 50,
+            "now": 1794304800.0,
+            "timeZone": "Local"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "search-limit-out-of-range",
+      "doc": "limit is 1-100 (the host clamps, as MailSearchRequest does).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Search",
+            "query": "invoice",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "mode": "messages",
+            "limit": 101,
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "search-suggestions-filter-values",
+      "doc": "Filter values for the active range: is:un offers unread.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchSuggestions",
+            "query": "is:un",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "recentQueries": [],
+            "activeRange": {
+              "location": 3,
+              "length": 2
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchSuggestionsResult",
+          "sections": [
+            {
+              "kind": "filters",
+              "items": [
+                {
+                  "id": "filter:is:unread",
+                  "title": "is:unread",
+                  "detail": "Filter by message state.",
+                  "insertion": "unread",
+                  "replacementRange": {
+                    "location": 3,
+                    "length": 2
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "search-suggestions-recent-selected-account",
+      "doc": "A selected account drops the recent searches (they carry no account) and offers field names.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchSuggestions",
+            "query": "sub",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "recentQueries": [
+              "subject budget"
+            ],
+            "selectedAccountID": "a1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchSuggestionsResult",
+          "sections": [
+            {
+              "kind": "fields",
+              "items": [
+                {
+                  "id": "field:subject",
+                  "title": "subject",
+                  "detail": "Search only the subject.",
+                  "insertion": "subject:",
+                  "replacementRange": {
+                    "location": 0,
+                    "length": 3
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "search-index-state",
+      "doc": "No account is indexed yet: ready.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchIndexState"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchIndexStateResult",
+          "state": "ready"
+        }
+      }
+    },
+    {
+      "id": "search-index-state-selected",
+      "doc": "A selected account without an index state: unavailable.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchIndexState",
+            "selectedAccountID": "a1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchIndexStateResult",
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "parse-search-query",
+      "doc": "ParseSearchQuery: the expression, tokens and canonical query, and the suggestion context of a selection inside a field's value.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ParseSearchQuery",
+            "query": "from:ali OR \"budget plan\"",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "selection": {
+              "location": 5,
+              "length": 3
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ParseSearchQueryResult",
+          "parsed": {
+            "expression": {
+              "type": "any",
+              "children": [
+                {
+                  "type": "field",
+                  "field": "from",
+                  "children": [
+                    {
+                      "type": "term",
+                      "text": "ali",
+                      "prefix": true
+                    }
+                  ]
+                },
+                {
+                  "type": "phrase",
+                  "text": "budget plan"
+                }
+              ]
+            },
+            "tokens": [
+              {
+                "kind": "filter",
+                "text": "from",
+                "range": {
+                  "location": 0,
+                  "length": 4
+                }
+              },
+              {
+                "kind": "filter",
+                "text": ":",
+                "range": {
+                  "location": 4,
+                  "length": 1
+                }
+              },
+              {
+                "kind": "text",
+                "text": "ali",
+                "range": {
+                  "location": 5,
+                  "length": 3
+                }
+              },
+              {
+                "kind": "boolean",
+                "text": "OR",
+                "range": {
+                  "location": 9,
+                  "length": 2
+                }
+              },
+              {
+                "kind": "phrase",
+                "text": "budget plan",
+                "range": {
+                  "location": 12,
+                  "length": 13
+                }
+              }
+            ],
+            "canonicalQuery": "from:ali OR \"budget plan\""
+          },
+          "suggestionContext": {
+            "replacementRange": {
+              "location": 5,
+              "length": 3
+            },
+            "canonicalField": "from"
+          }
+        }
+      }
+    },
+    {
+      "id": "parse-search-query-error",
+      "doc": "A query's error is in the result, not a failure: the search field shows it while typing. Pure: a reader with no file answers.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ParseSearchQuery",
+            "query": "",
+            "now": 1794304800.0,
+            "timeZone": "UTC"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ParseSearchQueryResult",
+          "error": {
+            "code": "INVALID_QUERY",
+            "reason": "Query is empty."
+          }
+        }
+      }
+    },
+    {
+      "id": "parse-search-query-scope",
+      "doc": "With a scope it is the request-level parse: a blank query matches everything.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ParseSearchQuery",
+            "query": " ",
+            "now": 1794304800.0,
+            "timeZone": "UTC",
+            "scope": {
+              "accountIDs": [
+                "a1"
+              ],
+              "mailboxIDs": []
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ParseSearchQueryResult",
+          "parsed": {
+            "expression": {
+              "type": "matchAll"
+            },
+            "tokens": [],
+            "canonicalQuery": "*"
+          }
+        }
+      }
+    },
+    {
+      "id": "parse-search-query-date",
+      "doc": "Dates resolve in the request's zone at its now: on:2026-11-09 in Berlin is the local day, in UTC instants.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ParseSearchQuery",
+            "query": "on:2026-11-09",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ParseSearchQueryResult",
+          "parsed": {
+            "expression": {
+              "type": "date",
+              "lowerBound": 1794178800,
+              "upperBound": 1794265200
+            },
+            "tokens": [
+              {
+                "kind": "filter",
+                "text": "on",
+                "range": {
+                  "location": 0,
+                  "length": 2
+                }
+              },
+              {
+                "kind": "filter",
+                "text": ":",
+                "range": {
+                  "location": 2,
+                  "length": 1
+                }
+              },
+              {
+                "kind": "text",
+                "text": "2026-11-09",
+                "range": {
+                  "location": 3,
+                  "length": 10
+                }
+              }
+            ],
+            "canonicalQuery": "date:[2026-11-08T23:00:00.000Z..2026-11-09T23:00:00.000Z)"
+          }
+        }
+      }
+    },
+    {
+      "id": "knowledge-ranked",
+      "doc": "KnowledgeSearch ranked (rankedMailSearch) on an empty store: no candidates.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeSearch",
+            "ranked": {
+              "text": "When is my flight to Lisbon?",
+              "scope": "all_mail",
+              "filter": {
+                "unreadOnly": false,
+                "mailbox": "any",
+                "categories": []
+              },
+              "limit": 24
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "KnowledgeSearchResult",
+          "candidates": []
+        }
+      }
+    },
+    {
+      "id": "knowledge-phrase",
+      "doc": "KnowledgeSearch phrase (searchMessages) on an empty store.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "KnowledgeSearch",
+            "phrase": {
+              "text": "flight to Lisbon",
+              "limit": 100
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "KnowledgeSearchResult",
+          "messageIDs": []
+        }
+      }
+    },
+    {
+      "id": "knowledge-neither",
+      "doc": "KnowledgeSearch takes exactly one of ranked and phrase.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeSearch"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "parse-reminder-date",
+      "doc": "ParseReminderDate reads Remind Me's field at now in the zone with the host locale's facts: tomorrow at 9 in Berlin.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ParseReminderDate",
+            "text": "tomorrow 9am",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "monthFirst": false,
+            "twentyFourHourClock": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ParseReminderDateResult",
+          "outcome": "date",
+          "date": 1794384000
+        }
+      }
+    },
+    {
+      "id": "parse-reminder-date-unparseable",
+      "doc": "Text that isn't understood.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ParseReminderDate",
+            "text": "someday maybe",
+            "now": 1794304800.0,
+            "timeZone": "UTC",
+            "monthFirst": true,
+            "twentyFourHourClock": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ParseReminderDateResult",
+          "outcome": "unparseable"
+        }
+      }
+    },
+    {
+      "id": "repair-search-submit",
+      "doc": "RepairSearch on a file that needs no repair (the DDL's marker) answers done at once.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "RepairSearch"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "RepairSearchResult",
+          "done": true,
+          "checked": 0,
+          "rewritten": 0
+        }
+      }
+    },
+    {
+      "id": "repair-search-call",
+      "doc": "RepairSearch runs a pass: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RepairSearch"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "repair-search-reader",
+      "doc": "RepairSearch needs the writer core.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "RepairSearch"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "knowledge-ranked-excerpts-and-budget",
+      "doc": "Issue 91: KnowledgeSearch ranked takes bodyExcerptBytes and maxBytes (an empty store: no candidates, no moreMessageIDs).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeSearch",
+            "ranked": {
+              "text": "When is my flight to Lisbon?",
+              "scope": "all_mail",
+              "filter": {
+                "unreadOnly": false,
+                "mailbox": "any",
+                "categories": []
+              },
+              "limit": 24,
+              "bodyExcerptBytes": 8192,
+              "maxBytes": 4194304
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "KnowledgeSearchResult",
+          "candidates": []
+        }
+      }
+    },
+    {
+      "id": "knowledge-ranked-excerpt-of-zero-is-invalid",
+      "doc": "Issue 91: bodyExcerptBytes is 1 to 65536.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "KnowledgeSearch",
+            "ranked": {
+              "text": "flight",
+              "scope": "all_mail",
+              "filter": {
+                "unreadOnly": false,
+                "mailbox": "any",
+                "categories": []
+              },
+              "limit": 24,
+              "bodyExcerptBytes": 0
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "search-refinements-offers",
+      "doc": "SearchRefinements (docs/plans/2026-11-29-parity-core-design.md, section 2): a plain query with results offers From (the first distinct senders with an @ address, lowercased; a blank name shows the address), Has attachment, Date and, with two accounts and no account scope, Account; each carries the search it leads to.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchRefinements",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "query": "  budget ",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "hasResults": true,
+            "accounts": [
+              {
+                "accountID": "acct-a",
+                "displayName": "Work"
+              },
+              {
+                "accountID": "acct-b",
+                "displayName": "Home"
+              }
+            ],
+            "senders": [
+              {
+                "name": "Ann",
+                "address": "ANN@example.com"
+              },
+              {
+                "name": "Ann Again",
+                "address": "ann@example.com"
+              },
+              {
+                "name": "",
+                "address": "bob@example.org"
+              },
+              {
+                "name": "No Address",
+                "address": "nobody"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchRefinementsResult",
+          "refinements": [
+            {
+              "refinementKind": "from",
+              "title": "From",
+              "options": [
+                {
+                  "title": "Ann",
+                  "target": {
+                    "query": "budget from:ann@example.com",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                },
+                {
+                  "title": "bob@example.org",
+                  "target": {
+                    "query": "budget from:bob@example.org",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "refinementKind": "hasAttachment",
+              "title": "Has attachment",
+              "target": {
+                "query": "budget has:attachment",
+                "scope": {
+                  "accountIDs": [],
+                  "mailboxIDs": []
+                }
+              },
+              "options": []
+            },
+            {
+              "refinementKind": "date",
+              "title": "Date",
+              "options": [
+                {
+                  "title": "Past week",
+                  "target": {
+                    "query": "budget since:7d",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                },
+                {
+                  "title": "Past month",
+                  "target": {
+                    "query": "budget since:1m",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                },
+                {
+                  "title": "Past year",
+                  "target": {
+                    "query": "budget since:1y",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "refinementKind": "account",
+              "title": "Account",
+              "options": [
+                {
+                  "title": "Work",
+                  "target": {
+                    "query": "  budget ",
+                    "scope": {
+                      "accountIDs": [
+                        "acct-a"
+                      ],
+                      "mailboxIDs": []
+                    }
+                  }
+                },
+                {
+                  "title": "Home",
+                  "target": {
+                    "query": "  budget ",
+                    "scope": {
+                      "accountIDs": [
+                        "acct-b"
+                      ],
+                      "mailboxIDs": []
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "search-refinements-filters-present",
+      "doc": "SearchRefinements: a filter the query has isn't offered again (from:, has:, an alias's date field), and an in: filter or a scope offers Search all mail, which drops the in:/mailbox: tokens (a group's too), collapses the spaces and clears the scope. An account scope offers no Account chip.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchRefinements",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "query": "in:inbox  from:ann has:attachment after:2026-01-01 mailbox:(Work OR Home) report",
+            "scope": {
+              "accountIDs": [
+                "acct-a"
+              ],
+              "mailboxIDs": []
+            },
+            "hasResults": true,
+            "accounts": [
+              {
+                "accountID": "acct-a",
+                "displayName": "Work"
+              },
+              {
+                "accountID": "acct-b",
+                "displayName": "Home"
+              }
+            ],
+            "senders": [
+              {
+                "name": "Ann",
+                "address": "ann@example.com"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchRefinementsResult",
+          "refinements": [
+            {
+              "refinementKind": "searchAllMail",
+              "title": "Search all mail",
+              "target": {
+                "query": "from:ann has:attachment after:2026-01-01 report",
+                "scope": {
+                  "accountIDs": [],
+                  "mailboxIDs": []
+                }
+              },
+              "options": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "search-refinements-non-ascii",
+      "doc": "SearchRefinements over a query with non-ASCII words, an emoji (two UTF-16 units) and a non-ASCII mailbox name: Search all mail drops the in: and mailbox: tokens at their UTF-16 spans and leaves the other words whole; a sender's address is lowercased beyond ASCII, so two spellings of one address are one option.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchRefinements",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "query": "in:inbox 📎 café  mailbox:Ünïcode résumé",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "hasResults": true,
+            "accounts": [
+              {
+                "accountID": "acct-a",
+                "displayName": "Work"
+              }
+            ],
+            "senders": [
+              {
+                "name": "José Müller",
+                "address": "José@Exämple.com"
+              },
+              {
+                "name": "Again",
+                "address": "josé@exämple.com"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchRefinementsResult",
+          "refinements": [
+            {
+              "refinementKind": "searchAllMail",
+              "title": "Search all mail",
+              "target": {
+                "query": "📎 café résumé",
+                "scope": {
+                  "accountIDs": [],
+                  "mailboxIDs": []
+                }
+              },
+              "options": []
+            },
+            {
+              "refinementKind": "from",
+              "title": "From",
+              "options": [
+                {
+                  "title": "José Müller",
+                  "target": {
+                    "query": "in:inbox 📎 café  mailbox:Ünïcode résumé from:josé@exämple.com",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "refinementKind": "hasAttachment",
+              "title": "Has attachment",
+              "target": {
+                "query": "in:inbox 📎 café  mailbox:Ünïcode résumé has:attachment",
+                "scope": {
+                  "accountIDs": [],
+                  "mailboxIDs": []
+                }
+              },
+              "options": []
+            },
+            {
+              "refinementKind": "date",
+              "title": "Date",
+              "options": [
+                {
+                  "title": "Past week",
+                  "target": {
+                    "query": "in:inbox 📎 café  mailbox:Ünïcode résumé since:7d",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                },
+                {
+                  "title": "Past month",
+                  "target": {
+                    "query": "in:inbox 📎 café  mailbox:Ünïcode résumé since:1m",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                },
+                {
+                  "title": "Past year",
+                  "target": {
+                    "query": "in:inbox 📎 café  mailbox:Ünïcode résumé since:1y",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": []
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "search-refinements-no-results",
+      "doc": "SearchRefinements: none before the first results come.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchRefinements",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "query": "budget",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "hasResults": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchRefinementsResult",
+          "refinements": []
+        }
+      }
+    },
+    {
+      "id": "search-refinements-unparsed-query",
+      "doc": "SearchRefinements: a query that doesn't parse has no field tokens, so every chip is offered; an empty query's filter is the filter alone.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchRefinements",
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin",
+            "query": "",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": [
+                "mbx-1"
+              ]
+            },
+            "hasResults": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SearchRefinementsResult",
+          "refinements": [
+            {
+              "refinementKind": "searchAllMail",
+              "title": "Search all mail",
+              "target": {
+                "query": "",
+                "scope": {
+                  "accountIDs": [],
+                  "mailboxIDs": []
+                }
+              },
+              "options": []
+            },
+            {
+              "refinementKind": "hasAttachment",
+              "title": "Has attachment",
+              "target": {
+                "query": "has:attachment",
+                "scope": {
+                  "accountIDs": [],
+                  "mailboxIDs": [
+                    "mbx-1"
+                  ]
+                }
+              },
+              "options": []
+            },
+            {
+              "refinementKind": "date",
+              "title": "Date",
+              "options": [
+                {
+                  "title": "Past week",
+                  "target": {
+                    "query": "since:7d",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": [
+                        "mbx-1"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "title": "Past month",
+                  "target": {
+                    "query": "since:1m",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": [
+                        "mbx-1"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "title": "Past year",
+                  "target": {
+                    "query": "since:1y",
+                    "scope": {
+                      "accountIDs": [],
+                      "mailboxIDs": [
+                        "mbx-1"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "search-refinements-bad-zone",
+      "doc": "SearchRefinements: a time zone that isn't an IANA name is invalid_request.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SearchRefinements",
+            "now": 1794304800.0,
+            "timeZone": "Mars/Olympus",
+            "query": "x",
+            "scope": {
+              "accountIDs": [],
+              "mailboxIDs": []
+            },
+            "hasResults": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

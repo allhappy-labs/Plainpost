@@ -1,0 +1,6842 @@
+{
+  "kind": "search-query-v1.vectors",
+  "schemaVersion": 1,
+  "description": "MailSearchQueryParser: a query string (with now and an IANA time zone for dates) to its parsed expression, canonical query and presentation tokens, or its error. Captured from the Swift parser (deleted in P5-f); read by Tests/PlainpostDBTests/CoreSearchQueryVectorTests.swift (the core's ParseSearchQuery through the bridge), and by Services/PlainpostGo/core/policy/searchquery (TestVectorSearchQuery), the Go core's port.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "single-term",
+      "doc": "A bare word is a prefix term.",
+      "input": {
+        "query": "budget",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "budget",
+        "expression": {
+          "prefix": true,
+          "term": "budget"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 0
+            },
+            "text": "budget"
+          }
+        ]
+      }
+    },
+    {
+      "id": "two-terms-and",
+      "doc": "Words side by side are ANDed.",
+      "input": {
+        "query": "budget forecast",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "budget AND forecast",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "budget"
+            },
+            {
+              "prefix": true,
+              "term": "forecast"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 0
+            },
+            "text": "budget"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 8,
+              "start": 7
+            },
+            "text": "forecast"
+          }
+        ]
+      }
+    },
+    {
+      "id": "term-keeps-case",
+      "doc": "Terms keep the case they were typed in; the canonical query too.",
+      "input": {
+        "query": "Budget",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "Budget",
+        "expression": {
+          "prefix": true,
+          "term": "Budget"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 0
+            },
+            "text": "Budget"
+          }
+        ]
+      }
+    },
+    {
+      "id": "hyphen-inside-word",
+      "doc": "A minus inside a word is part of the word, not negation.",
+      "input": {
+        "query": "co-op",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "co-op",
+        "expression": {
+          "prefix": true,
+          "term": "co-op"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "co-op"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unicode-term",
+      "doc": "Non-ASCII letters are ordinary term text.",
+      "input": {
+        "query": "Grüße",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "Grüße",
+        "expression": {
+          "prefix": true,
+          "term": "Grüße"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "Grüße"
+          }
+        ]
+      }
+    },
+    {
+      "id": "nfc-normalised-term",
+      "doc": "Terms are NFC-normalised; the range stays in source UTF-16 units.",
+      "input": {
+        "query": "café",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "café",
+        "expression": {
+          "prefix": true,
+          "term": "café"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "café"
+          }
+        ]
+      }
+    },
+    {
+      "id": "emoji-term-utf16-range",
+      "doc": "Token ranges count UTF-16 code units: an emoji is 2.",
+      "input": {
+        "query": "👍 ok",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "👍 AND ok",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "👍"
+            },
+            {
+              "prefix": true,
+              "term": "ok"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "👍"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 3
+            },
+            "text": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "id": "control-chars-dropped-inside-word",
+      "doc": "Control characters inside a word are dropped.",
+      "input": {
+        "query": "pro\u0007ject",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "project",
+        "expression": {
+          "prefix": true,
+          "term": "project"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 8,
+              "start": 0
+            },
+            "text": "project"
+          }
+        ]
+      }
+    },
+    {
+      "id": "smart-quotes-are-word-text",
+      "doc": "Typographic quotes aren't phrase delimiters.",
+      "input": {
+        "query": "“hello”",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "“hello”",
+        "expression": {
+          "prefix": true,
+          "term": "“hello”"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 7,
+              "start": 0
+            },
+            "text": "“hello”"
+          }
+        ]
+      }
+    },
+    {
+      "id": "phrase",
+      "doc": "Double quotes make a phrase.",
+      "input": {
+        "query": "\"project alpha\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "\"project alpha\"",
+        "expression": {
+          "phrase": "project alpha"
+        },
+        "tokens": [
+          {
+            "kind": "phrase",
+            "range": {
+              "length": 15,
+              "start": 0
+            },
+            "text": "project alpha"
+          }
+        ]
+      }
+    },
+    {
+      "id": "phrase-escapes",
+      "doc": "A phrase may escape a quote or a backslash; the canonical form re-escapes them.",
+      "input": {
+        "query": "\"say \\\"hi\\\" \\\\ bye\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "\"say \\\"hi\\\" \\\\ bye\"",
+        "expression": {
+          "phrase": "say \"hi\" \\ bye"
+        },
+        "tokens": [
+          {
+            "kind": "phrase",
+            "range": {
+              "length": 19,
+              "start": 0
+            },
+            "text": "say \"hi\" \\ bye"
+          }
+        ]
+      }
+    },
+    {
+      "id": "phrase-unsupported-escape",
+      "doc": "Only \\\" and \\\\ are escapes inside a phrase.",
+      "input": {
+        "query": "\"a\\nb\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 2,
+            "start": 2
+          },
+          "reason": "Quoted phrase contains an unsupported escape."
+        }
+      }
+    },
+    {
+      "id": "phrase-dangling-escape",
+      "doc": "A backslash at the end of the query inside a phrase is an error.",
+      "input": {
+        "query": "\"abc\\",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 1,
+            "start": 4
+          },
+          "reason": "Quoted phrase has a dangling escape."
+        }
+      }
+    },
+    {
+      "id": "phrase-unclosed",
+      "doc": "An unclosed phrase is an error covering the rest of the query.",
+      "input": {
+        "query": "from:\"Alex",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 5,
+            "start": 5
+          },
+          "reason": "Quoted phrase is not closed."
+        }
+      }
+    },
+    {
+      "id": "phrase-empty",
+      "doc": "An empty phrase is an error.",
+      "input": {
+        "query": "\"\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 2,
+            "start": 0
+          },
+          "reason": "Search value is empty."
+        }
+      }
+    },
+    {
+      "id": "phrase-adjacent-to-word",
+      "doc": "A quote ends a word, so a phrase can follow it directly.",
+      "input": {
+        "query": "alpha\"beta gamma\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha AND \"beta gamma\"",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "alpha"
+            },
+            {
+              "phrase": "beta gamma"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "phrase",
+            "range": {
+              "length": 12,
+              "start": 5
+            },
+            "text": "beta gamma"
+          }
+        ]
+      }
+    },
+    {
+      "id": "whitespace-collapses",
+      "doc": "Runs of spaces, tabs and newlines separate tokens.",
+      "input": {
+        "query": "  alpha\t\n beta  ",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha AND beta",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "alpha"
+            },
+            {
+              "prefix": true,
+              "term": "beta"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 7,
+              "start": 2
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 10
+            },
+            "text": "beta"
+          }
+        ]
+      }
+    },
+    {
+      "id": "explicit-and",
+      "doc": "AND between expressions is the same as juxtaposition.",
+      "input": {
+        "query": "alpha AND beta",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha AND beta",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "alpha"
+            },
+            {
+              "prefix": true,
+              "term": "beta"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 6
+            },
+            "text": "AND"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 10
+            },
+            "text": "beta"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lowercase-and-or-not-are-operators",
+      "doc": "Operators are case-insensitive.",
+      "input": {
+        "query": "alpha and beta or not gamma",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha AND beta OR NOT gamma",
+        "expression": {
+          "any": [
+            {
+              "all": [
+                {
+                  "prefix": true,
+                  "term": "alpha"
+                },
+                {
+                  "prefix": true,
+                  "term": "beta"
+                }
+              ]
+            },
+            {
+              "not": {
+                "prefix": true,
+                "term": "gamma"
+              }
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 6
+            },
+            "text": "and"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 10
+            },
+            "text": "beta"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 15
+            },
+            "text": "or"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 18
+            },
+            "text": "not"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 22
+            },
+            "text": "gamma"
+          }
+        ]
+      }
+    },
+    {
+      "id": "or",
+      "doc": "OR makes an any.",
+      "input": {
+        "query": "alpha OR beta",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha OR beta",
+        "expression": {
+          "any": [
+            {
+              "prefix": true,
+              "term": "alpha"
+            },
+            {
+              "prefix": true,
+              "term": "beta"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 9
+            },
+            "text": "beta"
+          }
+        ]
+      }
+    },
+    {
+      "id": "and-binds-tighter-than-or",
+      "doc": "Juxtaposition binds tighter than OR.",
+      "input": {
+        "query": "alpha beta OR gamma",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha AND beta OR gamma",
+        "expression": {
+          "any": [
+            {
+              "all": [
+                {
+                  "prefix": true,
+                  "term": "alpha"
+                },
+                {
+                  "prefix": true,
+                  "term": "beta"
+                }
+              ]
+            },
+            {
+              "prefix": true,
+              "term": "gamma"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 6
+            },
+            "text": "beta"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 11
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 14
+            },
+            "text": "gamma"
+          }
+        ]
+      }
+    },
+    {
+      "id": "not-keyword",
+      "doc": "NOT negates the next expression.",
+      "input": {
+        "query": "NOT alpha",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT alpha",
+        "expression": {
+          "not": {
+            "prefix": true,
+            "term": "alpha"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 0
+            },
+            "text": "NOT"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 4
+            },
+            "text": "alpha"
+          }
+        ]
+      }
+    },
+    {
+      "id": "minus-negation",
+      "doc": "A leading minus negates.",
+      "input": {
+        "query": "-alpha",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT alpha",
+        "expression": {
+          "not": {
+            "prefix": true,
+            "term": "alpha"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "-"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 1
+            },
+            "text": "alpha"
+          }
+        ]
+      }
+    },
+    {
+      "id": "minus-then-space",
+      "doc": "A minus followed by a space still negates the next expression.",
+      "input": {
+        "query": "- alpha",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT alpha",
+        "expression": {
+          "not": {
+            "prefix": true,
+            "term": "alpha"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "-"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 2
+            },
+            "text": "alpha"
+          }
+        ]
+      }
+    },
+    {
+      "id": "double-negation-kept",
+      "doc": "Negations don't cancel out.",
+      "input": {
+        "query": "--alpha",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT NOT alpha",
+        "expression": {
+          "not": {
+            "not": {
+              "prefix": true,
+              "term": "alpha"
+            }
+          }
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "-"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 1
+            },
+            "text": "-"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 2
+            },
+            "text": "alpha"
+          }
+        ]
+      }
+    },
+    {
+      "id": "not-binds-tighter-than-and",
+      "doc": "NOT applies to one expression only.",
+      "input": {
+        "query": "NOT alpha beta",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT alpha AND beta",
+        "expression": {
+          "all": [
+            {
+              "not": {
+                "prefix": true,
+                "term": "alpha"
+              }
+            },
+            {
+              "prefix": true,
+              "term": "beta"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 0
+            },
+            "text": "NOT"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 4
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 10
+            },
+            "text": "beta"
+          }
+        ]
+      }
+    },
+    {
+      "id": "not-group",
+      "doc": "NOT before a group negates the whole group.",
+      "input": {
+        "query": "NOT (alpha beta)",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT (alpha AND beta)",
+        "expression": {
+          "not": {
+            "all": [
+              {
+                "prefix": true,
+                "term": "alpha"
+              },
+              {
+                "prefix": true,
+                "term": "beta"
+              }
+            ]
+          }
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 0
+            },
+            "text": "NOT"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 5
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 11
+            },
+            "text": "beta"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 15
+            },
+            "text": ")"
+          }
+        ]
+      }
+    },
+    {
+      "id": "group-flattened-into-and",
+      "doc": "A group of ANDs inside an AND is flattened.",
+      "input": {
+        "query": "(alpha beta) gamma",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha AND beta AND gamma",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "alpha"
+            },
+            {
+              "prefix": true,
+              "term": "beta"
+            },
+            {
+              "prefix": true,
+              "term": "gamma"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 1
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 7
+            },
+            "text": "beta"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 11
+            },
+            "text": ")"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 13
+            },
+            "text": "gamma"
+          }
+        ]
+      }
+    },
+    {
+      "id": "group-flattened-into-or",
+      "doc": "A group of ORs inside an OR is flattened.",
+      "input": {
+        "query": "alpha OR (beta OR gamma)",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha OR beta OR gamma",
+        "expression": {
+          "any": [
+            {
+              "prefix": true,
+              "term": "alpha"
+            },
+            {
+              "prefix": true,
+              "term": "beta"
+            },
+            {
+              "prefix": true,
+              "term": "gamma"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 9
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 10
+            },
+            "text": "beta"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 15
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 18
+            },
+            "text": "gamma"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 23
+            },
+            "text": ")"
+          }
+        ]
+      }
+    },
+    {
+      "id": "group-or-inside-and-kept",
+      "doc": "An OR group inside an AND stays a group and is parenthesised.",
+      "input": {
+        "query": "(alpha OR beta) gamma",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "(alpha OR beta) AND gamma",
+        "expression": {
+          "all": [
+            {
+              "any": [
+                {
+                  "prefix": true,
+                  "term": "alpha"
+                },
+                {
+                  "prefix": true,
+                  "term": "beta"
+                }
+              ]
+            },
+            {
+              "prefix": true,
+              "term": "gamma"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 1
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 7
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 10
+            },
+            "text": "beta"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 14
+            },
+            "text": ")"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 16
+            },
+            "text": "gamma"
+          }
+        ]
+      }
+    },
+    {
+      "id": "redundant-parentheses",
+      "doc": "Parentheses around one expression disappear.",
+      "input": {
+        "query": "((alpha))",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "alpha",
+        "expression": {
+          "prefix": true,
+          "term": "alpha"
+        },
+        "tokens": [
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 1
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 2
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 7
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 8
+            },
+            "text": ")"
+          }
+        ]
+      }
+    },
+    {
+      "id": "precedence-mix",
+      "doc": "Parentheses, then NOT, then AND, then OR.",
+      "input": {
+        "query": "NOT (alpha OR beta) AND (gamma OR (delta AND -epsilon))",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT (alpha OR beta) AND (gamma OR delta AND NOT epsilon)",
+        "expression": {
+          "all": [
+            {
+              "not": {
+                "any": [
+                  {
+                    "prefix": true,
+                    "term": "alpha"
+                  },
+                  {
+                    "prefix": true,
+                    "term": "beta"
+                  }
+                ]
+              }
+            },
+            {
+              "any": [
+                {
+                  "prefix": true,
+                  "term": "gamma"
+                },
+                {
+                  "all": [
+                    {
+                      "prefix": true,
+                      "term": "delta"
+                    },
+                    {
+                      "not": {
+                        "prefix": true,
+                        "term": "epsilon"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 0
+            },
+            "text": "NOT"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 5
+            },
+            "text": "alpha"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 11
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 14
+            },
+            "text": "beta"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 18
+            },
+            "text": ")"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 20
+            },
+            "text": "AND"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 24
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 25
+            },
+            "text": "gamma"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 31
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 34
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 35
+            },
+            "text": "delta"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 3,
+              "start": 41
+            },
+            "text": "AND"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 45
+            },
+            "text": "-"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 7,
+              "start": 46
+            },
+            "text": "epsilon"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 53
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 54
+            },
+            "text": ")"
+          }
+        ]
+      }
+    },
+    {
+      "id": "and-alone",
+      "doc": "A lone AND is missing its operands.",
+      "input": {
+        "query": "AND",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 3,
+            "start": 0
+          },
+          "reason": "Boolean operator is missing an operand."
+        }
+      }
+    },
+    {
+      "id": "or-leading",
+      "doc": "OR can't start a query.",
+      "input": {
+        "query": "OR alpha",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 2,
+            "start": 0
+          },
+          "reason": "Boolean operator is missing an operand."
+        }
+      }
+    },
+    {
+      "id": "and-trailing",
+      "doc": "AND at the end is missing its right operand.",
+      "input": {
+        "query": "alpha AND",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 0,
+            "start": 9
+          },
+          "reason": "Expected a search expression."
+        }
+      }
+    },
+    {
+      "id": "or-or",
+      "doc": "Two ORs in a row miss an operand.",
+      "input": {
+        "query": "alpha OR OR beta",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 2,
+            "start": 9
+          },
+          "reason": "Boolean operator is missing an operand."
+        }
+      }
+    },
+    {
+      "id": "not-alone",
+      "doc": "NOT needs an expression after it.",
+      "input": {
+        "query": "NOT",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 0,
+            "start": 3
+          },
+          "reason": "Expected a search expression."
+        }
+      }
+    },
+    {
+      "id": "minus-alone",
+      "doc": "A lone minus needs an expression after it.",
+      "input": {
+        "query": "-",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 0,
+            "start": 1
+          },
+          "reason": "Expected a search expression."
+        }
+      }
+    },
+    {
+      "id": "empty-group",
+      "doc": "Empty parentheses are an error.",
+      "input": {
+        "query": "()",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 1,
+            "start": 1
+          },
+          "reason": "Grouped expression is empty."
+        }
+      }
+    },
+    {
+      "id": "unclosed-group",
+      "doc": "A missing closing parenthesis is an error at the end.",
+      "input": {
+        "query": "(alpha beta",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 0,
+            "start": 11
+          },
+          "reason": "Closing parenthesis is missing."
+        }
+      }
+    },
+    {
+      "id": "stray-closing-parenthesis",
+      "doc": "An unmatched closing parenthesis is an unexpected token.",
+      "input": {
+        "query": "alpha) beta",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 1,
+            "start": 5
+          },
+          "reason": "Unexpected token."
+        }
+      }
+    },
+    {
+      "id": "colon-alone",
+      "doc": "A colon with no field name is not an expression.",
+      "input": {
+        "query": ":",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 1,
+            "start": 0
+          },
+          "reason": "Expected a search expression."
+        }
+      }
+    },
+    {
+      "id": "empty-query",
+      "doc": "An empty query is an error.",
+      "input": {
+        "query": "",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": null,
+          "reason": "Query is empty."
+        }
+      }
+    },
+    {
+      "id": "whitespace-only-query",
+      "doc": "Whitespace only is an empty query.",
+      "input": {
+        "query": "   \t ",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": null,
+          "reason": "Query is empty."
+        }
+      }
+    },
+    {
+      "id": "control-only-query",
+      "doc": "Control characters only are an empty query.",
+      "input": {
+        "query": "\u0000\u0007",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": null,
+          "reason": "Query is empty."
+        }
+      }
+    },
+    {
+      "id": "from-term",
+      "doc": "from: scopes a term to the sender.",
+      "input": {
+        "query": "from:alice",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:alice",
+        "expression": {
+          "expression": {
+            "prefix": true,
+            "term": "alice"
+          },
+          "field": "from"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 5
+            },
+            "text": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "id": "from-phrase",
+      "doc": "A text field takes a phrase.",
+      "input": {
+        "query": "from:\"Alex Rivera\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:\"Alex Rivera\"",
+        "expression": {
+          "expression": {
+            "phrase": "Alex Rivera"
+          },
+          "field": "from"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "phrase",
+            "range": {
+              "length": 13,
+              "start": 5
+            },
+            "text": "Alex Rivera"
+          }
+        ]
+      }
+    },
+    {
+      "id": "from-group",
+      "doc": "A text field takes a group.",
+      "input": {
+        "query": "from:(alice OR bob)",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:(alice OR bob)",
+        "expression": {
+          "expression": {
+            "any": [
+              {
+                "prefix": true,
+                "term": "alice"
+              },
+              {
+                "prefix": true,
+                "term": "bob"
+              }
+            ]
+          },
+          "field": "from"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 6
+            },
+            "text": "alice"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 12
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 3,
+              "start": 15
+            },
+            "text": "bob"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 18
+            },
+            "text": ")"
+          }
+        ]
+      }
+    },
+    {
+      "id": "from-negated-value",
+      "doc": "A text field takes a negated value.",
+      "input": {
+        "query": "from:-alice",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:(NOT alice)",
+        "expression": {
+          "expression": {
+            "not": {
+              "prefix": true,
+              "term": "alice"
+            }
+          },
+          "field": "from"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": "-"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 6
+            },
+            "text": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "id": "field-name-case-insensitive",
+      "doc": "Field names fold case; the value keeps its case.",
+      "input": {
+        "query": "FROM:Alice",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:Alice",
+        "expression": {
+          "expression": {
+            "prefix": true,
+            "term": "Alice"
+          },
+          "field": "from"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "FROM"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 5
+            },
+            "text": "Alice"
+          }
+        ]
+      }
+    },
+    {
+      "id": "space-after-colon",
+      "doc": "Space between the colon and the value is allowed.",
+      "input": {
+        "query": "from: alice",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:alice",
+        "expression": {
+          "expression": {
+            "prefix": true,
+            "term": "alice"
+          },
+          "field": "from"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 6
+            },
+            "text": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "id": "space-before-colon",
+      "doc": "Space between the field name and the colon is allowed.",
+      "input": {
+        "query": "from :alice",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:alice",
+        "expression": {
+          "expression": {
+            "prefix": true,
+            "term": "alice"
+          },
+          "field": "from"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 6
+            },
+            "text": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "id": "to-cc-bcc",
+      "doc": "to:, cc: and bcc: are text fields.",
+      "input": {
+        "query": "to:max cc:finance bcc:legal",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "to:max AND cc:finance AND bcc:legal",
+        "expression": {
+          "all": [
+            {
+              "expression": {
+                "prefix": true,
+                "term": "max"
+              },
+              "field": "to"
+            },
+            {
+              "expression": {
+                "prefix": true,
+                "term": "finance"
+              },
+              "field": "cc"
+            },
+            {
+              "expression": {
+                "prefix": true,
+                "term": "legal"
+              },
+              "field": "bcc"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "to"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 3,
+              "start": 3
+            },
+            "text": "max"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 7
+            },
+            "text": "cc"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 9
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 7,
+              "start": 10
+            },
+            "text": "finance"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 3,
+              "start": 18
+            },
+            "text": "bcc"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 21
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 22
+            },
+            "text": "legal"
+          }
+        ]
+      }
+    },
+    {
+      "id": "participant-alias",
+      "doc": "participant: is an alias of participants:.",
+      "input": {
+        "query": "participant:alex",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "participants:alex",
+        "expression": {
+          "expression": {
+            "prefix": true,
+            "term": "alex"
+          },
+          "field": "participants"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 11,
+              "start": 0
+            },
+            "text": "participant"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 11
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 12
+            },
+            "text": "alex"
+          }
+        ]
+      }
+    },
+    {
+      "id": "attachment-alias",
+      "doc": "attachment: is an alias of filename:.",
+      "input": {
+        "query": "attachment:forecast",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "filename:forecast",
+        "expression": {
+          "expression": {
+            "prefix": true,
+            "term": "forecast"
+          },
+          "field": "filename"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 10,
+              "start": 0
+            },
+            "text": "attachment"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 10
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 8,
+              "start": 11
+            },
+            "text": "forecast"
+          }
+        ]
+      }
+    },
+    {
+      "id": "subject-group-and",
+      "doc": "A grouped AND inside subject: renders in parentheses.",
+      "input": {
+        "query": "subject:(budget forecast)",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "subject:(budget AND forecast)",
+        "expression": {
+          "expression": {
+            "all": [
+              {
+                "prefix": true,
+                "term": "budget"
+              },
+              {
+                "prefix": true,
+                "term": "forecast"
+              }
+            ]
+          },
+          "field": "subject"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 7,
+              "start": 0
+            },
+            "text": "subject"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 7
+            },
+            "text": ":"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 8
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 9
+            },
+            "text": "budget"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 8,
+              "start": 16
+            },
+            "text": "forecast"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 24
+            },
+            "text": ")"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mailbox-phrase",
+      "doc": "mailbox: takes a mailbox name as a phrase.",
+      "input": {
+        "query": "mailbox:\"Project Alpha\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "mailbox:\"Project Alpha\"",
+        "expression": {
+          "expression": {
+            "phrase": "Project Alpha"
+          },
+          "field": "mailbox"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 7,
+              "start": 0
+            },
+            "text": "mailbox"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 7
+            },
+            "text": ":"
+          },
+          {
+            "kind": "phrase",
+            "range": {
+              "length": 15,
+              "start": 8
+            },
+            "text": "Project Alpha"
+          }
+        ]
+      }
+    },
+    {
+      "id": "negated-field",
+      "doc": "A minus before a field negates the field.",
+      "input": {
+        "query": "-from:alice",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT from:alice",
+        "expression": {
+          "not": {
+            "expression": {
+              "prefix": true,
+              "term": "alice"
+            },
+            "field": "from"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "-"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 1
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 6
+            },
+            "text": "alice"
+          }
+        ]
+      }
+    },
+    {
+      "id": "field-empty-value",
+      "doc": "A field with nothing after the colon is an error.",
+      "input": {
+        "query": "from:",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 0,
+            "start": 5
+          },
+          "reason": "Structured field value is empty."
+        }
+      }
+    },
+    {
+      "id": "field-value-closing-parenthesis",
+      "doc": "A field followed by ) has an empty value.",
+      "input": {
+        "query": "(from:)",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 1,
+            "start": 6
+          },
+          "reason": "Structured field value is empty."
+        }
+      }
+    },
+    {
+      "id": "field-value-colon",
+      "doc": "A field followed by another colon has an empty value.",
+      "input": {
+        "query": "from::alice",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 1,
+            "start": 5
+          },
+          "reason": "Structured field value is empty."
+        }
+      }
+    },
+    {
+      "id": "text-field-with-structured-filter",
+      "doc": "A text field can't contain a structured filter.",
+      "input": {
+        "query": "from:(is:unread)",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": {
+            "length": 1,
+            "start": 5
+          },
+          "reason": "Text field contains a structured filter."
+        }
+      }
+    },
+    {
+      "id": "text-field-only-next-expression",
+      "doc": "A text field takes one unary expression; the next word is free text.",
+      "input": {
+        "query": "subject:budget forecast",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "subject:budget AND forecast",
+        "expression": {
+          "all": [
+            {
+              "expression": {
+                "prefix": true,
+                "term": "budget"
+              },
+              "field": "subject"
+            },
+            {
+              "prefix": true,
+              "term": "forecast"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 7,
+              "start": 0
+            },
+            "text": "subject"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 7
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 8
+            },
+            "text": "budget"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 8,
+              "start": 15
+            },
+            "text": "forecast"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delegated-alone-is-a-state",
+      "doc": "The bare word delegated is the delegated state filter.",
+      "input": {
+        "query": "delegated",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "is:delegated",
+        "expression": {
+          "state": "delegated"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 9,
+              "start": 0
+            },
+            "text": "delegated"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delegated-inside-text-field-is-a-term",
+      "doc": "Inside a text field, delegated is a term.",
+      "input": {
+        "query": "subject:delegated",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "subject:delegated",
+        "expression": {
+          "expression": {
+            "prefix": true,
+            "term": "delegated"
+          },
+          "field": "subject"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 7,
+              "start": 0
+            },
+            "text": "subject"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 7
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 9,
+              "start": 8
+            },
+            "text": "delegated"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unknown-field",
+      "doc": "An unknown field name is an error naming the folded field.",
+      "input": {
+        "query": "Foo:bar",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_FIELD",
+          "name": "foo",
+          "range": {
+            "length": 3,
+            "start": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "url-looks-like-a-field",
+      "doc": "A URL's scheme reads as an unknown field.",
+      "input": {
+        "query": "http://example.com",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_FIELD",
+          "name": "http",
+          "range": {
+            "length": 4,
+            "start": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "unknown-field-reported-before-value",
+      "doc": "An unknown field fails even with an empty value.",
+      "input": {
+        "query": "label:",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_FIELD",
+          "name": "label",
+          "range": {
+            "length": 5,
+            "start": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "has-attachment",
+      "doc": "has:attachment is the attachment content filter.",
+      "input": {
+        "query": "has:attachment",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "has:attachment",
+        "expression": {
+          "content": "attachment"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 3,
+              "start": 0
+            },
+            "text": "has"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 3
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 4
+            },
+            "text": "attachment"
+          }
+        ]
+      }
+    },
+    {
+      "id": "has-attachments-plural",
+      "doc": "has:attachments is the same filter.",
+      "input": {
+        "query": "has:Attachments",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "has:attachment",
+        "expression": {
+          "content": "attachment"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 3,
+              "start": 0
+            },
+            "text": "has"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 3
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 11,
+              "start": 4
+            },
+            "text": "Attachments"
+          }
+        ]
+      }
+    },
+    {
+      "id": "has-documents",
+      "doc": "has:documents is the document filter.",
+      "input": {
+        "query": "has:documents",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "has:document",
+        "expression": {
+          "content": "document"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 3,
+              "start": 0
+            },
+            "text": "has"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 3
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 9,
+              "start": 4
+            },
+            "text": "documents"
+          }
+        ]
+      }
+    },
+    {
+      "id": "with-alias",
+      "doc": "with: is a readable alias for has:.",
+      "input": {
+        "query": "with:document",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "has:document",
+        "expression": {
+          "content": "document"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "with"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 8,
+              "start": 5
+            },
+            "text": "document"
+          }
+        ]
+      }
+    },
+    {
+      "id": "has-unknown-value",
+      "doc": "Other has: values are unsupported.",
+      "input": {
+        "query": "has:pdf",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "has",
+          "range": {
+            "length": 3,
+            "start": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "has-phrase-value",
+      "doc": "A structured field needs a bare word, not a phrase.",
+      "input": {
+        "query": "has:\"attachment\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "has",
+          "range": {
+            "length": 12,
+            "start": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "is-states",
+      "doc": "is: takes unread, read and flagged.",
+      "input": {
+        "query": "is:unread is:read IS:FLAGGED",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "is:unread AND is:read AND is:flagged",
+        "expression": {
+          "all": [
+            {
+              "state": "unread"
+            },
+            {
+              "state": "read"
+            },
+            {
+              "state": "flagged"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 3
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 10
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 12
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 13
+            },
+            "text": "read"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 18
+            },
+            "text": "IS"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 20
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 7,
+              "start": 21
+            },
+            "text": "FLAGGED"
+          }
+        ]
+      }
+    },
+    {
+      "id": "is-delegated",
+      "doc": "is:delegated is the delegated state.",
+      "input": {
+        "query": "is:delegated",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "is:delegated",
+        "expression": {
+          "state": "delegated"
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 9,
+              "start": 3
+            },
+            "text": "delegated"
+          }
+        ]
+      }
+    },
+    {
+      "id": "is-unknown-value",
+      "doc": "Other is: values are unsupported.",
+      "input": {
+        "query": "is:starred",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "is",
+          "range": {
+            "length": 7,
+            "start": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "in-locations",
+      "doc": "in: takes inbox, sent and trash.",
+      "input": {
+        "query": "in:inbox OR in:sent OR in:trash",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "in:inbox OR in:sent OR in:trash",
+        "expression": {
+          "any": [
+            {
+              "location": "inbox"
+            },
+            {
+              "location": "sent"
+            },
+            {
+              "location": "trash"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "in"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 3
+            },
+            "text": "inbox"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 9
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 12
+            },
+            "text": "in"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 14
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 15
+            },
+            "text": "sent"
+          },
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 2,
+              "start": 20
+            },
+            "text": "OR"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 23
+            },
+            "text": "in"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 25
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 26
+            },
+            "text": "trash"
+          }
+        ]
+      }
+    },
+    {
+      "id": "in-unknown-value",
+      "doc": "in:archive isn't a location filter.",
+      "input": {
+        "query": "in:archive",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "in",
+          "range": {
+            "length": 7,
+            "start": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "negated-location",
+      "doc": "Filters can be negated.",
+      "input": {
+        "query": "-in:trash",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "NOT in:trash",
+        "expression": {
+          "not": {
+            "location": "trash"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "boolean",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "-"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 1
+            },
+            "text": "in"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 3
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 4
+            },
+            "text": "trash"
+          }
+        ]
+      }
+    },
+    {
+      "id": "structured-mixed-with-text",
+      "doc": "Filters and text combine.",
+      "input": {
+        "query": "from:alice has:attachment budget",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "from:alice AND has:attachment AND budget",
+        "expression": {
+          "all": [
+            {
+              "expression": {
+                "prefix": true,
+                "term": "alice"
+              },
+              "field": "from"
+            },
+            {
+              "content": "attachment"
+            },
+            {
+              "prefix": true,
+              "term": "budget"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "from"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 5
+            },
+            "text": "alice"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 3,
+              "start": 11
+            },
+            "text": "has"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 14
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 15
+            },
+            "text": "attachment"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 26
+            },
+            "text": "budget"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-days",
+      "doc": "since:Nd is N calendar days before now, wall clock kept.",
+      "input": {
+        "query": "since:7d",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-10-31T10:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-10-31T10:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "7d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-weeks",
+      "doc": "since:Nw is N weeks before now.",
+      "input": {
+        "query": "since:2w",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-10-24T09:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-10-24T09:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "2w"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-months",
+      "doc": "since:Nm is N months before now.",
+      "input": {
+        "query": "since:3m",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-08-07T09:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-08-07T09:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "3m"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-years",
+      "doc": "since:Ny is N years before now.",
+      "input": {
+        "query": "since:1y",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2025-11-07T10:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2025-11-07T10:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "1y"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-upper-case-unit",
+      "doc": "The unit folds case.",
+      "input": {
+        "query": "since:7D",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-10-31T10:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-10-31T10:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "7D"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-zero",
+      "doc": "since:0d is unsupported.",
+      "input": {
+        "query": "since:0d",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "since",
+          "range": {
+            "length": 2,
+            "start": 6
+          }
+        }
+      }
+    },
+    {
+      "id": "since-bad-unit",
+      "doc": "Only d, w, m and y are units.",
+      "input": {
+        "query": "since:7h",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "since",
+          "range": {
+            "length": 2,
+            "start": 6
+          }
+        }
+      }
+    },
+    {
+      "id": "since-today",
+      "doc": "since:today starts at local midnight.",
+      "input": {
+        "query": "since:today",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-06T23:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-11-06T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 6
+            },
+            "text": "today"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-yesterday",
+      "doc": "since:yesterday starts at yesterday's local midnight.",
+      "input": {
+        "query": "since:yesterday",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-05T23:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-11-05T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 9,
+              "start": 6
+            },
+            "text": "yesterday"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-iso-day",
+      "doc": "since:<date> starts at that day's local midnight.",
+      "input": {
+        "query": "since:2026-11-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-10-31T23:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-10-31T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 6
+            },
+            "text": "2026-11-01"
+          }
+        ]
+      }
+    },
+    {
+      "id": "after-iso-day",
+      "doc": "after:<date> starts the next local day.",
+      "input": {
+        "query": "after:2026-11-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-01T23:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-11-01T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "after"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 6
+            },
+            "text": "2026-11-01"
+          }
+        ]
+      }
+    },
+    {
+      "id": "before-iso-day",
+      "doc": "before:<date> ends at that day's local midnight.",
+      "input": {
+        "query": "before:2026-11-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[*..2026-10-31T23:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-10-31T23:00:00Z",
+            "start": null
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 6,
+              "start": 0
+            },
+            "text": "before"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 6
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 7
+            },
+            "text": "2026-11-01"
+          }
+        ]
+      }
+    },
+    {
+      "id": "on-today",
+      "doc": "on:today is today's local day.",
+      "input": {
+        "query": "on:today",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-06T23:00:00.000Z..2026-11-07T23:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-11-07T23:00:00Z",
+            "start": "2026-11-06T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 3
+            },
+            "text": "today"
+          }
+        ]
+      }
+    },
+    {
+      "id": "on-yesterday",
+      "doc": "on:yesterday is yesterday's local day.",
+      "input": {
+        "query": "on:yesterday",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-05T23:00:00.000Z..2026-11-06T23:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-11-06T23:00:00Z",
+            "start": "2026-11-05T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 9,
+              "start": 3
+            },
+            "text": "yesterday"
+          }
+        ]
+      }
+    },
+    {
+      "id": "on-iso-day",
+      "doc": "on:<date> is one local day.",
+      "input": {
+        "query": "on:2026-07-18",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-07-17T22:00:00.000Z..2026-07-18T22:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-07-18T22:00:00Z",
+            "start": "2026-07-17T22:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 3
+            },
+            "text": "2026-07-18"
+          }
+        ]
+      }
+    },
+    {
+      "id": "date-range",
+      "doc": "date:a..b is inclusive of both days.",
+      "input": {
+        "query": "date:2026-07-01..2026-07-18",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-06-30T22:00:00.000Z..2026-07-18T22:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-07-18T22:00:00Z",
+            "start": "2026-06-30T22:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "date"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 22,
+              "start": 5
+            },
+            "text": "2026-07-01..2026-07-18"
+          }
+        ]
+      }
+    },
+    {
+      "id": "date-range-one-day",
+      "doc": "date:a..a is that one day.",
+      "input": {
+        "query": "date:2026-07-01..2026-07-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-06-30T22:00:00.000Z..2026-07-01T22:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-07-01T22:00:00Z",
+            "start": "2026-06-30T22:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 4,
+              "start": 0
+            },
+            "text": "date"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 22,
+              "start": 5
+            },
+            "text": "2026-07-01..2026-07-01"
+          }
+        ]
+      }
+    },
+    {
+      "id": "date-range-reversed",
+      "doc": "A range whose start is after its end is unsupported.",
+      "input": {
+        "query": "date:2026-07-18..2026-07-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "date",
+          "range": {
+            "length": 22,
+            "start": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "date-range-missing-dots",
+      "doc": "date: needs a .. range.",
+      "input": {
+        "query": "date:2026-07-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "date",
+          "range": {
+            "length": 10,
+            "start": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "date-range-three-parts",
+      "doc": "date: takes exactly two days.",
+      "input": {
+        "query": "date:2026-07-01..2026-07-02..2026-07-03",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "date",
+          "range": {
+            "length": 34,
+            "start": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-day-not-padded",
+      "doc": "Days must be zero-padded yyyy-MM-dd.",
+      "input": {
+        "query": "before:2026-7-1",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "before",
+          "range": {
+            "length": 8,
+            "start": 7
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-day-impossible",
+      "doc": "An impossible date is unsupported.",
+      "input": {
+        "query": "after:2026-02-30",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "after",
+          "range": {
+            "length": 10,
+            "start": 6
+          }
+        }
+      }
+    },
+    {
+      "id": "iso-day-leap",
+      "doc": "29 February exists in a leap year.",
+      "input": {
+        "query": "on:2028-02-29",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2028-02-28T23:00:00.000Z..2028-02-29T23:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2028-02-29T23:00:00Z",
+            "start": "2028-02-28T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 3
+            },
+            "text": "2028-02-29"
+          }
+        ]
+      }
+    },
+    {
+      "id": "date-word-unknown",
+      "doc": "Only today and yesterday are named days.",
+      "input": {
+        "query": "before:tomorrow",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "before",
+          "range": {
+            "length": 8,
+            "start": 7
+          }
+        }
+      }
+    },
+    {
+      "id": "date-phrase-value",
+      "doc": "A date field needs a bare word.",
+      "input": {
+        "query": "on:\"today\"",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "on",
+          "range": {
+            "length": 7,
+            "start": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "date-and-text",
+      "doc": "A date filter combines with text.",
+      "input": {
+        "query": "budget after:2026-01-01 before:2026-02-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "budget AND date:[2026-01-01T23:00:00.000Z..*) AND date:[*..2026-01-31T23:00:00.000Z)",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "budget"
+            },
+            {
+              "date": {
+                "end": null,
+                "start": "2026-01-01T23:00:00Z"
+              }
+            },
+            {
+              "date": {
+                "end": "2026-01-31T23:00:00Z",
+                "start": null
+              }
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 0
+            },
+            "text": "budget"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 7
+            },
+            "text": "after"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 12
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 13
+            },
+            "text": "2026-01-01"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 6,
+              "start": 24
+            },
+            "text": "before"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 30
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 31
+            },
+            "text": "2026-02-01"
+          }
+        ]
+      }
+    },
+    {
+      "id": "today-crosses-utc-midnight",
+      "doc": "Local midnight in Berlin is the previous day in UTC.",
+      "input": {
+        "query": "on:today",
+        "now": "2026-11-07T23:30:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-07T23:00:00.000Z..2026-11-08T23:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-11-08T23:00:00Z",
+            "start": "2026-11-07T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 3
+            },
+            "text": "today"
+          }
+        ]
+      }
+    },
+    {
+      "id": "today-utc",
+      "doc": "In UTC, today is the UTC day.",
+      "input": {
+        "query": "on:today",
+        "now": "2026-11-07T23:30:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-07T00:00:00.000Z..2026-11-08T00:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-11-08T00:00:00Z",
+            "start": "2026-11-07T00:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 5,
+              "start": 3
+            },
+            "text": "today"
+          }
+        ]
+      }
+    },
+    {
+      "id": "on-berlin-spring-forward",
+      "doc": "The day Berlin springs forward is 23 hours long.",
+      "input": {
+        "query": "on:2026-03-29",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-03-28T23:00:00.000Z..2026-03-29T22:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-03-29T22:00:00Z",
+            "start": "2026-03-28T23:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 3
+            },
+            "text": "2026-03-29"
+          }
+        ]
+      }
+    },
+    {
+      "id": "on-berlin-fall-back",
+      "doc": "The day Berlin falls back is 25 hours long.",
+      "input": {
+        "query": "on:2026-10-25",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-10-24T22:00:00.000Z..2026-10-25T23:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-10-25T23:00:00Z",
+            "start": "2026-10-24T22:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 3
+            },
+            "text": "2026-10-25"
+          }
+        ]
+      }
+    },
+    {
+      "id": "on-new-york-fall-back",
+      "doc": "The day New York falls back is 25 hours long.",
+      "input": {
+        "query": "on:2026-11-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "America/New_York"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-11-01T04:00:00.000Z..2026-11-02T05:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "2026-11-02T05:00:00Z",
+            "start": "2026-11-01T04:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 3
+            },
+            "text": "2026-11-01"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-days-across-new-york-dst",
+      "doc": "since:7d across New York's fall back keeps the wall clock (167 hours).",
+      "input": {
+        "query": "since:7d",
+        "now": "2026-11-03T12:00:00Z",
+        "timeZone": "America/New_York"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-10-27T11:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-10-27T11:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "7d"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-month-clamps",
+      "doc": "A month back from 31 March clamps to 28 February.",
+      "input": {
+        "query": "since:1m",
+        "now": "2026-03-31T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "canonicalQuery": "date:[2026-02-28T10:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "2026-02-28T10:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 2,
+              "start": 6
+            },
+            "text": "1m"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-years-out-of-range",
+      "doc": "A boundary before year 1 is unsupported.",
+      "input": {
+        "query": "since:3000y",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "since",
+          "range": {
+            "length": 5,
+            "start": 6
+          }
+        }
+      }
+    },
+    {
+      "id": "on-last-supported-day",
+      "doc": "on:9999-12-31 ends exactly at the exclusive upper limit.",
+      "input": {
+        "query": "on:9999-12-31",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "canonicalQuery": "date:[9999-12-31T00:00:00.000Z..10000-01-01T00:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "10000-01-01T00:00:00Z",
+            "start": "9999-12-31T00:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 3
+            },
+            "text": "9999-12-31"
+          }
+        ]
+      }
+    },
+    {
+      "id": "after-last-supported-day",
+      "doc": "after:9999-12-31 would start past the limit.",
+      "input": {
+        "query": "after:9999-12-31",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "after",
+          "range": {
+            "length": 10,
+            "start": 6
+          }
+        }
+      }
+    },
+    {
+      "id": "on-first-supported-day",
+      "doc": "The supported range starts on the first Gregorian day, 1582-10-15 (UTC).",
+      "input": {
+        "query": "on:1582-10-15",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "canonicalQuery": "date:[1582-10-15T00:00:00.000Z..1582-10-16T00:00:00.000Z)",
+        "expression": {
+          "date": {
+            "end": "1582-10-16T00:00:00Z",
+            "start": "1582-10-15T00:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "on"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 10,
+              "start": 3
+            },
+            "text": "1582-10-15"
+          }
+        ]
+      }
+    },
+    {
+      "id": "before-first-supported-day",
+      "doc": "1582-10-14 is before the range.",
+      "input": {
+        "query": "on:1582-10-14",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "on",
+          "range": {
+            "length": 10,
+            "start": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "year-one-unsupported",
+      "doc": "Year 1 is before the range: Julian and proleptic calendars disagree there.",
+      "input": {
+        "query": "on:0001-01-01",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "on",
+          "range": {
+            "length": 10,
+            "start": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "julian-only-leap-day-unsupported",
+      "doc": "1000-02-29 exists only in the Julian calendar, and is before the range anyway.",
+      "input": {
+        "query": "on:1000-02-29",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "on",
+          "range": {
+            "length": 10,
+            "start": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "since-years-at-range-start",
+      "doc": "since:444y from 2026 lands in 1582, inside the range.",
+      "input": {
+        "query": "since:444y",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "canonicalQuery": "date:[1582-11-07T10:00:00.000Z..*)",
+        "expression": {
+          "date": {
+            "end": null,
+            "start": "1582-11-07T10:00:00Z"
+          }
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 5,
+              "start": 0
+            },
+            "text": "since"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 4,
+              "start": 6
+            },
+            "text": "444y"
+          }
+        ]
+      }
+    },
+    {
+      "id": "since-years-before-range-start",
+      "doc": "since:445y lands in 1581, before it.",
+      "input": {
+        "query": "since:445y",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "UTC"
+      },
+      "expect": {
+        "error": {
+          "code": "UNSUPPORTED_VALUE",
+          "field": "since",
+          "range": {
+            "length": 4,
+            "start": 6
+          }
+        }
+      }
+    },
+    {
+      "id": "terms-at-limit",
+      "doc": "64 terms are allowed.",
+      "input": {
+        "query": "t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t AND t",
+        "expression": {
+          "all": [
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            },
+            {
+              "prefix": true,
+              "term": "t"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 6
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 8
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 10
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 12
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 14
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 16
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 18
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 20
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 22
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 24
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 26
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 28
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 30
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 32
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 34
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 36
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 38
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 40
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 42
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 44
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 46
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 48
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 50
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 52
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 54
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 56
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 58
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 60
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 62
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 64
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 66
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 68
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 70
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 72
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 74
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 76
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 78
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 80
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 82
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 84
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 86
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 88
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 90
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 92
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 94
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 96
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 98
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 100
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 102
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 104
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 106
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 108
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 110
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 112
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 114
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 116
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 118
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 120
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 122
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 124
+            },
+            "text": "t"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 126
+            },
+            "text": "t"
+          }
+        ]
+      }
+    },
+    {
+      "id": "terms-over-limit",
+      "doc": "65 terms are too many.",
+      "input": {
+        "query": "t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": null,
+          "reason": "Too many terms; maximum is 64."
+        }
+      }
+    },
+    {
+      "id": "clauses-at-limit",
+      "doc": "32 field clauses are allowed.",
+      "input": {
+        "query": "is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread AND is:unread",
+        "expression": {
+          "all": [
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            },
+            {
+              "state": "unread"
+            }
+          ]
+        },
+        "tokens": [
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 0
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 3
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 10
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 12
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 13
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 20
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 22
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 23
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 30
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 32
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 33
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 40
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 42
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 43
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 50
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 52
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 53
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 60
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 62
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 63
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 70
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 72
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 73
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 80
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 82
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 83
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 90
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 92
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 93
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 100
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 102
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 103
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 110
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 112
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 113
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 120
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 122
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 123
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 130
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 132
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 133
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 140
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 142
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 143
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 150
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 152
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 153
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 160
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 162
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 163
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 170
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 172
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 173
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 180
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 182
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 183
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 190
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 192
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 193
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 200
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 202
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 203
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 210
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 212
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 213
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 220
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 222
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 223
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 230
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 232
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 233
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 240
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 242
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 243
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 250
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 252
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 253
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 260
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 262
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 263
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 270
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 272
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 273
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 280
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 282
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 283
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 290
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 292
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 293
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 300
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 302
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 303
+            },
+            "text": "unread"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 2,
+              "start": 310
+            },
+            "text": "is"
+          },
+          {
+            "kind": "filter",
+            "range": {
+              "length": 1,
+              "start": 312
+            },
+            "text": ":"
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 6,
+              "start": 313
+            },
+            "text": "unread"
+          }
+        ]
+      }
+    },
+    {
+      "id": "clauses-over-limit",
+      "doc": "33 field clauses are too many.",
+      "input": {
+        "query": "is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread is:unread",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": null,
+          "reason": "Too many clauses; maximum is 32."
+        }
+      }
+    },
+    {
+      "id": "text-field-counts-as-clause-and-term",
+      "doc": "A text field counts one clause and its value's terms.",
+      "input": {
+        "query": "from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a from:a",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": null,
+          "reason": "Too many clauses; maximum is 32."
+        }
+      }
+    },
+    {
+      "id": "depth-at-limit",
+      "doc": "Eight levels of parentheses are allowed.",
+      "input": {
+        "query": "((((((((a))))))))",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "a",
+        "expression": {
+          "prefix": true,
+          "term": "a"
+        },
+        "tokens": [
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 0
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 1
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 2
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 3
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 4
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 5
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 6
+            },
+            "text": "("
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 7
+            },
+            "text": "("
+          },
+          {
+            "kind": "text",
+            "range": {
+              "length": 1,
+              "start": 8
+            },
+            "text": "a"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 9
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 10
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 11
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 12
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 13
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 14
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 15
+            },
+            "text": ")"
+          },
+          {
+            "kind": "grouping",
+            "range": {
+              "length": 1,
+              "start": 16
+            },
+            "text": ")"
+          }
+        ]
+      }
+    },
+    {
+      "id": "depth-over-limit",
+      "doc": "Nine levels are too deep.",
+      "input": {
+        "query": "(((((((((a)))))))))",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "INVALID_QUERY",
+          "range": null,
+          "reason": "Nesting is too deep; maximum is 8."
+        }
+      }
+    },
+    {
+      "id": "characters-at-limit",
+      "doc": "2048 characters are allowed.",
+      "input": {
+        "query": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expression": {
+          "prefix": true,
+          "term": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 2048,
+              "start": 0
+            },
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      }
+    },
+    {
+      "id": "characters-over-limit",
+      "doc": "2049 characters are too many.",
+      "input": {
+        "query": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "error": {
+          "code": "REQUEST_TOO_LARGE",
+          "maximum": 2048
+        }
+      }
+    },
+    {
+      "id": "characters-are-graphemes",
+      "doc": "The limit counts characters (grapheme clusters), not UTF-16 units.",
+      "input": {
+        "query": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin"
+      },
+      "expect": {
+        "canonicalQuery": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+        "expression": {
+          "prefix": true,
+          "term": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+        },
+        "tokens": [
+          {
+            "kind": "text",
+            "range": {
+              "length": 3000,
+              "start": 0
+            },
+            "text": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          }
+        ]
+      }
+    }
+  ]
+}

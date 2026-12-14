@@ -1,1 +1,3 @@
 let plainpostTestAIOperationPayloadJSON = #"{"operation":"recategorizeInbox","recordID":"","providerID":"deterministic","conversation":[],"smartInboxRunRequest":{"mode":"incremental","scope":{"allAccounts":{}}},"smartInboxClassifierIdentity":{"providerID":"deterministic","modelID":"deterministic-local","promptVersion":"2026-07-23","schemaVersion":"smart-inbox-triage-labels-v2"},"enqueueOnly":false}"#
+/// A shared (model-wide) AI job unrelated to Smart Inbox: a mailbox question over all mail.
+let plainpostTestMailboxQuestionPayloadJSON = #"{"operation":"answerMailboxQuestion","recordID":"mailbox","providerID":"deterministic","conversation":[],"retrievalScope":"all_mail","smartInboxRunRequest":{"mode":"incremental","scope":{"allAccounts":{}}},"enqueueOnly":false}"#

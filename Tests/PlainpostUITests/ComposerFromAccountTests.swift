@@ -29,6 +29,53 @@ final class ComposerFromAccountTests: XCTestCase {
         XCTAssertEqual(preference.defaultAccount(among: [fixture.first, fixture.second])?.id, fixture.first.id)
     }
 
+    /// The account whose mail the user is in comes first, then the last one sent from; a scope account that can't
+    /// send (gone, or not offered) falls through to them.
+    func testTheAccountTheUserIsInComesBeforeTheLastSentFrom() throws {
+        let fixture = try TwoDirectAccountsFixture(testCase: self)
+        let preference = ComposerFromAccountPreference(defaults: defaults())
+        let accounts = [fixture.first, fixture.second]
+        preference.recordSent(from: fixture.first.id)
+        XCTAssertEqual(preference.defaultAccount(among: accounts, scopedTo: fixture.second.id)?.id, fixture.second.id)
+        XCTAssertEqual(preference.defaultAccount(among: accounts, scopedTo: nil)?.id, fixture.first.id)
+        XCTAssertEqual(preference.defaultAccount(among: accounts, scopedTo: AccountID("acc_gone"))?.id, fixture.first.id)
+        // The shells' context: the open folder's account, else the scope's.
+        let folder = MailFolderRef(accountID: fixture.first.id, path: "Work", name: "Work")
+        XCTAssertEqual(MailAccountScope.account(fixture.second.id).composeContextAccount(folder: nil), fixture.second.id)
+        XCTAssertEqual(MailAccountScope.account(fixture.second.id).composeContextAccount(folder: folder), fixture.first.id)
+        XCTAssertNil(MailAccountScope.all.composeContextAccount(folder: nil))
+    }
+
+    /// Hand-check pass 3: in one account's Inbox, New Message sends from that account, not the last one sent from
+    /// or the first; a reply there still goes out from its original's account; back in every account's mail the
+    /// default is the usual one again. The session's composer is the iPhone's (and the Mac's inline one).
+    func testANewMessageSendsFromTheAccountWhoseMailIsShown() async throws {
+        let saved = UserDefaults.standard.string(forKey: ComposerFromAccountPreference.key)
+        UserDefaults.standard.removeObject(forKey: ComposerFromAccountPreference.key)
+        defer { UserDefaults.standard.set(saved, forKey: ComposerFromAccountPreference.key) }
+        let fixture = try TwoDirectAccountsFixture(testCase: self, withNodeAccount: true)
+        let runtime = try fixture.deviceWideRuntime()
+        defer { Task { await runtime.shutdown() } }
+        let session = runtime.makeMailSession(
+            composerPresentationPolicy: .embedded, commitDelay: .zero, deviceAccount: nil,
+            initialDestination: .allInboxes, initialSelectedMessageID: nil, onAccountSetupConnected: { _ in },
+            contactDirectory: nil
+        )
+        let composer = session.compose.composer
+        session.reportComposeContext(fixture.second.id)
+        composer.prepareNewMessage()
+        XCTAssertEqual(composer.fromAccountID, fixture.second.id)
+        XCTAssertEqual(composer.fromAccounts.count, 3, "the others are still offered")
+        XCTAssertEqual(runtime.makeComposerViewModel().fromAccountID, fixture.second.id, "a composer made now too")
+
+        composer.prepareReply(context: try XCTUnwrap(runtime.makeComposerReplyContext(sourceMessageID: "msg_first_1")))
+        XCTAssertEqual(composer.fromAccountID, fixture.first.id, "a reply goes out from its original's account")
+
+        session.reportComposeContext(nil)
+        composer.prepareNewMessage()
+        XCTAssertEqual(composer.fromAccountID, fixture.first.id)
+    }
+
     func testNewMessageOffersEveryAccountAndSavesThroughTheChosenOne() async throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self, withNodeAccount: true)
         let runtime = try fixture.deviceWideRuntime()

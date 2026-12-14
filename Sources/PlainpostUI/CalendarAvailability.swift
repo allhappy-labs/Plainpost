@@ -1,11 +1,12 @@
 import Foundation
 import PlainpostAccountRuntime
+import PlainpostCore
 import PlainpostNodeTransport
 
-/// What the Sync Node's calendar capability probe established. Calendar UI is
-/// shown only for an enabled Node; a Node without the calendar routes needs an
-/// update, and a Node that has not assembled every calendar owner (`disabled`)
-/// has no calendar UI at all.
+/// What the Sync Node's calendar capability probe established. The week shows only
+/// for an enabled Node; a Node without the calendar routes needs an update, and a
+/// Node that has not assembled every calendar owner (`disabled`) has no calendar.
+/// `CalendarAccessRoute` says what Calendar does in each case.
 public enum CalendarAvailability: Equatable, Sendable {
     case unknown, enabled, disabled, updateRequired
 
@@ -15,6 +16,25 @@ public enum CalendarAvailability: Equatable, Sendable {
     /// reported, so cached calendars stay reachable while offline.
     static func probe(_ service: any CalendarServing, lastKnownEnabled: Bool?) async -> CalendarAvailability {
         await probeSetup(service, lastKnownEnabled: lastKnownEnabled).availability
+    }
+
+    /// What every calendar entry point reads before it resolves its route, one read for both apps: the availability
+    /// (kept in `cache` for offline launches) and the connections. A Node without Calendar reads no connections, unless
+    /// the calendar also covers a Direct account, whose calendar is this device's own (P7-u2). Offline, `previous`
+    /// stands.
+    static func read(
+        _ authority: any AccountCalendar, cache: CalendarSnapshotCache?, previous: [NodeCalendarConnection]?
+    ) async -> (availability: CalendarAvailability, connections: [NodeCalendarConnection]?) {
+        let availability = await probe(authority, lastKnownEnabled: cache?.loadAvailability())
+        switch availability {
+        case .enabled: cache?.saveAvailability(true)
+        case .disabled, .updateRequired: cache?.saveAvailability(false)
+        case .unknown: break
+        }
+        guard availability.showsCalendar || availability == .unknown || !authority.directAccountIDs.isEmpty else {
+            return (availability, nil)
+        }
+        return (availability, (try? await authority.connections()) ?? previous)
     }
 
     /// The capability probe together with the Node's Google client availability.
@@ -35,18 +55,10 @@ public enum CalendarAvailability: Equatable, Sendable {
     /// threads show nothing for it.
     var settingsMessage: String? {
         switch self {
-        case .disabled: "Calendar isn’t available on this Sync Node."
-        case .updateRequired: "Calendar unavailable. Update your Sync Node to use Calendar."
+        case .disabled: NodeWording.current.isHosted ? PlainpostSyncCopy.calendarNotNow : "Calendar isn’t available on your server."
+        case .updateRequired: NodeWording.current.isHosted ? PlainpostSyncCopy.calendarNotNow : "Calendar unavailable. Update your server to use Calendar."
         case .unknown, .enabled: nil
         }
-    }
-
-    /// Leaving a calendar destination that the Node no longer offers.
-    static func destination(_ selected: PlainpostDestination, availability: CalendarAvailability) -> PlainpostDestination {
-        #if os(macOS)
-        if selected == .calendar, availability == .disabled || availability == .updateRequired { return .allInboxes }
-        #endif
-        return selected
     }
 }
 
@@ -69,7 +81,8 @@ public enum CalendarGoogleSetup: Equatable, Sendable {
     }
 
     var settingsMessage: String? {
-        self == .notConfigured ? "Your Sync Node has no Google Calendar client configured." : nil
+        guard self == .notConfigured else { return nil }
+        return NodeWording.current.isHosted ? PlainpostSyncCopy.googleCalendarNotNow : "Your server has no Google Calendar client configured."
     }
 }
 

@@ -2,13 +2,14 @@ import Foundation
 import GRDB
 import XCTest
 import PlainpostCore
+import PlainpostTestSupport
 @testable import PlainpostDB
 import PlainpostSecrets
 
 final class AccountAuthenticationStoreTests: XCTestCase {
     func testAbsentRowIsAReadyPasswordAccountAndWritesRoundTrip() throws {
         let (store, url, account) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         XCTAssertEqual(try store.accountAuthentication(accountID: account.id).method, .password)
         XCTAssertEqual(try store.accountAuthentication(accountID: account.id).state, .ready)
@@ -26,7 +27,7 @@ final class AccountAuthenticationStoreTests: XCTestCase {
 
     func testWritePostsAccountsChangeAndRefusesUnknownAccounts() throws {
         let (store, url, account) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let posted = expectation(forNotification: MailStoreChangeSignal.notificationName, object: nil) { notification in
             MailStoreChangeSignal.scope(from: notification) == .accounts
         }
@@ -40,8 +41,8 @@ final class AccountAuthenticationStoreTests: XCTestCase {
     }
 
     func testMigrationIsRegisteredAndConstrainsValues() throws {
-        let (store, url, account) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let (store, url, account) = try makeStore(testName: #function, unsplit: true)
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
 
         let applied = try store.databasePool.read {
             try String.fetchAll($0, sql: "SELECT identifier FROM grdb_migrations ORDER BY rowid")
@@ -62,8 +63,8 @@ final class AccountAuthenticationStoreTests: XCTestCase {
     }
 
     func testV61WidensMethodConstraintWithoutChangingLegacyRowsOrForeignKeys() throws {
-        let (store, url, first) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        let (store, url, first) = try makeStore(testName: #function, unsplit: true)
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let second = Account(
             id: AccountID("acc_google_ready"), displayName: "Google Ready",
             email: EmailAddress("ready@gmail.com"), imapHost: "imap.gmail.com", smtpHost: "smtp.gmail.com"
@@ -111,10 +112,14 @@ final class AccountAuthenticationStoreTests: XCTestCase {
         XCTAssertEqual(rows.map { $0["method"] as String }, ["password", "google_oauth", "google_oauth"])
         XCTAssertEqual(rows.map { $0["state"] as String }, ["ready", "ready", "reauthorization_required"])
         XCTAssertEqual(rows.map { $0["updated_at"] as Double }, [11, 22, 33])
-        XCTAssertEqual(try store.reauthorizationRequiredAccountIDs(), [third.id])
 
-        try store.setAccountAuthentication(accountID: first.id, method: .microsoftOAuth, state: .ready)
-        XCTAssertEqual(try store.accountAuthentication(accountID: first.id).method, .microsoftOAuth)
+        // The widened constraint takes Microsoft (the table is no longer read as the sign-in state: the core's
+        // registry is, CR-6; CR-10 drops it).
+        try store.databasePool.write { database in
+            try database.execute(
+                sql: "UPDATE account_authentication SET method = 'microsoft_oauth' WHERE account_id = ?",
+                arguments: [first.id.rawValue])
+        }
         XCTAssertThrowsError(try store.databasePool.write { database in
             try database.execute(
                 sql: "INSERT INTO account_authentication VALUES ('missing-account', 'microsoft_oauth', 'ready', 1)"
@@ -128,12 +133,16 @@ final class AccountAuthenticationStoreTests: XCTestCase {
         }
         XCTAssertEqual(remaining, 0)
         try store.migrate()
-        XCTAssertEqual(try store.accountAuthentication(accountID: third.id).state, .reauthorizationRequired)
+        let thirdState = try store.databasePool.read { database in
+            try String.fetchOne(database, sql: "SELECT state FROM account_authentication WHERE account_id = ?",
+                                arguments: [third.id.rawValue])
+        }
+        XCTAssertEqual(thirdState, "reauthorization_required", "a repeated migrate keeps the legacy rows")
     }
 
     func testMicrosoftAuthenticationWritePostsAccountsChange() throws {
         let (store, url, account) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let posted = expectation(forNotification: MailStoreChangeSignal.notificationName, object: nil) {
             MailStoreChangeSignal.scope(from: $0) == .accounts
         }
@@ -145,7 +154,7 @@ final class AccountAuthenticationStoreTests: XCTestCase {
 
     func testAccountDeletionRemovesRefreshTokenRecordAndAuthenticationRow() async throws {
         let (store, url, account) = try makeStore(testName: #function)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         try store.setAccountAuthentication(accountID: account.id, method: .googleOAuth, state: .ready)
         let refreshKey = CredentialRecordKey(rawValue: "account:\(account.id.rawValue):google-refresh-token")
         let microsoftKey = CredentialRecordKey(rawValue: "account:\(account.id.rawValue):microsoft-refresh-token")
@@ -159,17 +168,14 @@ final class AccountAuthenticationStoreTests: XCTestCase {
         XCTAssertNil(remaining)
         let microsoftRemaining = try await vault.load(microsoftKey)
         XCTAssertNil(microsoftRemaining)
-        let rows = try await store.databasePool.read {
-            try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM account_authentication") ?? -1
-        }
-        XCTAssertEqual(rows, 0)
         XCTAssertEqual(try store.accountAuthentication(accountID: account.id).method, .password)
     }
 
-    private func makeStore(testName: String) throws -> (SQLiteMailStore, URL, Account) {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-account-auth-\(UUID().uuidString).sqlite")
-        let store = try SQLiteMailStore(path: url.path)
+    /// `unsplit`: a store that never splits keeps the app DB's `accounts` and `account_authentication` (v60, v61), as
+    /// every app DB had them before v117 dropped them (CR-10).
+    private func makeStore(testName: String, unsplit: Bool = false) throws -> (SQLiteMailStore, URL, Account) {
+        let url = SQLiteTestFiles.databaseURL("plainpost-account-auth")
+        let store = try SQLiteMailStore(path: url.path, coreStore: unsplit ? .none : .automatic)
         try store.migrate()
         let account = Account(
             id: AccountID("acc_ada_gmail_com"),

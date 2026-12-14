@@ -1,0 +1,1844 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The triage requests through pp_core_call / pp_core_submit (Spec A phase 5, P5-T1): SplitCounts, SplitAssignments, MailboxPage/MailboxCount with list split and a triage context, UnknownCategoryMessages, AutoDoneCandidates (Auto Done in the core: any auto_done_log reason keeps a message out), and the pure ValidateInboxSplit, RuleIndex, MakeMuteRule, MakeBlockRules and NotificationFilterRecord, on a fresh core: roles and refusals. The split SQL over stored mail is pinned by core/store/sqlite's query-fixture-split (Swift's capture) and split-assignment-v1. Read by core/ffi (TestVectorCoreAPICalls) and, once P5-r0b moves it to every calls file, the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "split-counts-call",
+      "doc": "P5-T1: SplitCounts is a read call, every tab in tab order (Important, then the splits by position), 0 included.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SplitCounts",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SplitCountsResult",
+          "counts": [
+            {
+              "splitID": "important",
+              "unread": 0
+            },
+            {
+              "splitID": "notifications",
+              "unread": 0
+            },
+            {
+              "splitID": "newsletters",
+              "unread": 0
+            },
+            {
+              "splitID": "all",
+              "unread": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "split-counts-submit",
+      "doc": "A submitted SplitCounts answers the same, in a CallResult event; the overlay is optional.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SplitCounts",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "query": "lunch",
+            "overlay": {
+              "hidden": [
+                "m1"
+              ],
+              "seen": [
+                {
+                  "messageID": "m2",
+                  "seen": true
+                }
+              ]
+            },
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SplitCountsResult",
+          "counts": [
+            {
+              "splitID": "important",
+              "unread": 0
+            },
+            {
+              "splitID": "notifications",
+              "unread": 0
+            },
+            {
+              "splitID": "newsletters",
+              "unread": 0
+            },
+            {
+              "splitID": "all",
+              "unread": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "split-counts-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SplitCounts",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "split-counts-unknown-zone",
+      "doc": "The context's zone must be an IANA zone (a query: criterion's dates read it).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SplitCounts",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Mars/Olympus"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "split-counts-also-shown",
+      "doc": "Important's tab follows a split shown there; splits order by position, then id.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SplitCounts",
+            "accounts": {
+              "all": true,
+              "ids": []
+            },
+            "triage": {
+              "splits": [
+                {
+                  "id": "b",
+                  "title": "B",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "social"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": true
+                },
+                {
+                  "id": "a",
+                  "title": "A",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "travel"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SplitCountsResult",
+          "counts": [
+            {
+              "splitID": "important",
+              "unread": 0
+            },
+            {
+              "splitID": "a",
+              "unread": 0
+            },
+            {
+              "splitID": "b",
+              "unread": 0
+            },
+            {
+              "splitID": "all",
+              "unread": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "split-assignments-call",
+      "doc": "SplitAssignments leaves out a message the store doesn't have.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SplitAssignments",
+            "messageIDs": [
+              "m1"
+            ],
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SplitAssignmentsResult",
+          "assignments": []
+        }
+      }
+    },
+    {
+      "id": "mailbox-page-split",
+      "doc": "MailboxPage{list: split} is one Inbox split tab.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "split",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 50,
+              "splitID": "important",
+              "triage": {
+                "splits": [
+                  {
+                    "id": "notifications",
+                    "title": "Notifications",
+                    "source": {
+                      "kind": "category",
+                      "categories": [
+                        "notification",
+                        "security",
+                        "system"
+                      ]
+                    },
+                    "position": 1,
+                    "alsoShowInImportant": false
+                  },
+                  {
+                    "id": "newsletters",
+                    "title": "Newsletters",
+                    "source": {
+                      "kind": "category",
+                      "categories": [
+                        "newsletter"
+                      ]
+                    },
+                    "position": 2,
+                    "alsoShowInImportant": false
+                  }
+                ],
+                "overrides": [],
+                "smartInboxEnabled": true,
+                "accounts": [
+                  {
+                    "accountID": "acc",
+                    "address": "me@example.test"
+                  }
+                ],
+                "returns": [],
+                "now": 1794304800.0,
+                "timeZone": "Europe/Berlin"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "mailbox-page-split-without-triage",
+      "doc": "A split list names its splitID and its triage context.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "split",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 50,
+              "splitID": "important"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mailbox-count-split",
+      "doc": "MailboxCount counts a split tab.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxCount",
+            "query": {
+              "list": "split",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 50,
+              "splitID": "newsletters",
+              "query": "x",
+              "triage": {
+                "splits": [
+                  {
+                    "id": "notifications",
+                    "title": "Notifications",
+                    "source": {
+                      "kind": "category",
+                      "categories": [
+                        "notification",
+                        "security",
+                        "system"
+                      ]
+                    },
+                    "position": 1,
+                    "alsoShowInImportant": false
+                  },
+                  {
+                    "id": "newsletters",
+                    "title": "Newsletters",
+                    "source": {
+                      "kind": "category",
+                      "categories": [
+                        "newsletter"
+                      ]
+                    },
+                    "position": 2,
+                    "alsoShowInImportant": false
+                  }
+                ],
+                "overrides": [],
+                "smartInboxEnabled": true,
+                "accounts": [
+                  {
+                    "accountID": "acc",
+                    "address": "me@example.test"
+                  }
+                ],
+                "returns": [],
+                "now": 1794304800.0,
+                "timeZone": "Europe/Berlin"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxCountResult",
+          "count": 0
+        }
+      }
+    },
+    {
+      "id": "mailbox-page-reminder-chips",
+      "doc": "Any list given a triage context sets its rows' reminder chips.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailboxPage",
+            "query": {
+              "list": "mailbox",
+              "path": "INBOX",
+              "accounts": {
+                "all": true,
+                "ids": []
+              },
+              "limit": 50,
+              "triage": {
+                "splits": [
+                  {
+                    "id": "notifications",
+                    "title": "Notifications",
+                    "source": {
+                      "kind": "category",
+                      "categories": [
+                        "notification",
+                        "security",
+                        "system"
+                      ]
+                    },
+                    "position": 1,
+                    "alsoShowInImportant": false
+                  },
+                  {
+                    "id": "newsletters",
+                    "title": "Newsletters",
+                    "source": {
+                      "kind": "category",
+                      "categories": [
+                        "newsletter"
+                      ]
+                    },
+                    "position": 2,
+                    "alsoShowInImportant": false
+                  }
+                ],
+                "overrides": [],
+                "smartInboxEnabled": true,
+                "accounts": [
+                  {
+                    "accountID": "acc",
+                    "address": "me@example.test"
+                  }
+                ],
+                "returns": [
+                  {
+                    "accountID": "acc",
+                    "rfcMessageIDs": [
+                      "<m1@x>"
+                    ],
+                    "returnedAt": 1794300000.0
+                  }
+                ],
+                "now": 1794304800.0,
+                "timeZone": "Europe/Berlin"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailboxPageResult",
+          "messages": []
+        }
+      }
+    },
+    {
+      "id": "unknown-category-messages",
+      "doc": "UnknownCategoryMessages leaves out a message the store doesn't have.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UnknownCategoryMessages",
+            "messageIDs": [
+              "m1",
+              "m1"
+            ],
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "UnknownCategoryMessagesResult",
+          "messageIDs": []
+        }
+      }
+    },
+    {
+      "id": "auto-done-candidates",
+      "doc": "No label has Auto Done: no candidates.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AutoDoneCandidates",
+            "limit": 50,
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AutoDoneCandidatesResult",
+          "candidates": []
+        }
+      }
+    },
+    {
+      "id": "auto-done-candidates-skip-the-log",
+      "doc": "Auto Done in the core: a message in auto_done_log (done here; kept and leftInbox rows alike, core/store/sqlite's TestAutoDoneKeptAndCandidates) is never a candidate again; the other labelled message is.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "MailLabelWrite",
+              "ops": [
+                {
+                  "kind": "UpsertMailLabel",
+                  "label": {
+                    "id": "lbl_promo",
+                    "title": "Promotions",
+                    "normalizedTitle": "promotions",
+                    "description": "Offers and deals",
+                    "smartInboxEnabled": true,
+                    "autoDone": true,
+                    "createdAt": 100,
+                    "updatedAt": 100
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "shop@example.test",
+                  "subject": "Sale",
+                  "preview": "Sale",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 4102444800,
+                  "accountID": "acct",
+                  "threadID": "t-m1"
+                },
+                {
+                  "id": "m2",
+                  "from": "shop@example.test",
+                  "subject": "Sale",
+                  "preview": "Sale",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 4102444800,
+                  "accountID": "acct",
+                  "threadID": "t-m2"
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "SetAILabels",
+              "messageID": "m1",
+              "labelIDs": [
+                "lbl_promo"
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "SetAILabels",
+              "messageID": "m2",
+              "labelIDs": [
+                "lbl_promo"
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "MarkAutoDone",
+              "messageID": "m1",
+              "labelID": "lbl_promo",
+              "accountID": "acct"
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "AutoDoneCandidates",
+            "limit": 50,
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AutoDoneCandidatesResult",
+          "candidates": [
+            {
+              "messageID": "m2",
+              "accountID": "acct",
+              "labelID": "lbl_promo"
+            }
+          ]
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "auto-done-candidates-limit",
+      "doc": "limit is 1…10000.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AutoDoneCandidates",
+            "limit": 0,
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "auto-done-candidates-reader",
+      "doc": "A reader answers once the writer made the file; before, store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AutoDoneCandidates",
+            "limit": 50,
+            "accountIDs": [],
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "validate-inbox-split",
+      "doc": "ValidateInboxSplit is InboxSplit.validated: a trimmed title, categories sorted and deduplicated. Pure: a reader with no file answers.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ValidateInboxSplit",
+            "split": {
+              "id": "work",
+              "title": "  Work  ",
+              "source": {
+                "kind": "category",
+                "categories": [
+                  "social",
+                  "personal",
+                  "social"
+                ]
+              },
+              "position": 4.0,
+              "alsoShowInImportant": false
+            },
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ValidateInboxSplitResult",
+          "split": {
+            "id": "work",
+            "title": "Work",
+            "source": {
+              "kind": "category",
+              "categories": [
+                "personal",
+                "social"
+              ]
+            },
+            "position": 4.0,
+            "alsoShowInImportant": false
+          }
+        }
+      }
+    },
+    {
+      "id": "validate-inbox-split-filter",
+      "doc": "Filter values are normalised: an address as EmailAddress.normalized, a domain lowercased, a query trimmed (and it must parse).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ValidateInboxSplit",
+            "split": {
+              "id": "f",
+              "title": "F",
+              "source": {
+                "kind": "filter",
+                "criteria": [
+                  {
+                    "field": "sender",
+                    "value": " Ann <Ann@Example.TEST> "
+                  },
+                  {
+                    "field": "domain",
+                    "value": " Work.Example "
+                  },
+                  {
+                    "field": "query",
+                    "value": " from:zed "
+                  }
+                ]
+              },
+              "position": 4.0,
+              "alsoShowInImportant": false
+            },
+            "now": 1794304800.0,
+            "timeZone": "Europe/Berlin"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ValidateInboxSplitResult",
+          "split": {
+            "id": "f",
+            "title": "F",
+            "source": {
+              "kind": "filter",
+              "criteria": [
+                {
+                  "field": "sender",
+                  "value": "ann@example.test"
+                },
+                {
+                  "field": "domain",
+                  "value": "work.example"
+                },
+                {
+                  "field": "query",
+                  "value": "from:zed"
+                }
+              ]
+            },
+            "position": 4.0,
+            "alsoShowInImportant": false
+          }
+        }
+      }
+    },
+    {
+      "id": "validate-inbox-split-bad-query",
+      "doc": "A query: criterion that doesn't parse is invalidCriterion(query), in the result.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ValidateInboxSplit",
+            "split": {
+              "id": "q",
+              "title": "Q",
+              "source": {
+                "kind": "filter",
+                "criteria": [
+                  {
+                    "field": "query",
+                    "value": "colour:red"
+                  }
+                ]
+              },
+              "position": 4.0,
+              "alsoShowInImportant": false
+            },
+            "now": 1794304800.0,
+            "timeZone": "UTC"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ValidateInboxSplitResult",
+          "error": {
+            "code": "invalidCriterion",
+            "field": "query"
+          }
+        }
+      }
+    },
+    {
+      "id": "validate-inbox-split-reserved",
+      "doc": "Important is no split's id.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ValidateInboxSplit",
+            "split": {
+              "id": "important",
+              "title": "Mine",
+              "source": {
+                "kind": "label",
+                "labelID": "x"
+              },
+              "position": 4.0,
+              "alsoShowInImportant": false
+            },
+            "now": 1794304800.0,
+            "timeZone": "UTC"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ValidateInboxSplitResult",
+          "error": {
+            "code": "reservedID"
+          }
+        }
+      }
+    },
+    {
+      "id": "rule-index",
+      "doc": "RuleIndex: the mutes and blocks among the rules, and one answer per lookup (MuteRuleIndex, BlockRuleIndex). A record the core can't read is rejected and left out. Pure.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RuleIndex",
+            "rules": [
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule_a",
+                "name": "Muted: Lunch",
+                "isEnabled": true,
+                "scope": {
+                  "type": "account",
+                  "accountID": "acc"
+                },
+                "conditions": [
+                  {
+                    "id": "c_rule_a",
+                    "field": "thread",
+                    "operator": "threadIs",
+                    "value": "<Root@X>"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "suppressNotification"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-10T12:00:00Z",
+                "updatedAt": "2026-11-10T12:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule_b",
+                "name": "Muted: spam@x.test",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c_rule_b",
+                    "field": "from",
+                    "operator": "emailIs",
+                    "value": "spam@x.test"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "suppressNotification"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-10T12:00:00Z",
+                "updatedAt": "2026-11-10T12:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule_c",
+                "name": "Blocked: ads.example",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c_rule_c",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "ads.example"
+                  }
+                ],
+                "actions": [
+                  "moveToJunk",
+                  "suppressNotification"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-10T12:00:00Z",
+                "updatedAt": "2026-11-10T12:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule_d",
+                "name": "Blocked: ads.example",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c_rule_d",
+                    "field": "from",
+                    "operator": "domainIs",
+                    "value": "ADS.example"
+                  }
+                ],
+                "actions": [
+                  "moveToJunk",
+                  "suppressNotification"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-10T12:00:00Z",
+                "updatedAt": "2026-11-10T12:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule_e",
+                "name": "Blocked: bad@sender.test",
+                "isEnabled": true,
+                "scope": {
+                  "type": "account",
+                  "accountID": "acc"
+                },
+                "conditions": [
+                  {
+                    "id": "c_rule_e",
+                    "field": "from",
+                    "operator": "emailIs",
+                    "value": "bad@sender.test"
+                  }
+                ],
+                "actions": [
+                  "moveToJunk",
+                  "suppressNotification"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-10T12:00:00Z",
+                "updatedAt": "2026-11-10T12:00:00Z"
+              },
+              {
+                "kind": "mail_rule.v1",
+                "id": "rule_f",
+                "name": "Mine",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c_rule_f",
+                    "field": "from",
+                    "operator": "emailIs",
+                    "value": "x@y.test"
+                  }
+                ],
+                "actions": [
+                  "explode"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-11-10T12:00:00Z",
+                "updatedAt": "2026-11-10T12:00:00Z"
+              }
+            ],
+            "lookups": [
+              {
+                "kind": "muteThread",
+                "rootMessageID": "root@x",
+                "accountID": "acc"
+              },
+              {
+                "kind": "muteThread",
+                "rootMessageID": "<ROOT@x>"
+              },
+              {
+                "kind": "muteThread",
+                "rootMessageID": "root@x",
+                "accountID": "other"
+              },
+              {
+                "kind": "muteThreadMatching",
+                "messages": [
+                  {
+                    "rfcMessageID": "<reply@x>",
+                    "references": [
+                      "<root@x>"
+                    ]
+                  }
+                ],
+                "accountID": "acc"
+              },
+              {
+                "kind": "muteSender",
+                "address": " Spam@X.test "
+              },
+              {
+                "kind": "block",
+                "address": "someone@mail.ads.example",
+                "accountID": "acc"
+              },
+              {
+                "kind": "block",
+                "address": "Bad@Sender.test",
+                "accountID": "acc"
+              },
+              {
+                "kind": "block",
+                "address": "bad@sender.test",
+                "accountID": "other"
+              },
+              {
+                "kind": "sameBlock",
+                "ruleID": "rule_c"
+              },
+              {
+                "kind": "sameBlock",
+                "ruleID": "rule_a"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "RuleIndexResult",
+          "mutes": [
+            {
+              "ruleID": "rule_a",
+              "target": {
+                "kind": "thread",
+                "rootMessageID": "root@x",
+                "subject": "Lunch",
+                "accountID": "acc"
+              }
+            },
+            {
+              "ruleID": "rule_b",
+              "target": {
+                "kind": "sender",
+                "address": "spam@x.test"
+              }
+            }
+          ],
+          "blockRuleIDs": [
+            "rule_c",
+            "rule_d",
+            "rule_e"
+          ],
+          "answers": [
+            {
+              "ruleID": "rule_a"
+            },
+            {
+              "ruleID": "rule_a"
+            },
+            {},
+            {
+              "ruleID": "rule_a"
+            },
+            {
+              "ruleID": "rule_b"
+            },
+            {
+              "ruleID": "rule_c"
+            },
+            {
+              "ruleID": "rule_e"
+            },
+            {},
+            {
+              "ruleIDs": [
+                "rule_c",
+                "rule_d"
+              ]
+            },
+            {
+              "ruleIDs": [
+                "rule_a"
+              ]
+            }
+          ],
+          "rejectedRules": [
+            {
+              "index": 5,
+              "id": "rule_f"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "rule-index-lookup-incomplete",
+      "doc": "A lookup names what its kind reads.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "RuleIndex",
+            "rules": [],
+            "lookups": [
+              {
+                "kind": "block",
+                "address": "a@b.test"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "make-mute-rule-without-root",
+      "doc": "A conversation without a root Message-ID can't be muted: no rule.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MakeMuteRule",
+            "target": {
+              "kind": "thread",
+              "subject": "Hi",
+              "accountID": "acc"
+            },
+            "messages": [
+              {
+                "references": []
+              }
+            ],
+            "now": 1794304800.0
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MakeMuteRuleResult"
+        }
+      }
+    },
+    {
+      "id": "make-mute-rule-without-account",
+      "doc": "A thread mute names its account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MakeMuteRule",
+            "target": {
+              "kind": "thread",
+              "rootMessageID": "<r@x>"
+            },
+            "now": 1794304800.0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "make-block-rules-none",
+      "doc": "MakeBlockRules makes one rule per block, in order (their IDs are random: core/ffi's tests check the rules).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MakeBlockRules",
+            "blocks": [],
+            "now": 1794304800.0
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MakeBlockRulesResult",
+          "rules": []
+        }
+      }
+    },
+    {
+      "id": "notification-filter-record",
+      "doc": "NotificationFilterRecord: the NSE's record from the policies and the context (notification-record-v1). An unknown policy reads as important; lists are sorted.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NotificationFilterRecord",
+            "policies": [
+              {
+                "address": "Me@Example.test",
+                "policy": "all"
+              },
+              {
+                "address": "other@example.test",
+                "policy": "bogus"
+              }
+            ],
+            "triage": {
+              "splits": [
+                {
+                  "id": "notifications",
+                  "title": "Notifications",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "notification",
+                      "security",
+                      "system"
+                    ]
+                  },
+                  "position": 1,
+                  "alsoShowInImportant": false
+                },
+                {
+                  "id": "newsletters",
+                  "title": "Newsletters",
+                  "source": {
+                    "kind": "category",
+                    "categories": [
+                      "newsletter"
+                    ]
+                  },
+                  "position": 2,
+                  "alsoShowInImportant": false
+                }
+              ],
+              "overrides": [
+                {
+                  "address": "news@x.test",
+                  "target": "newsletters",
+                  "updatedAt": 1.0
+                },
+                {
+                  "address": "VIP@x.test",
+                  "target": "important",
+                  "updatedAt": 2.0
+                },
+                {
+                  "address": "gone@x.test",
+                  "target": "removed",
+                  "updatedAt": 3.0
+                }
+              ],
+              "smartInboxEnabled": true,
+              "accounts": [
+                {
+                  "accountID": "acc",
+                  "address": "me@example.test"
+                }
+              ],
+              "returns": [],
+              "now": 1794304800.0,
+              "timeZone": "Europe/Berlin"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NotificationFilterRecordResult",
+          "accounts": [
+            {
+              "address": "me@example.test",
+              "policy": "all",
+              "claimingCategories": [
+                "newsletter",
+                "notification",
+                "security",
+                "system"
+              ],
+              "pinnedImportant": [
+                "vip@x.test"
+              ],
+              "pinnedElsewhere": [
+                "news@x.test"
+              ]
+            },
+            {
+              "address": "other@example.test",
+              "policy": "important",
+              "claimingCategories": [
+                "newsletter",
+                "notification",
+                "security",
+                "system"
+              ],
+              "pinnedImportant": [
+                "vip@x.test"
+              ],
+              "pinnedElsewhere": [
+                "news@x.test"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

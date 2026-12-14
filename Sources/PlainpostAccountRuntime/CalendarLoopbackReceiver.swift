@@ -1,7 +1,9 @@
 import Foundation
+import PlainpostAccounts
 import Network
 
-/// One-shot RFC 8252 loopback receiver for Google consent (Calendar and Gmail).
+/// One-shot RFC 8252 loopback receiver for Google consent (Calendar and Gmail)
+/// and Microsoft mail consent (`/oauth/mail/microsoft`).
 ///
 /// It listens only on `127.0.0.1` at an OS-assigned port and completes on the
 /// first `GET` of its configured callback path (`/oauth/calendar/google` by
@@ -13,6 +15,7 @@ import Network
 public final class CalendarLoopbackReceiver: @unchecked Sendable {
     public static let callbackPath = "/oauth/calendar/google"
     public static let mailCallbackPath = "/oauth/mail/google"
+    public static let microsoftMailCallbackPath = "/oauth/mail/microsoft"
     public static let maximumRequestBytes = 16 * 1024
     public static let maximumCodeBytes = 4096
     public static let defaultTimeout: TimeInterval = 300
@@ -20,6 +23,10 @@ public final class CalendarLoopbackReceiver: @unchecked Sendable {
 
     public enum Failure: Error, Equatable, Sendable {
         case cannotStart, invalidCallback, denied, timedOut, cancelled
+        /// A Microsoft sign-in the organization has to approve first (Microsoft's callback only).
+        case consentBlocked(tenant: String?)
+        /// Any other error Microsoft returned (Microsoft's callback only).
+        case refused(MicrosoftAuthorizationRefused)
     }
 
     /// The only path this receiver completes on; every other path is a 404.
@@ -104,13 +111,17 @@ public final class CalendarLoopbackReceiver: @unchecked Sendable {
 
     private func begin(_ continuation: CheckedContinuation<UInt16, Error>) {
         guard listener == nil, outcome == nil, !expectedState.isEmpty,
-              [Self.callbackPath, Self.mailCallbackPath].contains(callbackPath) else {
+              [Self.callbackPath, Self.mailCallbackPath, Self.microsoftMailCallbackPath].contains(callbackPath) else {
             continuation.resume(throwing: outcome.map { _ in Failure.cancelled } ?? Failure.cannotStart)
             return
         }
         let parameters = NWParameters.tcp
+        // Bound to 127.0.0.1, so only this device can connect. Not `acceptLocalOnly`: on iOS
+        // that local-link policy depends on an NECP listener registration that fails
+        // ("SO_NECP_LISTENUUID failed") in the app on the simulator, and the listener then
+        // reports ready but never delivers a connection, so the browser's redirect hung until
+        // the timeout.
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-        parameters.acceptLocalOnly = true
         parameters.includePeerToPeer = false
         let created: NWListener
         do { created = try NWListener(using: parameters) } catch {
@@ -188,7 +199,7 @@ public final class CalendarLoopbackReceiver: @unchecked Sendable {
             if let end = buffer.firstRange(of: Data("\r\n\r\n".utf8)), end.upperBound - buffer.startIndex <= Self.maximumRequestBytes {
                 self.handle(head: buffer[buffer.startIndex..<end.lowerBound], on: connection)
             } else if buffer.count > Self.maximumRequestBytes {
-                self.respond(connection, status: "431 Request Header Fields Too Large", body: Self.errorPage, drain: true)
+                self.respond(connection, status: "431 Request Header Fields Too Large", page: .unavailable, drain: true)
             } else if isComplete || error != nil {
                 connection.cancel()
             } else {
@@ -199,35 +210,47 @@ public final class CalendarLoopbackReceiver: @unchecked Sendable {
 
     private func handle(head: Data, on connection: NWConnection) {
         guard let text = String(data: head, encoding: .utf8), text.utf8.allSatisfy({ $0 == 9 || ($0 >= 32 && $0 != 127) || $0 == 13 || $0 == 10 }) else {
-            respond(connection, status: "400 Bad Request", body: Self.errorPage); return
+            respond(connection, status: "400 Bad Request", page: .unavailable); return
         }
         let lines = text.components(separatedBy: "\r\n")
         let requestLine = lines[0].split(separator: " ", omittingEmptySubsequences: false)
         guard requestLine.count == 3, requestLine[2] == "HTTP/1.1" || requestLine[2] == "HTTP/1.0", requestLine[1].hasPrefix("/") else {
-            respond(connection, status: "400 Bad Request", body: Self.errorPage); return
+            respond(connection, status: "400 Bad Request", page: .unavailable); return
         }
         var hosts: [Substring] = []
         for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { respond(connection, status: "400 Bad Request", body: Self.errorPage); return }
+            guard let colon = line.firstIndex(of: ":") else { respond(connection, status: "400 Bad Request", page: .unavailable); return }
             if line[..<colon].lowercased() == "host" { hosts.append(line[line.index(after: colon)...].drop(while: { $0 == " " || $0 == "\t" })) }
         }
         guard let port, hosts.count == 1, hosts[0].trimmingCharacters(in: .whitespaces) == "127.0.0.1:\(port)" else {
-            respond(connection, status: "400 Bad Request", body: Self.errorPage); return
+            respond(connection, status: "400 Bad Request", page: .unavailable); return
         }
         let target = requestLine[1]
         let path = target.prefix { $0 != "?" && $0 != "#" }
-        guard path == callbackPath else { respond(connection, status: "404 Not Found", body: Self.errorPage); return }
-        guard requestLine[0] == "GET" else { respond(connection, status: "405 Method Not Allowed", body: Self.errorPage); return }
+        guard path == callbackPath else { respond(connection, status: "404 Not Found", page: .unavailable); return }
+        guard requestLine[0] == "GET" else { respond(connection, status: "405 Method Not Allowed", page: .unavailable); return }
         // The single matching request completes the receiver whatever it carries.
         let result = evaluate(target: String(target))
-        respond(connection, status: "200 OK", body: Self.returnPage)
+        respond(connection, status: "200 OK", page: Self.returnPage(for: result))
         finish(result)
     }
 
     private func evaluate(target: String) -> Result<String, Failure> {
         guard !target.contains("#"), let components = URLComponents(string: "http://127.0.0.1" + target),
-              components.path == callbackPath, let items = components.queryItems,
-              Set(items.map(\.name)).count == items.count,
+              components.path == callbackPath, let items = components.queryItems else { return .failure(.invalidCallback) }
+        if callbackPath == Self.microsoftMailCallbackPath {
+            // The classifier the iPhone's msauth return shares.
+            switch MicrosoftAuthorizationCallback.classify(
+                queryItems: items, expectedState: String(decoding: expectedState, as: UTF8.self),
+                maximumCodeBytes: Self.maximumCodeBytes) {
+            case .code(let code): return .success(code)
+            case .denied: return .failure(.denied)
+            case .consentBlocked(let blocked): return .failure(.consentBlocked(tenant: blocked.tenant))
+            case .refused(let refused): return .failure(.refused(refused))
+            case .invalid: return .failure(.invalidCallback)
+            }
+        }
+        guard Set(items.map(\.name)).count == items.count,
               let state = items.first(where: { $0.name == "state" })?.value,
               Self.constantTimeEqual(Array(state.utf8), expectedState) else { return .failure(.invalidCallback) }
         if items.contains(where: { $0.name == "error" }) { return .failure(.denied) }
@@ -236,10 +259,10 @@ public final class CalendarLoopbackReceiver: @unchecked Sendable {
         return .success(code)
     }
 
-    private func respond(_ connection: NWConnection, status: String, body: String, drain: Bool = false) {
+    private func respond(_ connection: NWConnection, status: String, page: OAuthReturnPage, drain: Bool = false) {
         connections[ObjectIdentifier(connection)] = nil
-        let payload = Data(body.utf8)
-        let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(payload.count)\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+        let payload = Data(page.html.utf8)
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(payload.count)\r\nCache-Control: no-store\r\nContent-Security-Policy: \(OAuthReturnPage.contentSecurityPolicy)\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + payload, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { [weak self] _ in
             guard drain, let self else { connection.cancel(); return }
             // Discard the unread remainder briefly so the client receives the
@@ -263,8 +286,15 @@ public final class CalendarLoopbackReceiver: @unchecked Sendable {
         return difference == 0
     }
 
-    static let returnPage = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Plainpost</title></head><body><p>You can return to Plainpost.</p></body></html>"
-    static let errorPage = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Plainpost</title></head><body><p>This page is not available.</p></body></html>"
+    /// The page for the one matching callback: signed in, not granted, or not a sign-in this
+    /// receiver started. Each is a constant; none carries anything from the request.
+    static func returnPage(for result: Result<String, Failure>) -> OAuthReturnPage {
+        switch result {
+        case .success: .signedIn
+        case .failure(.denied), .failure(.consentBlocked), .failure(.refused): .notGranted
+        case .failure: .failed
+        }
+    }
 }
 
 private extension Result {

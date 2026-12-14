@@ -35,16 +35,11 @@ final class SyncNodeBootstrapProfileStoreTests: XCTestCase {
         let profile = try bootstrapProfile(capabilityByte: 0x31)
         try store.importProfile(profile)
         XCTAssertEqual(try store.load(), profile)
-        let moved = try store.replaceOrigin(
-            NodeEndpointURL("https://replacement.tail1234.ts.net:18443"),
-            expectedCapabilityID: profile.capabilityID
-        )
-        XCTAssertEqual(try store.load(), moved)
         try store.retire(expectedCapabilityID: profile.capabilityID)
         XCTAssertNil(try store.load())
 
         let calls = secrets.snapshot().casCalls
-        XCTAssertEqual(calls.count, 3)
+        XCTAssertEqual(calls.count, 2)
         XCTAssertTrue(calls.allSatisfy { $0.key == iOSKey })
         let tombstone = try XCTUnwrap(secrets.record(for: iOSKey))
         XCTAssertEqual(tombstone.attributes, .deviceOnly)
@@ -56,25 +51,20 @@ final class SyncNodeBootstrapProfileStoreTests: XCTestCase {
         XCTAssertNil(secrets.record(for: SyncNodeBootstrapProfileStore.storageKey))
     }
 
-    func testLegacyV1ProfileImportsLoadsAndRetires() throws {
-        let secrets = RecordingBootstrapSecretStore()
-        let store = SyncNodeBootstrapProfileStore(secretStore: secrets)
-        let legacy = try bootstrapProfile(capabilityByte: 0x31, centralAudience: nil)
-
-        try store.importProfile(legacy)
-        let stored = try XCTUnwrap(secrets.currentRecord())
-        XCTAssertTrue(String(decoding: stored.value, as: UTF8.self).contains(#""kind":"sync-node.bootstrap-profile.v1""#))
-        XCTAssertFalse(String(decoding: stored.value, as: UTF8.self).contains("centralAudience"))
-        let loaded = try XCTUnwrap(try store.load())
-        XCTAssertEqual(loaded, legacy)
-        XCTAssertNil(loaded.centralAudience)
-
-        try store.retire(expectedCapabilityID: legacy.capabilityID)
-        XCTAssertNil(try store.load())
-        XCTAssertEqual(
-            String(decoding: try XCTUnwrap(secrets.currentRecord()).value, as: UTF8.self),
-            #"{"capabilityID":"MTExMTExMTExMTExMTExMQ","kind":"sync-node.bootstrap-profile-retired.v1"}"# + "\n"
-        )
+    /// A v1 or v2 file an older build imported reads as no profile, retires as nothing,
+    /// and the next import replaces it.
+    func testARetiredV1OrV2ProfileReadsAsNoneAndIsReplacedByTheNextImport() throws {
+        for kind in ["sync-node.bootstrap-profile.v1", "sync-node.bootstrap-profile.v2"] {
+            let legacy = Data(#"{"capability":"paWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaU","capabilityID":"MTExMTExMTExMTExMTExMQ","canonicalOrigin":"https://node.tail1234.ts.net:18443","kind":"\#(kind)","nodeDeviceID":"11111111-1111-4111-8111-111111111111","signingKeyDigest":"ERERERERERERERERERERERERERERERERERERERERERE"}"#.utf8) + Data([0x0a])
+            let secrets = RecordingBootstrapSecretStore(records: [SyncNodeBootstrapProfileStore.storageKey: AccountSecretRecord(value: legacy, attributes: .deviceOnly)])
+            let store = SyncNodeBootstrapProfileStore(secretStore: secrets)
+            XCTAssertNil(try store.load(), kind)
+            try store.retire(expectedCapabilityID: Data(repeating: 0x31, count: 16))
+            XCTAssertEqual(secrets.currentRecord()?.value, legacy, "nothing to retire")
+            let profile = try bootstrapProfile(capabilityByte: 0x31)
+            try store.importProfile(profile)
+            XCTAssertEqual(try store.load(), profile)
+        }
     }
 
     // Server Setup profiles are bearer capabilities. On iOS they live in the
@@ -105,48 +95,6 @@ final class SyncNodeBootstrapProfileStoreTests: XCTestCase {
         XCTAssertEqual(secrets.snapshot().casCalls.count, 2)
     }
 
-    func testReplaceOriginPreservesPinnedIdentityAndSecretUsingCAS() throws {
-        let secrets = RecordingBootstrapSecretStore()
-        let store = SyncNodeBootstrapProfileStore(secretStore: secrets)
-        let original = try bootstrapProfile(capabilityByte: 0x31)
-        let replacementOrigin = try NodeEndpointURL("https://replacement.tail1234.ts.net:18443")
-        try store.importProfile(original)
-        let originalWire = try XCTUnwrap(secrets.currentRecord()?.value)
-
-        let replacement = try store.replaceOrigin(
-            replacementOrigin,
-            expectedCapabilityID: original.capabilityID
-        )
-
-        XCTAssertEqual(replacement.canonicalOrigin, replacementOrigin)
-        XCTAssertEqual(replacement.nodeDeviceID, original.nodeDeviceID)
-        XCTAssertEqual(replacement.signingKeyDigest, original.signingKeyDigest)
-        XCTAssertEqual(replacement.capabilityID, original.capabilityID)
-        XCTAssertEqual(replacement.capability, original.capability)
-        XCTAssertEqual(try store.load(), replacement)
-        let calls = secrets.snapshot().casCalls
-        XCTAssertEqual(calls.count, 2)
-        XCTAssertEqual(calls[1].expected, originalWire)
-    }
-
-    func testReplaceOriginRejectsStaleCapabilityWithoutChangingSlot() throws {
-        let secrets = RecordingBootstrapSecretStore()
-        let store = SyncNodeBootstrapProfileStore(secretStore: secrets)
-        let original = try bootstrapProfile(capabilityByte: 0x31)
-        try store.importProfile(original)
-        let before = secrets.currentRecord()
-
-        XCTAssertThrowsError(
-            try store.replaceOrigin(
-                NodeEndpointURL("https://replacement.tail1234.ts.net:18443"),
-                expectedCapabilityID: Data(repeating: 0x32, count: 16)
-            )
-        )
-
-        XCTAssertEqual(secrets.currentRecord(), before)
-        XCTAssertEqual(secrets.snapshot().casCalls.count, 1)
-    }
-
     func testCASConflictDoesNotOverwriteAConcurrentNewerProfile() throws {
         let secrets = RecordingBootstrapSecretStore()
         let store = SyncNodeBootstrapProfileStore(secretStore: secrets)
@@ -173,7 +121,7 @@ final class SyncNodeBootstrapProfileStoreTests: XCTestCase {
                 signingKeyDigest: original.signingKeyDigest,
                 capabilityID: original.capabilityID,
                 capability: Data(repeating: 0x31, count: 32),
-                centralAudience: "central.test"
+                purpose: .genesis
             ),
             try SyncNodeBootstrapProfile(
                 canonicalOrigin: original.canonicalOrigin,
@@ -181,7 +129,7 @@ final class SyncNodeBootstrapProfileStoreTests: XCTestCase {
                 signingKeyDigest: Data(repeating: 0x22, count: 32),
                 capabilityID: original.capabilityID,
                 capability: Data(repeating: 0x31, count: 32),
-                centralAudience: "central.test"
+                purpose: .genesis
             ),
         ]
 
@@ -255,14 +203,14 @@ final class SyncNodeBootstrapProfileStoreTests: XCTestCase {
     }
 }
 
-private func bootstrapProfile(capabilityByte: UInt8, capabilityIDByte: UInt8? = nil, centralAudience: String? = "central.test") throws -> SyncNodeBootstrapProfile {
+private func bootstrapProfile(capabilityByte: UInt8, capabilityIDByte: UInt8? = nil) throws -> SyncNodeBootstrapProfile {
     try SyncNodeBootstrapProfile(
         canonicalOrigin: NodeEndpointURL("https://node.tail1234.ts.net:18443"),
         nodeDeviceID: AccountDeviceID("11111111-1111-4111-8111-111111111111"),
         signingKeyDigest: Data(repeating: 0x11, count: 32),
         capabilityID: Data(repeating: capabilityIDByte ?? capabilityByte, count: 16),
         capability: Data(repeating: capabilityByte, count: 32),
-        centralAudience: centralAudience
+        purpose: .genesis
     )
 }
 

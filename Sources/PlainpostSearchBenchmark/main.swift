@@ -3,7 +3,9 @@ import Darwin
 import Foundation
 import GRDB
 import PlainpostCore
+import PlainpostCoreBridge
 import PlainpostDB
+import PlainpostProtocolTypes
 import PlainpostTestSupport
 
 enum MailSearchBenchmarkExitCode: Int32 {
@@ -49,8 +51,10 @@ struct MailSearchBenchmarkConfiguration: Equatable {
         Usage: PlainpostSearchBenchmark --messages 10000|50000|100000 --iterations N \\
           --output-json PATH [--warmups N] [--source-db PATH] [--enforce-budgets]
 
-        --source-db is always opened read-only and copied with SQLite online backup.
-        Migration and benchmarks run only against the disposable backup.
+        Searches run in the Go core (P5-S2b): a writer core makes the file, the dataset is loaded
+        into it, and a reader core of this process answers every workload.
+        --source-db names a core file (an installed app's Core/core-mail.sqlite). It is always
+        opened read-only and copied with SQLite online backup; the reader core opens only the copy.
         """
 
     static func parse(arguments: [String]) throws -> Self {
@@ -171,7 +175,8 @@ enum MailSearchBenchmarkPathSafety {
         ]
         let destination = workingDirectory.standardizedFileURL
             .resolvingSymlinksInPath()
-            .appendingPathComponent("production-copy.sqlite")
+            .appendingPathComponent("production-copy", isDirectory: true)
+            .appendingPathComponent("core-mail.sqlite")
         let destructiveTargets = [
             outputJSON,
             destination,
@@ -209,90 +214,6 @@ enum MailSearchBenchmarkPathSafety {
             return nil
         }
         return FileIdentity(device: device, inode: inode)
-    }
-}
-
-enum MailSearchBenchmarkDatasetCoverage: String, Codable, CaseIterable, Hashable {
-    case attachments
-    case mailStates
-    case commonAndRareTerms
-    case dateDistribution
-    case multiMessageThreads
-}
-
-struct MailSearchBenchmarkDatasetSample: Equatable {
-    let index: Int
-    let threadIndex: Int
-    let accountIndex: Int
-    let subject: String
-    let body: String
-    let attachmentFilename: String?
-    let labels: [String]
-    let mailboxPath: String
-    let sentAt: TimeInterval
-    let messageIdentifier: String
-}
-
-struct MailSearchBenchmarkDataset {
-    static let supportedMessageCounts = [10_000, 50_000, 100_000]
-    static let fixedAnchor = Date(timeIntervalSince1970: 1_767_225_600) // 2026-01-01 UTC
-
-    let messageCount: Int
-    let seed: UInt64
-    let threadCount: Int
-    let accounts: [String]
-    let mailboxes: [String]
-    let coverage: Set<MailSearchBenchmarkDatasetCoverage>
-
-    init(messageCount: Int) {
-        self.messageCount = messageCount
-        seed = 0x4550_4953_5459_4E22 ^ UInt64(messageCount)
-        threadCount = (messageCount + 4) / 5
-        accounts = ["account-0", "account-1"]
-        mailboxes = accounts.flatMap { account in
-            ["\(account)-inbox", "\(account)-sent", "\(account)-archive", "\(account)-trash"]
-        }
-        coverage = Set(MailSearchBenchmarkDatasetCoverage.allCases)
-    }
-
-    func sample(at index: Int) -> MailSearchBenchmarkDatasetSample {
-        precondition(index >= 0 && index < messageCount)
-        let rare = index % 997 == 0
-        let mailboxPath: String
-        switch index % 20 {
-        case 0: mailboxPath = "Trash"
-        case 1 ... 4: mailboxPath = "Sent"
-        case 5 ... 8: mailboxPath = "Archive"
-        default: mailboxPath = "INBOX"
-        }
-        let labels: [String]
-        if index % 17 == 0 {
-            labels = ["flagged"]
-        } else if index % 29 == 0 {
-            labels = ["delegated"]
-        } else {
-            labels = []
-        }
-        return MailSearchBenchmarkDatasetSample(
-            index: index,
-            threadIndex: index / 5,
-            accountIndex: index % accounts.count,
-            subject: rare
-                ? "Nebula rare\(String(format: "%08d", index)) quarterly project"
-                : (index % 10 == 0 ? "Quarterly project update" : "Team schedule discussion"),
-            body: rare
-                ? "Deterministic rare token rare\(String(format: "%08d", index)) in the project archive."
-                : (index % 10 == 0
-                    ? "Common project notes, milestones, budget, participants, and a deterministic message body."
-                    : "Common local mail notes, schedule, participants, and a deterministic message body."),
-            attachmentFilename: index % 11 == 0
-                ? (index % 22 == 0 ? "forecast-\(index).pdf" : "notes-\(index).txt")
-                : nil,
-            labels: labels,
-            mailboxPath: mailboxPath,
-            sentAt: Self.fixedAnchor.timeIntervalSince1970 - Double(index * 600),
-            messageIdentifier: "<benchmark-\(String(seed, radix: 16))-\(String(format: "%08d", index))@example.com>"
-        )
     }
 }
 
@@ -687,171 +608,6 @@ struct MailSearchBenchmarkSourceSnapshot: Codable, Equatable {
     let wal: MailSearchBenchmarkFileSnapshot
 }
 
-struct MailSearchBenchmarkMigrationSummary: Codable {
-    let sourcePath: String
-    let sourceBefore: MailSearchBenchmarkSourceSnapshot
-    let sourceAfter: MailSearchBenchmarkSourceSnapshot
-    let sourceUnchanged: Bool
-    let backupDatabaseBytesBeforeMigration: Int64
-    let databaseBytesAfterMigration: Int64
-    let preparationMethod: String
-    let naturallyCapturedV21Source: Bool
-    let sourceBackupSchemaVersion: Int
-    let preparedCanonicalMessageCount: Int
-    let preparedLegacyMetadataCount: Int
-    let preparedLegacyFTSCount: Int
-    let schemaVersionBefore: Int
-    let schemaVersionAfter: Int
-    let v22MigrationRegisteredBefore: Bool
-    let v22MigrationRegisteredAfter: Bool
-    let v22MigrationExecuted: Bool
-    let v23MigrationRegisteredBefore: Bool
-    let v23MigrationRegisteredAfter: Bool
-    let v23MigrationExecuted: Bool
-    let projectionCount: Int
-    let ftsCount: Int
-    let projectionMatchesFTS: Bool
-    let sqliteIntegrityValidationPassed: Bool
-    let ftsIntegrityValidationPassed: Bool
-    let legacyTablesAbsent: Bool
-}
-
-struct MailSearchBenchmarkProductionShapePreparation: Codable, Equatable {
-    let method: String
-    let sourceSchemaVersion: Int
-    let preparedSchemaVersion: Int
-    let canonicalMessageCount: Int
-    let legacyMetadataCount: Int
-    let legacyFTSCount: Int
-}
-
-enum MailSearchBenchmarkMigrationProof {
-    static let targetSchemaVersion = 23
-    static let v22Identifier = "v32-unified-local-mail-search"
-    static let v23Identifier = "v33-search-attachment-mime-metadata"
-    static let productionShapedV21PreparationMethod =
-        "transactional-current-backup-to-production-shaped-v21-legacy-reconstruction"
-
-    static func migrationIsRegistered(_ identifier: String, database: Database) throws -> Bool {
-        guard try database.tableExists("grdb_migrations") else { return false }
-        return try Bool.fetchOne(
-            database,
-            sql: "SELECT EXISTS(SELECT 1 FROM grdb_migrations WHERE identifier = ?)",
-            arguments: [identifier]
-        ) ?? false
-    }
-
-    static func v22MigrationIsRegistered(_ database: Database) throws -> Bool {
-        try migrationIsRegistered(v22Identifier, database: database)
-    }
-
-    static func v23MigrationIsRegistered(_ database: Database) throws -> Bool {
-        try migrationIsRegistered(v23Identifier, database: database)
-    }
-
-    /// Reconstructs the real v21 legacy search schema and data from a current,
-    /// transactionally backed-up production-shaped destination. The protected
-    /// source database is opened read-only and is never passed to this helper.
-    static func prepareV21ProductionShapedCandidate(
-        _ database: Database
-    ) throws -> MailSearchBenchmarkProductionShapePreparation {
-        let userVersion = try Int.fetchOne(database, sql: "PRAGMA user_version") ?? 0
-        guard userVersion == targetSchemaVersion else {
-            throw MailSearchBenchmarkRuntimeError.validation(
-                "Production-shaped v21 preparation requires a current schema-v\(targetSchemaVersion) backup."
-            )
-        }
-        try SQLiteMailSearchSchema.validate(database)
-        guard try v22MigrationIsRegistered(database),
-              try v23MigrationIsRegistered(database),
-              try SQLiteMailSearchSchema.legacyStructuresAreAbsent(database) else {
-            throw MailSearchBenchmarkRuntimeError.validation(
-                "Current backup is missing migration registrations or contains legacy search tables."
-            )
-        }
-
-        let canonicalMessageCount = try Int.fetchOne(
-            database,
-            sql: "SELECT count(*) FROM messages"
-        ) ?? 0
-        let projectionCount = try Int.fetchOne(
-            database,
-            sql: "SELECT count(*) FROM mail_search_documents"
-        ) ?? 0
-        guard projectionCount == canonicalMessageCount else {
-            throw MailSearchBenchmarkRuntimeError.validation(
-                "Current backup projection does not cover every canonical production row."
-            )
-        }
-
-        try SQLiteMailSearchSchema.createLegacyStructures(database)
-        try database.execute(sql: """
-            INSERT INTO message_search_metadata (
-                message_id, from_value, to_value, cc_value, bcc_value, subject,
-                body_text, attachment_filenames, message_identifiers, mailbox_path, labels
-            )
-            SELECT
-                d.message_id, d.sender, d.to_value, d.cc_value, d.bcc_value, d.subject,
-                d.body_text, d.filenames, d.identifiers, m.mailbox_path, d.labels
-            FROM mail_search_documents d
-            JOIN messages m ON m.id = d.message_id
-            ORDER BY d.message_id;
-            """)
-        try SQLiteMailSearchSchema.backfillLegacyStructures(database)
-
-        let legacyMetadataCount = try Int.fetchOne(
-            database,
-            sql: "SELECT count(*) FROM message_search_metadata"
-        ) ?? 0
-        let legacyFTSCount = try Int.fetchOne(
-            database,
-            sql: "SELECT count(*) FROM message_fts"
-        ) ?? 0
-        guard legacyMetadataCount == canonicalMessageCount,
-              legacyFTSCount == canonicalMessageCount else {
-            throw MailSearchBenchmarkRuntimeError.validation(
-                "Production-shaped v21 legacy search rows do not match canonical production rows."
-            )
-        }
-        try database.execute(sql: "INSERT INTO message_fts(message_fts) VALUES('integrity-check')")
-
-        try database.execute(sql: """
-            DROP TRIGGER IF EXISTS mail_search_documents_after_insert;
-            DROP TRIGGER IF EXISTS mail_search_documents_after_delete;
-            DROP TRIGGER IF EXISTS mail_search_documents_after_update;
-            DROP TABLE mail_search_fts;
-            DROP TABLE mail_search_documents;
-            DROP TABLE mail_search_state;
-            DROP TABLE mail_search_maintenance;
-            """)
-        try database.execute(
-            sql: "DELETE FROM grdb_migrations WHERE identifier IN (?, ?)",
-            arguments: [v22Identifier, v23Identifier]
-        )
-        try database.execute(sql: "PRAGMA user_version = 21")
-
-        guard try database.tableExists("message_search_metadata"),
-              try database.tableExists("message_fts"),
-              try !database.tableExists("mail_search_documents"),
-              try !database.tableExists("mail_search_fts"),
-              try !v22MigrationIsRegistered(database),
-              try !v23MigrationIsRegistered(database) else {
-            throw MailSearchBenchmarkRuntimeError.validation(
-                "Production-shaped v21 preparation did not reach the exact legacy boundary."
-            )
-        }
-
-        return .init(
-            method: productionShapedV21PreparationMethod,
-            sourceSchemaVersion: userVersion,
-            preparedSchemaVersion: 21,
-            canonicalMessageCount: canonicalMessageCount,
-            legacyMetadataCount: legacyMetadataCount,
-            legacyFTSCount: legacyFTSCount
-        )
-    }
-}
-
 struct MailSearchBenchmarkCancellationSummary: Codable {
     let milliseconds: Double
     let cancellationObserved: Bool
@@ -889,19 +645,32 @@ struct MailSearchBenchmarkProvenance: Codable {
     }
 }
 
+struct MailSearchBenchmarkProductionCopySummary: Codable {
+    let sourcePath: String
+    let sourceBefore: MailSearchBenchmarkSourceSnapshot
+    let sourceAfter: MailSearchBenchmarkSourceSnapshot
+    let sourceUnchanged: Bool
+    let copyBytes: Int64
+    let ftsIntegrityValidationPassed: Bool
+}
+
 struct MailSearchBenchmarkResult: Codable {
     let provenance: MailSearchBenchmarkProvenance
     let formatVersion: Int
+    /// What searched: `core` (the Go engine through a reader core's ABI, P5-S2b).
+    let engine: String
     let generatedAt: Date
     let hardware: MailSearchBenchmarkHardware
     let dataset: MailSearchBenchmarkDatasetSummary
+    /// The reader core's open, recorded apart: the apps hold theirs open, so the cold first page doesn't count it
+    /// (decision 17).
+    let readerOpenMilliseconds: Double
     let coldFirstPageMilliseconds: Double
     let warm: [String: MailSearchBenchmarkLatencySummary]
-    let queryPlans: [String: [String]]
     let cancellation: MailSearchBenchmarkCancellationSummary
     let rss: MailSearchBenchmarkRSSSummary
     let storage: MailSearchBenchmarkStorageSummary
-    let migration: MailSearchBenchmarkMigrationSummary?
+    let productionCopy: MailSearchBenchmarkProductionCopySummary?
     let budget: MailSearchBenchmarkBudget
     let budgetsEnforced: Bool
     let performanceBudgetViolations: [String]
@@ -909,11 +678,12 @@ struct MailSearchBenchmarkResult: Codable {
     let passed: Bool
 }
 
-private struct MailSearchBenchmarkPreparedStore {
-    let store: SQLiteMailStore
-    let databaseURL: URL
+/// A prepared core file: its directory (a core's data directory) and what it holds.
+struct MailSearchBenchmarkPreparedFile {
+    let directory: URL
+    let file: URL
     let dataset: MailSearchBenchmarkDatasetSummary
-    let migration: MailSearchBenchmarkMigrationSummary?
+    let productionCopy: MailSearchBenchmarkProductionCopySummary?
 }
 
 struct MailSearchBenchmarkSyntheticCounts: Equatable {
@@ -927,102 +697,50 @@ struct MailSearchBenchmarkSyntheticCounts: Equatable {
     let generatorMatchesModel: Bool
 }
 
+/// The benchmark's own connection to its core file (decision 17, P5-S2b): it loads the dataset's SQL into the file
+/// the writer core made and checks what landed, then reads the file's storage. Searches never use it: they go
+/// through the reader core.
 enum MailSearchBenchmarkSyntheticDatabase {
     static func populate(
-        store: SQLiteMailStore,
-        dataset: MailSearchBenchmarkDataset,
-        limit: Int? = nil
+        file: DatabaseQueue,
+        dataset: MailSearchBenchmarkDataset
     ) throws -> MailSearchBenchmarkSyntheticCounts {
-        let messageCount = limit ?? dataset.messageCount
-        precondition(messageCount > 0 && messageCount <= dataset.messageCount)
-        let threadCount = (messageCount + 4) / 5
-        return try store.databasePool.write { database in
-            try database.execute(sql: MailSearchBenchmarkRunner.syntheticDatasetSQL(
-                messageCount: messageCount,
-                threadCount: threadCount,
-                anchor: MailSearchBenchmarkDataset.fixedAnchor.timeIntervalSince1970,
-                seed: dataset.seed
-            ))
-            try SQLiteMailSearchSchema.validate(database)
-            try SQLiteMailSearchSchema.validateFTSIntegrity(database)
-            let messages = try Int.fetchOne(database, sql: "SELECT count(*) FROM messages") ?? 0
-            let threads = try Int.fetchOne(database, sql: "SELECT count(*) FROM threads") ?? 0
-            let accounts = try Int.fetchOne(database, sql: "SELECT count(*) FROM accounts") ?? 0
-            let mailboxes = try Int.fetchOne(database, sql: "SELECT count(*) FROM mailboxes") ?? 0
-            let projections = try Int.fetchOne(
-                database,
-                sql: "SELECT count(*) FROM mail_search_documents"
-            ) ?? 0
-            let ftsRows = try Int.fetchOne(database, sql: "SELECT count(*) FROM mail_search_fts") ?? 0
-            var coverage: Set<MailSearchBenchmarkDatasetCoverage> = []
-            if try database.scalarBool("SELECT EXISTS(SELECT 1 FROM mail_search_documents WHERE filenames <> '')") {
-                coverage.insert(.attachments)
+        try file.write { database in
+            try database.execute(sql: dataset.coreFileSQL)
+        }
+        return try check(file: file, dataset: dataset)
+    }
+
+    static func check(
+        file: DatabaseQueue,
+        dataset: MailSearchBenchmarkDataset
+    ) throws -> MailSearchBenchmarkSyntheticCounts {
+        try file.read { database in
+            guard let row = try Row.fetchOne(database, sql: MailSearchBenchmarkDataset.checkSQL) else {
+                throw MailSearchBenchmarkRuntimeError.validation("The dataset check returned no row.")
             }
-            if try database.scalarBool("""
-                SELECT EXISTS(
-                    SELECT 1 FROM mail_search_documents
-                    WHERE is_seen = 0 OR is_flagged = 1 OR is_delegated = 1
-                       OR is_trash = 1 OR is_inbox = 1 OR is_sent = 1
-                ) AND EXISTS(SELECT 1 FROM mail_search_documents WHERE is_seen = 1)
-                """) {
-                coverage.insert(.mailStates)
-            }
-            if try database.scalarBool("""
-                SELECT EXISTS(SELECT 1 FROM mail_search_documents WHERE subject LIKE '%project%')
-                   AND EXISTS(SELECT 1 FROM mail_search_documents WHERE subject NOT LIKE '%project%')
-                   AND EXISTS(SELECT 1 FROM mail_search_documents WHERE subject LIKE 'Nebula rare%')
-                """) {
-                coverage.insert(.commonAndRareTerms)
-            }
-            if try database.scalarBool("SELECT min(sent_at) < max(sent_at) FROM mail_search_documents") {
-                coverage.insert(.dateDistribution)
-            }
-            if try database.scalarBool("""
-                SELECT EXISTS(
-                    SELECT 1 FROM mail_search_documents GROUP BY thread_id HAVING count(*) > 1
-                )
-                """) {
-                coverage.insert(.multiMessageThreads)
-            }
-            let sentinelIndexes = Set([0, min(137, messageCount - 1), messageCount - 1])
-            let generatorMatchesModel = try sentinelIndexes.allSatisfy { index in
-                guard let row = try Row.fetchOne(
-                    database,
-                    sql: """
-                        SELECT m.subject, m.body_text, m.mailbox_path, m.sent_at,
-                               m.rfc_message_id, d.filenames
-                        FROM messages m
-                        JOIN mail_search_documents d ON d.message_id = m.id
-                        WHERE m.id = ?
-                        """,
-                    arguments: [String(format: "message-%08d", index)]
+            let coverage = Set(MailSearchBenchmarkDatasetCoverage.allCases.filter { (row[$0.rawValue] as Int?) == 1 })
+            let sentinels = Set([0, min(137, dataset.messageCount - 1), dataset.messageCount - 1])
+            let generatorMatchesModel = try sentinels.allSatisfy { index in
+                guard let stored = try Row.fetchOne(
+                    database, sql: MailSearchBenchmarkDataset.sampleSQL,
+                    arguments: [MailSearchBenchmarkDataset.messageID(at: index)]
                 ) else { return false }
                 let expected = dataset.sample(at: index)
-                let filenames: String = row["filenames"]
-                return row["subject"] == expected.subject
-                    && row["body_text"] == expected.body
-                    && row["mailbox_path"] == expected.mailboxPath
-                    && abs((row["sent_at"] as Double) - expected.sentAt) < 0.001
-                    && row["rfc_message_id"] == expected.messageIdentifier
+                let filenames: String = stored["filenames"]
+                return stored["subject"] == expected.subject
+                    && stored["body_text"] == expected.body
+                    && stored["mailbox_path"] == expected.mailboxPath
+                    && abs((stored["sent_at"] as Double) - expected.sentAt) < 0.001
+                    && stored["rfc_message_id"] == expected.messageIdentifier
                     && (filenames.isEmpty ? nil : filenames) == expected.attachmentFilename
             }
             return .init(
-                messages: messages,
-                threads: threads,
-                accounts: accounts,
-                mailboxes: mailboxes,
-                projections: projections,
-                ftsRows: ftsRows,
-                coverage: coverage,
-                generatorMatchesModel: generatorMatchesModel
+                messages: row["messages"], threads: row["threads"], accounts: row["accounts"],
+                mailboxes: row["mailboxes"], projections: row["projections"], ftsRows: row["fts_rows"],
+                coverage: coverage, generatorMatchesModel: generatorMatchesModel
             )
         }
-    }
-}
-
-private extension Database {
-    func scalarBool(_ sql: String) throws -> Bool {
-        try Bool.fetchOne(self, sql: sql) ?? false
     }
 }
 
@@ -1037,7 +755,7 @@ enum MailSearchBenchmarkRuntimeError: Error, CustomStringConvertible {
 
     var description: String {
         switch self {
-        case .missingSource(let path): return "Source database does not exist: \(path)"
+        case .missingSource(let path): return "Source core file does not exist: \(path)"
         case .invalidSourceSnapshot: return "Could not snapshot source database metadata and checksum."
         case .sourceChanged: return "Source database or WAL changed during disposable-copy verification."
         case .invalidRSS: return "Could not sample Darwin task RSS."
@@ -1046,6 +764,28 @@ enum MailSearchBenchmarkRuntimeError: Error, CustomStringConvertible {
         case .emptyMeasurements: return "No benchmark measurements were recorded."
         case .validation(let reason): return reason
         }
+    }
+}
+
+/// A reader core's two transports for `CoreMailSearchService`. The workloads `call` (as the CLI does; phase 5
+/// plan, decision 3): its submit runs the call on the calling task. The cancellation probe submits, as the apps do,
+/// so a cancelled task cancels the query in the core.
+struct MailSearchBenchmarkReader: CoreMailStoreReading {
+    let core: PlainpostCore
+    let submits: Bool
+
+    func callRaw(_ request: Data) throws -> Data {
+        try core.callRaw(request)
+    }
+
+    func submitRaw(_ request: Data) async throws -> CoreAPIV1.ResponseEnvelope {
+        if submits { return try await core.submitRaw(request) }
+        return try JSONDecoder().decode(CoreAPIV1.ResponseEnvelope.self, from: core.callRaw(request))
+    }
+
+    func submitRawJSON(_ request: Data) async throws -> CoreRawResponse {
+        if submits { return CoreRawResponse(data: try await core.submitRawEvent(request), form: .callResultEvent) }
+        return CoreRawResponse(data: try core.callRaw(request), form: .envelope)
     }
 }
 
@@ -1075,56 +815,51 @@ enum MailSearchBenchmarkRunner {
         let prepared = if let source = configuration.sourceDatabase {
             try prepareProductionCopy(source: source, workingDirectory: workingDirectory)
         } else {
-            try prepareSynthetic(
-                messageCount: configuration.messageCount,
-                workingDirectory: workingDirectory
-            )
+            try prepareSynthetic(messageCount: configuration.messageCount, workingDirectory: workingDirectory)
         }
-        let service = SQLiteMailSearchService(store: prepared.store)
+
+        let openStart = DispatchTime.now().uptimeNanoseconds
+        let core = try PlainpostCore(configuration: .init(dataDirectory: prepared.directory, role: .reader))
+        let readerOpenMilliseconds = elapsedMilliseconds(since: openStart)
+        defer { core.close() }
+        let now = MailSearchBenchmarkDataset.fixedAnchor
+        func service(submits: Bool) -> CoreMailSearchService {
+            let reader = MailSearchBenchmarkReader(core: core, submits: submits)
+            return CoreMailSearchService(reader: { reader }, now: { now }, timeZone: { TimeZone(identifier: "UTC")! })
+        }
+        let calls = service(submits: false)
+        let submits = service(submits: true)
 
         let sampledOperations = try await MailSearchBenchmarkPeakRSSSampler().measure {
             let coldStart = DispatchTime.now().uptimeNanoseconds
-            _ = try await service.search(.init(query: "project", mode: .messages, limit: 50))
+            _ = try await calls.search(.init(query: "project", mode: .messages, limit: 50))
             let coldMilliseconds = elapsedMilliseconds(since: coldStart)
 
-            let workloadRequests: [(String, MailSearchRequest)] = [
-                ("structured", .init(query: "is:unread in:inbox", mode: .messages, limit: 50)),
-                ("message_common", .init(query: "project", mode: .messages, limit: 50)),
-                ("message_rare", .init(query: "rare00000000", mode: .messages, limit: 50)),
-                ("message_phrase", .init(query: "\"quarterly project\"", mode: .messages, limit: 50)),
-                ("message_fielded", .init(query: "from:sender017@example.com project", mode: .messages, limit: 50)),
-                ("conversation_common", .init(query: "project", mode: .conversations, limit: 50)),
-            ]
             var warm: [String: MailSearchBenchmarkLatencySummary] = [:]
-            for (name, request) in workloadRequests {
-                warm[name] = try await measure(iterations: configuration.iterations, warmupIterations: configuration.warmupIterations) {
-                    _ = try await service.search(request)
-                }
-            }
-            warm["paged_message"] = try await measure(iterations: configuration.iterations, warmupIterations: configuration.warmupIterations) {
-                let first = try await service.search(
-                    .init(query: "project", mode: .messages, limit: 25)
+            for workload in MailSearchBenchmarkDataset.workloads {
+                let request = MailSearchRequest(
+                    query: workload.query, mode: workload.conversations ? .conversations : .messages, limit: 50
                 )
-                if let cursor = first.nextCursor {
-                    _ = try await service.search(
-                        .init(query: "project", mode: .messages, limit: 25, cursor: cursor)
-                    )
+                warm[workload.name] = try await measure(
+                    iterations: configuration.iterations, warmupIterations: configuration.warmupIterations
+                ) {
+                    _ = try await calls.search(request)
                 }
             }
-
-            let queryPlans = try representativeQueryPlans(
-                store: prepared.store,
-                requests: workloadRequests
-            )
-            let cancellation = await measureCancellation(service: service)
-            return (coldMilliseconds, warm, queryPlans, cancellation)
+            warm["paged_message"] = try await measure(
+                iterations: configuration.iterations, warmupIterations: configuration.warmupIterations
+            ) {
+                let first = try await calls.search(.init(query: "project", mode: .messages, limit: 25))
+                if let cursor = first.nextCursor {
+                    _ = try await calls.search(.init(query: "project", mode: .messages, limit: 25, cursor: cursor))
+                }
+            }
+            let cancellation = await measureCancellation(service: submits)
+            return (coldMilliseconds, warm, cancellation)
         }
-        let coldMilliseconds = sampledOperations.value.0
-        let warm = sampledOperations.value.1
-        let queryPlans = sampledOperations.value.2
-        let cancellation = sampledOperations.value.3
+        let (coldMilliseconds, warm, cancellation) = sampledOperations.value
         let rss = sampledOperations.rss
-        let storage = try storageSummary(store: prepared.store)
+        let storage = try storageSummary(file: try DatabaseQueue(path: prepared.file.path, configuration: readOnly()))
 
         guard let structured = warm["structured"],
               let message = warm["message_common"],
@@ -1149,56 +884,9 @@ enum MailSearchBenchmarkRunner {
         if !cancellation.cancellationObserved {
             correctnessViolations.append("cancellation_not_observed")
         }
-        if let migration = prepared.migration {
-            if !migration.sourceUnchanged { correctnessViolations.append("source_changed") }
-            if migration.preparationMethod
-                != MailSearchBenchmarkMigrationProof.productionShapedV21PreparationMethod {
-                correctnessViolations.append("production_shaped_v21_preparation")
-            }
-            if migration.naturallyCapturedV21Source {
-                correctnessViolations.append("production_shaped_v21_natural_capture_claim")
-            }
-            if migration.sourceBackupSchemaVersion
-                != MailSearchBenchmarkMigrationProof.targetSchemaVersion {
-                correctnessViolations.append("source_backup_schema_version")
-            }
-            if migration.schemaVersionBefore != 21 {
-                correctnessViolations.append("schema_version_before")
-            }
-            if migration.schemaVersionAfter != MailSearchBenchmarkMigrationProof.targetSchemaVersion {
-                correctnessViolations.append("schema_version")
-            }
-            if migration.v22MigrationRegisteredBefore {
-                correctnessViolations.append("v22_migration_preexisting")
-            }
-            if !migration.v22MigrationRegisteredAfter {
-                correctnessViolations.append("v22_migration_registration")
-            }
-            if !migration.v22MigrationExecuted {
-                correctnessViolations.append("v22_migration_execution")
-            }
-            if migration.v23MigrationRegisteredBefore {
-                correctnessViolations.append("v23_migration_preexisting")
-            }
-            if !migration.v23MigrationRegisteredAfter {
-                correctnessViolations.append("v23_migration_registration")
-            }
-            if !migration.v23MigrationExecuted {
-                correctnessViolations.append("v23_migration_execution")
-            }
-            if !migration.projectionMatchesFTS { correctnessViolations.append("projection_fts_count") }
-            if !migration.sqliteIntegrityValidationPassed {
-                correctnessViolations.append("sqlite_integrity_validation")
-            }
-            if !migration.ftsIntegrityValidationPassed {
-                correctnessViolations.append("fts_integrity_validation")
-            }
-            if !migration.legacyTablesAbsent { correctnessViolations.append("legacy_tables") }
-            if migration.preparedCanonicalMessageCount != prepared.dataset.actualMessages
-                || migration.preparedLegacyMetadataCount != prepared.dataset.actualMessages
-                || migration.preparedLegacyFTSCount != prepared.dataset.actualMessages {
-                correctnessViolations.append("production_shaped_v21_counts")
-            }
+        if let copy = prepared.productionCopy {
+            if !copy.sourceUnchanged { correctnessViolations.append("source_changed") }
+            if !copy.ftsIntegrityValidationPassed { correctnessViolations.append("fts_integrity_validation") }
             correctnessViolations.append(contentsOf:
                 MailSearchBenchmarkOutcome.productionStorageViolations(
                     searchStructureBytes: storage.searchStructureBytes,
@@ -1215,17 +903,18 @@ enum MailSearchBenchmarkRunner {
 
         return MailSearchBenchmarkResult(
             provenance: .capture(),
-            formatVersion: 4,
+            formatVersion: 5,
+            engine: "core",
             generatedAt: Date(),
             hardware: hardware(),
             dataset: prepared.dataset,
+            readerOpenMilliseconds: readerOpenMilliseconds,
             coldFirstPageMilliseconds: coldMilliseconds,
             warm: warm,
-            queryPlans: queryPlans,
             cancellation: cancellation,
             rss: rss,
             storage: storage,
-            migration: prepared.migration,
+            productionCopy: prepared.productionCopy,
             budget: .tenThousand,
             budgetsEnforced: configuration.enforceBudgets,
             performanceBudgetViolations: performanceViolations,
@@ -1247,17 +936,30 @@ enum MailSearchBenchmarkRunner {
         try data.write(to: outputURL, options: .atomic)
     }
 
-    private static func prepareSynthetic(
+    private static func readOnly() -> Configuration {
+        var configuration = Configuration()
+        configuration.readonly = true
+        configuration.busyMode = .timeout(30)
+        return configuration
+    }
+
+    /// A writer core makes the core file (its schema, the cursor key, the repair marker), then closes; the
+    /// benchmark's own connection loads the dataset into it (P5-S2b). The reader core opens it afterwards.
+    static func prepareSynthetic(
         messageCount: Int,
         workingDirectory: URL
-    ) throws -> MailSearchBenchmarkPreparedStore {
-        let databaseURL = workingDirectory.appendingPathComponent("synthetic.sqlite")
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
+    ) throws -> MailSearchBenchmarkPreparedFile {
+        let directory = workingDirectory.appendingPathComponent("synthetic-core", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let writer = try PlainpostCore(configuration: .init(dataDirectory: directory, role: .writer))
+        writer.close()
+        let file = directory.appendingPathComponent("core-mail.sqlite")
         let dataset = MailSearchBenchmarkDataset(messageCount: messageCount)
+        // The writer core's connections close on their own queues just after `close()`: wait out a lock they hold.
+        var waiting = Configuration()
+        waiting.busyMode = .timeout(30)
         let counts = try MailSearchBenchmarkSyntheticDatabase.populate(
-            store: store,
-            dataset: dataset
+            file: try DatabaseQueue(path: file.path, configuration: waiting), dataset: dataset
         )
         guard counts.messages == messageCount,
               counts.threads == dataset.threadCount,
@@ -1271,9 +973,9 @@ enum MailSearchBenchmarkRunner {
                 "Synthetic SQL population does not match its deterministic dataset contract."
             )
         }
-        return MailSearchBenchmarkPreparedStore(
-            store: store,
-            databaseURL: databaseURL,
+        return MailSearchBenchmarkPreparedFile(
+            directory: directory,
+            file: file,
             dataset: .init(
                 requestedMessages: messageCount,
                 actualMessages: counts.messages,
@@ -1284,282 +986,65 @@ enum MailSearchBenchmarkRunner {
                 coverage: counts.coverage.map(\.rawValue).sorted(),
                 source: "synthetic"
             ),
-            migration: nil
+            productionCopy: nil
         )
     }
 
+    /// An installed app's core file, copied: the source is opened read-only and backed up into a disposable
+    /// directory, and only the copy is searched. The source must be unchanged afterwards.
     private static func prepareProductionCopy(
         source: URL,
         workingDirectory: URL
-    ) throws -> MailSearchBenchmarkPreparedStore {
+    ) throws -> MailSearchBenchmarkPreparedFile {
         guard FileManager.default.fileExists(atPath: source.path) else {
             throw MailSearchBenchmarkRuntimeError.missingSource(source.path)
         }
         let sourceBefore = try sourceSnapshot(source)
-        let destination = workingDirectory.appendingPathComponent("production-copy.sqlite")
-        var readOnlyConfiguration = Configuration()
-        readOnlyConfiguration.readonly = true
-        readOnlyConfiguration.label = "PlainpostSearchBenchmarkSourceReadOnly"
-        let sourceQueue = try DatabaseQueue(path: source.path, configuration: readOnlyConfiguration)
-        let destinationQueue = try DatabaseQueue(path: destination.path)
-        try sourceQueue.backup(to: destinationQueue)
-        let preparation = try destinationQueue.write(
-            MailSearchBenchmarkMigrationProof.prepareV21ProductionShapedCandidate
-        )
-
-        let backupBytesBeforeMigration = try destinationQueue.read { database in
-            try databaseBytes(database)
-        }
-        let schemaVersionBefore = try destinationQueue.read { database in
-            try Int.fetchOne(database, sql: "PRAGMA user_version") ?? 0
-        }
-        let v22MigrationRegisteredBefore = try destinationQueue.read(
-            MailSearchBenchmarkMigrationProof.v22MigrationIsRegistered
-        )
-        let v23MigrationRegisteredBefore = try destinationQueue.read(
-            MailSearchBenchmarkMigrationProof.v23MigrationIsRegistered
-        )
-
-        let store = try SQLiteMailStore(path: destination.path)
-        try store.migrate()
-        let ftsIntegrityValidationPassed: Bool
+        let directory = workingDirectory.appendingPathComponent("production-copy", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent("core-mail.sqlite")
         do {
-            try store.databasePool.writeWithoutTransaction(SQLiteMailSearchSchema.validateFTSIntegrity)
-            ftsIntegrityValidationPassed = true
-        } catch {
-            ftsIntegrityValidationPassed = false
-        }
-        let validation = try store.databasePool.read { database -> (
-            databaseBytes: Int64,
-            schemaVersion: Int,
-            v22MigrationRegistered: Bool,
-            v23MigrationRegistered: Bool,
-            projectionCount: Int,
-            ftsCount: Int,
-            sqliteIntegrityValidationPassed: Bool,
-            legacyTablesAbsent: Bool
-        ) in
-            try SQLiteMailSearchSchema.validate(database)
-            let sqliteIntegrityRows = try String.fetchAll(database, sql: "PRAGMA integrity_check")
-            let sqliteIntegrityValidationPassed = sqliteIntegrityRows == ["ok"]
-            let legacyAbsent = try SQLiteMailSearchSchema.legacyStructuresAreAbsent(database)
-            return (
-                try databaseBytes(database),
-                try Int.fetchOne(database, sql: "PRAGMA user_version") ?? 0,
-                try MailSearchBenchmarkMigrationProof.v22MigrationIsRegistered(database),
-                try MailSearchBenchmarkMigrationProof.v23MigrationIsRegistered(database),
-                try Int.fetchOne(database, sql: "SELECT count(*) FROM mail_search_documents") ?? 0,
-                try Int.fetchOne(database, sql: "SELECT count(*) FROM mail_search_fts") ?? 0,
-                sqliteIntegrityValidationPassed,
-                legacyAbsent
-            )
+            let sourceQueue = try DatabaseQueue(path: source.path, configuration: readOnly())
+            let destinationQueue = try DatabaseQueue(path: destination.path)
+            try sourceQueue.backup(to: destinationQueue)
         }
         let sourceAfter = try sourceSnapshot(source)
-        guard sourceBefore == sourceAfter else {
-            throw MailSearchBenchmarkRuntimeError.sourceChanged
+        let copy = try DatabaseQueue(path: destination.path)
+        let ftsIntegrity: Bool
+        do {
+            try copy.write { try SQLiteMailSearchSchema.validateFTSIntegrity($0) }
+            ftsIntegrity = true
+        } catch {
+            ftsIntegrity = false
         }
-        let counts = try store.databasePool.read { database -> (Int, Int, Int, Int) in
-            (
-                try Int.fetchOne(database, sql: "SELECT count(*) FROM messages") ?? 0,
-                try Int.fetchOne(database, sql: "SELECT count(*) FROM threads") ?? 0,
-                try Int.fetchOne(database, sql: "SELECT count(*) FROM accounts") ?? 0,
-                try Int.fetchOne(database, sql: "SELECT count(*) FROM mailboxes") ?? 0
-            )
+        let check = try copy.read { database in
+            try Row.fetchOne(database, sql: MailSearchBenchmarkDataset.checkSQL)
         }
-        let migration = MailSearchBenchmarkMigrationSummary(
-            sourcePath: source.path,
-            sourceBefore: sourceBefore,
-            sourceAfter: sourceAfter,
-            sourceUnchanged: true,
-            backupDatabaseBytesBeforeMigration: backupBytesBeforeMigration,
-            databaseBytesAfterMigration: validation.databaseBytes,
-            preparationMethod: preparation.method,
-            naturallyCapturedV21Source: false,
-            sourceBackupSchemaVersion: preparation.sourceSchemaVersion,
-            preparedCanonicalMessageCount: preparation.canonicalMessageCount,
-            preparedLegacyMetadataCount: preparation.legacyMetadataCount,
-            preparedLegacyFTSCount: preparation.legacyFTSCount,
-            schemaVersionBefore: schemaVersionBefore,
-            schemaVersionAfter: validation.schemaVersion,
-            v22MigrationRegisteredBefore: v22MigrationRegisteredBefore,
-            v22MigrationRegisteredAfter: validation.v22MigrationRegistered,
-            v22MigrationExecuted: !v22MigrationRegisteredBefore && validation.v22MigrationRegistered,
-            v23MigrationRegisteredBefore: v23MigrationRegisteredBefore,
-            v23MigrationRegisteredAfter: validation.v23MigrationRegistered,
-            v23MigrationExecuted: !v23MigrationRegisteredBefore && validation.v23MigrationRegistered,
-            projectionCount: validation.projectionCount,
-            ftsCount: validation.ftsCount,
-            projectionMatchesFTS: validation.projectionCount == validation.ftsCount,
-            sqliteIntegrityValidationPassed: validation.sqliteIntegrityValidationPassed,
-            ftsIntegrityValidationPassed: ftsIntegrityValidationPassed,
-            legacyTablesAbsent: validation.legacyTablesAbsent
-        )
-        return MailSearchBenchmarkPreparedStore(
-            store: store,
-            databaseURL: destination,
+        let copyBytes = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?
+            .int64Value ?? 0
+        let messages: Int = check?["messages"] ?? 0
+        return MailSearchBenchmarkPreparedFile(
+            directory: directory,
+            file: destination,
             dataset: .init(
-                requestedMessages: counts.0,
-                actualMessages: counts.0,
-                threads: counts.1,
-                accounts: counts.2,
-                mailboxes: counts.3,
+                requestedMessages: messages,
+                actualMessages: messages,
+                threads: check?["threads"] ?? 0,
+                accounts: check?["accounts"] ?? 0,
+                mailboxes: check?["mailboxes"] ?? 0,
                 deterministicSeed: nil,
                 coverage: [],
                 source: "disposable-production-copy"
             ),
-            migration: migration
+            productionCopy: .init(
+                sourcePath: source.path,
+                sourceBefore: sourceBefore,
+                sourceAfter: sourceAfter,
+                sourceUnchanged: sourceBefore == sourceAfter,
+                copyBytes: copyBytes,
+                ftsIntegrityValidationPassed: ftsIntegrity
+            )
         )
-    }
-
-    fileprivate static func syntheticDatasetSQL(
-        messageCount: Int,
-        threadCount: Int,
-        anchor: TimeInterval,
-        seed: UInt64
-    ) -> String {
-        let seedHex = String(seed, radix: 16)
-        return """
-        INSERT INTO accounts (
-            id, display_name, email, username, sent_mailbox,
-            imap_host, imap_port, smtp_host, smtp_port
-        ) VALUES
-            ('account-0', 'Benchmark Personal', 'personal@example.com', 'personal@example.com',
-             'Sent', '127.0.0.1', 993, '127.0.0.1', 587),
-            ('account-1', 'Benchmark Work', 'work@example.com', 'work@example.com',
-             'Sent', '127.0.0.1', 993, '127.0.0.1', 587);
-
-        INSERT INTO mailboxes(id, account_id, name, path, special_use) VALUES
-            ('account-0-inbox', 'account-0', 'Inbox', 'INBOX', '\\Inbox'),
-            ('account-0-sent', 'account-0', 'Sent', 'Sent', '\\Sent'),
-            ('account-0-archive', 'account-0', 'Archive', 'Archive', '\\Archive'),
-            ('account-0-trash', 'account-0', 'Trash', 'Trash', '\\Trash'),
-            ('account-1-inbox', 'account-1', 'Inbox', 'INBOX', '\\Inbox'),
-            ('account-1-sent', 'account-1', 'Sent', 'Sent', '\\Sent'),
-            ('account-1-archive', 'account-1', 'Archive', 'Archive', '\\Archive'),
-            ('account-1-trash', 'account-1', 'Trash', 'Trash', '\\Trash');
-
-        WITH RECURSIVE generated(value) AS (
-            SELECT 0 UNION ALL SELECT value + 1 FROM generated WHERE value + 1 < \(threadCount)
-        )
-        INSERT INTO threads(id, account_id, subject_normalized, participant_emails)
-        SELECT
-            printf('thread-%08d', value),
-            printf('account-%d', value % 2),
-            printf('benchmark project thread %08d', value),
-            printf('sender%03d@example.com\\nperson%03d@example.com', value % 211, value % 97)
-        FROM generated;
-
-        WITH RECURSIVE generated(value) AS (
-            SELECT 0 UNION ALL SELECT value + 1 FROM generated WHERE value + 1 < \(messageCount)
-        )
-        INSERT INTO messages (
-            id, account_id, thread_id, from_email, from_display_name, subject, preview,
-            body_text, body_html, smart_category, labels_json, is_seen, mailbox_path,
-            is_deleted, sent_at, rfc_message_id, in_reply_to, references_json,
-            reply_to_email, to_emails, cc_emails
-        )
-        SELECT
-            printf('message-%08d', value),
-            printf('account-%d', value % 2),
-            printf('thread-%08d', value / 5),
-            printf('sender%03d@example.com', value % 211),
-            printf('Sender %03d', value % 211),
-            CASE
-                WHEN value % 997 = 0 THEN printf('Nebula rare%08d quarterly project', value)
-                WHEN value % 10 = 0 THEN 'Quarterly project update'
-                ELSE 'Team schedule discussion'
-            END,
-            printf('Project preview %08d with deterministic milestones and budget.', value),
-            CASE
-                WHEN value % 997 = 0 THEN printf('Deterministic rare token rare%08d in the project archive.', value)
-                WHEN value % 10 = 0
-                    THEN 'Common project notes, milestones, budget, participants, and a deterministic message body.'
-                ELSE 'Common local mail notes, schedule, participants, and a deterministic message body.'
-            END,
-            CASE WHEN value % 13 = 0
-                 THEN printf('<p>Project HTML body %08d with a quarterly milestone.</p>', value)
-                 ELSE NULL END,
-            CASE value % 4 WHEN 0 THEN 'personal' WHEN 1 THEN 'work' WHEN 2 THEN 'newsletter' ELSE 'transaction' END,
-            CASE WHEN value % 17 = 0 THEN '["flagged"]'
-                 WHEN value % 29 = 0 THEN '["delegated"]' ELSE '[]' END,
-            CASE WHEN value % 3 = 0 THEN 0 ELSE 1 END,
-            CASE WHEN value % 20 = 0 THEN 'Trash'
-                 WHEN value % 20 BETWEEN 1 AND 4 THEN 'Sent'
-                 WHEN value % 20 BETWEEN 5 AND 8 THEN 'Archive' ELSE 'INBOX' END,
-            0,
-            \(anchor) - value * 600,
-            printf('<benchmark-\(seedHex)-%08d@example.com>', value),
-            CASE WHEN value % 5 = 0 THEN NULL ELSE printf('<benchmark-\(seedHex)-%08d@example.com>', value - 1) END,
-            '[]',
-            NULL,
-            printf('person%03d@example.com', value % 97),
-            CASE WHEN value % 7 = 0 THEN printf('copy%03d@example.com', value % 43) ELSE '' END
-        FROM generated;
-
-        WITH RECURSIVE generated(value) AS (
-            SELECT 0 UNION ALL SELECT value + 1 FROM generated WHERE value + 1 < \(messageCount)
-        )
-        INSERT INTO mailbox_messages (
-            account_id, mailbox_path, uid_validity, uid, message_id,
-            flags, mod_sequence, internal_date, byte_size
-        )
-        SELECT
-            printf('account-%d', value % 2),
-            CASE WHEN value % 20 = 0 THEN 'Trash'
-                 WHEN value % 20 BETWEEN 1 AND 4 THEN 'Sent'
-                 WHEN value % 20 BETWEEN 5 AND 8 THEN 'Archive' ELSE 'INBOX' END,
-            1,
-            value + 1,
-            printf('message-%08d', value),
-            trim((CASE WHEN value % 3 != 0 THEN '\\Seen ' ELSE '' END) ||
-                 (CASE WHEN value % 17 = 0 THEN '\\Flagged' ELSE '' END)),
-            value + 1,
-            \(anchor) - value * 600,
-            512 + (value % 4096)
-        FROM generated;
-
-        WITH RECURSIVE generated(value) AS (
-            SELECT 0 UNION ALL SELECT value + 1 FROM generated WHERE value + 1 < \(messageCount)
-        )
-        INSERT INTO mail_search_documents (
-            message_id, thread_id, account_id, sent_at, sort_date,
-            sender, sender_email, sender_display_name, to_value, cc_value, bcc_value,
-            subject, preview, body_text, filenames, identifiers, labels,
-            mailbox_ids, mailbox_names, is_seen, is_flagged, is_delegated, is_deleted,
-            is_trash, is_inbox, is_sent, has_attachments, has_documents
-        )
-        SELECT
-            m.id, m.thread_id, m.account_id, m.sent_at, m.sent_at,
-            trim(m.from_display_name || ' ' || m.from_email), m.from_email, m.from_display_name,
-            m.to_emails, m.cc_emails, '', m.subject, m.preview, m.body_text,
-            CASE WHEN value % 11 = 0
-                 THEN CASE WHEN value % 22 = 0 THEN printf('forecast-%d.pdf', value)
-                           ELSE printf('notes-%d.txt', value) END
-                 ELSE '' END,
-            m.rfc_message_id,
-            CASE WHEN value % 17 = 0 THEN 'flagged'
-                 WHEN value % 29 = 0 THEN 'delegated' ELSE '' END,
-            printf('account-%d-%s', value % 2,
-                CASE WHEN value % 20 = 0 THEN 'trash'
-                     WHEN value % 20 BETWEEN 1 AND 4 THEN 'sent'
-                     WHEN value % 20 BETWEEN 5 AND 8 THEN 'archive' ELSE 'inbox' END),
-            CASE WHEN value % 20 = 0 THEN 'Trash'
-                 WHEN value % 20 BETWEEN 1 AND 4 THEN 'Sent'
-                 WHEN value % 20 BETWEEN 5 AND 8 THEN 'Archive' ELSE 'Inbox' END,
-            m.is_seen,
-            CASE WHEN value % 17 = 0 THEN 1 ELSE 0 END,
-            CASE WHEN value % 29 = 0 THEN 1 ELSE 0 END,
-            0,
-            CASE WHEN value % 20 = 0 THEN 1 ELSE 0 END,
-            CASE WHEN value % 20 >= 9 THEN 1 ELSE 0 END,
-            CASE WHEN value % 20 BETWEEN 1 AND 4 THEN 1 ELSE 0 END,
-            CASE WHEN value % 11 = 0 THEN 1 ELSE 0 END,
-            CASE WHEN value % 22 = 0 THEN 1 ELSE 0 END
-        FROM generated
-        JOIN messages m ON m.id = printf('message-%08d', value);
-
-        PRAGMA optimize;
-        """
     }
 
     static func measure(
@@ -1586,7 +1071,7 @@ enum MailSearchBenchmarkRunner {
     }
 
     private static func measureCancellation(
-        service: SQLiteMailSearchService
+        service: CoreMailSearchService
     ) async -> MailSearchBenchmarkCancellationSummary {
         let task = Task {
             try await service.search(
@@ -1612,36 +1097,8 @@ enum MailSearchBenchmarkRunner {
         )
     }
 
-    private static func representativeQueryPlans(
-        store: SQLiteMailStore,
-        requests: [(String, MailSearchRequest)]
-    ) throws -> [String: [String]] {
-        let parser = MailSearchQueryParser()
-        let compiler = SQLiteMailSearchQueryCompiler()
-        var result: [String: [String]] = [:]
-        for (name, request) in requests {
-            let parsed = try parser.parse(request.query, now: MailSearchBenchmarkDataset.fixedAnchor)
-            let compiled = try compiler.compile(
-                parsed,
-                request: request,
-                snippetMarkers: .init(nonce: "benchmark-plan")
-            )
-            result[name] = try store.databasePool.read { database in
-                try Row.fetchAll(
-                    database,
-                    sql: "EXPLAIN QUERY PLAN \(compiled.sql)",
-                    arguments: compiled.arguments
-                ).map { row in
-                    let detail: String = row["detail"]
-                    return detail
-                }
-            }
-        }
-        return result
-    }
-
-    private static func storageSummary(store: SQLiteMailStore) throws -> MailSearchBenchmarkStorageSummary {
-        try store.databasePool.read { database in
+    private static func storageSummary(file: DatabaseQueue) throws -> MailSearchBenchmarkStorageSummary {
+        try file.read { database in
             let rows = try Row.fetchAll(
                 database,
                 sql: "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY name"

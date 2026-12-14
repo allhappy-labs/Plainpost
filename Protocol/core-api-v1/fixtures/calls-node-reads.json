@@ -1,0 +1,511 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The Node reads through pp_core_call / pp_core_submit (phase 6, P6-q; decision 6): NodeClientStatus, NodeMessageLinks, MailIntents, NodeBulkJobs, NodeSendIntents, SendRequestIDs and NodeOverview (#76) on a fresh core: roles, selector and bound refusals, and the shape of an empty answer. The rows over stored state are pinned by core/store/sqlite's query-fixture-node (Swift's capture). Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "node-client-status-empty",
+      "doc": "P6-q: NodeClientStatus on a fresh core: no Node-backed account, so noNode (only that is noNode: a Node-backed account whose Node has no fresh node_client_status row is unknown), no Node, no mirror pass.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeClientStatus"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeClientStatusResult",
+          "state": "noNode",
+          "nodes": [],
+          "accounts": [],
+          "mirrorPasses": []
+        }
+      }
+    },
+    {
+      "id": "node-client-status-submit",
+      "doc": "A submitted NodeClientStatus answers the same.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeClientStatus"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeClientStatusResult",
+          "state": "noNode",
+          "nodes": [],
+          "accounts": [],
+          "mirrorPasses": []
+        }
+      }
+    },
+    {
+      "id": "node-client-status-mirror-pass-of",
+      "doc": "With mirrorPassOf, only that account's mirror pass is read: state, nodes and accounts are absent.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeClientStatus",
+            "mirrorPassOf": "acc-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeClientStatusResult",
+          "mirrorPasses": []
+        }
+      }
+    },
+    {
+      "id": "node-client-status-mirror-pass-of-too-long",
+      "doc": "mirrorPassOf is an account ID: at most 256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeClientStatus",
+            "mirrorPassOf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-client-status-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeClientStatus"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "node-message-links-node-messages",
+      "doc": "NodeMessageLinks by Node message IDs on an empty mirror: no links.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMessageLinks",
+            "nodeMessages": {
+              "accountID": "acc",
+              "nodeMessageIDs": [
+                "n1",
+                "n2"
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeMessageLinksResult",
+          "links": []
+        }
+      }
+    },
+    {
+      "id": "node-message-links-page",
+      "doc": "NodeMessageLinks' page answers no links on an empty mirror.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMessageLinks",
+            "page": {
+              "accountID": "acc",
+              "after": "",
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeMessageLinksResult",
+          "links": []
+        }
+      }
+    },
+    {
+      "id": "node-message-links-two-selectors",
+      "doc": "Exactly one of nodeMessages, messageIDs and page.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMessageLinks",
+            "messageIDs": [
+              "m"
+            ],
+            "page": {
+              "accountID": "acc",
+              "after": "",
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-message-links-page-over-limit",
+      "doc": "A page over 1000 links is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeMessageLinks",
+            "page": {
+              "accountID": "acc",
+              "after": "",
+              "limit": 1001
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mail-intents-operation-ids",
+      "doc": "MailIntents by operation ID: none journaled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailIntents",
+            "operationIDs": [
+              "00000000-0000-4000-8000-000000000001"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailIntentsResult",
+          "intents": []
+        }
+      }
+    },
+    {
+      "id": "mail-intents-deferred-in-fallback",
+      "doc": "MailIntents' fallback deferrals: none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailIntents",
+            "deferredInFallback": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailIntentsResult",
+          "intents": []
+        }
+      }
+    },
+    {
+      "id": "mail-intents-no-selector",
+      "doc": "deferredInFallback false names no selector.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailIntents",
+            "deferredInFallback": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mail-intents-sends-no-state",
+      "doc": "sends names at least one state.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailIntents",
+            "sends": {
+              "states": [],
+              "updatedAfter": 0
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-bulk-jobs-pending",
+      "doc": "NodeBulkJobs pending: none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeBulkJobs",
+            "pending": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeBulkJobsResult",
+          "jobs": []
+        }
+      }
+    },
+    {
+      "id": "node-bulk-jobs-still-in-mailbox-unknown",
+      "doc": "A job never recorded answers no job.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeBulkJobs",
+            "stillInMailbox": "job"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeBulkJobsResult",
+          "jobs": []
+        }
+      }
+    },
+    {
+      "id": "node-send-intents",
+      "doc": "NodeSendIntents: an account without unresolved Node sends.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeSendIntents",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSendIntentsResult",
+          "intents": []
+        }
+      }
+    },
+    {
+      "id": "send-request-ids-status",
+      "doc": "SendRequestIDs by status: none stored.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendRequestIDs",
+            "status": "approved"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SendRequestIDsResult",
+          "ids": []
+        }
+      }
+    },
+    {
+      "id": "send-request-ids-two-selectors",
+      "doc": "Exactly one of deliveryOperationID and status.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendRequestIDs",
+            "status": "approved",
+            "deliveryOperationID": "o"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "node-overview-no-client",
+      "doc": "#76: NodeOverview reads the chosen membership's Node on its client's lane; a fresh core runs no client, so no Node is served: node_unavailable, nothing asked. The reads over two Nodes are core/ffi's TestNodeOverviewReadsTheChosenMembershipsNode.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeOverview",
+            "nodeID": "40000000-0000-4000-8000-000000000918"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "node_unavailable"
+      }
+    },
+    {
+      "id": "node-overview-call-unsupported",
+      "doc": "#76: NodeOverview waits on the network: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeOverview",
+            "nodeID": "40000000-0000-4000-8000-000000000918"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "node-overview-reader-forbidden",
+      "doc": "#76: the Node lane runs in the writer core: a reader core refuses NodeOverview.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeOverview",
+            "nodeID": "40000000-0000-4000-8000-000000000918"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "node-overview-empty-node",
+      "doc": "#76: nodeID names a Node: 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeOverview",
+            "nodeID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

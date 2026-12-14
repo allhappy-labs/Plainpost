@@ -449,6 +449,38 @@
       }
     },
     {
+      "id": "purelymail-no-smtputf8-ascii-encoded-subject-accepted",
+      "input": {
+        "action": "submit",
+        "envelopeFrom": "sender@example.invalid",
+        "recipients": [
+          "recipient@example.invalid"
+        ],
+        "messageID": "<semantic@example.invalid>",
+        "messageBase64": "TWVzc2FnZS1JRDogPHNlbWFudGljQGV4YW1wbGUuaW52YWxpZD4NClN1YmplY3Q6ID0/VVRGLTg/Qj9ZMkZtdzZrPT89DQoNCmJvZHk=",
+        "scenario": "accepted",
+        "sentBehavior": "not_applicable",
+        "cancellation": "none",
+        "provider": "generic",
+        "transport": "starttls",
+        "authentication": "password",
+        "capabilities": ["STARTTLS", "AUTH PLAIN"],
+        "authRejections": 0
+      },
+      "expected": {
+        "result": {
+          "kind": "outcome",
+          "outcome": {
+            "state": "applied",
+            "code": "accepted",
+            "sentCopy": "not_applicable",
+            "destinationRawID": "",
+            "providerReference": ""
+          }
+        }
+      }
+    },
+    {
       "id": "gmail-oauth-auth-refresh-once",
       "input": {
         "action": "submit",
@@ -2387,6 +2419,140 @@
       }
     },
     {
+      "id": "purelymail-no-smtputf8-ascii-encoded-subject-accepted",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogPT9VVEYtOD9CPzBKL1JnTkM0MExMUXRkR0M/PQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MCBBVVRIIFBMQUlODQo="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlY2lwaWVudA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "REFUQQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzU0IGRhdGENCg=="
+        },
+        {
+          "kind": "data",
+          "messageSHA256": "acbd7f895f63f4632ab2d1f092e76951cab1973856eeddf9297dce987b365a02",
+          "messageSize": "50"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIGFjY2VwdGVkDQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "STARTTLS"
+          ],
+          "result": "applied",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          },
+          "message": {
+            "sha256": "acbd7f895f63f4632ab2d1f092e76951cab1973856eeddf9297dce987b365a02",
+            "size": "50"
+          }
+        }
+      }
+    },
+    {
       "id": "gmail-oauth-auth-refresh-once",
       "provider": "gmail",
       "transport": "starttls",
@@ -2910,6 +3076,1861 @@
             "sha256": "26b5dfae41143d60df16768e513ccc9d4955f8f4d560d907d8235924b0b9a99b",
             "size": "29"
           }
+        }
+      }
+    }
+  ],
+  "submitCases": [
+    {
+      "id": "bare-lf-body-is-sent-with-crlf",
+      "doc": "A message with bare LF line endings goes on the wire with CRLF, dot-stuffed per line (the apps' rule, now the Node's too).",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQoKLmRvdCBsaW5lCmVuZA=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlY2lwaWVudA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "REFUQQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzU0IGRhdGENCg=="
+        },
+        {
+          "kind": "data",
+          "messageSHA256": "fddcd4b12c7e4473465f008558dad0384eab5fd66bc14b3d7ae291c21e4c9aa4",
+          "messageSize": "40"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIDIuMC4wIHF1ZXVlZCBhcyBmaXh0dXJlDQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "applied",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          },
+          "message": {
+            "sha256": "fddcd4b12c7e4473465f008558dad0384eab5fd66bc14b3d7ae291c21e4c9aa4",
+            "size": "40"
+          }
+        }
+      }
+    },
+    {
+      "id": "proton-bridge-on-this-mac-loopback-plaintext",
+      "doc": "Proton Mail Bridge on this Mac: onThisMac security speaks plaintext SMTP to the loopback address, with no STARTTLS, and authenticates with PLAIN.",
+      "request": {
+        "security": "onThisMac",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIDEyNy4wLjAuMSBFU01UUCBTZXJ2aWNlIFJlYWR5DQo="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLTEyNy4wLjAuMQ0KMjUwLThCSVRNSU1FDQoyNTAgQVVUSCBMT0dJTiBQTEFJTg0K"
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IDIuNy4wIEF1dGhlbnRpY2F0aW9uIHN1Y2NlZWRlZA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlY2lwaWVudA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "REFUQQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzU0IGRhdGENCg=="
+        },
+        {
+          "kind": "data",
+          "messageSHA256": "26b5dfae41143d60df16768e513ccc9d4955f8f4d560d907d8235924b0b9a99b",
+          "messageSize": "29"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIDIuMC4wIHF1ZXVlZCBhcyBmaXh0dXJlDQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH LOGIN PLAIN"
+          ],
+          "result": "applied",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          },
+          "message": {
+            "sha256": "26b5dfae41143d60df16768e513ccc9d4955f8f4d560d907d8235924b0b9a99b",
+            "size": "29"
+          }
+        }
+      }
+    },
+    {
+      "id": "xoauth2-challenge-then-535-5-7-8",
+      "doc": "Gmail's XOAUTH2 error challenge: the client answers the 334 with an empty line and reads the real reply, 535 5.7.8; no MAIL is sent.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "xoauth2"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggWE9BVVRIMiBQTEFJTg0K"
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzM0IGV5SnpkR0YwZFhNaU9pSTBNREVpTENKelkyaGxiV1Z6SWpvaVFtVmhjbVZ5SWl3aWMyTnZjR1VpT2lKb2RIUndjem92TDIxaGFXd3VaMjl2WjJ4bExtTnZiUzhpZlE9PQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTM1LTUuNy44IFVzZXJuYW1lIGFuZCBQYXNzd29yZCBub3QgYWNjZXB0ZWQuDQo1MzUgNS43LjggaHR0cHM6Ly9zdXBwb3J0Lmdvb2dsZS5jb20vbWFpbC8/cD1CYWRDcmVkZW50aWFscyBmaXh0dXJlDQo="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "AUTH XOAUTH2 PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.8"
+        }
+      }
+    },
+    {
+      "id": "xoauth2-challenge-then-535-without-enhanced-code",
+      "doc": "The 334 challenge answered, then 535 with no enhanced status code: still the token's refusal (it followed the challenge).",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "xoauth2"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggWE9BVVRIMiBQTEFJTg0K"
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzM0IGV5SnpkR0YwZFhNaU9pSTBNREVpTENKelkyaGxiV1Z6SWpvaVFtVmhjbVZ5SWl3aWMyTnZjR1VpT2lKb2RIUndjem92TDIxaGFXd3VaMjl2WjJ4bExtTnZiUzhpZlE9PQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTM1IEF1dGhlbnRpY2F0aW9uIGZhaWxlZA0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "AUTH XOAUTH2 PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth",
+          "smtpCode": 535
+        }
+      }
+    },
+    {
+      "id": "xoauth2-535-without-enhanced-code",
+      "doc": "XOAUTH2 refused with a bare 535 and no challenge or enhanced status code: the facts carry no 5.7.8, so the apps don't treat it as the token's refusal.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "xoauth2"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggWE9BVVRIMiBQTEFJTg0K"
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTM1IEF1dGhlbnRpY2F0aW9uIGZhaWxlZA0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "AUTH XOAUTH2 PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth",
+          "smtpCode": 535
+        }
+      }
+    },
+    {
+      "id": "xoauth2-535-5-7-139-client-auth-disabled",
+      "doc": "Exchange with SMTP AUTH off for the mailbox: 535 5.7.139 is its own fact (authDisabled), not a credential refusal.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "xoauth2"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggWE9BVVRIMiBQTEFJTg0K"
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTM1IDUuNy4xMzkgQXV0aGVudGljYXRpb24gdW5zdWNjZXNzZnVsLCBTbXRwQ2xpZW50QXV0aGVudGljYXRpb24gaXMgZGlzYWJsZWQgZm9yIHRoZSBNYWlsYm94Lg0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "AUTH XOAUTH2 PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.139"
+        }
+      }
+    },
+    {
+      "id": "xoauth2-challenge-then-454-is-temporary",
+      "doc": "The 334 challenge answered, then 454 4.7.0: a temporary refusal, not the token's (the Node now classifies this final reply, not the 334, as before for any AUTH reply).",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "xoauth2"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggWE9BVVRIMiBQTEFJTg0K"
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzM0IGV5SnpkR0YwZFhNaU9pSTBNREVpTENKelkyaGxiV1Z6SWpvaVFtVmhjbVZ5SWl3aWMyTnZjR1VpT2lKb2RIUndjem92TDIxaGFXd3VaMjl2WjJ4bExtTnZiUzhpZlE9PQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NDU0IDQuNy4wIFRvbyBtYW55IGxvZ2luIGF0dGVtcHRzLCBwbGVhc2UgdHJ5IGFnYWluIGxhdGVyLg0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "AUTH XOAUTH2 PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth",
+          "smtpCode": 454,
+          "enhancedCode": "4.7.0"
+        }
+      }
+    },
+    {
+      "id": "plain-535-is-auth-failed",
+      "doc": "AUTH PLAIN refused with 535 5.7.8: the password's refusal; no MAIL is sent.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTM1IDUuNy44IEF1dGhlbnRpY2F0aW9uIGNyZWRlbnRpYWxzIGludmFsaWQNCg=="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.8"
+        }
+      }
+    },
+    {
+      "id": "starttls-not-advertised-on-587-is-refused",
+      "doc": "A 587 server whose EHLO offers no STARTTLS gets nothing more: no downgrade, no credential, the connection closes.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MCBBVVRIIFBMQUlODQo="
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "ehlo",
+          "smtpCode": 250
+        }
+      }
+    },
+    {
+      "id": "auth-plain-not-advertised-is-mechanism-unavailable",
+      "doc": "The post-TLS EHLO offers no AUTH PLAIN: the password is never sent and the connection closes (mechanismUnavailable).",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggWE9BVVRIMg0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "AUTH XOAUTH2",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth"
+        }
+      }
+    },
+    {
+      "id": "size-too-large-is-never-offered",
+      "doc": "A message over the advertised SIZE is never offered: after AUTH the client QUITs without MAIL FROM.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TSVpFIDE2DQoyNTAtU01UUFVURjgNCjI1MCBBVVRIIFBMQUlODQo="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "mail"
+        }
+      }
+    },
+    {
+      "id": "rcpt-550-is-recipient-rejected",
+      "doc": "RCPT refused with 550: the facts name the recipient; DATA is never sent.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTUwIDUuMS4xIE5vIHN1Y2ggdXNlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UlNFVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlc2V0DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          }
+        },
+        "facts": {
+          "phase": "rcpt",
+          "smtpCode": 550,
+          "enhancedCode": "5.1.1",
+          "address": "recipient@example.invalid"
+        }
+      }
+    },
+    {
+      "id": "rcpt-451-is-a-temporary-refusal",
+      "doc": "RCPT refused with 451: the same facts with the temporary code; the apps keep it a refusal before DATA, not a recipient rejection.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NDUxIDQuMy4wIFRyeSBhZ2FpbiBsYXRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UlNFVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlc2V0DQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          }
+        },
+        "facts": {
+          "phase": "rcpt",
+          "smtpCode": 451,
+          "enhancedCode": "4.3.0",
+          "address": "recipient@example.invalid"
+        }
+      }
+    },
+    {
+      "id": "final-554-after-data",
+      "doc": "The reply to the message is 554: phase final, the facts carry the code; the apps treat a refusal after the message was on the wire as ambiguous.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlY2lwaWVudA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "REFUQQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzU0IGRhdGENCg=="
+        },
+        {
+          "kind": "data",
+          "messageSHA256": "26b5dfae41143d60df16768e513ccc9d4955f8f4d560d907d8235924b0b9a99b",
+          "messageSize": "29"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTU0IDUuNi4wIE1lc3NhZ2UgcmVqZWN0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          },
+          "message": {
+            "sha256": "26b5dfae41143d60df16768e513ccc9d4955f8f4d560d907d8235924b0b9a99b",
+            "size": "29"
+          }
+        },
+        "facts": {
+          "phase": "final",
+          "smtpCode": 554,
+          "enhancedCode": "5.6.0"
+        }
+      }
+    },
+    {
+      "id": "implicit-tls-with-test-anchor-accepted",
+      "doc": "Implicit TLS (465) against a server trusted only through the request's test anchor: TLS first, then the greeting.",
+      "request": {
+        "security": "implicitTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlY2lwaWVudA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "REFUQQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzU0IGRhdGENCg=="
+        },
+        {
+          "kind": "data",
+          "messageSHA256": "26b5dfae41143d60df16768e513ccc9d4955f8f4d560d907d8235924b0b9a99b",
+          "messageSize": "29"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIDIuMC4wIHF1ZXVlZCBhcyBmaXh0dXJlDQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8"
+          ],
+          "result": "applied",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          },
+          "message": {
+            "sha256": "26b5dfae41143d60df16768e513ccc9d4955f8f4d560d907d8235924b0b9a99b",
+            "size": "29"
+          }
+        }
+      }
+    },
+    {
+      "id": "plain-password-with-angle-brackets-is-sent",
+      "doc": "A password with angle brackets (ab<cd>12) goes to the server base64-encoded in AUTH PLAIN, as the apps always sent any password: nothing about it is refused locally.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain",
+        "credential": "angle-password-v1"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQoKLmRvdCBsaW5lCmVuZA=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlY2lwaWVudA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "REFUQQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzU0IGRhdGENCg=="
+        },
+        {
+          "kind": "data",
+          "messageSHA256": "fddcd4b12c7e4473465f008558dad0384eab5fd66bc14b3d7ae291c21e4c9aa4",
+          "messageSize": "40"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIDIuMC4wIHF1ZXVlZCBhcyBmaXh0dXJlDQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "applied",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          },
+          "message": {
+            "sha256": "fddcd4b12c7e4473465f008558dad0384eab5fd66bc14b3d7ae291c21e4c9aa4",
+            "size": "40"
+          }
+        }
+      }
+    },
+    {
+      "id": "xoauth2-microsoft-sized-token-is-sent",
+      "doc": "A 2,560-byte XOAUTH2 access token (Microsoft's are 1-2.5 KB) goes to the server whole, in one AUTH XOAUTH2 line.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "xoauth2",
+        "credential": "long-token-v1"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQoKLmRvdCBsaW5lCmVuZA=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggWE9BVVRIMg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggWE9BVVRIMg0K"
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjM1IGF1dGhlbnRpY2F0ZWQNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "TUFJTCBGUk9NOjxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHNlbmRlcg0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UkNQVCBUTzo8cmVjaXBpZW50QGV4YW1wbGUuaW52YWxpZD4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIHJlY2lwaWVudA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "REFUQQ0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MzU0IGRhdGENCg=="
+        },
+        {
+          "kind": "data",
+          "messageSHA256": "fddcd4b12c7e4473465f008558dad0384eab5fd66bc14b3d7ae291c21e4c9aa4",
+          "messageSize": "40"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwIDIuMC4wIHF1ZXVlZCBhcyBmaXh0dXJlDQo="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "UVVJVA0K"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIxIGJ5ZQ0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH XOAUTH2",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "applied",
+          "envelope": {
+            "from": "sender@example.invalid",
+            "to": [
+              "recipient@example.invalid"
+            ]
+          },
+          "message": {
+            "sha256": "fddcd4b12c7e4473465f008558dad0384eab5fd66bc14b3d7ae291c21e4c9aa4",
+            "size": "40"
+          }
+        }
+      }
+    },
+    {
+      "id": "plain-535-5-7-139-is-auth-failed",
+      "doc": "AUTH PLAIN refused with Exchange's 535 5.7.139 (SMTP AUTH off): the core reports authDisabled; the apps keep it a password refusal, as their PLAIN client read any 5xx at AUTH.",
+      "request": {
+        "security": "startTLS",
+        "mechanism": "plain"
+      },
+      "script": [
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIGZpeHR1cmUgcmVhZHkNCg=="
+        },
+        {
+          "kind": "message",
+          "from": "sender@example.invalid",
+          "to": [
+            "recipient@example.invalid"
+          ],
+          "bytesBase64": "U3ViamVjdDogZml4dHVyZQ0KDQpib2R5"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TVEFSVFRMUw0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "U1RBUlRUTFMNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjIwIHByb2NlZWQNCg=="
+        },
+        {
+          "kind": "tls",
+          "direction": "client"
+        },
+        {
+          "kind": "wire",
+          "direction": "client",
+          "bytesBase64": "RUhMTyBwbGFpbnBvc3QubG9jYWwNCg=="
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "MjUwLWZpeHR1cmUNCjI1MC1TTVRQVVRGOA0KMjUwIEFVVEggUExBSU4NCg=="
+        },
+        {
+          "kind": "auth",
+          "direction": "client",
+          "credentialGeneration": "synthetic-v1"
+        },
+        {
+          "kind": "wire",
+          "direction": "server",
+          "bytesBase64": "NTM1IDUuNy4xMzkgQXV0aGVudGljYXRpb24gdW5zdWNjZXNzZnVsLCBTbXRwQ2xpZW50QXV0aGVudGljYXRpb24gaXMgZGlzYWJsZWQgZm9yIHRoZSBNYWlsYm94Lg0K"
+        }
+      ],
+      "expected": {
+        "normalized": {
+          "capabilities": [
+            "AUTH PLAIN",
+            "SMTPUTF8",
+            "STARTTLS"
+          ],
+          "result": "rejected"
+        },
+        "facts": {
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.139"
         }
       }
     }

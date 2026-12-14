@@ -1,0 +1,706 @@
+{
+  "kind": "scheduled-mail-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Direct Send Later and follow-ups on a device that declares it can keep a job alive (Config.deviceJobs: the Mac; core-account-registry design §3.1, CR-11): whether a schedule runs on the device or answers needsSync, a Send Later run late (it sends if less than 24 hours late, else it is missed and the draft kept), what completes a follow-up, a follow-up at its due time (parked in Follow-ups when it comes due, #96), an edit in place of a held Send Later's draft (#96; one waiting to retry too, #106), and Change Time on a held Send Later (one waiting to retry too, #110). Go only: the pure deciders in Services/PlainpostGo/core/policy/schedule/device_vector_test.go, and the job runner on a real store in Services/PlainpostGo/core/engine/jobs/device_vector_test.go. The apps have no twin (they ask the core).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "device-send-later-declared",
+      "doc": "A platform that declares sendLater runs a future Send Later of a Direct account on the device.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "sendLater",
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "due": "2026-11-20T10:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "device",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-follow-up-declared",
+      "doc": "A platform that declares followUp runs a future follow-up on the device.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "followUp",
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "due": "2026-11-23T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "device",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-send-later-not-declared",
+      "doc": "A platform that declares no device jobs (the iPhone) answers needsSync.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "sendLater",
+        "deviceJobs": [],
+        "due": "2026-11-20T10:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "needsSync",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-follow-up-only-send-later-declared",
+      "doc": "Each kind is declared on its own: sendLater alone doesn't run follow-ups.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "followUp",
+        "deviceJobs": [
+          "sendLater"
+        ],
+        "due": "2026-11-23T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "needsSync",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-unknown-kind-ignored",
+      "doc": "A kind this build doesn't know in deviceJobs is ignored; the known ones still count.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "followUp",
+        "deviceJobs": [
+          "teleport",
+          "followUp"
+        ],
+        "due": "2026-11-23T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "device",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-send-later-past",
+      "doc": "A declared Send Later for a past time is refused with the Node's copy.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "sendLater",
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "due": "2026-11-20T08:59:59Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "refused",
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "device-send-later-at-now",
+      "doc": "A declared Send Later due exactly now has passed.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "sendLater",
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "refused",
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "device-follow-up-past",
+      "doc": "A declared follow-up for a past time is refused.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "followUp",
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "due": "2026-11-19T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "refused",
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "device-not-declared-before-time",
+      "doc": "The capability is checked before the time: an iPhone's past Send Later still answers needsSync.",
+      "input": {
+        "decision": "device-schedule",
+        "kind": "sendLater",
+        "deviceJobs": [],
+        "due": "2026-11-19T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "outcome": "needsSync",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-send-on-time",
+      "doc": "Run at its time: it sends, not late.",
+      "input": {
+        "decision": "device-send",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "action": "send",
+        "late": false,
+        "lateSeconds": 0
+      }
+    },
+    {
+      "id": "device-send-two-minutes",
+      "doc": "Two minutes late is still on time (schedule.LateThreshold).",
+      "input": {
+        "decision": "device-send",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:02:00Z"
+      },
+      "expect": {
+        "action": "send",
+        "late": false,
+        "lateSeconds": 0
+      }
+    },
+    {
+      "id": "device-send-just-late",
+      "doc": "Past the threshold it sends and is reported late.",
+      "input": {
+        "decision": "device-send",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:02:01Z"
+      },
+      "expect": {
+        "action": "send",
+        "late": true,
+        "lateSeconds": 121
+      }
+    },
+    {
+      "id": "device-send-hours-late",
+      "doc": "The Mac slept for hours: it sends on wake, late.",
+      "input": {
+        "decision": "device-send",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T15:30:00Z"
+      },
+      "expect": {
+        "action": "send",
+        "late": true,
+        "lateSeconds": 23400
+      }
+    },
+    {
+      "id": "device-send-just-under-a-day",
+      "doc": "Less than 24 hours late still sends.",
+      "input": {
+        "decision": "device-send",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-21T08:59:59Z"
+      },
+      "expect": {
+        "action": "send",
+        "late": true,
+        "lateSeconds": 86399
+      }
+    },
+    {
+      "id": "device-send-a-day-late",
+      "doc": "24 hours late or more is missed: not sent, the draft kept.",
+      "input": {
+        "decision": "device-send",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-21T09:00:00Z"
+      },
+      "expect": {
+        "action": "missed",
+        "late": true,
+        "lateSeconds": 86400
+      }
+    },
+    {
+      "id": "device-send-days-late",
+      "doc": "The Mac was off for days: missed.",
+      "input": {
+        "decision": "device-send",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-23T12:00:00Z"
+      },
+      "expect": {
+        "action": "missed",
+        "late": true,
+        "lateSeconds": 270000
+      }
+    },
+    {
+      "id": "device-reply-from-recipient",
+      "doc": "The recipient's reply after the send completes the follow-up.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": "2026-11-20T09:00:00Z",
+        "receivedAt": "2026-11-20T11:00:00Z",
+        "from": "ada@example.test",
+        "followUpFrom": "me@example.test",
+        "inSent": false,
+        "ownAddresses": [
+          "me@example.test",
+          "me@alias.test"
+        ]
+      },
+      "expect": {
+        "completes": true
+      }
+    },
+    {
+      "id": "device-reply-before-send",
+      "doc": "A message older than the send (a snoozed one moved back) answers nothing.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": "2026-11-20T09:00:00Z",
+        "receivedAt": "2026-11-20T08:00:00Z",
+        "from": "ada@example.test",
+        "followUpFrom": "me@example.test",
+        "inSent": false,
+        "ownAddresses": [
+          "me@example.test",
+          "me@alias.test"
+        ]
+      },
+      "expect": {
+        "completes": false
+      }
+    },
+    {
+      "id": "device-reply-at-send-time",
+      "doc": "A message received exactly at the send time answers nothing.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": "2026-11-20T09:00:00Z",
+        "receivedAt": "2026-11-20T09:00:00Z",
+        "from": "ada@example.test",
+        "followUpFrom": "me@example.test",
+        "inSent": false,
+        "ownAddresses": [
+          "me@example.test",
+          "me@alias.test"
+        ]
+      },
+      "expect": {
+        "completes": false
+      }
+    },
+    {
+      "id": "device-reply-not-sent-yet",
+      "doc": "A follow-up whose message hasn't gone out yet completes on nothing.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": null,
+        "receivedAt": "2026-11-20T11:00:00Z",
+        "from": "ada@example.test",
+        "followUpFrom": "me@example.test",
+        "inSent": false,
+        "ownAddresses": [
+          "me@example.test",
+          "me@alias.test"
+        ]
+      },
+      "expect": {
+        "completes": false
+      }
+    },
+    {
+      "id": "device-reply-own-address",
+      "doc": "The user's own message (another address they send as) doesn't complete it while it waits.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": "2026-11-20T09:00:00Z",
+        "receivedAt": "2026-11-20T11:00:00Z",
+        "from": "ME@alias.test",
+        "followUpFrom": "me@example.test",
+        "inSent": false,
+        "ownAddresses": [
+          "me@example.test",
+          "me@alias.test"
+        ]
+      },
+      "expect": {
+        "completes": false
+      }
+    },
+    {
+      "id": "device-reply-from-the-sender",
+      "doc": "A message from the follow-up's own From, compared case-blind, doesn't complete it.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": "2026-11-20T09:00:00Z",
+        "receivedAt": "2026-11-20T11:00:00Z",
+        "from": " Me@Example.test ",
+        "followUpFrom": "me@example.test",
+        "inSent": false,
+        "ownAddresses": []
+      },
+      "expect": {
+        "completes": false
+      }
+    },
+    {
+      "id": "device-reply-in-sent",
+      "doc": "A message in Sent is the user's own.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": "2026-11-20T09:00:00Z",
+        "receivedAt": "2026-11-20T11:00:00Z",
+        "from": "ada@example.test",
+        "followUpFrom": "me@example.test",
+        "inSent": true,
+        "ownAddresses": [
+          "me@example.test",
+          "me@alias.test"
+        ]
+      },
+      "expect": {
+        "completes": false
+      }
+    },
+    {
+      "id": "device-reply-auto-submitted",
+      "doc": "An out-of-office reply or a bounce answers nothing, so the reminder still comes.",
+      "input": {
+        "decision": "device-follow-up-reply",
+        "sentAt": "2026-11-20T09:00:00Z",
+        "receivedAt": "2026-11-20T11:00:00Z",
+        "from": "ada@example.test",
+        "followUpFrom": "me@example.test",
+        "inSent": false,
+        "ownAddresses": [
+          "me@example.test",
+          "me@alias.test"
+        ],
+        "autoSubmitted": true
+      },
+      "expect": {
+        "completes": false
+      }
+    },
+    {
+      "id": "device-due-no-reply-alerts",
+      "doc": "Due with no reply and Alert Me on: it comes due and the alert fires.",
+      "input": {
+        "decision": "device-follow-up-due",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "ada@example.test"
+      },
+      "expect": {
+        "action": "due",
+        "notify": true,
+        "preview": "No reply from ada@example.test yet",
+        "parked": true
+      }
+    },
+    {
+      "id": "device-due-no-reply-quiet",
+      "doc": "Due with no reply and Alert Me off: it comes due without an alert.",
+      "input": {
+        "decision": "device-follow-up-due",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": false,
+        "recipient": "ada@example.test"
+      },
+      "expect": {
+        "action": "due",
+        "notify": false,
+        "preview": "No reply from ada@example.test yet",
+        "parked": true
+      }
+    },
+    {
+      "id": "device-due-answered",
+      "doc": "A reply is already stored at the due time: it ends with no alert.",
+      "input": {
+        "decision": "device-follow-up-due",
+        "sent": true,
+        "heldBySend": false,
+        "answered": true,
+        "alerts": true,
+        "recipient": "ada@example.test"
+      },
+      "expect": {
+        "action": "satisfy",
+        "notify": false,
+        "preview": "",
+        "parked": false
+      }
+    },
+    {
+      "id": "device-due-waits-for-send",
+      "doc": "Its message hasn't gone out and a send job still holds the draft: it waits.",
+      "input": {
+        "decision": "device-follow-up-due",
+        "sent": false,
+        "heldBySend": true,
+        "answered": false,
+        "alerts": true,
+        "recipient": "ada@example.test"
+      },
+      "expect": {
+        "action": "wait",
+        "notify": false,
+        "preview": "",
+        "parked": false
+      }
+    },
+    {
+      "id": "device-due-never-sent",
+      "doc": "Its message never went out and nothing holds the draft: it ends quietly.",
+      "input": {
+        "decision": "device-follow-up-due",
+        "sent": false,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "ada@example.test"
+      },
+      "expect": {
+        "action": "dismiss",
+        "notify": false,
+        "preview": "",
+        "parked": false
+      }
+    },
+    {
+      "id": "device-credentials-unreadable-waits",
+      "doc": "The host can't read the account's credentials (a locked keychain) at the send time: the job waits, no attempt counted, its due time kept.",
+      "input": {
+        "decision": "device-credentials-unreadable",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z"
+      },
+      "expect": {
+        "action": "wait"
+      }
+    },
+    {
+      "id": "device-credentials-unreadable-hours-late",
+      "doc": "Still unreadable hours later: it still waits, and each wait counts no attempt.",
+      "input": {
+        "decision": "device-credentials-unreadable",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T15:30:00Z"
+      },
+      "expect": {
+        "action": "wait"
+      }
+    },
+    {
+      "id": "device-credentials-unreadable-just-under-a-day",
+      "doc": "Unreadable 23 h 59 min 59 s after its time: it still waits.",
+      "input": {
+        "decision": "device-credentials-unreadable",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-21T08:59:59Z"
+      },
+      "expect": {
+        "action": "wait"
+      }
+    },
+    {
+      "id": "device-credentials-unreadable-a-day-late",
+      "doc": "Unreadable 24 hours after its time: it does not wait on; the 24-hour rule makes it missed, the draft kept.",
+      "input": {
+        "decision": "device-credentials-unreadable",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-21T09:00:00Z"
+      },
+      "expect": {
+        "action": "missed"
+      }
+    },
+    {
+      "id": "device-source-moved-node-holds",
+      "doc": "The fence stopped the local send and the Node holds the job: it is handed over (sent once, by the Node), never failed.",
+      "input": {
+        "decision": "device-source-moved",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z",
+        "nodeHolds": "held"
+      },
+      "expect": {
+        "outcome": "handedOver"
+      }
+    },
+    {
+      "id": "device-source-moved-node-holds-late",
+      "doc": "The Node holds it however late the device comes to it.",
+      "input": {
+        "decision": "device-source-moved",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T15:30:00Z",
+        "nodeHolds": "held"
+      },
+      "expect": {
+        "outcome": "handedOver"
+      }
+    },
+    {
+      "id": "device-source-moved-node-has-none",
+      "doc": "The Node holds no copy of the job: not sent, the draft kept, sourceChanged.",
+      "input": {
+        "decision": "device-source-moved",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:00:00Z",
+        "nodeHolds": "absent"
+      },
+      "expect": {
+        "outcome": "failed"
+      }
+    },
+    {
+      "id": "device-source-moved-unknown-waits",
+      "doc": "The Node can't be asked yet: the job waits and asks again.",
+      "input": {
+        "decision": "device-source-moved",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:05:00Z",
+        "nodeHolds": "unknown"
+      },
+      "expect": {
+        "outcome": "wait"
+      }
+    },
+    {
+      "id": "device-source-moved-unknown-gives-up",
+      "doc": "Ten minutes past its time and the Node still can't be asked: it fails as one the Node never took.",
+      "input": {
+        "decision": "device-source-moved",
+        "due": "2026-11-20T09:00:00Z",
+        "now": "2026-11-20T09:10:00Z",
+        "nodeHolds": "unknown"
+      },
+      "expect": {
+        "outcome": "failed"
+      }
+    },
+    {
+      "id": "device-edit-scheduled",
+      "doc": "An edit saved while the Send Later is scheduled and unclaimed moves its pin to the edit: at its time it sends the edit, not the original, and doesn't fail draftChanged.",
+      "input": {
+        "decision": "device-edit",
+        "jobState": "scheduled"
+      },
+      "expect": {
+        "edit": "saved",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-edit-retry-waiting",
+      "doc": "#106: a Send Later whose first attempt failed before the server took it waits to retry, unclaimed, with nothing in flight: an edit is saved as for a scheduled one (its pin moves, the earlier attempt's reservation goes), its retry time and attempt count stay, and at that time the edit is what goes out.",
+      "input": {
+        "decision": "device-edit",
+        "jobState": "retryWaiting"
+      },
+      "expect": {
+        "edit": "saved",
+        "refusal": ""
+      }
+    },
+    {
+      "id": "device-edit-claimed",
+      "doc": "Once a claim took the send it can't be edited: the save is refused with that copy and nothing is written.",
+      "input": {
+        "decision": "device-edit",
+        "jobState": "claimed"
+      },
+      "expect": {
+        "edit": "refused",
+        "refusal": "This message is already sending, so it can't be changed."
+      }
+    },
+    {
+      "id": "device-edit-cancelled",
+      "doc": "A Send Later that was cancelled holds nothing: the save naming it is refused and nothing is written.",
+      "input": {
+        "decision": "device-edit",
+        "jobState": "cancelled"
+      },
+      "expect": {
+        "edit": "refused",
+        "refusal": "This message is no longer scheduled."
+      }
+    },
+    {
+      "id": "device-reschedule-scheduled",
+      "doc": "Change Time on a Send Later that is scheduled and unclaimed moves its due and run time to the new time; it sends then.",
+      "input": {
+        "decision": "device-reschedule",
+        "jobState": "scheduled"
+      },
+      "expect": {
+        "reschedule": "applied"
+      }
+    },
+    {
+      "id": "device-reschedule-retry-waiting",
+      "doc": "#110: a Send Later whose attempt failed before the server took it waits to retry, unclaimed, nothing in flight: Change Time takes it as it takes a scheduled one (the Node's JobChangeable is state scheduled). The new time replaces the backoff (due and run time both move there, so the retry doesn't happen at the old retry time); the attempt count stays, so a send that keeps failing still fails after MaxAttempts; the earlier attempt's reservation of the same content stays. At the new time it sends.",
+      "input": {
+        "decision": "device-reschedule",
+        "jobState": "retryWaiting"
+      },
+      "expect": {
+        "reschedule": "applied"
+      }
+    },
+    {
+      "id": "device-reschedule-retry-maybe-sent",
+      "doc": "#110: a Send Later waiting to retry whose content's send intent is past reserved (submitting, uncertain or sent) may have gone out: Change Time is rejected and the job is as it was, as an edit is refused as sending.",
+      "input": {
+        "decision": "device-reschedule",
+        "jobState": "retryMaybeSent"
+      },
+      "expect": {
+        "reschedule": "rejected"
+      }
+    },
+    {
+      "id": "device-reschedule-claimed",
+      "doc": "Once a claim took the send (running) it is sending: Change Time is rejected and the job is as it was.",
+      "input": {
+        "decision": "device-reschedule",
+        "jobState": "claimed"
+      },
+      "expect": {
+        "reschedule": "rejected"
+      }
+    }
+  ]
+}

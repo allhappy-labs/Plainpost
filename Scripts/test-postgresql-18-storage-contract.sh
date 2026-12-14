@@ -7,9 +7,12 @@ image='postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19
 command -v docker >/dev/null 2>&1 || { printf '%s\n' 'Docker is required for PostgreSQL storage contracts' >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { printf '%s\n' 'python3 is required for PostgreSQL storage contracts' >&2; exit 1; }
 
-workspace=$(mktemp -d /private/tmp/plainpost-pg18-storage-contract.XXXXXX)
+# /private/tmp on macOS, $TMPDIR or /tmp elsewhere (Linux workers).
+temporary_parent=/private/tmp
+[[ -d $temporary_parent ]] || temporary_parent=${TMPDIR:-/tmp}
+workspace=$(mktemp -d "${temporary_parent%/}/plainpost-pg18-storage-contract.XXXXXX")
 trap 'rm -rf -- "$workspace"' EXIT
-mkdir -p -- "$workspace/private" "$workspace/secrets"
+mkdir -p -- "$workspace/secrets"
 
 render() {
   local name=$1
@@ -18,10 +21,6 @@ render() {
 }
 
 render central -f "$root/Deploy/central/compose.dev.yml"
-render acceptance --profile acceptance-live -f "$root/Deploy/acceptance/compose.yaml"
-PLAINPOST_PRIVATE_ROOT="$workspace/private" \
-PLAINPOST_PRIVATE_NODE_IMAGE='registry.invalid/plainpost-private-node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
-  render private-transport -f "$root/Deploy/acceptance/compose.private-transport.yaml"
 PLAINPOST_TASK6_POSTGRES_PORT=55436 \
 PLAINPOST_TASK6_MINIO_PORT=59000 \
 PLAINPOST_TASK6_SECRET_DIR="$workspace/secrets" \
@@ -36,9 +35,7 @@ import sys
 workspace = pathlib.Path(sys.argv[1])
 expected = sys.argv[2]
 expected_services = {
-    "central": {"account-postgres", "deletion-journal-postgres"},
-    "acceptance": {"account-db", "deletion-journal-db"},
-    "private-transport": {"postgres", "postgres-node-one", "postgres-node-two"},
+    "central": {"central-postgres"},
     "storage": {"postgres"},
     "unraid": {"postgres"},
 }

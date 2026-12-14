@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostCore
 import PlainpostOperations
@@ -72,7 +73,6 @@ public struct OperationActivityRowModel: Equatable, Sendable, Identifiable {
     public let detail: String?
     public let providerID: String?
     public let modelID: String?
-    public let accountEmail: String?
     public let resultDetail: String?
     public let isPartialFailure: Bool
     public let isSmartInboxOrganization: Bool
@@ -92,7 +92,6 @@ public struct OperationActivityRowModel: Equatable, Sendable, Identifiable {
         detail: String?,
         providerID: String?,
         modelID: String?,
-        accountEmail: String?,
         resultDetail: String?,
         isPartialFailure: Bool = false,
         isSmartInboxOrganization: Bool = false,
@@ -111,7 +110,6 @@ public struct OperationActivityRowModel: Equatable, Sendable, Identifiable {
         self.detail = detail
         self.providerID = providerID
         self.modelID = modelID
-        self.accountEmail = accountEmail
         self.resultDetail = resultDetail
         self.isPartialFailure = isPartialFailure
         self.isSmartInboxOrganization = isSmartInboxOrganization
@@ -183,16 +181,13 @@ public struct OperationDiagnosticsSource: Sendable {
     public let page: @Sendable (
         Date, PlainpostDiagnosticsPageAnchor?, Int, Int
     ) throws -> PlainpostDiagnosticsJobPage
-    public let blockers: @Sendable () throws -> [PlainpostSyncBlocker]
 
     public init(
         page: @escaping @Sendable (
             Date, PlainpostDiagnosticsPageAnchor?, Int, Int
-        ) throws -> PlainpostDiagnosticsJobPage,
-        blockers: @escaping @Sendable () throws -> [PlainpostSyncBlocker]
+        ) throws -> PlainpostDiagnosticsJobPage
     ) {
         self.page = page
-        self.blockers = blockers
     }
 }
 
@@ -218,7 +213,6 @@ public final class AuditLogViewModel: ObservableObject {
 
     private let log: AuditLogHandling
     private let operationSource: OperationDiagnosticsSource?
-    private let accountEmails: @Sendable () throws -> [AccountID: String]
     private var operationPageAnchor: PlainpostDiagnosticsPageAnchor?
     private var operationLoadGeneration = 0
 
@@ -230,8 +224,7 @@ public final class AuditLogViewModel: ObservableObject {
         exportAuditLog: (() throws -> URL)? = nil,
         rows: [AuditLogRowModel] = [],
         operationRows: [OperationActivityRowModel] = [],
-        browserRegistrationStatus: BrowserNativeHostRegistrationStatus = BrowserNativeHostRegistrationStatus(),
-        accountEmails: @escaping @Sendable () throws -> [AccountID: String] = { [:] }
+        browserRegistrationStatus: BrowserNativeHostRegistrationStatus = BrowserNativeHostRegistrationStatus()
     ) {
         self.log = log
         self.exportAuditLog = exportAuditLog
@@ -243,8 +236,7 @@ public final class AuditLogViewModel: ObservableObject {
                     try jobs.diagnosticsJobPage(
                         now: now, anchor: anchor, offset: offset, limit: limit
                     )
-                },
-                blockers: { try jobs.smartInboxSyncBlockers() }
+                }
             )
         } else {
             self.operationSource = nil
@@ -253,7 +245,6 @@ public final class AuditLogViewModel: ObservableObject {
         self.rows = rows
         self.operationRows = operationRows
         self.browserRegistrationStatus = browserRegistrationStatus
-        self.accountEmails = accountEmails
     }
 
     public var browserRegistrationDiagnostic: BrowserNativeHostRegistrationDiagnostic {
@@ -274,7 +265,6 @@ public final class AuditLogViewModel: ObservableObject {
         let requestedAnchor = operationPageOffset == 0 ? nil : operationPageAnchor
         let requestedOffset = operationPageOffset
         let pageSize = Self.operationPageSize
-        let accountEmails = self.accountEmails
         isLoadingOperations = operationSource != nil
 
         do {
@@ -291,8 +281,7 @@ public final class AuditLogViewModel: ObservableObject {
                     now: Date(),
                     anchor: requestedAnchor,
                     offset: requestedOffset,
-                    pageSize: pageSize,
-                    accountEmails: accountEmails
+                    pageSize: pageSize
                 )
                 try Task.checkCancellation()
                 guard requestGeneration == operationLoadGeneration else { return }
@@ -362,7 +351,6 @@ public final class AuditLogViewModel: ObservableObject {
         let requestGeneration = operationLoadGeneration
         let requestedAnchor = freshAnchor ? nil : operationPageAnchor
         let pageSize = Self.operationPageSize
-        let accountEmails = self.accountEmails
         isLoadingOperations = true
 
         do {
@@ -371,8 +359,7 @@ public final class AuditLogViewModel: ObservableObject {
                 now: now,
                 anchor: requestedAnchor,
                 offset: offset,
-                pageSize: pageSize,
-                accountEmails: accountEmails
+                pageSize: pageSize
             )
             try Task.checkCancellation()
             guard requestGeneration == operationLoadGeneration else { return }
@@ -391,18 +378,10 @@ public final class AuditLogViewModel: ObservableObject {
         now: Date,
         anchor: PlainpostDiagnosticsPageAnchor?,
         offset: Int,
-        pageSize: Int,
-        accountEmails: @escaping @Sendable () throws -> [AccountID: String]
+        pageSize: Int
     ) async throws -> OperationActivityLoadSnapshot {
         try await Task.detached {
-            let page = try source.page(now, anchor, offset, pageSize)
-            let blockers = try source.blockers()
-            let emailByAccountID = try accountEmails()
-            return makeOperationActivityLoadSnapshot(
-                page: page,
-                blockers: blockers,
-                accountEmails: emailByAccountID
-            )
+            makeOperationActivityLoadSnapshot(page: try source.page(now, anchor, offset, pageSize))
         }.value
     }
 
@@ -442,7 +421,6 @@ public final class AuditLogViewModel: ObservableObject {
                     detail: "Smart Inbox",
                     providerID: "foundation",
                     modelID: "apple-foundation-system",
-                    accountEmail: nil,
                     resultDetail: nil,
                     current: 42,
                     total: 100,
@@ -454,16 +432,12 @@ public final class AuditLogViewModel: ObservableObject {
     }
 
     nonisolated private static func makeOperationActivityLoadSnapshot(
-        page: PlainpostDiagnosticsJobPage,
-        blockers: [PlainpostSyncBlocker],
-        accountEmails: [AccountID: String]
+        page: PlainpostDiagnosticsJobPage
     ) -> OperationActivityLoadSnapshot {
         OperationActivityLoadSnapshot(
             rows: (page.activeJobs + page.terminalJobs)
                 .filter { $0.pauseReason != "smart-inbox-follow-up" }
-                .map {
-                    activityRow($0, accountEmails: accountEmails, blockers: blockers)
-                },
+                .map(activityRow),
             anchor: page.anchor,
             offset: page.offset,
             totalTerminalCount: page.totalTerminalCount,
@@ -485,17 +459,9 @@ public final class AuditLogViewModel: ObservableObject {
         return "\(lowerBound)–\(upperBound) of \(page.totalTerminalCount)"
     }
 
-    nonisolated private static func activityRow(
-        _ job: PlainpostDurableJob,
-        accountEmails: [AccountID: String],
-        blockers: [PlainpostSyncBlocker]
-    ) -> OperationActivityRowModel {
+    nonisolated private static func activityRow(_ job: PlainpostDurableJob) -> OperationActivityRowModel {
         let aiInput = try? JSONDecoder().decode(
             PlainpostAIOperationInput.self,
-            from: Data(job.payloadJSON.utf8)
-        )
-        let syncInput = try? JSONDecoder().decode(
-            PlainpostInboxSyncInput.self,
             from: Data(job.payloadJSON.utf8)
         )
         return OperationActivityRowModel(
@@ -506,8 +472,7 @@ public final class AuditLogViewModel: ObservableObject {
             detail: job.progress?.label,
             providerID: aiInput?.providerID,
             modelID: aiInput?.diagnosticsModelID,
-            accountEmail: syncInput.flatMap { accountEmails[$0.accountID] },
-            resultDetail: resultDetail(for: job, aiInput: aiInput, blockers: blockers),
+            resultDetail: resultDetail(for: job, aiInput: aiInput),
             isPartialFailure: job.state == .completed
                 && job.errorCode == "SMART_INBOX_PARTIAL_FAILURE",
             isSmartInboxOrganization: job.kind == .aiOperation && aiInput?.operation == .recategorizeInbox,
@@ -525,8 +490,7 @@ public final class AuditLogViewModel: ObservableObject {
 
     nonisolated private static func resultDetail(
         for job: PlainpostDurableJob,
-        aiInput: PlainpostAIOperationInput?,
-        blockers: [PlainpostSyncBlocker]
+        aiInput: PlainpostAIOperationInput?
     ) -> String? {
         switch job.state {
         case .queued:
@@ -540,16 +504,11 @@ public final class AuditLogViewModel: ObservableObject {
             case "thread-question": return "Paused for a thread question"
             case "ai-draft": return "Paused for an AI draft"
             case "draft-rewrite": return "Paused for an AI draft rewrite"
-            case "mail-sync":
-                return syncBlockerDetail(
-                    prefix: "Waiting for mail sync",
-                    blockers: blockers
-                )
-            case "mail-sync-failed":
-                return syncBlockerDetail(
-                    prefix: "Waiting for successful mail sync",
-                    blockers: blockers
-                )
+            case "writing-style": return "Paused while learning your writing style"
+            case "auto-draft": return "Paused for an Auto Draft"
+            // Legacy pause reasons a job paused before the core ran mail may still carry.
+            case "mail-sync": return "Waiting for mail sync"
+            case "mail-sync-failed": return "Waiting for successful mail sync"
             case "credentials-unavailable": return "Waiting for Mail Keychain"
             case "user-requested": return "Paused by you"
             case "low-power": return "Paused in Low Power Mode"
@@ -565,19 +524,6 @@ public final class AuditLogViewModel: ObservableObject {
         case .cancelled:
             return "Cancelled"
         }
-    }
-
-    nonisolated private static func syncBlockerDetail(
-        prefix: String,
-        blockers: [PlainpostSyncBlocker]
-    ) -> String {
-        if blockers.count == 1, let blocker = blockers.first {
-            return "\(prefix) (\(blocker.accountEmail))"
-        }
-        if blockers.count > 1 {
-            return "\(prefix) (\(blockers.count) accounts)"
-        }
-        return prefix
     }
 
     nonisolated private static func safeErrorDetail(for job: PlainpostDurableJob) -> String? {
@@ -626,18 +572,14 @@ public final class AuditLogViewModel: ObservableObject {
             case .rewriteDraft: return "Rewriting draft"
             case .classifyMessage: return "Classifying message"
             case .recategorizeInbox: return "Organizing Smart Inbox"
-            case .rebuildIndex: return "Rebuilding semantic index"
+            case .learnWritingStyle: return "Learning your writing style"
+            case .autoDraft: return "Writing an Auto Draft"
             }
         }
         switch job.kind {
-        case .inboxSync: return "Syncing inbox"
-        case .historicalSync: return "Downloading mail history"
         case .approvedDelivery: return "Sending approved message"
         case .denySend: return "Updating approval"
-        case .mailboxFlag: return "Updating message status"
-        case .mailboxArchive: return "Archiving message"
         case .aiOperation: return "AI operation"
-        case .searchRebuild: return "Rebuilding semantic index"
         }
     }
 

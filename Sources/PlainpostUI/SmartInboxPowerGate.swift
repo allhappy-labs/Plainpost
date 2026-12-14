@@ -46,8 +46,12 @@ final class SmartInboxPowerGate: @unchecked Sendable {
         appliesLowPowerMode ? !isLowPowerModeEnabled() : true
     }
 
-    /// Emits `allowsWork` on every power-state change, on the posting thread.
-    var allowsWorkChanges: AnyPublisher<Bool, Never> { subject.eraseToAnyPublisher() }
+    /// Emits `allowsWork` on every power-state change, on the main thread: iOS posts the
+    /// change on a background queue, and a subscriber built on the main actor (the mail
+    /// maintenance view model) trapped running there.
+    var allowsWorkChanges: AnyPublisher<Bool, Never> {
+        subject.receive(on: DispatchQueue.main).eraseToAnyPublisher()
+    }
 
     func observe(onChange: @escaping @Sendable (_ allowsWork: Bool) -> Void) {
         let subscription = subject.sink(receiveValue: onChange)

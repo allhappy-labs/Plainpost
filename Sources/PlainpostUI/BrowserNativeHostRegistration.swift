@@ -2,6 +2,7 @@ import Dispatch
 import Foundation
 import PlainpostBrowserIntegration
 import OSLog
+import Combine
 
 public enum BrowserNativeHostRegistrationState: Equatable, Sendable {
     case notApplicable

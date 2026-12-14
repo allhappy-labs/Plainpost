@@ -1,0 +1,272 @@
+{
+  "kind": "classifier-v1.vectors",
+  "schemaVersion": 1,
+  "description": "AccountVerificationMessage.recognizes: the SMTP check message Plainpost sends itself, which import deletes instead of storing (IMAPSyncService.downloadMessage). Input: the raw header block, the decoded plain body and the account address. Captured from Swift's importer, which phase 4 deleted (P4-g); reader: Services/PlainpostGo/core/mail/classify/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "verification-exact",
+      "doc": "The message Plainpost sends to check SMTP is recognised.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-trailing-crlf",
+      "doc": "SMTP DATA's one trailing CRLF is dropped.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.\r\n",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-trailing-lf",
+      "doc": "One trailing LF is dropped.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.\n",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-two-line-endings",
+      "doc": "Only one line ending is dropped.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.\r\n\r\n",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-body-differs",
+      "doc": "Another body isn't ours.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-uppercase-message-id",
+      "doc": "The Message-ID compares case-insensitively.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <PLAINPOST-ACCOUNT-VERIFICATION-1B4E28BA-2D1F-4C3A-9F0E-6A7B8C9D0E1F@LOCAL.PLAINPOST>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-bad-uuid",
+      "doc": "The Message-ID must hold a UUID.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-not-a-uuid@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-uuid-without-hyphens",
+      "doc": "A UUID without hyphens isn't one.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba2d1f4c3a9f0e6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-other-domain",
+      "doc": "Another Message-ID domain isn't ours.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@example.test>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-from-other-account",
+      "doc": "From another address isn't this account's check.",
+      "input": {
+        "header": "From: <other@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-from-display-name",
+      "doc": "A display name and case around the address are fine.",
+      "input": {
+        "header": "From: Me <ME@Example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-from-bare",
+      "doc": "A bare From address.",
+      "input": {
+        "header": "From: me@example.test\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-account-case",
+      "doc": "The account address compares lowercased.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "Me@Example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-subject-differs",
+      "doc": "The subject must be exact.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-marker-missing",
+      "doc": "Without the marker header it isn't ours.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-marker-uppercase",
+      "doc": "The marker value compares case-insensitively.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: V1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-marker-other",
+      "doc": "Another marker version isn't ours.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v2\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-no-message-id",
+      "doc": "No Message-ID: not ours.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": false
+      }
+    },
+    {
+      "id": "verification-folded-subject",
+      "doc": "A folded subject joins with one space.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account\r\n verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-header-name-case",
+      "doc": "Header names fold case.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSUBJECT: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nx-plainpost-account-verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-first-field-wins",
+      "doc": "The first Message-ID field is read.",
+      "input": {
+        "header": "From: <me@example.test>\r\nTo: <me@example.test>\r\nSubject: Plainpost account verification\r\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\r\nX-Plainpost-Account-Verification: v1\r\nContent-Type: text/plain; charset=utf-8\r\nMessage-ID: <other@example.test>\r\n\r\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    },
+    {
+      "id": "verification-lf-header",
+      "doc": "LF-only header lines.",
+      "input": {
+        "header": "From: <me@example.test>\nTo: <me@example.test>\nSubject: Plainpost account verification\nMessage-ID: <plainpost-account-verification-1b4e28ba-2d1f-4c3a-9f0e-6a7b8c9d0e1f@local.plainpost>\nX-Plainpost-Account-Verification: v1\nContent-Type: text/plain; charset=utf-8\n\n",
+        "body": "Testing local SMTP credentials.",
+        "accountEmail": "me@example.test"
+      },
+      "expect": {
+        "recognized": true
+      }
+    }
+  ]
+}

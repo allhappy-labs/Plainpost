@@ -1,0 +1,220 @@
+{
+  "kind": "message-identity-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The Node mirror's local message ID and row mailbox (NodeMailMirrorMapping.computedMessageID and preferred): the canonical ID when the Message-ID isn't blank, else the local ID of the lowest membership (path UTF-8 bytes, UIDVALIDITY, UID); the row's path is the first INBOX (any case), else the lowest. Captured from Swift; readers: Tests/PlainpostNodeMailModeTests/NodeMirrorIdentityVectorTests.swift (macOS only), Services/PlainpostGo/core/mail/identity/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "mirror-message-id",
+      "doc": "A Node message with a Message-ID takes the canonical ID.",
+      "input": {
+        "accountID": "acc-1",
+        "rfcMessageID": "<m1@example.test>",
+        "memberships": [
+          {
+            "mailboxPath": "INBOX",
+            "uidValidity": 7,
+            "uid": 1
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "INBOX",
+        "messageID": "msg_rfc_3208df355b8ee2edc3187a39ee7d3390f557b860abaef42f30998db1acde792b"
+      }
+    },
+    {
+      "id": "mirror-message-id-uppercase",
+      "doc": "The same canonical ID as direct sync, whatever the case.",
+      "input": {
+        "accountID": "acc-1",
+        "rfcMessageID": "<M1@Example.TEST>",
+        "memberships": [
+          {
+            "mailboxPath": "Archive",
+            "uidValidity": 2,
+            "uid": 9
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "Archive",
+        "messageID": "msg_rfc_3208df355b8ee2edc3187a39ee7d3390f557b860abaef42f30998db1acde792b"
+      }
+    },
+    {
+      "id": "mirror-blank-message-id",
+      "doc": "A blank Message-ID is no Message-ID: the lowest membership's local ID.",
+      "input": {
+        "accountID": "acc-1",
+        "rfcMessageID": "  ",
+        "memberships": [
+          {
+            "mailboxPath": "INBOX",
+            "uidValidity": 7,
+            "uid": 5
+          },
+          {
+            "mailboxPath": "Archive",
+            "uidValidity": 2,
+            "uid": 9
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "INBOX",
+        "messageID": "msg_acc_1_archive_2_9"
+      }
+    },
+    {
+      "id": "mirror-no-message-id-lowest-path",
+      "doc": "Lowest by path bytes: uppercase before lowercase, Archive before INBOX.",
+      "input": {
+        "accountID": "acc-1",
+        "memberships": [
+          {
+            "mailboxPath": "INBOX",
+            "uidValidity": 7,
+            "uid": 5
+          },
+          {
+            "mailboxPath": "Archive",
+            "uidValidity": 2,
+            "uid": 9
+          },
+          {
+            "mailboxPath": "archive",
+            "uidValidity": 1,
+            "uid": 1
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "INBOX",
+        "messageID": "msg_acc_1_archive_2_9"
+      }
+    },
+    {
+      "id": "mirror-lowest-uidvalidity",
+      "doc": "Same path: lowest UIDVALIDITY, then UID.",
+      "input": {
+        "accountID": "acc-1",
+        "memberships": [
+          {
+            "mailboxPath": "INBOX",
+            "uidValidity": 9,
+            "uid": 1
+          },
+          {
+            "mailboxPath": "INBOX",
+            "uidValidity": 7,
+            "uid": 8
+          },
+          {
+            "mailboxPath": "INBOX",
+            "uidValidity": 7,
+            "uid": 3
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "INBOX",
+        "messageID": "msg_acc_1_inbox_7_3"
+      }
+    },
+    {
+      "id": "mirror-unicode-path-bytes",
+      "doc": "Paths compare by UTF-8 bytes: ASCII before é.",
+      "input": {
+        "accountID": "acc-1",
+        "memberships": [
+          {
+            "mailboxPath": "é",
+            "uidValidity": 1,
+            "uid": 1
+          },
+          {
+            "mailboxPath": "z",
+            "uidValidity": 1,
+            "uid": 1
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "z",
+        "messageID": "msg_acc_1_z_1_1"
+      }
+    },
+    {
+      "id": "mirror-preferred-inbox-any-case",
+      "doc": "The row shows INBOX in any case, before a lower path.",
+      "input": {
+        "accountID": "acc-1",
+        "memberships": [
+          {
+            "mailboxPath": "Archive",
+            "uidValidity": 1,
+            "uid": 1
+          },
+          {
+            "mailboxPath": "inbox",
+            "uidValidity": 7,
+            "uid": 2
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "inbox",
+        "messageID": "msg_acc_1_archive_1_1"
+      }
+    },
+    {
+      "id": "mirror-preferred-first-inbox",
+      "doc": "Two INBOX spellings: the first listed.",
+      "input": {
+        "accountID": "acc-1",
+        "memberships": [
+          {
+            "mailboxPath": "Inbox",
+            "uidValidity": 7,
+            "uid": 2
+          },
+          {
+            "mailboxPath": "INBOX",
+            "uidValidity": 7,
+            "uid": 1
+          }
+        ]
+      },
+      "expect": {
+        "mailboxPath": "Inbox",
+        "messageID": "msg_acc_1_inbox_7_1"
+      }
+    },
+    {
+      "id": "mirror-no-memberships",
+      "doc": "No Message-ID and no membership: no ID, no path.",
+      "input": {
+        "accountID": "acc-1",
+        "memberships": []
+      },
+      "expect": {
+        "mailboxPath": null,
+        "messageID": null
+      }
+    },
+    {
+      "id": "mirror-no-memberships-message-id",
+      "doc": "A Message-ID without memberships still has its ID.",
+      "input": {
+        "accountID": "acc-1",
+        "rfcMessageID": "<m2@example.test>",
+        "memberships": []
+      },
+      "expect": {
+        "mailboxPath": null,
+        "messageID": "msg_rfc_25bc40e01d9fd303b7e1a8d9d1eaab7b1f0713fe3c9f3eea7ac3e38f74f5bb8d"
+      }
+    }
+  ]
+}

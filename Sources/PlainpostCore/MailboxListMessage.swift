@@ -21,6 +21,9 @@ public struct MailboxListMessage: Equatable, Sendable, Identifiable {
     public let sentAt: Date?
     /// The account whose mailbox holds the message, when the query knows it.
     public let accountID: AccountID?
+    /// When a reminder on this conversation came back, while it's unseen. Only an Inbox split's
+    /// list says so; it puts the row on top of Important with a "Reminder" chip.
+    public var returnedReminderAt: Date?
 
     public init(
         id: MessageID,
@@ -39,9 +42,11 @@ public struct MailboxListMessage: Equatable, Sendable, Identifiable {
         isDeleted: Bool = false,
         sentAt: Date? = nil,
         accountID: AccountID? = nil,
-        isFlagged: Bool = false
+        isFlagged: Bool = false,
+        returnedReminderAt: Date? = nil
     ) {
         self.isFlagged = isFlagged
+        self.returnedReminderAt = returnedReminderAt
         self.id = id
         self.threadID = threadID
         self.from = from
@@ -61,22 +66,11 @@ public struct MailboxListMessage: Equatable, Sendable, Identifiable {
     }
 }
 
-/// Exact unread conversation totals for a mailbox, computed without loading message bodies.
+/// Exact unread conversation total for a mailbox, computed without loading message bodies.
 public struct MailboxUnreadConversationCounts: Equatable, Sendable {
     public let total: Int
-    public let personal: Int
-    public let notifications: Int
-    public let newsletters: Int
 
-    public init(
-        total: Int,
-        personal: Int,
-        notifications: Int,
-        newsletters: Int
-    ) {
+    public init(total: Int) {
         self.total = total
-        self.personal = personal
-        self.notifications = notifications
-        self.newsletters = newsletters
     }
 }

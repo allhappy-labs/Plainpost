@@ -1,4 +1,5 @@
 import Foundation
+import PlainpostCore
 
 public struct AIStructuredProperty: Equatable, Sendable {
     public let name: String
@@ -54,9 +55,15 @@ public indirect enum AIStructuredSchema: Equatable, Sendable {
 public struct AIStructuredGenerationRequest: Sendable {
     public let prompt: String
     public let schema: AIStructuredSchema
-    public init(prompt: String, schema: AIStructuredSchema) {
+    /// Which feature asks, and for which account and agent run: what the gateway's usage record carries.
+    public let context: ModelCallContext
+    public init(prompt: String, schema: AIStructuredSchema, context: ModelCallContext = .none) {
         self.prompt = prompt
         self.schema = schema
+        self.context = context
+    }
+    public init(prompt: String, schema: AIStructuredSchema, feature: ModelFeature, accountID: AccountID? = nil, runID: String? = nil) {
+        self.init(prompt: prompt, schema: schema, context: ModelCallContext(feature: feature, accountID: accountID, runID: runID))
     }
 }
 
@@ -80,7 +87,7 @@ public extension AIProvider {
         Respond with only a JSON object that matches this JSON Schema. No prose, no code fences.
         \(request.schema.jsonSchemaText)
         """
-        let response = try await generate(AIGenerationRequest(prompt: prompt))
+        let response = try await generate(AIGenerationRequest(prompt: prompt, context: request.context))
         guard let json = AIJSONExtraction.firstObject(in: response.text) else {
             throw AIProviderError.unavailable
         }

@@ -26,22 +26,7 @@ public struct GoogleOAuthDesktopClient: Equatable, Sendable, CustomStringConvert
     /// Plainpost.app. A missing, empty or unexpanded build-setting value
     /// yields `nil`, which makes Google OAuth accounts `oauthNotConfigured`.
     public static func resolve(from bundle: Bundle) -> GoogleOAuthDesktopClient? {
-        if let client = client(in: bundle.infoDictionary) {
-            return client
-        }
-        let helpers = bundle.bundleURL.deletingLastPathComponent()
-        let library = helpers.deletingLastPathComponent()
-        let contents = library.deletingLastPathComponent()
-        let container = contents.deletingLastPathComponent()
-        guard bundle.bundleURL.pathExtension == "app",
-              helpers.lastPathComponent == "Helpers",
-              library.lastPathComponent == "Library",
-              contents.lastPathComponent == "Contents",
-              container.pathExtension == "app",
-              let data = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
-              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return nil }
-        return client(in: info)
+        PackagedAppInfo.dictionaries(for: bundle).lazy.compactMap { client(in: $0) }.first
     }
 
     public var description: String {
@@ -109,23 +94,73 @@ public struct GoogleOAuthPublicClient: Equatable, Sendable, CustomStringConverti
     }
 }
 
-/// The HTTP seam for Google's token and Gmail profile endpoints. Tests inject a
-/// fake; nothing in the test suite reaches Google.
-public protocol GoogleOAuthHTTP: Sendable {
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
-}
+/// The Google scopes Plainpost asks for, sorted (Protocol/oauth-v1). The full mail scope IMAP and SMTP
+/// need, and the two narrow calendar scopes the account's calendar runs on (the Node's own Google
+/// Calendar asks for the same two; never `auth/calendar`). One set for the Mac and the iPhone, the
+/// consent (`GoogleOAuthConsent`: `GmailOAuthAuthorizer`, `IOSMailOAuthSession`) and the token client; the Go twin is
+/// `gmailCredentialScopes` in `Services/PlainpostGo/core/provider/oauth.go`.
+public enum GoogleOAuthScopes {
+    public static let mail = "https://mail.google.com/"
+    public static let calendarList = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+    public static let calendarEvents = "https://www.googleapis.com/auth/calendar.events"
+    /// The two calendar scopes, sorted: the account's calendar needs both.
+    public static let calendar = [calendarList, calendarEvents]
+    /// Every scope a Google account's grant may hold, sorted.
+    public static let all = [mail, calendarList, calendarEvents]
 
-public struct URLSessionGoogleOAuthHTTP: GoogleOAuthHTTP {
-    private let session: URLSession
-
-    public init(session: URLSession = .shared) {
-        self.session = session
+    /// The scopes a token answer granted, as kept: the known ones it names, sorted and unique. An
+    /// answer that names none was accepted as the mail grant it was asked for, so it keeps the mail
+    /// scope alone (calendar unproven). Scopes are compared whole and case-sensitively.
+    public static func granted(_ named: [String]) -> [String] {
+        guard !named.isEmpty else { return [mail] }
+        return all.filter(named.contains)
     }
 
-    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw GoogleOAuthError.invalidResponse }
-        return (data, http)
+    /// Whether `scopes` hold both calendar scopes. Mail never depends on it (granted-scopes-v1).
+    public static func grantsCalendar(_ scopes: [String]) -> Bool {
+        calendar.allSatisfy(scopes.contains)
+    }
+}
+
+/// Which Google consent page the apps open (decision 15, Protocol/oauth-v1 scopes-v1). The device's own mail grant
+/// (`newSignIn`, `signInAgain`), the device's Google Calendar grant (`calendar`, SPEC-H 8.1) and, apart from them, the
+/// Sync Node's mail grant (`nodeMail`).
+public enum GoogleOAuthConsent: String, Sendable, CaseIterable {
+    /// A new Google sign-in asks for mail and calendar together; Google's granular consent lets the user untick
+    /// calendar, and the token answer says what was granted.
+    case newSignIn = "new-sign-in"
+    /// "Sign in again": the mail scope with `include_granted_scopes`, so the new grant keeps every scope the account
+    /// still had (its calendar included), without asking for calendar anew.
+    case signInAgain = "sign-in-again"
+    /// Moving a Gmail account to the Sync Node, with the Node's own client: mail only (the Node's Google Calendar keeps
+    /// its grant apart).
+    case nodeMail = "node-mail"
+    /// "Connect Google Calendar" (SPEC-H 8.1: Gmail mail signs in with an app password, Google sign-in is for Calendar
+    /// only): the two calendar scopes alone, without `include_granted_scopes`, for any Google account whatever its
+    /// mail signs in with. The grant is the calendar's own; the core redeems the code and keeps it.
+    case calendar = "calendar"
+
+    /// The scopes the consent asks for, sorted.
+    public var scopes: [String] {
+        switch self {
+        case .newSignIn: GoogleOAuthScopes.all
+        case .calendar: GoogleOAuthScopes.calendar
+        case .signInAgain, .nodeMail: [GoogleOAuthScopes.mail]
+        }
+    }
+
+    /// Whether the consent sets `include_granted_scopes=true`.
+    public var includeGrantedScopes: Bool {
+        switch self {
+        case .signInAgain: true
+        case .newSignIn, .nodeMail, .calendar: false
+        }
+    }
+
+    /// The consent page's `scope` (space-separated) and, when set, `include_granted_scopes`.
+    public var queryItems: [URLQueryItem] {
+        [URLQueryItem(name: "scope", value: scopes.joined(separator: " "))]
+            + (includeGrantedScopes ? [URLQueryItem(name: "include_granted_scopes", value: "true")] : [])
     }
 }
 
@@ -137,21 +172,27 @@ public struct GoogleTokenGrant: Equatable, Sendable, CustomStringConvertible, Cu
     public let accessToken: String
     public let refreshToken: String
     public let expiresAt: Date
+    /// The scopes Google granted, from the token answer (`GoogleOAuthScopes.granted`): never assumed,
+    /// so a grant whose calendar the user unticked keeps mail and leaves calendar not granted.
+    public let grantedScopes: [String]
 
-    public init(accessToken: String, refreshToken: String, expiresAt: Date) {
+    public init(accessToken: String, refreshToken: String, expiresAt: Date, grantedScopes: [String] = [GoogleOAuthScopes.mail]) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiresAt = expiresAt
+        self.grantedScopes = grantedScopes
     }
 
+    public var grantsCalendar: Bool { GoogleOAuthScopes.grantsCalendar(grantedScopes) }
+
     public var description: String {
-        "GoogleTokenGrant(expiresAt: \(expiresAt), accessToken: <redacted>, refreshToken: <redacted>)"
+        "GoogleTokenGrant(expiresAt: \(expiresAt), scopes: \(grantedScopes), accessToken: <redacted>, refreshToken: <redacted>)"
     }
 
     public var debugDescription: String { description }
 
     public var customMirror: Mirror {
-        Mirror(self, children: ["expiresAt": expiresAt, "tokens": "<redacted>"], displayStyle: .struct)
+        Mirror(self, children: ["expiresAt": expiresAt, "grantedScopes": grantedScopes, "tokens": "<redacted>"], displayStyle: .struct)
     }
 }
 
@@ -162,12 +203,18 @@ public struct GoogleAccessToken: Equatable, Sendable, CustomStringConvertible, C
     public let expiresAt: Date
     /// Present only when Google rotated the refresh token.
     public let rotatedRefreshToken: String?
+    /// The scopes the refreshed token carries (`GoogleOAuthScopes.granted`). The refresh names no
+    /// scope, so the token keeps the whole grant: mail and, once allowed, calendar.
+    public let grantedScopes: [String]
 
-    public init(value: String, expiresAt: Date, rotatedRefreshToken: String?) {
+    public init(value: String, expiresAt: Date, rotatedRefreshToken: String?, grantedScopes: [String] = [GoogleOAuthScopes.mail]) {
         self.value = value
         self.expiresAt = expiresAt
         self.rotatedRefreshToken = rotatedRefreshToken
+        self.grantedScopes = grantedScopes
     }
+
+    public var grantsCalendar: Bool { GoogleOAuthScopes.grantsCalendar(grantedScopes) }
 
     public var description: String {
         "GoogleAccessToken(expiresAt: \(expiresAt), rotated: \(rotatedRefreshToken != nil), value: <redacted>)"
@@ -197,11 +244,14 @@ public enum GoogleOAuthError: Error, Equatable, Sendable {
     case unavailable
 }
 
+/// Google's token and Gmail profile calls, in the Go mail core (`ProviderTransport`: the Mac
+/// service's and the iPhone's writer core, and for setup's exchange and profile the Mac app's
+/// reader core). What the answer means for the app stays here: a refresh token is required at
+/// exchange, a grant that names its scopes must include Gmail's, and the profile's address is
+/// lower-cased. Failures come back as today's `GoogleOAuthError`s
+/// (`ProviderFailureAdapter.googleOAuthError`, Protocol/provider-failure-v1).
 public struct GoogleOAuthTokenClient: Sendable {
-    static let tokenEndpoint = URL(string: "https://oauth2.googleapis.com/token")!
-    static let profileEndpoint = URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/profile")!
     static let maximumTokenBytes = 16 * 1024
-    static let maximumResponseBytes = 64 * 1024
 
     private enum Client: Sendable {
         case desktop(GoogleOAuthDesktopClient)
@@ -220,19 +270,16 @@ public struct GoogleOAuthTokenClient: Sendable {
     }
 
     private let client: Client
-    private let http: any GoogleOAuthHTTP
-    private let now: @Sendable () -> Date
+    private let transport: any ProviderTransport
 
-    public init(client: GoogleOAuthDesktopClient, http: any GoogleOAuthHTTP, now: @escaping @Sendable () -> Date = { Date() }) {
+    public init(client: GoogleOAuthDesktopClient, transport: any ProviderTransport) {
         self.client = .desktop(client)
-        self.http = http
-        self.now = now
+        self.transport = transport
     }
 
-    public init(client: GoogleOAuthPublicClient, http: any GoogleOAuthHTTP, now: @escaping @Sendable () -> Date = { Date() }) {
+    public init(client: GoogleOAuthPublicClient, transport: any ProviderTransport) {
         self.client = .ios(client)
-        self.http = http
-        self.now = now
+        self.transport = transport
     }
 
     /// Exchanges an authorization code. Requires a refresh token and rejects
@@ -246,189 +293,85 @@ public struct GoogleOAuthTokenClient: Sendable {
         if case .ios(let publicClient) = client, code.redirectURI != publicClient.redirectURI {
             throw GoogleOAuthError.invalidResponse
         }
-        var form = [
-            ("client_id", client.clientID),
-            ("code", code.code),
-            ("code_verifier", code.verifier),
-            ("grant_type", "authorization_code"),
-            ("redirect_uri", code.redirectURI),
-        ]
-        if let secret = client.clientSecret { form.append(("client_secret", secret)) }
-        let response = try await token(form: form)
-        guard let refreshToken = response.refreshToken, Self.isFramable(refreshToken) else {
+        let tokens = try await call(.exchange) {
+            try await transport.oauthExchange(ProviderOAuthExchange(
+                issuer: .google, code: code.code, verifier: code.verifier, redirectURI: code.redirectURI,
+                // No scope: the code carries the consented one (Protocol/oauth-v1, scopes-v1).
+                clientID: client.clientID, clientSecret: client.clientSecret
+            ))
+        }
+        guard let refreshToken = tokens.refreshToken, Self.isFramable(refreshToken) else {
             throw GoogleOAuthError.invalidResponse
         }
-        if let scope = response.scope, !Self.includesMailScope(scope) {
-            throw GoogleOAuthError.scopeMissing
-        }
+        try Self.requireMailScope(tokens.scopes)
         return GoogleTokenGrant(
-            accessToken: response.accessToken,
-            refreshToken: refreshToken,
-            expiresAt: now().addingTimeInterval(response.expiresIn)
-        )
+            accessToken: tokens.accessToken, refreshToken: refreshToken, expiresAt: tokens.expiresAt,
+            grantedScopes: GoogleOAuthScopes.granted(tokens.scopes))
     }
 
     /// Refreshes an access token. HTTP 400 `{"error":"invalid_grant"}` → `.invalidGrant`.
     public func refresh(refreshToken: String) async throws -> GoogleAccessToken {
         guard Self.isFramable(refreshToken) else { throw GoogleOAuthError.invalidGrant }
-        var form = [
-            ("client_id", client.clientID),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refreshToken),
-        ]
-        if let secret = client.clientSecret { form.append(("client_secret", secret)) }
-        let response = try await token(form: form)
-        if let scope = response.scope, !Self.includesMailScope(scope) {
-            throw GoogleOAuthError.scopeMissing
+        let tokens = try await call(.refresh) {
+            try await transport.oauthRefresh(ProviderOAuthRefresh(
+                issuer: .google, refreshToken: refreshToken, clientID: client.clientID,
+                // No scope, so the token keeps the whole grant: mail and, once allowed, calendar
+                // (scopes-v1 appScopes, credential-v1).
+                clientSecret: client.clientSecret
+            ))
         }
-        let rotated = response.refreshToken.flatMap { $0 == refreshToken ? nil : $0 }
+        try Self.requireMailScope(tokens.scopes)
+        let rotated = tokens.refreshToken.flatMap { $0 == refreshToken ? nil : $0 }
         if let rotated, !Self.isFramable(rotated) { throw GoogleOAuthError.invalidResponse }
         return GoogleAccessToken(
-            value: response.accessToken,
-            expiresAt: now().addingTimeInterval(response.expiresIn),
-            rotatedRefreshToken: rotated
-        )
+            value: tokens.accessToken, expiresAt: tokens.expiresAt, rotatedRefreshToken: rotated,
+            grantedScopes: GoogleOAuthScopes.granted(tokens.scopes))
     }
 
     /// Reads the Gmail profile with the access token and returns its
     /// lower-cased `emailAddress`: the identity Google actually granted.
     public func verifiedIdentity(accessToken: String) async throws -> String {
         guard Self.isFramable(accessToken) else { throw GoogleOAuthError.invalidGrant }
-        var request = URLRequest(url: Self.profileEndpoint)
-        request.httpMethod = "GET"
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await send(request)
-        switch response.statusCode {
-        case 200:
-            break
-        case 401:
-            throw GoogleOAuthError.invalidGrant
-        case 403:
-            throw Self.gmailProfileForbidden(data)
-        case 408, 429, 500...599:
-            throw GoogleOAuthError.unavailable
-        default:
-            throw GoogleOAuthError.invalidResponse
-        }
-        guard let profile = try? JSONDecoder().decode(GmailProfile.self, from: data) else {
-            throw GoogleOAuthError.invalidResponse
-        }
-        let identity = profile.emailAddress.lowercased()
+        let address = try await call(.profile) { try await transport.googleProfile(accessToken: accessToken) }
+        let identity = address.lowercased()
         guard !identity.isEmpty, identity.utf8.count <= 320, identity.contains("@"),
               !identity.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control })
         else { throw GoogleOAuthError.invalidResponse }
         return identity
     }
 
+    /// The full mail scope IMAP and SMTP need, on the Mac and the iPhone, Direct and Node alike
+    /// (Protocol/oauth-v1, scopes-v1). Every Google scope is in `GoogleOAuthScopes`.
+    public static let mailScope = GoogleOAuthScopes.mail
+
     static func includesMailScope(_ scope: String) -> Bool {
-        scope.split(separator: " ").contains { $0 == "https://mail.google.com/" }
+        scope.split(separator: " ").contains { $0 == mailScope }
     }
 
-    private func token(form: [(String, String)]) async throws -> TokenResponse {
-        var request = URLRequest(url: Self.tokenEndpoint)
-        request.httpMethod = "POST"
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = Data(form.map { "\(Self.formEncode($0.0))=\(Self.formEncode($0.1))" }.joined(separator: "&").utf8)
-        let (data, response) = try await send(request)
-        switch response.statusCode {
-        case 200:
-            break
-        case 400, 401:
-            // Only the OAuth error code is read; descriptions are never surfaced.
-            let error = (try? JSONDecoder().decode(TokenErrorResponse.self, from: data))?.error
-            switch error {
-            case "invalid_grant": throw GoogleOAuthError.invalidGrant
-            case "invalid_client", "unauthorized_client": throw GoogleOAuthError.notConfigured
-            case "invalid_scope": throw GoogleOAuthError.scopeMissing
-            default: throw GoogleOAuthError.invalidResponse
-            }
-        case 408, 429, 500...599:
-            throw GoogleOAuthError.unavailable
-        default:
-            throw GoogleOAuthError.invalidResponse
-        }
-        guard let decoded = try? JSONDecoder().decode(TokenResponse.self, from: data),
-              Self.isFramable(decoded.accessToken),
-              decoded.expiresIn > 0, decoded.expiresIn <= 86_400
-        else { throw GoogleOAuthError.invalidResponse }
-        if let tokenType = decoded.tokenType, tokenType.caseInsensitiveCompare("Bearer") != .orderedSame {
-            throw GoogleOAuthError.invalidResponse
-        }
-        return decoded
+    /// A grant that names its scopes must name Gmail's; one that names none is what was asked for.
+    private static func requireMailScope(_ scopes: [String]) throws {
+        guard !scopes.isEmpty else { return }
+        guard scopes.contains(mailScope) else { throw GoogleOAuthError.scopeMissing }
     }
 
-    /// Gmail uses HTTP 403 for missing scopes, disabled APIs, quota, and
-    /// Workspace policy. Read only documented machine reasons; never surface
-    /// Google's free-form response text or token-bearing request details.
-    private static func gmailProfileForbidden(_ data: Data) -> GoogleOAuthError {
-        guard data.count <= maximumResponseBytes,
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let error = root["error"] as? [String: Any]
-        else { return .gmailAccessDenied }
-        let legacy = (error["errors"] as? [[String: Any]] ?? []).compactMap { $0["reason"] as? String }
-        let details = (error["details"] as? [[String: Any]] ?? []).compactMap { $0["reason"] as? String }
-        let reasons = Set(legacy + details)
-        if !reasons.isDisjoint(with: ["accessNotConfigured", "SERVICE_DISABLED"]) {
-            return .gmailAPIUnavailable
-        }
-        if reasons.contains("insufficientPermissions") { return .scopeMissing }
-        if !reasons.isDisjoint(with: ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]) {
-            return .unavailable
-        }
-        return .gmailAccessDenied
-    }
-
-    private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let result: (Data, HTTPURLResponse)
+    /// One core call, its `ProviderFailure` read as today's error.
+    private func call<T: Sendable>(
+        _ kind: ProviderFailureAdapter.OAuthCall, _ body: () async throws -> T
+    ) async throws -> T {
         do {
-            result = try await http.send(request)
-        } catch let error as GoogleOAuthError {
-            throw error
+            return try await body()
+        } catch let failure as ProviderFailure {
+            throw ProviderFailureAdapter.googleOAuthError(failure, call: kind)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            // The core itself failed (not Google's answer): try again later.
             throw GoogleOAuthError.unavailable
         }
-        guard result.0.count <= Self.maximumResponseBytes else { throw GoogleOAuthError.invalidResponse }
-        return result
     }
 
     static func isFramable(_ value: String) -> Bool {
         !value.isEmpty && value.utf8.count <= maximumTokenBytes
             && !value.unicodeScalars.contains { $0.properties.isWhitespace || $0.properties.generalCategory == .control }
-    }
-
-    private static func formEncode(_ value: String) -> String {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-    }
-
-    private struct TokenResponse: Decodable {
-        let accessToken: String
-        let expiresIn: TimeInterval
-        let refreshToken: String?
-        let scope: String?
-        let tokenType: String?
-
-        enum CodingKeys: String, CodingKey {
-            case accessToken = "access_token"
-            case expiresIn = "expires_in"
-            case refreshToken = "refresh_token"
-            case scope
-            case tokenType = "token_type"
-        }
-    }
-
-    private struct TokenErrorResponse: Decodable {
-        let error: String
-    }
-
-    private struct GmailProfile: Decodable {
-        let emailAddress: String
     }
 }

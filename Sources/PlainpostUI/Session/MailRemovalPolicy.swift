@@ -17,13 +17,13 @@ enum MailRemovalPolicy {
 
     static func title(for action: InboxMailAction) -> String {
         switch action {
-        case .archive: "Archive"
+        case .archive: "Done"
         case .deletePermanently: "Delete Permanently"
         default: "Delete"
         }
     }
 
     static func systemImage(for action: InboxMailAction) -> String {
-        action == .archive ? "archivebox" : "trash"
+        action == .archive ? "checkmark" : "trash"
     }
 }

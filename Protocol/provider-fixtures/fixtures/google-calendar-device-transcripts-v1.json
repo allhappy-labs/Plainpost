@@ -1,0 +1,1841 @@
+{
+  "kind": "provider-fixtures.vectors",
+  "schemaVersion": 1,
+  "description": "The device's Google Calendar path (P7-g1, revised by SPEC-H 8.1): a Direct Gmail account's calendar runs on its own Google Calendar grant (a calendar-only Google sign-in, google-calendar-refresh-token), apart from the mail credential whatever the mail signs in with (an app password or Google), through core/engine/calendar.GoogleTokenSource, which asks the account engine's calendar refresher (accounts.Engine.GoogleCalendarAccessToken) and never refreshes or persists on its own. A connection set up before SPEC-H 8.1 adopts the mail grant once (the migration); a new setup never does. Each case registers one account (auth; its Google grants in a synthetic vault) and runs steps: a setup on the calendar grant (setup.ModeExistingGrant), a new grant's install (the calendar consent's code), a connection's calendar calls, and the mail sync's sign-in, against a transport serving the recorded HTTP exchanges in order; every request must be the recorded one. Expects pin each step's outcome and access problem (needsCalendarAccess, signInAgain), the token requests made, the account's (mail's) state, and the stored mail and calendar refresh tokens. Recorded from the fakes in core/engine/calendar/transcript_scenarios_test.go (PLAINPOST_VECTOR_CAPTURE=1); tokens and the client ID are {{placeholders}}. Reader: TestVectorGoogleCalendarDeviceTranscripts (core/engine/calendar). Go only.",
+  "source": "go",
+  "cases": [
+    {
+      "id": "device-existing-grant-setup",
+      "doc": "Setup on the calendar grant the account holds (setup.ModeExistingGrant; SPEC-H 8.1: the calendar's own Google sign-in, here an app-password Gmail account's): one refresh of the calendar grant as the build's client (no client secret, no authorization code), then the calendar list with that token. The connection stores a credential naming the grant, with no token in it, so a disconnect has nothing to revoke.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "setup"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ],
+            "address": "me@example.com",
+            "credential": "{\"grant\":\"account\"}"
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-existing-grant-setup-then-sync-shares-the-token",
+      "doc": "After setup, the connection's calendar calls use the same access token: no second refresh.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "setup"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ],
+            "address": "me@example.com",
+            "credential": "{\"grant\":\"account\"}"
+          },
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-setup-without-a-calendar-grant",
+      "doc": "An app-password Gmail account with no calendar grant: setup fails access_not_granted (needsCalendarAccess) before any request; the app asks Google next (Connect Google Calendar).",
+      "input": {
+        "auth": "password",
+        "steps": [
+          {
+            "op": "setup"
+          }
+        ],
+        "exchanges": []
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "needsCalendarAccess",
+            "setupCode": "access_not_granted",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 0,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": ""
+      }
+    },
+    {
+      "id": "device-setup-never-adopts-the-mail-grant",
+      "doc": "A new setup for an account whose mail signs in with Google (its grant holding the calendar scopes from before SPEC-H 8.1) never runs on the mail grant: access_not_granted before any request, and the mail grant is left alone. Only a connection set up before adopts it (the migration).",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail"
+        ],
+        "steps": [
+          {
+            "op": "setup"
+          }
+        ],
+        "exchanges": []
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "needsCalendarAccess",
+            "setupCode": "access_not_granted",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 0,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": ""
+      }
+    },
+    {
+      "id": "device-install-calendar-grant",
+      "doc": "Connect Google Calendar: the calendar-only consent's code is redeemed once as the build's client; Google granted both calendar scopes, and the new token's primary calendar is the mail account's address (the check before anything is kept), so the refresh token is kept as the calendar grant and its access token serves the calendar list without a refresh. The mail credential (an app password) is never read.",
+      "input": {
+        "auth": "password",
+        "steps": [
+          {
+            "op": "install"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fmail%2Fgoogle"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"refresh_token\":\"{{calendar-refresh-token-1}}\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "ok": true
+          },
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-install-another-google-account",
+      "doc": "The calendar consent was answered by another Google account (its primary calendar is not the mail account's address): account_mismatch, nothing kept, and the calendar grant the account already held stays as it was.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "install"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fmail%2Fgoogle"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"refresh_token\":\"{{calendar-refresh-token-2}}\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"someone@example.org\",\"summary\":\"someone@example.org\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "setupCode": "account_mismatch",
+            "error": {
+              "chain": [
+                "google_calendar_account_mismatch"
+              ]
+            }
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-install-partial-grant-keeps-nothing",
+      "doc": "The user unticked the calendar list on Google's screen: the answer names calendar.events alone, nothing is kept, and the setup answers access_not_granted (needsCalendarAccess).",
+      "input": {
+        "auth": "password",
+        "steps": [
+          {
+            "op": "install"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fmail%2Fgoogle"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.events\",\"refresh_token\":\"{{calendar-refresh-token-1}}\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "needsCalendarAccess",
+            "setupCode": "access_not_granted",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": ""
+      }
+    },
+    {
+      "id": "device-install-code-refused",
+      "doc": "Google refuses the code (expired or already used): the setup's code is the exchange's authorization_rejected, nothing is kept, and the calendar's access is not marked (consenting again fixes it).",
+      "input": {
+        "auth": "password",
+        "steps": [
+          {
+            "op": "install"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fmail%2Fgoogle"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "setupCode": "authorization_rejected",
+            "error": {
+              "chain": [
+                "google_calendar_authorization_rejected"
+              ],
+              "status": 400
+            }
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": ""
+      }
+    },
+    {
+      "id": "device-migration-adopts-the-mail-grant-once",
+      "doc": "Migration: a connection set up before SPEC-H 8.1 ran on the mail grant. Its first sync finds no calendar grant and adopts the mail's refresh token (copied once to the calendar grant); Google's answer proves both calendar scopes. The mail then signs in on its own refresh: two refreshes, the two grants apart from now on.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "mail"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://mail.google.com/\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{mail-access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://mail.google.com/\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          },
+          {
+            "mailTokens": [
+              "{{mail-access-token-1}}"
+            ]
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-migration-after-the-switch-to-an-app-password",
+      "doc": "Migration for an account whose mail moved to an app password: the switch left google-refresh-token in the vault, and the connection's first sync adopts it as the calendar grant.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "mail"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "fetch"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://mail.google.com/\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#events\",\"items\":[{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"}}],\"nextSyncToken\":\"sync-token-1\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          },
+          {
+            "resources": [
+              "own1"
+            ]
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-migration-mail-only-grant-is-not-adopted",
+      "doc": "Migration of a connection whose mail grant never allowed the calendar: nothing is copied, the calendar is decided to have no grant (noCalendarGrant: it needs its own sign-in, needsCalendarAccess), the mail grant is untouched, and the next sync makes no request.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "reregister"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://mail.google.com/\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "needsCalendarAccess",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          },
+          {
+            "ok": true
+          },
+          {
+            "access": "needsCalendarAccess",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{no-calendar-grant}}"
+      }
+    },
+    {
+      "id": "device-migration-refused-is-decided",
+      "doc": "Migration whose mail token Google refuses as the calendar's (invalid_grant): signInAgain for the calendar, nothing copied, decided no grant; the mail's own state is the mail's refresh's, and after a new registration the next sync makes no request.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "reregister"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "signInAgain",
+            "error": {
+              "chain": [
+                "provider failure: authFailed at http"
+              ],
+              "status": 400
+            }
+          },
+          {
+            "ok": true
+          },
+          {
+            "access": "needsCalendarAccess",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{no-calendar-grant}}"
+      }
+    },
+    {
+      "id": "device-migration-transient-failure-tries-again",
+      "doc": "Migration whose refresh fails transiently (503): nothing is copied or decided, and the next sync adopts.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "mail"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 503,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"temporarily_unavailable\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://mail.google.com/\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "provider failure: unavailable at http"
+              ],
+              "status": 503
+            }
+          },
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-disconnect-before-migration-never-adopts",
+      "doc": "The last Google connection disconnected before its first sync: the calendar is decided to have no grant, so a later sync (one already under way) never copies the mail grant back, and connecting again asks Google.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail"
+        ],
+        "steps": [
+          {
+            "op": "disconnect"
+          },
+          {
+            "op": "collections"
+          },
+          {
+            "op": "setup"
+          }
+        ],
+        "exchanges": []
+      },
+      "expect": {
+        "steps": [
+          {
+            "ok": true
+          },
+          {
+            "access": "needsCalendarAccess",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          },
+          {
+            "access": "needsCalendarAccess",
+            "setupCode": "access_not_granted",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 0,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{no-calendar-grant}}"
+      }
+    },
+    {
+      "id": "device-mail-and-calendar-refresh-apart",
+      "doc": "An account with both grants: the mail sync and the calendar each refresh their own (two token requests, each with its refresh token), and neither uses the other's access token.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail",
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "mail"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{mail-access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://mail.google.com/\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "mailTokens": [
+              "{{mail-access-token-1}}"
+            ]
+          },
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-calendar-sync-on-the-calendar-grant",
+      "doc": "A calendar sync (calendar list, then the primary calendar's events) on the calendar grant, refreshed once.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "fetch"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#events\",\"items\":[{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"}}],\"nextSyncToken\":\"sync-token-1\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          },
+          {
+            "resources": [
+              "own1"
+            ]
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-refresh-answer-names-no-scope",
+      "doc": "A calendar grant's refresh answer naming no scope proves no calendar: needsCalendarAccess without a Calendar API call.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "needsCalendarAccess",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-calendar-401-refreshes-the-calendar-grant",
+      "doc": "The Calendar API refuses the cached token (401): the calendar grant is refreshed once and the request retried with the new token; a rotated refresh token is kept as the calendar grant first. The mail's grant is not touched.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail",
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 401,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Www-Authenticate": "Bearer realm=\"https://accounts.google.com/\", error=\"invalid_token\""
+              },
+              "body": "{\"error\":{\"code\":401,\"message\":\"Request had invalid authentication credentials.\",\"status\":\"UNAUTHENTICATED\"}}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-2}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"refresh_token\":\"{{calendar-refresh-token-2}}\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-2}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          },
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{calendar-refresh-token-2}}"
+      }
+    },
+    {
+      "id": "device-insufficient-scope-403-mid-sync",
+      "doc": "The person removed calendar access at Google: the Calendar API answers 403 ACCESS_TOKEN_SCOPE_INSUFFICIENT, which is needsCalendarAccess, not a refresh; the account stays ok.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 403,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Www-Authenticate": "Bearer realm=\"https://accounts.google.com/\", error=\"insufficient_scope\", scope=\"https://www.googleapis.com/auth/calendar.calendarlist.readonly\""
+              },
+              "body": "{\"error\":{\"code\":403,\"message\":\"Request had insufficient authentication scopes.\",\"errors\":[{\"message\":\"Insufficient Permission\",\"domain\":\"global\",\"reason\":\"insufficientPermissions\"}],\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"ACCESS_TOKEN_SCOPE_INSUFFICIENT\",\"domain\":\"googleapis.com\",\"metadata\":{\"service\":\"calendar-json.googleapis.com\",\"method\":\"calendar.v3.CalendarList.List\"}}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "needsCalendarAccess",
+            "error": {
+              "chain": [
+                "google_calendar_insufficient_scope",
+                "google_calendar_missing_consent"
+              ],
+              "status": 403
+            }
+          }
+        ],
+        "refreshes": 1,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-calendar-scope-dropped-on-refresh",
+      "doc": "After a 401, the refresh answers a grant without the calendar scopes: needsCalendarAccess.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 401,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Www-Authenticate": "Bearer realm=\"https://accounts.google.com/\", error=\"invalid_token\""
+              },
+              "body": "{\"error\":{\"code\":401,\"message\":\"Request had invalid authentication credentials.\",\"status\":\"UNAUTHENTICATED\"}}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-2}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          },
+          {
+            "access": "needsCalendarAccess",
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-invalid-grant-on-the-calendar-leaves-mail-signed-in",
+      "doc": "invalid_grant on the calendar grant's refresh: the calendar asks to connect Google Calendar again (signInAgain), and its next call is refused without a request; the mail signs in on its own grant and the account stays ok.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail",
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "mail"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{mail-access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://mail.google.com/\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "signInAgain",
+            "error": {
+              "chain": [
+                "provider failure: authFailed at http"
+              ],
+              "status": 400
+            }
+          },
+          {
+            "mailTokens": [
+              "{{mail-access-token-1}}"
+            ]
+          },
+          {
+            "access": "signInAgain",
+            "error": {
+              "chain": [
+                "provider failure: authFailed"
+              ]
+            }
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-invalid-grant-on-mail-leaves-the-calendar",
+      "doc": "invalid_grant on the mail's refresh: the account needsSignIn, and the calendar keeps working on its own grant.",
+      "input": {
+        "auth": "oauthGoogle",
+        "grants": [
+          "mail",
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "mail"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "access": "signInAgain",
+            "error": {
+              "chain": [
+                "provider failure: authFailed at http"
+              ],
+              "status": 400
+            }
+          },
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "needsSignIn",
+        "refreshToken": "{{refresh-token-1}}",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-invalid-grant-mid-sync",
+      "doc": "A calendar sync whose token is refused mid-sync (401) and whose refresh then fails invalid_grant: signInAgain for the calendar alone; the account stays ok.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "fetch"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 401,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Www-Authenticate": "Bearer realm=\"https://accounts.google.com/\", error=\"invalid_token\""
+              },
+              "body": "{\"error\":{\"code\":401,\"message\":\"Request had invalid authentication credentials.\",\"status\":\"UNAUTHENTICATED\"}}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          },
+          {
+            "access": "signInAgain",
+            "error": {
+              "chain": [
+                "provider failure: authFailed at http"
+              ],
+              "status": 400
+            }
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    },
+    {
+      "id": "device-refresh-unavailable-is-not-an-access-problem",
+      "doc": "A 503 from the token endpoint is transient: no access problem, the account stays ok, and the next calendar call refreshes again.",
+      "input": {
+        "auth": "password",
+        "grants": [
+          "calendar"
+        ],
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 503,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"temporarily_unavailable\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&grant_type=refresh_token&refresh_token={{calendar-refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"token_type\":\"Bearer\",\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}},{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#f691b2\",\"accessRole\":\"reader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "provider failure: unavailable at http"
+              ],
+              "status": 503
+            }
+          },
+          {
+            "collections": [
+              "me@example.com",
+              "team@group.calendar.google.com"
+            ]
+          }
+        ],
+        "refreshes": 2,
+        "accountState": "ok",
+        "refreshToken": "",
+        "calendarGrant": "{{calendar-refresh-token-1}}"
+      }
+    }
+  ]
+}

@@ -44,14 +44,37 @@ design-snapshot target with synthetic fixture data.
 - Add optional Sync Node capabilities when you operate compatible supporting
   infrastructure; ordinary direct mail does not require one.
 
+## Repository layout
+
+- `Apps/`, `Sources/`, `Support/`: the macOS and iOS apps and their Swift
+  modules.
+- `Services/PlainpostGo/`: the Go mail core shared by both apps (built into
+  `Build/PlainpostCore.xcframework`) and the self-hosted Sync Node
+  (`cmd/plainpost-sync-node`).
+- `Deploy/sync-node/`: container images, release verification, and runbooks for
+  running your own Sync Node.
+- `Protocol/`: versioned wire contracts and the test vectors both the Swift and
+  Go sides check against.
+- `Packages/Parley/`: SwiftUI components for the in-app AI assistant chats.
+
 ## Build from source
 
-Plainpost uses Swift Package Manager and Xcode projects for the platform apps.
-The supported toolchain is Xcode 27 / Swift 6.2 on macOS 26 or later.
+Plainpost uses Swift Package Manager and Xcode projects for the platform apps,
+and Go for the shared mail core and Sync Node. The supported toolchain is
+Xcode 27 / Swift 6.2 on macOS 26 or later, and Go 1.26 or later.
 
 ```sh
+Scripts/build-core.sh   # builds Build/PlainpostCore.xcframework from the Go core
 swift build
 swift test
+```
+
+The Sync Node builds and tests on its own:
+
+```sh
+cd Services/PlainpostGo
+go build ./cmd/plainpost-sync-node
+go test -tags "libsqlite3 sqlite_omit_load_extension" ./core/... ./internal/...
 ```
 
 Open `Plainpost.xcodeproj` for the macOS app or

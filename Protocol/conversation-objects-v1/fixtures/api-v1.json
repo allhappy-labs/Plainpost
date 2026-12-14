@@ -1,0 +1,1209 @@
+{
+  "kind": "conversation-objects-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The Node API documents (changesRequest, changesResult, writeRequest, writeResult, conflict): decode, validate, encode (accepted is the encoding, equal as JSON to the input) or the refusal. Go reader: core/policy/convobjects TestVectorConversationObjectAPI (the Node's client API and, from slice 8, the core's sync use these codecs).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "changes-request-accepted",
+      "doc": "A changes request from the start, at the page bound.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "0",
+          "limit": 200
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "0",
+          "limit": 200
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-cursor-accepted",
+      "doc": "A changes request after revision 41.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "41",
+          "limit": 1
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "41",
+          "limit": 1
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-limit-zero-refused",
+      "doc": "A limit below 1 is refused.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "0",
+          "limit": 0
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "limit"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-limit-over-bound-refused",
+      "doc": "A limit above 200 is refused.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "0",
+          "limit": 201
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "limit"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-since-not-canonical-refused",
+      "doc": "since is a canonical decimal.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "01",
+          "limit": 200
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "since"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-since-over-bigint-refused",
+      "doc": "since is at most 2^63-1.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "9223372036854775808",
+          "limit": 200
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "since"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-zero-scope-refused",
+      "doc": "An all-zero scope is no mailbox.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "since": "0",
+          "limit": 200
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "scope"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-unknown-member-refused",
+      "doc": "Members are exact.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v1",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "0",
+          "limit": 200,
+          "cursor": "1"
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "members"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-request-kind-refused",
+      "doc": "The kind is fixed.",
+      "input": {
+        "op": "decodeChangesRequest",
+        "json": {
+          "kind": "conversation-object-changes-request.v2",
+          "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+          "since": "0",
+          "limit": 200
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "kind"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-result-accepted",
+      "doc": "A full page ending at its last record, a tombstone included.",
+      "input": {
+        "op": "decodeChangesResult",
+        "json": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "1",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:01:00Z",
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            },
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "2",
+              "baseRevision": "1",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:02:00Z",
+              "deleted": true,
+              "payload": ""
+            }
+          ],
+          "revision": "2",
+          "more": true
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "1",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:01:00Z",
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            },
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "2",
+              "baseRevision": "1",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:02:00Z",
+              "deleted": true,
+              "payload": ""
+            }
+          ],
+          "revision": "2",
+          "more": true
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-result-empty-accepted",
+      "doc": "An empty last page at the head.",
+      "input": {
+        "op": "decodeChangesResult",
+        "json": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [],
+          "revision": "7",
+          "more": false
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [],
+          "revision": "7",
+          "more": false
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-result-more-at-other-revision-refused",
+      "doc": "A page with more ends at its last record.",
+      "input": {
+        "op": "decodeChangesResult",
+        "json": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "1",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:01:00Z",
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            },
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "2",
+              "baseRevision": "1",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:02:00Z",
+              "deleted": true,
+              "payload": ""
+            }
+          ],
+          "revision": "3",
+          "more": true
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "more"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-result-more-empty-refused",
+      "doc": "A page with more is not empty.",
+      "input": {
+        "op": "decodeChangesResult",
+        "json": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [],
+          "revision": "2",
+          "more": true
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "more"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-result-order-refused",
+      "doc": "Records are in ascending revision order.",
+      "input": {
+        "op": "decodeChangesResult",
+        "json": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "2",
+              "baseRevision": "1",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:02:00Z",
+              "deleted": true,
+              "payload": ""
+            },
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "1",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:01:00Z",
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          ],
+          "revision": "2",
+          "more": false
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "objects-order"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-result-record-past-cursor-refused",
+      "doc": "No record is past the page's revision.",
+      "input": {
+        "op": "decodeChangesResult",
+        "json": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "1",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:01:00Z",
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            },
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "2",
+              "baseRevision": "1",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:02:00Z",
+              "deleted": true,
+              "payload": ""
+            }
+          ],
+          "revision": "1",
+          "more": false
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "objects-order"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "changes-result-invalid-record-refused",
+      "doc": "Each record is checked as a record.",
+      "input": {
+        "op": "decodeChangesResult",
+        "json": {
+          "kind": "conversation-object-changes-result.v1",
+          "objects": [
+            {
+              "kind": "conversation-object.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "revision": "0",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "createdAt": "2026-11-19T10:01:00Z",
+              "updatedAt": "2026-11-19T10:01:00Z",
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          ],
+          "revision": "2",
+          "more": false
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "revision"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-request-accepted",
+      "doc": "A create under a retry key.",
+      "input": {
+        "op": "decodeWriteRequest",
+        "json": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op-7f3a.1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op-7f3a.1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-request-delete-accepted",
+      "doc": "A delete under a retry key.",
+      "input": {
+        "op": "decodeWriteRequest",
+        "json": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op-7f3a.1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "1",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": true,
+            "payload": ""
+          }
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op-7f3a.1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "1",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": true,
+            "payload": ""
+          }
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-request-operation-id-refused",
+      "doc": "The retry key is 1-128 of [A-Za-z0-9._-].",
+      "input": {
+        "op": "decodeWriteRequest",
+        "json": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op 1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "operationID"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-request-empty-operation-id-refused",
+      "doc": "The retry key is not empty.",
+      "input": {
+        "op": "decodeWriteRequest",
+        "json": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "operationID"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-request-actor-too-large-refused",
+      "doc": "The Node keeps an actor of at most 4096 bytes.",
+      "input": {
+        "op": "decodeWriteRequest",
+        "json": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op-7f3a.1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "note": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            },
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "actor-too-large"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-request-invalid-write-refused",
+      "doc": "The write is checked as a write.",
+      "input": {
+        "op": "decodeWriteRequest",
+        "json": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op-7f3a.1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.9da1d3769e1a24336d714210977a81b97e425932",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "objectID"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-request-base-over-bigint-refused",
+      "doc": "A base revision is at most 2^63-1.",
+      "input": {
+        "op": "decodeWriteRequest",
+        "json": {
+          "kind": "conversation-object-write-request.v1",
+          "operationID": "op-7f3a.1",
+          "write": {
+            "kind": "conversation-object-write.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "baseRevision": "9223372036854775808",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "baseRevision"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-result-accepted",
+      "doc": "A stored revision and its times.",
+      "input": {
+        "op": "decodeWriteResult",
+        "json": {
+          "kind": "conversation-object-write-result.v1",
+          "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+          "revision": "12",
+          "createdAt": "2026-11-19T10:01:00Z",
+          "updatedAt": "2026-11-19T10:04:00Z"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-write-result.v1",
+          "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+          "revision": "12",
+          "createdAt": "2026-11-19T10:01:00Z",
+          "updatedAt": "2026-11-19T10:04:00Z"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-result-revision-zero-refused",
+      "doc": "A stored revision is at least 1.",
+      "input": {
+        "op": "decodeWriteResult",
+        "json": {
+          "kind": "conversation-object-write-result.v1",
+          "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+          "revision": "0",
+          "createdAt": "2026-11-19T10:01:00Z",
+          "updatedAt": "2026-11-19T10:04:00Z"
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "revision"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-result-updated-before-created-refused",
+      "doc": "updatedAt is not before createdAt.",
+      "input": {
+        "op": "decodeWriteResult",
+        "json": {
+          "kind": "conversation-object-write-result.v1",
+          "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+          "revision": "12",
+          "createdAt": "2026-11-19T10:01:00Z",
+          "updatedAt": "2026-11-19T09:00:00Z"
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "updatedAt"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "write-result-object-id-refused",
+      "doc": "The object ID has its form.",
+      "input": {
+        "op": "decodeWriteResult",
+        "json": {
+          "kind": "conversation-object-write-result.v1",
+          "objectID": "s.123",
+          "revision": "12",
+          "createdAt": "2026-11-19T10:01:00Z",
+          "updatedAt": "2026-11-19T10:04:00Z"
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "objectID"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "conflict-with-current-accepted",
+      "doc": "A conflict names the record the write lost to.",
+      "input": {
+        "op": "decodeConflict",
+        "json": {
+          "kind": "conversation-object-conflict.v1",
+          "current": {
+            "kind": "conversation-object.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "revision": "1",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "createdAt": "2026-11-19T10:01:00Z",
+            "updatedAt": "2026-11-19T10:01:00Z",
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-conflict.v1",
+          "current": {
+            "kind": "conversation-object.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "revision": "1",
+            "baseRevision": "0",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "createdAt": "2026-11-19T10:01:00Z",
+            "updatedAt": "2026-11-19T10:01:00Z",
+            "deleted": false,
+            "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+          }
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "conflict-tombstone-accepted",
+      "doc": "The record may be a tombstone.",
+      "input": {
+        "op": "decodeConflict",
+        "json": {
+          "kind": "conversation-object-conflict.v1",
+          "current": {
+            "kind": "conversation-object.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "revision": "2",
+            "baseRevision": "1",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "createdAt": "2026-11-19T10:01:00Z",
+            "updatedAt": "2026-11-19T10:02:00Z",
+            "deleted": true,
+            "payload": ""
+          }
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-conflict.v1",
+          "current": {
+            "kind": "conversation-object.v1",
+            "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+            "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+            "conversationKey": "cv1_1111111111111111111111111111111111111111",
+            "keys": [
+              "cv1_1111111111111111111111111111111111111111"
+            ],
+            "objectKind": "status",
+            "owner": "team_support",
+            "visibility": "scope",
+            "revision": "2",
+            "baseRevision": "1",
+            "actor": {
+              "principal": "mem_alice",
+              "device": "dev-1",
+              "placeholder": "issue-24"
+            },
+            "createdAt": "2026-11-19T10:01:00Z",
+            "updatedAt": "2026-11-19T10:02:00Z",
+            "deleted": true,
+            "payload": ""
+          }
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "conflict-null-accepted",
+      "doc": "A write that named a record there isn't conflicts with null.",
+      "input": {
+        "op": "decodeConflict",
+        "json": {
+          "kind": "conversation-object-conflict.v1",
+          "current": null
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "conversation-object-conflict.v1",
+          "current": null
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "conflict-missing-current-refused",
+      "doc": "current is always present.",
+      "input": {
+        "op": "decodeConflict",
+        "json": {
+          "kind": "conversation-object-conflict.v1"
+        }
+      },
+      "expect": {
+        "error": {
+          "category": "invalid_request",
+          "reason": "members"
+        }
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    }
+  ]
+}

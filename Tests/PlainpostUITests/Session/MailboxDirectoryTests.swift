@@ -11,6 +11,23 @@ final class MailboxDirectoryTests: XCTestCase {
         XCTAssertEqual(MailboxDirectoryModel.role(path: "Receipts", specialUse: nil), .other)
     }
 
+    /// The folder list and a reply to the user's own message decide Sent the same way.
+    func testTheFolderListAndReplyAgreeOnWhatIsSent() {
+        let cases: [(String, String?)] = [
+            ("Sent", nil), ("sent items", nil), ("INBOX.Sent", nil), ("Mail/Sent Messages", nil),
+            ("Whatever", "\\Sent"), ("Sent", "\\Archive"), ("Sent", "\\Drafts"), ("Sent", "\\Trash"),
+            ("Sent", "\\Flagged"), ("INBOX", nil), ("Projects/Sent-later", nil), ("Receipts", nil),
+        ]
+        for (path, specialUse) in cases {
+            XCTAssertEqual(
+                MailboxDirectoryModel.role(path: path, specialUse: specialUse) == .sent,
+                SentMailbox.isSent(path: path, specialUse: specialUse),
+                "\(path) \(specialUse ?? "-")"
+            )
+        }
+        XCTAssertEqual(MailboxDirectoryModel.role(path: "Sent", specialUse: "\\Archive"), .archive)
+    }
+
     func testRoleReadsEverySpecialUseFlagBeforeTheName() {
         XCTAssertEqual(MailboxDirectoryModel.role(path: "Posteingang", specialUse: "\\Inbox"), .inbox)
         XCTAssertEqual(MailboxDirectoryModel.role(path: "Entwürfe", specialUse: "\\Drafts"), .drafts)
@@ -230,6 +247,22 @@ final class MailboxDirectoryTests: XCTestCase {
         XCTAssertEqual(loads, 2)
     }
 
+    func testDirectoryStaysVisibleWhileAnyHostShowsIt() async {
+        var loads = 0, becameVisible = 0
+        let model = MailboxDirectoryModel(load: { loads += 1; return [] })
+        model.didBecomeVisible = { becameVisible += 1 }
+        model.setVisible(true)
+        // A pushed mail list appears before the Mailboxes screen under it disappears.
+        model.setVisible(true, host: .mailList)
+        model.setVisible(false)
+        await model.refreshIfLoaded()
+        XCTAssertEqual(loads, 1, "the mail list still shows the directory's count")
+        XCTAssertEqual(becameVisible, 1)
+        model.setVisible(false, host: .mailList)
+        await model.refreshIfLoaded()
+        XCTAssertEqual(loads, 1, "nothing shows the directory")
+    }
+
     func testInboxUnreadCountSumsEveryAccountsInbox() async {
         let a = AccountID("a"), b = AccountID("b")
         let model = MailboxDirectoryModel(load: {
@@ -287,6 +320,76 @@ final class MailboxDirectoryTests: XCTestCase {
         gate.release()
         await admitted.value
         XCTAssertEqual(model.sections, [Self.section("a", unread: 1)])
+    }
+
+    // MARK: - Junk, Inbox and role lookups
+
+    private func section(_ folders: [(String, MailboxFolder.Role)], account: String = "a") -> MailboxAccountSection {
+        let id = AccountID(account)
+        return MailboxAccountSection(id: id, title: account, folders: folders.map {
+            MailboxFolder(id: "\(account)|\($0.0)", accountID: id, name: $0.0, path: $0.0, role: $0.1, unread: 0)
+        })
+    }
+
+    func testJunkPathIsEachAccountsOneJunkFolder() {
+        let sections = [
+            section([("INBOX", .inbox), ("[Gmail]/Spam", .junk)]),
+            section([("INBOX", .inbox), ("Junk", .junk)], account: "b"),
+        ]
+        XCTAssertEqual(MailboxDirectoryModel.junkMailboxPath(in: sections, forAccount: AccountID("a")), "[Gmail]/Spam")
+        XCTAssertEqual(MailboxDirectoryModel.junkMailboxPath(in: sections, forAccount: AccountID("b")), "Junk")
+    }
+
+    func testAnAccountWithoutAJunkFolderOrAnUnknownAccountHasNone() {
+        let sections = [section([("INBOX", .inbox), ("Archive", .archive)])]
+        XCTAssertNil(MailboxDirectoryModel.junkMailboxPath(in: sections, forAccount: AccountID("a")))
+        XCTAssertNil(MailboxDirectoryModel.junkMailboxPath(in: sections, forAccount: AccountID("nobody")))
+    }
+
+    func testTwoJunkFoldersAreNeverGuessedBetween() {
+        let sections = [section([("INBOX", .inbox), ("Junk", .junk), ("Spam", .junk)])]
+        XCTAssertNil(MailboxDirectoryModel.junkMailboxPath(in: sections, forAccount: AccountID("a")))
+    }
+
+    func testAJunkNamedFolderBesideTheFlaggedOneIsAnOrdinaryFolder() {
+        let id = AccountID("a")
+        let account = Account(id: id, displayName: "A", email: EmailAddress("a@x.example"), imapHost: "imap.x.example", imapPort: 993, smtpHost: "smtp.x.example", smtpPort: 587)
+        let sections = MailboxDirectoryModel.sections(
+            accounts: [account],
+            mailboxes: [
+                Mailbox(id: MailboxID("1"), accountID: id, name: "Spam", path: "Spam", specialUse: "\\Junk"),
+                Mailbox(id: MailboxID("2"), accountID: id, name: "Junk", path: "Junk", specialUse: nil),
+            ],
+            unreadCounts: [:]
+        )
+        let roles = Dictionary(uniqueKeysWithValues: sections[0].folders.map { ($0.path, $0.role) })
+        XCTAssertEqual(roles["Spam"], .junk)
+        XCTAssertEqual(roles["Junk"], .other, "the server's flagged folder is where spam goes")
+        XCTAssertEqual(MailboxDirectoryModel.junkMailboxPath(in: sections, forAccount: id), "Spam")
+    }
+
+    func testTheLoadedDirectoryAnswersJunkInboxAndRoleLookups() async {
+        let loaded = section([("INBOX", .inbox), ("Junk", .junk)])
+        let model = MailboxDirectoryModel(load: { [loaded] })
+        await model.refresh()
+        XCTAssertEqual(model.junkMailboxPath(forAccount: AccountID("a")), "Junk")
+        XCTAssertEqual(model.inboxMailboxPath(forAccount: AccountID("a")), "INBOX")
+        XCTAssertEqual(model.inboxMailboxPath(forAccount: AccountID("nobody")), "INBOX", "every IMAP server has INBOX")
+        XCTAssertEqual(model.role(ofPath: "junk", forAccount: AccountID("a")), .junk)
+        XCTAssertNil(model.role(ofPath: "Receipts", forAccount: AccountID("a")))
+    }
+
+    /// A conversation opened before Mailboxes ever showed (a notification tap) still loads
+    /// the folders its menu needs.
+    func testAConversationShowingTheDirectoryLoadsIt() {
+        let model = MailboxDirectoryModel(load: { [] })
+        var loads = 0
+        model.didBecomeVisible = { loads += 1 }
+        model.setVisible(true, host: .conversation)
+        XCTAssertTrue(model.isVisible)
+        XCTAssertEqual(loads, 1)
+        model.setVisible(false, host: .conversation)
+        XCTAssertFalse(model.isVisible)
     }
 
     // MARK: - Helpers

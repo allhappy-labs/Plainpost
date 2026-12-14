@@ -1,0 +1,1933 @@
+{
+  "api" : [
+    {
+      "answer" : {
+        "accountID" : "acc-n1",
+        "archiveMailbox" : "Archive",
+        "createdAt" : 10,
+        "deferralCount" : 0,
+        "idempotencyKey" : "10000000-0000-4000-8000-000000000001",
+        "kind" : "archive",
+        "messageID" : "m1",
+        "operationID" : "00000000-0000-4000-8000-000000000001",
+        "route" : "node",
+        "sendLaterCarriesMarkdown" : false,
+        "state" : "admitted",
+        "updatedAt" : 10
+      },
+      "name" : "mailIntent-1"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-n2",
+        "createdAt" : 18,
+        "deferralCount" : 1,
+        "deferralReason" : "mail_server_unreachable",
+        "draftID" : "d4",
+        "firstDeferredAt" : 18.5,
+        "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+        "kind" : "send",
+        "operationID" : "00000000-0000-4000-8000-000000000009",
+        "route" : "direct",
+        "sendLaterCarriesMarkdown" : false,
+        "state" : "failed",
+        "updatedAt" : 21
+      },
+      "name" : "mailIntent-9"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-n1",
+        "createdAt" : 25,
+        "deferralCount" : 0,
+        "draftID" : "d1",
+        "idempotencyKey" : "00000000-0000-4000-8000-000000000016",
+        "kind" : "save_draft",
+        "operationID" : "00000000-0000-4000-8000-000000000016",
+        "sendLaterBaseRevision" : "7",
+        "sendLaterCarriesMarkdown" : true,
+        "state" : "pending",
+        "updatedAt" : 28
+      },
+      "name" : "mailIntent-16"
+    },
+    {
+      "answer" : {
+        "accountID" : "acc-n1",
+        "contentHash" : "h3",
+        "createdAt" : 26,
+        "deferralCount" : 0,
+        "draftID" : "d1",
+        "idempotencyKey" : "10000000-0000-4000-8000-000000000017",
+        "kind" : "send",
+        "operationID" : "00000000-0000-4000-8000-000000000017",
+        "route" : "node",
+        "sendLaterCarriesMarkdown" : false,
+        "sendRevision" : "3",
+        "state" : "admitted",
+        "updatedAt" : 29
+      },
+      "name" : "mailIntent-17"
+    },
+    {
+      "answer" : null,
+      "name" : "mailIntent-99"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n2",
+          "accountName" : "Node Two",
+          "reason" : "google_unreachable"
+        }
+      ],
+      "name" : "pendingDirectDeferrals"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n1",
+          "contentHash" : "h2",
+          "createdAt" : 15,
+          "deferralCount" : 0,
+          "draftID" : "d1",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000006",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000006",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 20
+        },
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 16,
+          "deferralCount" : 0,
+          "draftID" : "d2",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000007",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "unconfirmed",
+          "updatedAt" : 21
+        },
+        {
+          "accountID" : "acc-n2",
+          "createdAt" : 18,
+          "deferralCount" : 1,
+          "deferralReason" : "mail_server_unreachable",
+          "draftID" : "d4",
+          "firstDeferredAt" : 18.5,
+          "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000009",
+          "route" : "direct",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 21
+        },
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 29,
+          "deferralCount" : 0,
+          "draftID" : "d6",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000020",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 30.25
+        }
+      ],
+      "name" : "unreportedSendOutcomes-0.0--50"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n2",
+          "createdAt" : 18,
+          "deferralCount" : 1,
+          "deferralReason" : "mail_server_unreachable",
+          "draftID" : "d4",
+          "firstDeferredAt" : 18.5,
+          "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000009",
+          "route" : "direct",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 21
+        },
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 29,
+          "deferralCount" : 0,
+          "draftID" : "d6",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000020",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 30.25
+        }
+      ],
+      "name" : "unreportedSendOutcomes-21.0-00000000-0000-4000-8000-000000000007-50"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 16,
+          "deferralCount" : 0,
+          "draftID" : "d2",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000007",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "unconfirmed",
+          "updatedAt" : 21
+        },
+        {
+          "accountID" : "acc-n2",
+          "createdAt" : 18,
+          "deferralCount" : 1,
+          "deferralReason" : "mail_server_unreachable",
+          "draftID" : "d4",
+          "firstDeferredAt" : 18.5,
+          "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000009",
+          "route" : "direct",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 21
+        },
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 29,
+          "deferralCount" : 0,
+          "draftID" : "d6",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000020",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 30.25
+        }
+      ],
+      "name" : "unreportedSendOutcomes-21.0--50"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n1",
+          "contentHash" : "h2",
+          "createdAt" : 15,
+          "deferralCount" : 0,
+          "draftID" : "d1",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000006",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000006",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 20
+        },
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 16,
+          "deferralCount" : 0,
+          "draftID" : "d2",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000007",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "unconfirmed",
+          "updatedAt" : 21
+        }
+      ],
+      "name" : "unreportedSendOutcomes-0.0--2"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "unreportedSendOutcomes-0.0--0"
+    },
+    {
+      "answer" : [
+        {
+          "draft" : "d1",
+          "intent" : {
+            "accountID" : "acc-n1",
+            "contentHash" : "h3",
+            "createdAt" : 26,
+            "deferralCount" : 0,
+            "draftID" : "d1",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000017",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000017",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "sendRevision" : "3",
+            "state" : "admitted",
+            "updatedAt" : 29
+          }
+        },
+        {
+          "draft" : "d2",
+          "intent" : {
+            "accountID" : "acc-n1",
+            "createdAt" : 16,
+            "deferralCount" : 0,
+            "draftID" : "d2",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000007",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "unconfirmed",
+            "updatedAt" : 21
+          }
+        },
+        {
+          "draft" : "d3",
+          "intent" : {
+            "accountID" : "acc-n1",
+            "createdAt" : 17,
+            "deferralCount" : 0,
+            "draftID" : "d3",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000008",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000008",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "unconfirmed_after_removal",
+            "updatedAt" : 21
+          }
+        },
+        {
+          "draft" : "d6",
+          "intent" : {
+            "accountID" : "acc-n1",
+            "createdAt" : 29,
+            "deferralCount" : 0,
+            "draftID" : "d6",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000020",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 30.25
+          }
+        }
+      ],
+      "name" : "latestSendIntents-acc-n1"
+    },
+    {
+      "answer" : [
+        {
+          "draft" : "d4",
+          "intent" : {
+            "accountID" : "acc-n2",
+            "createdAt" : 18,
+            "deferralCount" : 1,
+            "deferralReason" : "mail_server_unreachable",
+            "draftID" : "d4",
+            "firstDeferredAt" : 18.5,
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000009",
+            "route" : "direct",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 21
+          }
+        }
+      ],
+      "name" : "latestSendIntents-acc-n2"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "latestSendIntents-acc-x"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 16,
+          "deferralCount" : 0,
+          "draftID" : "d2",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000007",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "unconfirmed",
+          "updatedAt" : 21
+        },
+        {
+          "accountID" : "acc-n2",
+          "createdAt" : 18,
+          "deferralCount" : 1,
+          "deferralReason" : "mail_server_unreachable",
+          "draftID" : "d4",
+          "firstDeferredAt" : 18.5,
+          "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000009",
+          "route" : "direct",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 21
+        },
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 29,
+          "deferralCount" : 0,
+          "draftID" : "d6",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000020",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "state" : "failed",
+          "updatedAt" : 30.25
+        }
+      ],
+      "name" : "sendIntents-[\"failed\", \"unconfirmed\"]-20.0"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n1",
+          "contentHash" : "h3",
+          "createdAt" : 26,
+          "deferralCount" : 0,
+          "draftID" : "d1",
+          "idempotencyKey" : "10000000-0000-4000-8000-000000000017",
+          "kind" : "send",
+          "operationID" : "00000000-0000-4000-8000-000000000017",
+          "route" : "node",
+          "sendLaterCarriesMarkdown" : false,
+          "sendRevision" : "3",
+          "state" : "admitted",
+          "updatedAt" : 29
+        }
+      ],
+      "name" : "sendIntents-[\"admitted\"]-0.0"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "sendIntents-[]-0.0"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "sendIntents-[\"failed\"]-30.25"
+    },
+    {
+      "answer" : [
+        "m1",
+        "m2",
+        "m4"
+      ],
+      "name" : "mailIntentsWaitingForNode-m1,m2,m3,m4,m1,zz"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "mailIntentsWaitingForNode-"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "mailIntentsWaitingForNode-m6,m7"
+    },
+    {
+      "answer" : "req_1",
+      "name" : "sendRequestID-00000000-0000-4000-8000-000000000017"
+    },
+    {
+      "answer" : "req_3",
+      "name" : "sendRequestID-00000000-0000-4000-8000-000000000006"
+    },
+    {
+      "answer" : "req_0",
+      "name" : "sendRequestID-op-other"
+    },
+    {
+      "answer" : null,
+      "name" : "sendRequestID-nope"
+    },
+    {
+      "answer" : [
+        "req_0",
+        "req_1",
+        "req_2"
+      ],
+      "name" : "sendRequestIDs-approved"
+    },
+    {
+      "answer" : [
+        "req_3"
+      ],
+      "name" : "sendRequestIDs-sent"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "sendRequestIDs-denied"
+    },
+    {
+      "answer" : [
+        "req_4"
+      ],
+      "name" : "sendRequestIDs-pending"
+    },
+    {
+      "answer" : "m1",
+      "name" : "mirroredMessageID-n-005-acc-n1"
+    },
+    {
+      "answer" : "m1",
+      "name" : "messageID-n-005-acc-n1"
+    },
+    {
+      "answer" : "m7",
+      "name" : "mirroredMessageID-n-001-acc-n1"
+    },
+    {
+      "answer" : "m7",
+      "name" : "messageID-n-001-acc-n1"
+    },
+    {
+      "answer" : "m4",
+      "name" : "mirroredMessageID-n-001-acc-n2"
+    },
+    {
+      "answer" : "m4",
+      "name" : "messageID-n-001-acc-n2"
+    },
+    {
+      "answer" : "m5",
+      "name" : "mirroredMessageID-N-020-acc-n2"
+    },
+    {
+      "answer" : "m5",
+      "name" : "messageID-N-020-acc-n2"
+    },
+    {
+      "answer" : null,
+      "name" : "mirroredMessageID-n-020-acc-n2"
+    },
+    {
+      "answer" : null,
+      "name" : "messageID-n-020-acc-n2"
+    },
+    {
+      "answer" : null,
+      "name" : "mirroredMessageID-nope-acc-n1"
+    },
+    {
+      "answer" : null,
+      "name" : "messageID-nope-acc-n1"
+    },
+    {
+      "answer" : "n-005",
+      "name" : "nodeMessageID-m1"
+    },
+    {
+      "answer" : "n-001",
+      "name" : "nodeMessageID-m4"
+    },
+    {
+      "answer" : null,
+      "name" : "nodeMessageID-m6"
+    },
+    {
+      "answer" : null,
+      "name" : "nodeMessageID-zz"
+    },
+    {
+      "answer" : [
+        "n-001",
+        "n-002",
+        "n-003",
+        "n-005",
+        "n-010"
+      ],
+      "name" : "mirroredNodeMessageIDs-acc-n1--50"
+    },
+    {
+      "answer" : [
+        "n-003",
+        "n-005"
+      ],
+      "name" : "mirroredNodeMessageIDs-acc-n1-n-002-2"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "mirroredNodeMessageIDs-acc-n1--0"
+    },
+    {
+      "answer" : [
+        "N-020",
+        "n-001"
+      ],
+      "name" : "mirroredNodeMessageIDs-acc-n2--50"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "mirroredNodeMessageIDs-acc-x--50"
+    },
+    {
+      "answer" : [
+        "n-001"
+      ],
+      "name" : "mirroredNodeMessageIDs-acc-n2-a-1"
+    },
+    {
+      "answer" : 1700000000.5,
+      "name" : "nodeMirrorLastPassSucceededAt-acc-n1"
+    },
+    {
+      "answer" : 1700000000.5,
+      "name" : "nodeMirrorLastPassSucceededAt-acc-n2"
+    },
+    {
+      "answer" : null,
+      "name" : "nodeMirrorLastPassSucceededAt-acc-n3"
+    },
+    {
+      "answer" : 1700000000.5,
+      "name" : "nodeMirrorLastPassSucceededAt-acc-d"
+    },
+    {
+      "answer" : null,
+      "name" : "nodeMirrorLastPassSucceededAt-acc-x"
+    },
+    {
+      "answer" : [
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 5,
+          "dueAt" : 200.5,
+          "jobID" : "job-2",
+          "mailboxPath" : "Archive",
+          "payload" : "AP8=",
+          "rows" : [
+            {
+              "conversationKey" : "thr_b5",
+              "messageID" : "b5"
+            },
+            {
+              "conversationKey" : "thr_b1",
+              "messageID" : "b1"
+            }
+          ],
+          "scheduled" : true
+        },
+        {
+          "accountID" : "acc-n2",
+          "createdAt" : 10,
+          "dueAt" : 300,
+          "jobID" : "job-0",
+          "mailboxPath" : "Spam",
+          "payload" : "AQ==",
+          "rows" : [
+
+          ],
+          "scheduled" : false
+        },
+        {
+          "accountID" : "acc-n1",
+          "createdAt" : 10,
+          "dueAt" : 100,
+          "jobID" : "job-1",
+          "mailboxPath" : "INBOX",
+          "payload" : "eyJhIjoxfQ==",
+          "rows" : [
+            {
+              "conversationKey" : "thr_b5",
+              "messageID" : "b5"
+            },
+            {
+              "conversationKey" : "thr_b1",
+              "messageID" : "b1"
+            },
+            {
+              "conversationKey" : "thr_b4",
+              "messageID" : "b4"
+            },
+            {
+              "conversationKey" : "thr_b3",
+              "messageID" : "b3"
+            },
+            {
+              "conversationKey" : "thr_b2",
+              "messageID" : "b2"
+            },
+            {
+              "conversationKey" : "message_b6",
+              "messageID" : "b6"
+            },
+            {
+              "conversationKey" : "thr_gone",
+              "messageID" : "gone"
+            }
+          ],
+          "scheduled" : false
+        }
+      ],
+      "name" : "pendingNodeBulkJobs"
+    },
+    {
+      "answer" : [
+        {
+          "conversationKey" : "thr_b1",
+          "messageID" : "b1"
+        },
+        {
+          "conversationKey" : "thr_b3",
+          "messageID" : "b3"
+        },
+        {
+          "conversationKey" : "thr_b2",
+          "messageID" : "b2"
+        },
+        {
+          "conversationKey" : "message_b6",
+          "messageID" : "b6"
+        }
+      ],
+      "name" : "nodeBulkRowsStillInMailbox-job-1"
+    },
+    {
+      "answer" : [
+        {
+          "conversationKey" : "thr_b5",
+          "messageID" : "b5"
+        }
+      ],
+      "name" : "nodeBulkRowsStillInMailbox-job-2"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "nodeBulkRowsStillInMailbox-job-0"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "nodeBulkRowsStillInMailbox-nope"
+    },
+    {
+      "answer" : {
+        "m1" : "n-005",
+        "m2" : "n-002",
+        "m5" : "N-020"
+      },
+      "name" : "nodeMessageIDs"
+    },
+    {
+      "answer" : 0,
+      "name" : "nodeMessageIDs-empty"
+    },
+    {
+      "answer" : {
+        "b4" : "acc-n1",
+        "m1" : "acc-n1",
+        "m6" : "acc-n3"
+      },
+      "name" : "accountIDs"
+    },
+    {
+      "answer" : [
+        "{\"op\":\"a\"}",
+        "{\"op\":\"b\"}",
+        "{\"op\":\"d\"}"
+      ],
+      "name" : "unresolvedNodeSends-acc-n1"
+    },
+    {
+      "answer" : {
+        "error" : "NodeSendIntentError: missingCanonicalOperation"
+      },
+      "name" : "unresolvedNodeSends-acc-n2"
+    },
+    {
+      "answer" : {
+        "error" : "NodeSendIntentError: missingCanonicalOperation"
+      },
+      "name" : "unresolvedNodeSends-acc-n3"
+    },
+    {
+      "answer" : [
+
+      ],
+      "name" : "unresolvedNodeSends-acc-x"
+    }
+  ],
+  "requests" : [
+    {
+      "name" : "nodeClientStatus",
+      "request" : {
+        "kind" : "NodeClientStatus"
+      },
+      "result" : {
+        "accounts" : [
+          {
+            "accountID" : "acc-n1",
+            "deferredIntentCount" : 1,
+            "generation" : 4,
+            "mode" : "node",
+            "nodeID" : "node-1",
+            "unreportedSendOutcomeCount" : 3,
+            "waitingIntentCount" : 8
+          },
+          {
+            "accountID" : "acc-n2",
+            "deferredIntentCount" : 2,
+            "generation" : 2,
+            "mode" : "fallback",
+            "nodeID" : "node-1",
+            "unreportedSendOutcomeCount" : 1,
+            "waitingIntentCount" : 3
+          },
+          {
+            "accountID" : "acc-n3",
+            "deferredIntentCount" : 1,
+            "generation" : 0,
+            "mode" : "fallback",
+            "nodeID" : "node-2",
+            "unreportedSendOutcomeCount" : 0,
+            "waitingIntentCount" : 1
+          }
+        ],
+        "kind" : "NodeClientStatusResult",
+        "mirrorPasses" : [
+          {
+            "accountID" : "acc-d",
+            "lastSucceededAt" : 1700000000.5
+          },
+          {
+            "accountID" : "acc-n1",
+            "lastSucceededAt" : 1700000000.5
+          },
+          {
+            "accountID" : "acc-n2",
+            "lastSucceededAt" : 1700000000.5
+          }
+        ],
+        "nodes" : [
+          {
+            "nodeBackedAccountCount" : 2,
+            "nodeID" : "node-1",
+            "state" : "unknown"
+          },
+          {
+            "nodeBackedAccountCount" : 1,
+            "nodeID" : "node-2",
+            "state" : "unknown"
+          }
+        ],
+        "state" : "unknown"
+      }
+    },
+    {
+      "name" : "nodeClientStatus mirrorPassOf acc-n2",
+      "request" : {
+        "kind" : "NodeClientStatus",
+        "mirrorPassOf" : "acc-n2"
+      },
+      "result" : {
+        "kind" : "NodeClientStatusResult",
+        "mirrorPasses" : [
+          {
+            "accountID" : "acc-n2",
+            "lastSucceededAt" : 1700000000.5
+          }
+        ]
+      }
+    },
+    {
+      "name" : "nodeClientStatus mirrorPassOf acc-n3",
+      "request" : {
+        "kind" : "NodeClientStatus",
+        "mirrorPassOf" : "acc-n3"
+      },
+      "result" : {
+        "kind" : "NodeClientStatusResult",
+        "mirrorPasses" : [
+
+        ]
+      }
+    },
+    {
+      "name" : "nodeMessageLinks-nodeMessages",
+      "request" : {
+        "kind" : "NodeMessageLinks",
+        "nodeMessages" : {
+          "accountID" : "acc-n1",
+          "nodeMessageIDs" : [
+            "n-005",
+            "n-001",
+            "nope",
+            "n-005",
+            "n-003"
+          ]
+        }
+      },
+      "result" : {
+        "kind" : "NodeMessageLinksResult",
+        "links" : [
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m7",
+            "nodeMessageID" : "n-001"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m3",
+            "nodeMessageID" : "n-003"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m1",
+            "nodeMessageID" : "n-005"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "nodeMessageLinks-nodeMessages-empty",
+      "request" : {
+        "kind" : "NodeMessageLinks",
+        "nodeMessages" : {
+          "accountID" : "acc-n1",
+          "nodeMessageIDs" : [
+
+          ]
+        }
+      },
+      "result" : {
+        "kind" : "NodeMessageLinksResult",
+        "links" : [
+
+        ]
+      }
+    },
+    {
+      "name" : "nodeMessageLinks-messageIDs",
+      "request" : {
+        "kind" : "NodeMessageLinks",
+        "messageIDs" : [
+          "m4",
+          "m1",
+          "m2",
+          "zz",
+          "m6",
+          "m1"
+        ]
+      },
+      "result" : {
+        "kind" : "NodeMessageLinksResult",
+        "links" : [
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m1",
+            "nodeMessageID" : "n-005"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m2",
+            "nodeMessageID" : "n-002"
+          },
+          {
+            "accountID" : "acc-n2",
+            "messageID" : "m4",
+            "nodeMessageID" : "n-001"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "nodeMessageLinks-page-acc-n1--50",
+      "request" : {
+        "kind" : "NodeMessageLinks",
+        "page" : {
+          "accountID" : "acc-n1",
+          "after" : "",
+          "limit" : 50
+        }
+      },
+      "result" : {
+        "kind" : "NodeMessageLinksResult",
+        "links" : [
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m7",
+            "nodeMessageID" : "n-001"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m2",
+            "nodeMessageID" : "n-002"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m3",
+            "nodeMessageID" : "n-003"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m1",
+            "nodeMessageID" : "n-005"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m1",
+            "nodeMessageID" : "n-010"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "nodeMessageLinks-page-acc-n1-n-002-2",
+      "request" : {
+        "kind" : "NodeMessageLinks",
+        "page" : {
+          "accountID" : "acc-n1",
+          "after" : "n-002",
+          "limit" : 2
+        }
+      },
+      "result" : {
+        "kind" : "NodeMessageLinksResult",
+        "links" : [
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m3",
+            "nodeMessageID" : "n-003"
+          },
+          {
+            "accountID" : "acc-n1",
+            "messageID" : "m1",
+            "nodeMessageID" : "n-005"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "nodeMessageLinks-page-acc-n2--1000",
+      "request" : {
+        "kind" : "NodeMessageLinks",
+        "page" : {
+          "accountID" : "acc-n2",
+          "after" : "",
+          "limit" : 1000
+        }
+      },
+      "result" : {
+        "kind" : "NodeMessageLinksResult",
+        "links" : [
+          {
+            "accountID" : "acc-n2",
+            "messageID" : "m5",
+            "nodeMessageID" : "N-020"
+          },
+          {
+            "accountID" : "acc-n2",
+            "messageID" : "m4",
+            "nodeMessageID" : "n-001"
+          }
+        ]
+      }
+    },
+    {
+      "name" : "mailIntents-operationIDs",
+      "request" : {
+        "kind" : "MailIntents",
+        "operationIDs" : [
+          "00000000-0000-4000-8000-000000000017",
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000099",
+          "00000000-0000-4000-8000-000000000009",
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000016"
+        ]
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n1",
+            "archiveMailbox" : "Archive",
+            "createdAt" : 10,
+            "deferralCount" : 0,
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000001",
+            "kind" : "archive",
+            "messageID" : "m1",
+            "operationID" : "00000000-0000-4000-8000-000000000001",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "admitted",
+            "updatedAt" : 10
+          },
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 18,
+            "deferralCount" : 1,
+            "deferralReason" : "mail_server_unreachable",
+            "draftID" : "d4",
+            "firstDeferredAt" : 18.5,
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000009",
+            "route" : "direct",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 25,
+            "deferralCount" : 0,
+            "draftID" : "d1",
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000016",
+            "kind" : "save_draft",
+            "operationID" : "00000000-0000-4000-8000-000000000016",
+            "sendLaterBaseRevision" : "7",
+            "sendLaterCarriesMarkdown" : true,
+            "state" : "pending",
+            "updatedAt" : 28
+          },
+          {
+            "accountID" : "acc-n1",
+            "contentHash" : "h3",
+            "createdAt" : 26,
+            "deferralCount" : 0,
+            "draftID" : "d1",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000017",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000017",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "sendRevision" : "3",
+            "state" : "admitted",
+            "updatedAt" : 29
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-waitingForNode",
+      "request" : {
+        "kind" : "MailIntents",
+        "waitingForNode" : [
+          "m4",
+          "m1",
+          "m2",
+          "m3",
+          "zz",
+          "m1"
+        ]
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n1",
+            "archiveMailbox" : "Archive",
+            "createdAt" : 10,
+            "deferralCount" : 0,
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000001",
+            "kind" : "archive",
+            "messageID" : "m1",
+            "operationID" : "00000000-0000-4000-8000-000000000001",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "admitted",
+            "updatedAt" : 10
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 27,
+            "deferralCount" : 0,
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000018",
+            "kind" : "mark_read",
+            "messageID" : "m1",
+            "operationID" : "00000000-0000-4000-8000-000000000018",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "admitted",
+            "updatedAt" : 30
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 11,
+            "deferralCount" : 0,
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000002",
+            "kind" : "mark_read",
+            "messageID" : "m2",
+            "operationID" : "00000000-0000-4000-8000-000000000002",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "uncertain",
+            "updatedAt" : 11
+          },
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 28,
+            "deferralCount" : 0,
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000019",
+            "kind" : "mark_read",
+            "messageID" : "m4",
+            "operationID" : "00000000-0000-4000-8000-000000000019",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "uncertain",
+            "updatedAt" : 30
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-unreportedSends-0.0--50",
+      "request" : {
+        "kind" : "MailIntents",
+        "unreportedSends" : {
+          "after" : 0,
+          "afterOperationID" : "",
+          "limit" : 50
+        }
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n1",
+            "contentHash" : "h2",
+            "createdAt" : 15,
+            "deferralCount" : 0,
+            "draftID" : "d1",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000006",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000006",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 20
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 16,
+            "deferralCount" : 0,
+            "draftID" : "d2",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000007",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "unconfirmed",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 18,
+            "deferralCount" : 1,
+            "deferralReason" : "mail_server_unreachable",
+            "draftID" : "d4",
+            "firstDeferredAt" : 18.5,
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000009",
+            "route" : "direct",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 29,
+            "deferralCount" : 0,
+            "draftID" : "d6",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000020",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 30.25
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-unreportedSends-21.0-00000000-0000-4000-8000-000000000007-50",
+      "request" : {
+        "kind" : "MailIntents",
+        "unreportedSends" : {
+          "after" : 21,
+          "afterOperationID" : "00000000-0000-4000-8000-000000000007",
+          "limit" : 50
+        }
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 18,
+            "deferralCount" : 1,
+            "deferralReason" : "mail_server_unreachable",
+            "draftID" : "d4",
+            "firstDeferredAt" : 18.5,
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000009",
+            "route" : "direct",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 29,
+            "deferralCount" : 0,
+            "draftID" : "d6",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000020",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 30.25
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-unreportedSends-0.0--2",
+      "request" : {
+        "kind" : "MailIntents",
+        "unreportedSends" : {
+          "after" : 0,
+          "afterOperationID" : "",
+          "limit" : 2
+        }
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n1",
+            "contentHash" : "h2",
+            "createdAt" : 15,
+            "deferralCount" : 0,
+            "draftID" : "d1",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000006",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000006",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 20
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 16,
+            "deferralCount" : 0,
+            "draftID" : "d2",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000007",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "unconfirmed",
+            "updatedAt" : 21
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-latestSendsOf-acc-n1",
+      "request" : {
+        "kind" : "MailIntents",
+        "latestSendsOf" : "acc-n1"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n1",
+            "contentHash" : "h3",
+            "createdAt" : 26,
+            "deferralCount" : 0,
+            "draftID" : "d1",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000017",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000017",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "sendRevision" : "3",
+            "state" : "admitted",
+            "updatedAt" : 29
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 16,
+            "deferralCount" : 0,
+            "draftID" : "d2",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000007",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "unconfirmed",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 17,
+            "deferralCount" : 0,
+            "draftID" : "d3",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000008",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000008",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "unconfirmed_after_removal",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 29,
+            "deferralCount" : 0,
+            "draftID" : "d6",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000020",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 30.25
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-latestSendsOf-acc-n2",
+      "request" : {
+        "kind" : "MailIntents",
+        "latestSendsOf" : "acc-n2"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 18,
+            "deferralCount" : 1,
+            "deferralReason" : "mail_server_unreachable",
+            "draftID" : "d4",
+            "firstDeferredAt" : 18.5,
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000009",
+            "route" : "direct",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 21
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-latestSendsOf-acc-x",
+      "request" : {
+        "kind" : "MailIntents",
+        "latestSendsOf" : "acc-x"
+      },
+      "result" : {
+        "intents" : [
+
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-sends-[\"failed\", \"unconfirmed\"]-20.0",
+      "request" : {
+        "kind" : "MailIntents",
+        "sends" : {
+          "states" : [
+            "failed",
+            "unconfirmed"
+          ],
+          "updatedAfter" : 20
+        }
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 16,
+            "deferralCount" : 0,
+            "draftID" : "d2",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000007",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000007",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "unconfirmed",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 18,
+            "deferralCount" : 1,
+            "deferralReason" : "mail_server_unreachable",
+            "draftID" : "d4",
+            "firstDeferredAt" : 18.5,
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000009",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000009",
+            "route" : "direct",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 21
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 29,
+            "deferralCount" : 0,
+            "draftID" : "d6",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000020",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000020",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "failed",
+            "updatedAt" : 30.25
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-sends-[\"admitted\", \"admitted\"]-0.0",
+      "request" : {
+        "kind" : "MailIntents",
+        "sends" : {
+          "states" : [
+            "admitted",
+            "admitted"
+          ],
+          "updatedAfter" : 0
+        }
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n1",
+            "contentHash" : "h3",
+            "createdAt" : 26,
+            "deferralCount" : 0,
+            "draftID" : "d1",
+            "idempotencyKey" : "10000000-0000-4000-8000-000000000017",
+            "kind" : "send",
+            "operationID" : "00000000-0000-4000-8000-000000000017",
+            "route" : "node",
+            "sendLaterCarriesMarkdown" : false,
+            "sendRevision" : "3",
+            "state" : "admitted",
+            "updatedAt" : 29
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "mailIntents-deferredInFallback",
+      "request" : {
+        "deferredInFallback" : true,
+        "kind" : "MailIntents"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "accountID" : "acc-n3",
+            "archiveMailbox" : "Archive",
+            "createdAt" : 22,
+            "deferralCount" : 1,
+            "deferralReason" : "sign_in_refused_for_now",
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000013",
+            "kind" : "archive",
+            "messageID" : "m6",
+            "operationID" : "00000000-0000-4000-8000-000000000013",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "pending",
+            "updatedAt" : 25
+          },
+          {
+            "accountID" : "acc-n2",
+            "archiveMailbox" : "Folder",
+            "createdAt" : 20,
+            "deferralCount" : 1,
+            "deferralReason" : "google_unreachable",
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000011",
+            "kind" : "move",
+            "messageID" : "m5",
+            "operationID" : "00000000-0000-4000-8000-000000000011",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "pending",
+            "updatedAt" : 23
+          },
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 19,
+            "deferralCount" : 2,
+            "deferralDueAt" : 30,
+            "deferralReason" : "mail_server_unreachable",
+            "firstDeferredAt" : 19.25,
+            "idempotencyKey" : "00000000-0000-4000-8000-000000000010",
+            "kind" : "mark_unread",
+            "messageID" : "m4",
+            "nextAttemptAt" : 31,
+            "operationID" : "00000000-0000-4000-8000-000000000010",
+            "sendLaterCarriesMarkdown" : false,
+            "state" : "pending",
+            "updatedAt" : 22
+          }
+        ],
+        "kind" : "MailIntentsResult"
+      }
+    },
+    {
+      "name" : "nodeBulkJobs-pending",
+      "request" : {
+        "kind" : "NodeBulkJobs",
+        "pending" : true
+      },
+      "result" : {
+        "jobs" : [
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 5,
+            "dueAt" : 200.5,
+            "jobID" : "job-2",
+            "mailboxPath" : "Archive",
+            "payload" : "AP8=",
+            "rows" : [
+              {
+                "conversationKey" : "thr_b5",
+                "messageID" : "b5"
+              },
+              {
+                "conversationKey" : "thr_b1",
+                "messageID" : "b1"
+              }
+            ],
+            "scheduled" : true
+          },
+          {
+            "accountID" : "acc-n2",
+            "createdAt" : 10,
+            "dueAt" : 300,
+            "jobID" : "job-0",
+            "mailboxPath" : "Spam",
+            "payload" : "AQ==",
+            "rows" : [
+
+            ],
+            "scheduled" : false
+          },
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 10,
+            "dueAt" : 100,
+            "jobID" : "job-1",
+            "mailboxPath" : "INBOX",
+            "payload" : "eyJhIjoxfQ==",
+            "rows" : [
+              {
+                "conversationKey" : "thr_b5",
+                "messageID" : "b5"
+              },
+              {
+                "conversationKey" : "thr_b1",
+                "messageID" : "b1"
+              },
+              {
+                "conversationKey" : "thr_b4",
+                "messageID" : "b4"
+              },
+              {
+                "conversationKey" : "thr_b3",
+                "messageID" : "b3"
+              },
+              {
+                "conversationKey" : "thr_b2",
+                "messageID" : "b2"
+              },
+              {
+                "conversationKey" : "message_b6",
+                "messageID" : "b6"
+              },
+              {
+                "conversationKey" : "thr_gone",
+                "messageID" : "gone"
+              }
+            ],
+            "scheduled" : false
+          }
+        ],
+        "kind" : "NodeBulkJobsResult"
+      }
+    },
+    {
+      "name" : "nodeBulkJobs-stillInMailbox-job-1",
+      "request" : {
+        "kind" : "NodeBulkJobs",
+        "stillInMailbox" : "job-1"
+      },
+      "result" : {
+        "jobs" : [
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 10,
+            "dueAt" : 100,
+            "jobID" : "job-1",
+            "mailboxPath" : "INBOX",
+            "payload" : "eyJhIjoxfQ==",
+            "rows" : [
+              {
+                "conversationKey" : "thr_b1",
+                "messageID" : "b1"
+              },
+              {
+                "conversationKey" : "thr_b3",
+                "messageID" : "b3"
+              },
+              {
+                "conversationKey" : "thr_b2",
+                "messageID" : "b2"
+              },
+              {
+                "conversationKey" : "message_b6",
+                "messageID" : "b6"
+              }
+            ],
+            "scheduled" : false
+          }
+        ],
+        "kind" : "NodeBulkJobsResult"
+      }
+    },
+    {
+      "name" : "nodeBulkJobs-stillInMailbox-job-2",
+      "request" : {
+        "kind" : "NodeBulkJobs",
+        "stillInMailbox" : "job-2"
+      },
+      "result" : {
+        "jobs" : [
+          {
+            "accountID" : "acc-n1",
+            "createdAt" : 5,
+            "dueAt" : 200.5,
+            "jobID" : "job-2",
+            "mailboxPath" : "Archive",
+            "payload" : "AP8=",
+            "rows" : [
+              {
+                "conversationKey" : "thr_b5",
+                "messageID" : "b5"
+              }
+            ],
+            "scheduled" : true
+          }
+        ],
+        "kind" : "NodeBulkJobsResult"
+      }
+    },
+    {
+      "name" : "nodeBulkJobs-stillInMailbox-nope",
+      "request" : {
+        "kind" : "NodeBulkJobs",
+        "stillInMailbox" : "nope"
+      },
+      "result" : {
+        "jobs" : [
+
+        ],
+        "kind" : "NodeBulkJobsResult"
+      }
+    },
+    {
+      "name" : "nodeSendIntents-acc-n1",
+      "request" : {
+        "accountID" : "acc-n1",
+        "kind" : "NodeSendIntents"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "canonicalOperation" : "eyJvcCI6ImEifQ==",
+            "canonicalOperationSha256" : "jbZup82cXbOlCbBUifpX5r07YAgBfNe2w1CCT+3kQAc=",
+            "createdAt" : 1,
+            "idempotencyKey" : "k-a",
+            "sourceGeneration" : 4,
+            "state" : "reserved"
+          },
+          {
+            "canonicalOperation" : "eyJvcCI6ImIifQ==",
+            "canonicalOperationSha256" : "gmo9csni67RWPdvE6pm\/htuNPYJwtrUUf5dOsoSXAE0=",
+            "createdAt" : 2,
+            "idempotencyKey" : "k-b",
+            "sourceGeneration" : 3,
+            "state" : "pending"
+          },
+          {
+            "canonicalOperation" : "eyJvcCI6ImQifQ==",
+            "canonicalOperationSha256" : "xAHN7hRJbvc3Pe4fdiNmQVC5xJir6fFABGUZXaKtk8Q=",
+            "createdAt" : 2,
+            "idempotencyKey" : "k-d",
+            "sourceGeneration" : 4,
+            "state" : "uncertain"
+          }
+        ],
+        "kind" : "NodeSendIntentsResult"
+      }
+    },
+    {
+      "name" : "nodeSendIntents-acc-n2",
+      "request" : {
+        "accountID" : "acc-n2",
+        "kind" : "NodeSendIntents"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "canonicalOperationSha256" : "xJ\/qdCX6f4aZiXqXwVnGaQJn2QA7t4xT+vqPwVwyXYQ=",
+            "createdAt" : 1,
+            "idempotencyKey" : "k-e",
+            "sourceGeneration" : 2,
+            "state" : "reserved"
+          }
+        ],
+        "kind" : "NodeSendIntentsResult"
+      }
+    },
+    {
+      "name" : "nodeSendIntents-acc-n3",
+      "request" : {
+        "accountID" : "acc-n3",
+        "kind" : "NodeSendIntents"
+      },
+      "result" : {
+        "intents" : [
+          {
+            "canonicalOperation" : "eyJvcCI6ImYifQ==",
+            "canonicalOperationSha256" : "2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz\/o=",
+            "createdAt" : 1,
+            "idempotencyKey" : "k-f",
+            "sourceGeneration" : 0,
+            "state" : "pending"
+          }
+        ],
+        "kind" : "NodeSendIntentsResult"
+      }
+    },
+    {
+      "name" : "nodeSendIntents-acc-x",
+      "request" : {
+        "accountID" : "acc-x",
+        "kind" : "NodeSendIntents"
+      },
+      "result" : {
+        "intents" : [
+
+        ],
+        "kind" : "NodeSendIntentsResult"
+      }
+    },
+    {
+      "name" : "sendRequestIDs-delivery-00000000-0000-4000-8000-000000000017",
+      "request" : {
+        "deliveryOperationID" : "00000000-0000-4000-8000-000000000017",
+        "kind" : "SendRequestIDs"
+      },
+      "result" : {
+        "ids" : [
+          "req_1"
+        ],
+        "kind" : "SendRequestIDsResult"
+      }
+    },
+    {
+      "name" : "sendRequestIDs-delivery-nope",
+      "request" : {
+        "deliveryOperationID" : "nope",
+        "kind" : "SendRequestIDs"
+      },
+      "result" : {
+        "ids" : [
+
+        ],
+        "kind" : "SendRequestIDsResult"
+      }
+    },
+    {
+      "name" : "sendRequestIDs-status-approved",
+      "request" : {
+        "kind" : "SendRequestIDs",
+        "status" : "approved"
+      },
+      "result" : {
+        "ids" : [
+          "req_0",
+          "req_1",
+          "req_2"
+        ],
+        "kind" : "SendRequestIDsResult"
+      }
+    },
+    {
+      "name" : "sendRequestIDs-status-denied",
+      "request" : {
+        "kind" : "SendRequestIDs",
+        "status" : "denied"
+      },
+      "result" : {
+        "ids" : [
+
+        ],
+        "kind" : "SendRequestIDsResult"
+      }
+    }
+  ]
+}

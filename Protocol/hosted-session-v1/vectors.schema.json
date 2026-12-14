@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/hosted-session-v1/vectors.schema.json",
+  "title": "hosted-session-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"].",
+  "$defs": {
+    "documentKind": {
+      "enum": [
+        "hosted.email-sign-in-begin.v1", "hosted.email-sign-in-challenge.v1", "hosted.email-sign-in-finalize.v1",
+        "hosted.email-sign-in-no-account.v1", "hosted.passkey-sign-in-begin.v1", "hosted.passkey-request-options.v1",
+        "hosted.passkey-assertion.v1", "hosted.passkey-registration-begin.v1", "hosted.passkey-creation-options.v1",
+        "hosted.passkey-registration.v1", "hosted.sign-in-methods.v1", "hosted.session.v1", "hosted.problem.v1"
+      ]
+    },
+    "documents.input": {
+      "$comment": "wire is the exact bytes. A request is what an app sends and Central decodes strictly; an answer is what Central sends.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "direction", "wire"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/documentKind" },
+        "direction": { "enum": ["request", "answer"] },
+        "wire": { "type": "string", "minLength": 1 }
+      }
+    },
+    "documents.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": { "accepted": { "type": "boolean" } }
+    },
+    "address.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address"],
+      "properties": { "address": { "type": "string" } }
+    },
+    "address.expect": {
+      "$comment": "normalized is the identity's key (lower case); label the masked address a sign-in method shows. Both only for a valid address.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["valid", "normalized", "label"],
+          "properties": {
+            "valid": { "const": true },
+            "normalized": { "type": "string", "minLength": 3 },
+            "label": { "type": "string", "minLength": 3 }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["valid"],
+          "properties": { "valid": { "const": false } }
+        }
+      ]
+    },
+    "code-input.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["typed"],
+      "properties": { "typed": { "type": "string" } }
+    },
+    "code-input.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": { "code": { "oneOf": [{ "type": "string", "pattern": "^[0-9]{8}$" }, { "type": "null" }] } }
+    },
+    "step": { "enum": ["choose", "code", "no-account", "offer-passkey", "done", "methods", "step-up"] },
+    "next-step.input": {
+      "$comment": "answer is a document kind, a hosted.problem.v1 code, or cancelled (the system sheet was closed). accountCreated is a session answer's member.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step", "answer"],
+      "properties": {
+        "step": { "$ref": "#/$defs/step" },
+        "answer": { "type": "string", "pattern": "^([a-z_]+|hosted\\.[a-z-]+\\.v1)$" },
+        "accountCreated": { "type": "boolean" }
+      }
+    },
+    "next-step.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step", "message"],
+      "properties": {
+        "step": { "$ref": "#/$defs/step" },
+        "message": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] }
+      }
+    },
+    "headers": {
+      "$comment": "A request's handshake headers; one left out is not sent.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "Plainpost-Client": { "type": "string", "minLength": 1 },
+        "Plainpost-Features": { "type": "string", "minLength": 1 }
+      }
+    },
+    "client-headers.input": {
+      "$comment": "platform is the handshake's; version the bundle's short version, or 0 when it doesn't fit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "version"],
+      "properties": { "platform": { "enum": ["ios", "macos"] }, "version": { "type": "string", "minLength": 1 } }
+    },
+    "client-headers.expect": {
+      "$comment": "The exact values the app sends on every hosted request.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["headers"],
+      "properties": {
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["Plainpost-Client", "Plainpost-Features"],
+          "properties": {
+            "Plainpost-Client": { "type": "string", "minLength": 1 },
+            "Plainpost-Features": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "account-settings-gate.input": {
+      "$comment": "strongSignInAgeSeconds is how long ago the strong sign-in was (a strong session only); everyClient is hosted.AccountSettingsNeedRecentSignIn.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["headers", "session", "everyClient"],
+      "properties": {
+        "headers": { "$ref": "#/$defs/headers" },
+        "session": { "enum": ["strong", "standard"] },
+        "strongSignInAgeSeconds": { "type": "integer", "minimum": 0 },
+        "everyClient": { "type": "boolean" }
+      }
+    },
+    "account-settings-gate.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stepsUp", "answer"],
+      "properties": {
+        "stepsUp": { "type": "boolean" },
+        "answer": { "enum": ["allowed", "recent_sign_in_required"] }
+      }
+    }
+  }
+}

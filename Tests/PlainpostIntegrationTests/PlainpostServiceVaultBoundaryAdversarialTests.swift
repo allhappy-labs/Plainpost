@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PlainpostTestSupport
 
 final class PlainpostServiceVaultBoundaryAdversarialTests: XCTestCase {
     func testCanonicalFixturePasses() throws {
@@ -582,15 +583,9 @@ final class PlainpostServiceVaultBoundaryAdversarialTests: XCTestCase {
                 "private var backgroundOperationRuntime: LocalOperationRuntime?"
             )
         )
-        XCTAssertTrue(
-            operations.contains(
-                "private var localDraftDeliveryRuntime: LocalDraftDeliveryService?"
-            )
-        )
         XCTAssertTrue(operations.contains("private func accountRuntimeForUse()"))
         XCTAssertTrue(operations.contains("private func operationRuntimeForUse()"))
         XCTAssertTrue(operations.contains("private func backgroundOperationRuntimeForUse()"))
-        XCTAssertTrue(operations.contains("private func localDraftDeliveryRuntimeForUse()"))
         XCTAssertTrue(composition.contains("assembly: assembly"))
         XCTAssertFalse(composition.contains("credentials: assembly.vault"))
         XCTAssertEqual(
@@ -901,7 +896,7 @@ private struct BoundaryFixture {
         process.standardError = output
         try process.run()
         let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        try process.waitForExit()
         return ProcessResult(
             status: process.terminationStatus,
             output: String(decoding: data, as: UTF8.self)

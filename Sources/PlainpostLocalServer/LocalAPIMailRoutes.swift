@@ -31,7 +31,7 @@ public final class UnreadListRoute<Store: MessageRepository>: LocalAPIRoute, @un
     public func handle(requestData: Data, requestID: String) async throws -> Data {
         let request: LocalAPIRequest<LocalAPIUnreadListParameters> = try decodeRequest(requestData)
         let limit = min(max(request.parameters.limit, 1), 10)
-        let messages = store.messages
+        let messages = store.messagesWithoutBodies // the rows show the preview, never the body
             .filter { !$0.isSeen && !$0.isDeleted }
             .sorted(by: newestFirst)
             .prefix(limit)
@@ -55,12 +55,12 @@ public final class UnreadListRoute<Store: MessageRepository>: LocalAPIRoute, @un
     }
 }
 
-public struct OpenMessageRoute<Store: HumanMessageOpeningStore>: LocalAPIRoute {
+public struct OpenMessageRoute: LocalAPIRoute {
     public let method = LocalAPIMethod.mailOpen
 
-    private let opening: MessageOpeningService<Store>
+    private let opening: MessageOpeningService
 
-    public init(opening: MessageOpeningService<Store>) {
+    public init(opening: MessageOpeningService) {
         self.opening = opening
     }
 

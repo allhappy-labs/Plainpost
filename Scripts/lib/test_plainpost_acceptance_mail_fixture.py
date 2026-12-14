@@ -2547,65 +2547,6 @@ class SMTPStartTLSTests(unittest.IsolatedAsyncioTestCase):
                     builder()
                 context.set_ciphers.assert_called_once_with("DEFAULT:@SECLEVEL=0")
 
-    def test_compose_declares_smtp_tls_mode_and_same_ca_wrong_host_asset(self):
-        repository = Path(__file__).parents[2]
-        compose = (repository / "Deploy/acceptance/compose.private-transport.yaml").read_text(encoding="utf-8")
-        harness = (repository / "Scripts/test-sync-node-private-transport.sh").read_text(encoding="utf-8")
-        imap_service, smtp_and_after = compose.split("  smtp-fixture:\n", 1)
-        smtp_service = smtp_and_after.split("\n  sync-node-acceptance-seed:\n", 1)[0]
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_SMTP_TLS_MODE: ${PLAINPOST_ACCEPTANCE_SMTP_TLS_MODE:-normal}",
-            smtp_service,
-        )
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_SMTP_WRONG_HOST_TLS_CERT: /run/wrong-host-tls/server.crt",
-            smtp_service,
-        )
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_SMTP_WRONG_HOST_TLS_KEY: /run/wrong-host-tls/server.key",
-            smtp_service,
-        )
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_SMTP_UNTRUSTED_TLS_CERT: /run/untrusted-tls/server.crt",
-            smtp_service,
-        )
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_SMTP_UNTRUSTED_TLS_KEY: /run/untrusted-tls/server.key",
-            smtp_service,
-        )
-        self.assertIn(
-            "${PLAINPOST_PRIVATE_ROOT:?required}/mail-wrong-host-tls:/run/wrong-host-tls:ro",
-            smtp_service,
-        )
-        self.assertIn(
-            "${PLAINPOST_PRIVATE_ROOT:?required}/mail-untrusted-tls:/run/untrusted-tls:ro",
-            smtp_service,
-        )
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_IMAP_TLS_MODE: ${PLAINPOST_ACCEPTANCE_IMAP_TLS_MODE:-normal}",
-            imap_service,
-        )
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_IMAP_WRONG_HOST_TLS_CERT: /run/wrong-host-tls/server.crt",
-            imap_service,
-        )
-        self.assertIn(
-            "PLAINPOST_ACCEPTANCE_IMAP_UNTRUSTED_TLS_CERT: /run/untrusted-tls/server.crt",
-            imap_service,
-        )
-        self.assertIn("mail-wrong-host-tls", imap_service)
-        self.assertIn("mail-untrusted-tls", imap_service)
-        self.assertIn('"$temporary/mail-wrong-host-tls"', harness)
-        self.assertIn(
-            'make_certificate smtp-wrong-host wrong-host.example.test "$temporary/mail-wrong-host-tls"',
-            harness,
-        )
-        self.assertIn(
-            'openssl verify -CAfile "$temporary/ca.crt" "$temporary/mail-wrong-host-tls/server.crt"',
-            harness,
-        )
-        self.assertIn('find "$temporary" -depth -delete', harness)
-
     async def test_smtp_tls_failure_modes_record_zero_authentication_and_normal_mode_recovers(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

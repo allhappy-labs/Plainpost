@@ -1,4 +1,5 @@
 #if os(iOS)
+import Combine
 import PlainpostCore
 import SwiftUI
 
@@ -43,11 +44,49 @@ public final class MobileMailEnvironment: ObservableObject {
     /// Retry after the host's sync failed: the sync restarted, even when one is still running
     /// (its wait may never end while offline), and awaited. Nil falls back to `syncAction`.
     public var retryAction: (@MainActor () async -> Void)?
-    /// Set by the shell: commits pending grace-period mail actions. The host awaits it before
-    /// it replaces the runtime (an account switch), so no archive is lost with the old one.
-    public internal(set) var commitPendingActions: @MainActor () async -> Void = {}
+    /// Set by the shell: waits for the mail actions already on their way to the core (a request
+    /// answered in milliseconds). The host awaits it before it replaces the runtime, so none is cut
+    /// off with the old one. Nothing waits for an undo window: the core holds the change.
+    public internal(set) var settleStartedActions: @MainActor () async -> Void = {}
+    /// Set by the shell: shows a notification's message in All Inboxes, or All Inboxes itself
+    /// for nil, in the session already on screen. False when the shell is gone, and the host
+    /// must open it another way.
+    public internal(set) var openNotificationMessage: @MainActor (String?) -> Bool = { _ in false }
 
-    public init() {}
+    /// The iPhone's onboarding: it outlives a runtime replaced mid-way.
+    public let onboarding: OnboardingModel
+    /// The session the cover's pages work on; nil until the shell shows.
+    @Published var onboardingSession: MailSession?
+    private let accounts = AccountsReader()
+
+    private final class AccountsReader {
+        var read: (@MainActor () throws -> Bool)?
+    }
+    private struct AccountsNotKnown: Error {}
+
+    public init() {
+        let accounts = accounts
+        onboarding = OnboardingModel(
+            defaults: .standard,
+            // No session yet is "not known", never "no accounts".
+            hasAccounts: {
+                guard let read = accounts.read else { throw AccountsNotKnown() }
+                return try read()
+            },
+            steps: OnboardingModel.iPhoneSteps(mailClientEntitled: MobileMailClientEntitlement.isGranted)
+        )
+    }
+
+    /// The shell's session, once it shows: the gate can read the accounts.
+    func attachOnboarding(to session: MailSession) {
+        accounts.read = { [weak session] in
+            guard let read = session?.mailAccountsExist else { throw AccountsNotKnown() }
+            return try read()
+        }
+        if let onboardingSession, onboardingSession !== session { onboarding.runtimeReplaced() }
+        onboardingSession = session
+        onboarding.start()
+    }
 
     public func sync() async {
         await syncAction()
@@ -55,6 +94,17 @@ public final class MobileMailEnvironment: ObservableObject {
 
     public func retrySync() async {
         await (retryAction ?? syncAction)()
+    }
+}
+
+/// Whether this build carries Apple's `com.apple.developer.mail-client` entitlement: set by the
+/// `PLAINPOST_MAIL_CLIENT_ENTITLED` build setting, through Info.plist.
+public enum MobileMailClientEntitlement {
+    public static var isGranted: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_MAIL_CLIENT_ENTITLED"] == "1" { return true }
+        #endif
+        return Bundle.main.object(forInfoDictionaryKey: "PLAINPOST_MAIL_CLIENT_ENTITLED") as? String == "YES"
     }
 }
 #endif

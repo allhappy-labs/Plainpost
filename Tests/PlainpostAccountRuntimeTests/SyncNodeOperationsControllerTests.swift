@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import PlainpostAccountRuntime
+import PlainpostNodeTransport
 
 final class SyncNodeOperationsControllerTests: XCTestCase {
     func testBackupRequiresLocalAuthenticationBeforeCallingAuthenticatedNodeAPI() async throws {
@@ -12,31 +13,19 @@ final class SyncNodeOperationsControllerTests: XCTestCase {
 
         let reasons = await authenticator.reasons()
         let calls = await client.calls()
-        XCTAssertEqual(reasons, ["Back up this Sync Node"])
+        XCTAssertEqual(reasons, ["Back up your server"])
         XCTAssertEqual(calls, [.backup])
     }
 
-    func testEraseRequiresAuthenticationAndTheExactTypedConfirmation() async throws {
-        let authenticator = RecordingLocalAuthenticator()
-        let client = RecordingSyncNodeOperationsClient()
-        let controller = SyncNodeOperationsController(client: client, authenticator: authenticator)
-
+    /// The Node's 403 to a member's backup (admin only, owner decision 2026-11-20) is `notAdmin`, never "failed".
+    func testABackupTheNodeRefusesForTheRoleIsNotAdmin() async {
+        let controller = SyncNodeOperationsController(client: FailingOperationsClient(error: NodeSyncClientError.problem(.unauthorized)), authenticator: RecordingLocalAuthenticator())
         do {
-            _ = try await controller.erase(confirmation: "erase sync node")
-            XCTFail("expected exact confirmation rejection")
-        } catch let error as SyncNodeOperationsController.Error {
-            XCTAssertEqual(error, .confirmationMismatch)
+            _ = try await controller.backup()
+            XCTFail("a refused backup throws")
+        } catch {
+            XCTAssertEqual(error as? SyncNodeOperationsController.Error, .notAdmin)
         }
-        let rejectedReasons = await authenticator.reasons()
-        let rejectedCalls = await client.calls()
-        XCTAssertEqual(rejectedReasons, [])
-        XCTAssertEqual(rejectedCalls, [])
-
-        _ = try await controller.erase(confirmation: SyncNodeOperationsController.eraseConfirmation)
-        let acceptedReasons = await authenticator.reasons()
-        let acceptedCalls = await client.calls()
-        XCTAssertEqual(acceptedReasons, ["Erase this Sync Node"])
-        XCTAssertEqual(acceptedCalls, [.erase])
     }
 
     func testUpgradeIsReadyOnlyAfterVerifiedBackup() async throws {
@@ -59,7 +48,6 @@ final class SyncNodeOperationsControllerTests: XCTestCase {
         let status = try await controller.status()
 
         XCTAssertFalse(status.backupSucceeded)
-        XCTAssertFalse(status.eraseSucceeded)
         XCTAssertEqual(status.operationState, .recoveryRequired)
     }
 
@@ -100,7 +88,7 @@ final class SyncNodeOperationsControllerTests: XCTestCase {
     func testCancellationOfOperationIsUncertain() async throws {
         let controller = SyncNodeOperationsController(client: FailingOperationsClient(error: CancellationError()), authenticator: RecordingLocalAuthenticator())
         do {
-            _ = try await controller.erase(confirmation: SyncNodeOperationsController.eraseConfirmation)
+            _ = try await controller.backup()
             XCTFail("expected uncertain operation")
         } catch let error as SyncNodeOperationsController.Error {
             XCTAssertEqual(error, .uncertain)
@@ -154,7 +142,6 @@ private struct FailingOperationsClient: SyncNodeOperationsClient, @unchecked Sen
     let error: Swift.Error
     func status() async throws -> SyncNodeStatus { throw error }
     func backup() async throws -> SyncNodeStatus { throw error }
-    func erase() async throws -> SyncNodeStatus { throw error }
 }
 
 private final class RecordingOfflineRestoreCoordinator: SyncNodeOfflineRestoreCoordinating, @unchecked Sendable {

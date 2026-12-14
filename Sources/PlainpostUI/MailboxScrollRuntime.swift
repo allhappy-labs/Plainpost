@@ -332,7 +332,7 @@ final class MailboxScrollRuntime {
         settledAnchorMeasurementRequest = nil
     }
 
-    private static func messageID(from scrollID: String) -> String? {
+    static func messageID(from scrollID: String) -> String? {
         let prefix = "message-"
         guard scrollID.hasPrefix(prefix) else { return nil }
         return String(scrollID.dropFirst(prefix.count))

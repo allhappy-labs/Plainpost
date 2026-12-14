@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 import PlainpostOperations
 @testable import PlainpostUI
@@ -10,20 +11,22 @@ final class SmartInboxActivityPresentationTests: XCTestCase {
         for state in [PlainpostOperationState.queued, .running, .paused, .completed] {
             let row = OperationActivityRowModel(
                 id: "spinner-fixture", title: "Synthetic operation", state: state, phase: state.rawValue,
-                detail: nil, providerID: nil, modelID: nil, accountEmail: nil, resultDetail: nil,
+                detail: nil, providerID: nil, modelID: nil, resultDetail: nil,
                 current: 0, total: nil, createdAt: .distantPast, updatedAt: .distantPast
             )
             XCTAssertEqual(
-                OperationActivityRow(operation: row).showsIndeterminateProgress,
+                OperationActivityPresentation.statusKind(row) == .working,
                 state == .queued || state == .running,
-                "Only queued/running work may show an indeterminate spinner"
+                "Only queued/running work may show a spinner"
             )
+            XCTAssertFalse(OperationActivityPresentation.showsProgressBar(row), "no total, no bar")
             let knownProgress = OperationActivityRowModel(
                 id: row.id, title: row.title, state: state, phase: row.phase,
-                detail: nil, providerID: nil, modelID: nil, accountEmail: nil, resultDetail: nil,
+                detail: nil, providerID: nil, modelID: nil, resultDetail: nil,
                 current: 3, total: 10, createdAt: row.createdAt, updatedAt: row.updatedAt
             )
-            XCTAssertFalse(OperationActivityRow(operation: knownProgress).showsIndeterminateProgress)
+            XCTAssertEqual(OperationActivityPresentation.showsProgressBar(knownProgress), state == .queued || state == .running,
+                           "a bar only while it runs, never paused")
             XCTAssertEqual(knownProgress.progressFraction, 0.3)
         }
     }
@@ -73,19 +76,37 @@ final class SmartInboxActivityPresentationTests: XCTestCase {
         XCTAssertEqual(coordinator.presentation?.control, .resume)
     }
 
+    /// Every mail change refreshes Smart Inbox's line; one that changes nothing publishes nothing, since each publish
+    /// updates the whole window (#47).
+    @MainActor
+    func testCoordinatorRefreshPublishesOnlyAChange() {
+        var current = job(state: .running)
+        let coordinator = SmartInboxActivityCoordinator(jobProvider: { current }, pause: { _ in }, resume: { _ in })
+        var publishes = 0
+        let watch = coordinator.objectWillChange.sink { publishes += 1 }
+        defer { watch.cancel() }
+        coordinator.refresh(locale: locale)
+        coordinator.refresh(locale: locale)
+        XCTAssertEqual(publishes, 0)
+        current = job(state: .paused, pauseReason: "low-power")
+        coordinator.refresh(locale: locale)
+        XCTAssertEqual(publishes, 1)
+        XCTAssertEqual(coordinator.presentation?.title, "Paused in Low Power Mode")
+    }
+
     func testQueuedWithoutTotalIsPreparingAndIndeterminate() throws {
         let presentation = try XCTUnwrap(
             SmartInboxActivityPresentation(job: job(state: .queued), locale: locale)
         )
 
-        XCTAssertEqual(presentation.title, "Preparing Smart Inbox...")
+        XCTAssertEqual(presentation.title, "Preparing Smart Inbox…")
         XCTAssertNil(presentation.detail)
         XCTAssertEqual(presentation.processed, 0)
         XCTAssertNil(presentation.total)
         XCTAssertNil(presentation.remaining)
         XCTAssertNil(presentation.fraction)
         XCTAssertEqual(presentation.control, .pause)
-        XCTAssertEqual(presentation.accessibilityLabel, "Preparing Smart Inbox...")
+        XCTAssertEqual(presentation.accessibilityLabel, "Preparing Smart Inbox…")
     }
 
     func testQueuedWithTotalWaitsWithCountsAndPause() throws {
@@ -145,7 +166,7 @@ final class SmartInboxActivityPresentationTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(presentation.title, "Pausing Smart Inbox...")
+        XCTAssertEqual(presentation.title, "Pausing Smart Inbox…")
         XCTAssertEqual(presentation.detail, "12 processed · 8 left")
         XCTAssertEqual(presentation.control, .pausing)
     }
@@ -161,7 +182,7 @@ final class SmartInboxActivityPresentationTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(presentation.title, "Pausing Smart Inbox...")
+        XCTAssertEqual(presentation.title, "Pausing Smart Inbox…")
         XCTAssertEqual(presentation.detail, "12 processed · 8 left")
         XCTAssertEqual(presentation.control, .pausing)
     }
@@ -194,7 +215,8 @@ final class SmartInboxActivityPresentationTests: XCTestCase {
             (.rewriteDraft, "draft-rewrite", "Paused for an AI draft rewrite"),
             (.classifyMessage, "message-classification", "Paused for message classification"),
             (.recategorizeInbox, "interactive-ai", "Paused for interactive AI work"),
-            (.rebuildIndex, "interactive-ai", "Paused for interactive AI work"),
+            (.learnWritingStyle, "writing-style", "Paused while learning your writing style"),
+            (.autoDraft, "auto-draft", "Paused for an Auto Draft"),
         ]
         XCTAssertEqual(cases.map(\.0), PlainpostAIOperationKind.allCases)
 
@@ -373,7 +395,6 @@ final class SmartInboxActivityPresentationTests: XCTestCase {
             detail: "Smart Inbox",
             providerID: "foundation",
             modelID: "apple-foundation-system",
-            accountEmail: nil,
             resultDetail: nil,
             current: 65,
             total: 316,
@@ -391,7 +412,7 @@ final class SmartInboxActivityPresentationTests: XCTestCase {
             )
         )
 
-        let rows = TroubleshootingSettingsPage.reconciledActiveOperations(
+        let rows = AdvancedSettingsPage.reconciledActiveOperations(
             [diagnosticsRow],
             smartInboxActivity: sidebarPresentation
         )

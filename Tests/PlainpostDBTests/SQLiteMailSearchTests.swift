@@ -2,9 +2,537 @@ import Foundation
 import GRDB
 import XCTest
 import PlainpostCore
+import PlainpostTestSupport
 @testable import PlainpostDB
 
 final class SQLiteMailSearchTests: XCTestCase {
+    func testHTMLOnlyMessageBodyIsSearchable() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+
+        _ = try fixture.commit(fixture.message(
+            subject: "Weekly digest",
+            preview: "",
+            body: "",
+            bodyHTML: "<div><p>Your <b>invoice</b> for October is ready.</p><img src=\"cid:logo\"></div>"
+        ))
+
+        XCTAssertEqual(try fixture.ftsMatch("invoice"), [fixture.messageID.rawValue])
+        XCTAssertEqual(try fixture.ftsMatch("october"), [fixture.messageID.rawValue])
+        XCTAssertEqual(try fixture.ftsMatch("div"), [], "markup is not indexed")
+        try fixture.assertProjectionParity()
+    }
+
+    func testPlainTextBodyIsIndexedAsIs() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+
+        _ = try fixture.commit(fixture.message(
+            subject: "Both parts",
+            preview: "Plain words",
+            body: "Plain words only",
+            bodyHTML: "<p>Rendered htmlonlyterm</p>"
+        ))
+
+        XCTAssertEqual(try fixture.ftsMatch("plain"), [fixture.messageID.rawValue])
+        XCTAssertEqual(try fixture.ftsMatch("htmlonlyterm"), [], "the plain part wins; HTML is not added")
+    }
+
+    func testSearchableBodyTextFallsBackOnlyWhenPlainIsEmpty() {
+        XCTAssertEqual(SQLiteMailSearchProjectionWriter.searchableBodyText(bodyText: "Plain", bodyHTML: "<p>Html</p>"), "Plain")
+        XCTAssertEqual(SQLiteMailSearchProjectionWriter.searchableBodyText(bodyText: "", bodyHTML: "<p>Html &amp; more</p>"), "Html & more")
+        XCTAssertEqual(SQLiteMailSearchProjectionWriter.searchableBodyText(bodyText: "", bodyHTML: "<img src=\"x\">"), "")
+        XCTAssertEqual(SQLiteMailSearchProjectionWriter.searchableBodyText(bodyText: "", bodyHTML: nil), "")
+    }
+
+    // MARK: - HTML search text is derived once per message
+
+    private var htmlRenderCount: Int { SQLiteMailSearchProjectionWriter.htmlSearchText.renderCount }
+
+    private var inbox: Mailbox {
+        Mailbox(id: MailboxID("inbox"), accountID: AccountID("account"), name: "Inbox", path: "INBOX", specialUse: "\\Inbox")
+    }
+
+    /// Commits an HTML-only message under its own UID, so every message keeps its Inbox
+    /// membership and a mailbox refresh reaches all of them.
+    private func commitHTMLOnly(_ fixture: CutoverStoreFixture, id: String, uid: Int, html: String) throws {
+        let message = fixture.message(id: MessageID(id), subject: "Digest \(id)", preview: "", body: "", bodyHTML: html)
+        _ = try fixture.store.commitIncomingMessage(
+            message,
+            metadata: .init(to: message.to, cc: [], bcc: [], attachments: [], messageIdentifiers: ["<\(id)@example.com>"]),
+            accountID: fixture.account.id,
+            mailboxPath: "INBOX",
+            uidValidity: 1,
+            uid: uid,
+            notificationEligible: false
+        )
+    }
+
+    /// Refreshes the search projection of every Inbox message, as a mailbox change does. The
+    /// special-use flips each call (a mailbox named Inbox is the inbox either way), so the
+    /// refresh runs although nothing the projection reads has changed.
+    private func refreshInbox(_ fixture: CutoverStoreFixture) throws {
+        let specialUse = try fixture.store.databasePool.read { database in
+            try String.fetchOne(database, sql: "SELECT special_use FROM mailboxes WHERE id = 'inbox'")
+        }
+        try fixture.store.cacheMailboxes([Mailbox(
+            id: MailboxID("inbox"), accountID: AccountID("account"), name: "Inbox", path: "INBOX",
+            specialUse: specialUse == nil ? "\\Inbox" : nil
+        )])
+    }
+
+    private func bodySourceFingerprint(_ fixture: CutoverStoreFixture, id: String) throws -> String? {
+        try fixture.store.databasePool.read { database in
+            try String.fetchOne(
+                database,
+                sql: "SELECT body_source_fingerprint FROM mail_search_documents WHERE message_id = ?",
+                arguments: [id]
+            )
+        }
+    }
+
+    /// Mail sync calls cacheMailboxes, which refreshes every message of the mailbox in one
+    /// write. Re-rendering each HTML body there cost gigabytes on a real mailbox.
+    func testRefreshingAMailboxDoesNotRenderAnHTMLBodyAgain() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        let beforeCommit = htmlRenderCount
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<div><p>Your <b>renderonceterm</b> is ready.</p></div>")
+        XCTAssertEqual(htmlRenderCount - beforeCommit, 1, "storing the message renders its HTML once")
+
+        let afterCommit = htmlRenderCount
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - afterCommit, 0, "a mailbox refresh reuses the text")
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - afterCommit, 0, "and so does the next one")
+
+        // A new process knows nothing in memory; the saved search text is reused.
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - afterCommit, 0, "after a relaunch the saved text is reused")
+
+        XCTAssertEqual(try fixture.ftsMatch("renderonceterm"), ["html-1"], "the body is still searchable")
+        XCTAssertEqual(try fixture.ftsMatch("div"), [], "markup is not indexed")
+        try fixture.assertProjectionParity()
+    }
+
+    /// Image-only HTML has no text to save, so only memory can say it was already rendered.
+    func testHTMLThatRendersToNoTextIsRenderedOnce() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        let before = htmlRenderCount
+        try commitHTMLOnly(fixture, id: "image-only", uid: 12, html: "<div><img src=\"cid:banner\"></div>")
+        for _ in 0..<3 { try refreshInbox(fixture) }
+
+        XCTAssertEqual(htmlRenderCount - before, 1, "three refreshes render nothing more")
+        XCTAssertEqual(try fixture.text("body_text", messageID: MessageID("image-only")), "")
+    }
+
+    /// A re-downloaded body replaces the HTML; its search text must follow.
+    func testChangedHTMLIsRenderedAgain() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>firstversionterm</p>")
+        try refreshInbox(fixture)
+        let before = htmlRenderCount
+        try fixture.store.databasePool.write { database in
+            try database.executeAppMail(
+                sql: "UPDATE messages SET body_html = ? WHERE id = 'html-1'",
+                arguments: ["<p>secondversionterm with more words</p>"]
+            )
+        }
+        try refreshInbox(fixture)
+
+        XCTAssertEqual(htmlRenderCount - before, 1)
+        XCTAssertEqual(try fixture.ftsMatch("secondversionterm"), ["html-1"])
+        XCTAssertEqual(try fixture.ftsMatch("firstversionterm"), [])
+    }
+
+    /// A plain part that arrives later still wins over text derived from HTML.
+    func testAPlainPartWinsOverReusedHTMLText() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>htmlderivedterm</p>")
+        try fixture.store.databasePool.write { database in
+            try database.executeAppMail(sql: "UPDATE messages SET body_text = 'plainpartterm' WHERE id = 'html-1'")
+        }
+        try refreshInbox(fixture)
+
+        XCTAssertEqual(try fixture.ftsMatch("plainpartterm"), ["html-1"])
+        XCTAssertEqual(try fixture.ftsMatch("htmlderivedterm"), [])
+    }
+
+    // MARK: - Saved HTML search text is reused only for the HTML it came from
+
+    /// After a relaunch nothing in memory says the HTML changed; the saved text must not stick.
+    func testChangedHTMLIsRenderedAgainAfterARelaunch() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>firstversionterm</p>")
+        try fixture.store.databasePool.write { database in
+            try database.executeAppMail(
+                sql: "UPDATE messages SET body_html = ? WHERE id = 'html-1'",
+                arguments: ["<p>secondversionterm with more words</p>"]
+            )
+        }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        let before = htmlRenderCount
+        try refreshInbox(fixture)
+
+        XCTAssertEqual(htmlRenderCount - before, 1)
+        XCTAssertEqual(try fixture.ftsMatch("secondversionterm"), ["html-1"])
+        XCTAssertEqual(try fixture.ftsMatch("firstversionterm"), [])
+        try fixture.assertProjectionParity()
+    }
+
+    /// Same byte count, different words: the size alone does not identify the HTML.
+    func testChangedHTMLOfTheSameSizeIsRenderedAgainAfterARelaunch() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>samesizeaaa</p>")
+        try fixture.store.databasePool.write { database in
+            try database.executeAppMail(sql: "UPDATE messages SET body_html = '<p>samesizebbb</p>' WHERE id = 'html-1'")
+        }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        try refreshInbox(fixture)
+
+        XCTAssertEqual(try fixture.ftsMatch("samesizebbb"), ["html-1"])
+        XCTAssertEqual(try fixture.ftsMatch("samesizeaaa"), [])
+    }
+
+    /// A message stored with a plain part and stored again HTML-only: the old plain text is
+    /// not text derived from the HTML.
+    func testAMessageThatLosesItsPlainPartIsIndexedFromItsHTMLAfterARelaunch() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        _ = try fixture.commit(fixture.message(
+            subject: "Both parts", preview: "", body: "oldplainterm", bodyHTML: "<p>htmlpartterm</p>"
+        ))
+        XCTAssertEqual(try fixture.ftsMatch("oldplainterm"), [fixture.messageID.rawValue])
+        try fixture.store.databasePool.write { database in
+            try database.executeAppMail(sql: "UPDATE messages SET body_text = ''")
+        }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        try refreshInbox(fixture)
+
+        XCTAssertEqual(try fixture.ftsMatch("htmlpartterm"), [fixture.messageID.rawValue])
+        XCTAssertEqual(try fixture.ftsMatch("oldplainterm"), [])
+    }
+
+    /// Search text saved before its source was recorded is of unknown origin: it is rendered
+    /// once more, and never again after that.
+    func testSearchTextOfUnknownOriginIsRenderedOnceThenReused() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>currentterm</p>")
+        try commitHTMLOnly(fixture, id: "image-only", uid: 12, html: "<div><img src=\"cid:banner\"></div>")
+        // Rows as a database from before v73 holds them; one carries text from older HTML.
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: "UPDATE mail_search_documents SET body_source_fingerprint = NULL")
+            try database.execute(sql: "UPDATE mail_search_documents SET body_text = 'staleterm' WHERE message_id = 'html-1'")
+        }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        let before = htmlRenderCount
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - before, 2, "each message is rendered once")
+        XCTAssertEqual(try fixture.ftsMatch("currentterm"), ["html-1"])
+        XCTAssertEqual(try fixture.ftsMatch("staleterm"), [])
+        XCTAssertNotNil(try bodySourceFingerprint(fixture, id: "html-1"))
+        XCTAssertNotNil(try bodySourceFingerprint(fixture, id: "image-only"), "HTML with no text records its source too")
+
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - before, 2, "the next refresh renders nothing")
+        for _ in 0..<2 {
+            SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+            try refreshInbox(fixture)
+        }
+        XCTAssertEqual(htmlRenderCount - before, 2, "nor does a refresh after a relaunch")
+    }
+
+    /// The fingerprint is saved with the text, and is the same in every process.
+    func testTheSavedFingerprintIdentifiesTheHTML() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>abc</p>")
+        // 10 bytes, then the first 8 bytes of the HTML's SHA-256.
+        XCTAssertEqual(try bodySourceFingerprint(fixture, id: "html-1"), "10:25d0f020f6881a92")
+
+        _ = try fixture.commit(fixture.message(subject: "Plain", preview: "", body: "Plain words", bodyHTML: "<p>abc</p>"))
+        XCTAssertNil(try bodySourceFingerprint(fixture, id: fixture.messageID.rawValue), "a plain part is not derived from HTML")
+    }
+
+    /// "Rebuild search index" is the repair for a wrong index, so it trusts no saved text.
+    func testRebuildingTheIndexDerivesHTMLSearchTextAgain() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>genuineterm</p>")
+        try commitHTMLOnly(fixture, id: "html-2", uid: 12, html: "<p>legacyrowterm</p>")
+        // Wrong text under a fingerprint that still matches the HTML, and a row from before v73.
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: "UPDATE mail_search_documents SET body_text = 'corruptterm' WHERE message_id = 'html-1'")
+            try database.execute(sql: "UPDATE mail_search_documents SET body_source_fingerprint = NULL WHERE message_id = 'html-2'")
+        }
+        XCTAssertEqual(try fixture.ftsMatch("corruptterm"), ["html-1"])
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        let before = htmlRenderCount
+        try fixture.store.databasePool.write { try SQLiteMailSearchSchema.rebuild($0) }
+
+        XCTAssertEqual(htmlRenderCount - before, 2, "every HTML-only message is rendered, remembered or not")
+        XCTAssertEqual(try fixture.ftsMatch("genuineterm"), ["html-1"])
+        XCTAssertEqual(try fixture.ftsMatch("corruptterm"), [])
+        XCTAssertEqual(try fixture.ftsMatch("legacyrowterm"), ["html-2"])
+        XCTAssertNotNil(try bodySourceFingerprint(fixture, id: "html-2"), "the rebuild records each text's source")
+        try fixture.assertProjectionParity()
+
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        let afterRebuild = htmlRenderCount
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - afterRebuild, 0, "a refresh after the rebuild reuses its text")
+    }
+
+    /// A mailbox refresh that changes nothing writes nothing to the search index.
+    func testRefreshingAnUnchangedHTMLMailboxLeavesTheSearchRevisionAlone() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>steadyterm</p>")
+        try refreshInbox(fixture)
+        let revision = try fixture.searchRevision(accountID: fixture.account.id)
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        try refreshInbox(fixture)
+
+        XCTAssertEqual(try fixture.searchRevision(accountID: fixture.account.id), revision)
+    }
+
+    /// The crash: a sync refreshed thousands of HTML-only messages, rendering each again.
+    func testRefreshingALargeHTMLMailboxRendersNothing() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        let filler = String(repeating: "<tr><td style=\"padding:4px\">Line item &amp; price 12.00</td></tr>\n", count: 780)
+        let count = 300
+
+        let beforeCommits = htmlRenderCount
+        for index in 0..<count {
+            let html = "<html><body><table>\(filler)</table><p>bulkterm\(index)</p></body></html>"
+            XCTAssertGreaterThan(html.utf8.count, 50_000)
+            try commitHTMLOnly(fixture, id: String(format: "bulk-%03d", index), uid: 100 + index, html: html)
+        }
+        XCTAssertEqual(htmlRenderCount - beforeCommits, count, "each message is rendered when it is stored")
+
+        let afterCommits = htmlRenderCount
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - afterCommits, 0, "refreshing \(count) HTML-only messages renders none")
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        try refreshInbox(fixture)
+        XCTAssertEqual(htmlRenderCount - afterCommits, 0, "nor does a refresh after a relaunch")
+
+        XCTAssertEqual(try fixture.ftsMatch("bulkterm299"), ["bulk-299"])
+        XCTAssertEqual(try fixture.scalarSQL("SELECT COUNT(*) FROM mail_search_documents WHERE body_text <> ''"), count)
+    }
+
+    // MARK: - A mailbox refreshes its messages only when the mailbox itself changed
+
+    /// Every sync caches every mailbox. Nothing in a message's search row depends on a
+    /// mailbox row that did not change, so its messages are left alone.
+    func testCachingAnUnchangedMailboxRefreshesNoMessage() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>untouchedterm</p>")
+        try fixture.store.cacheMailboxes([inbox])
+        // Marks a refresh would undo: a wrong subject, and text of unknown origin (a render).
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: """
+                UPDATE mail_search_documents SET subject = 'markedsubject', body_source_fingerprint = NULL
+                """)
+        }
+        SQLiteMailSearchProjectionWriter.htmlSearchText.removeAll()
+        let renders = htmlRenderCount
+        let revision = try fixture.searchRevision(accountID: fixture.account.id)
+
+        for _ in 0..<3 { try fixture.store.cacheMailboxes([inbox]) }
+
+        XCTAssertEqual(htmlRenderCount - renders, 0, "no HTML is rendered")
+        XCTAssertEqual(try fixture.text("subject", messageID: MessageID("html-1")), "markedsubject", "no message is refreshed")
+        XCTAssertNil(try bodySourceFingerprint(fixture, id: "html-1"))
+        XCTAssertEqual(try fixture.searchRevision(accountID: fixture.account.id), revision)
+        XCTAssertEqual(try fixture.mailboxName(id: MailboxID("inbox")), "Inbox")
+    }
+
+    func testCachingARenamedMailboxRefreshesItsMessages() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>renamedterm</p>")
+        try fixture.store.cacheMailboxes([inbox])
+        XCTAssertEqual(try fixture.text("mailbox_names", messageID: MessageID("html-1")), "Inbox")
+
+        try fixture.store.cacheMailboxes([Mailbox(
+            id: inbox.id, accountID: inbox.accountID, name: "Receipts", path: "INBOX", specialUse: "\\Inbox"
+        )])
+
+        XCTAssertEqual(try fixture.text("mailbox_names", messageID: MessageID("html-1")), "Receipts")
+        XCTAssertEqual(try fixture.ftsMatch("mailbox_names:receipts"), ["html-1"])
+        XCTAssertEqual(try fixture.ftsMatch("mailbox_names:inbox"), [])
+    }
+
+    func testCachingAMailboxWithANewSpecialUseRefreshesItsMessages() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>specialuseterm</p>")
+        try fixture.store.cacheMailboxes([inbox])
+        XCTAssertEqual(try fixture.scalar("is_trash", messageID: MessageID("html-1")), 0)
+
+        try fixture.store.cacheMailboxes([Mailbox(
+            id: inbox.id, accountID: inbox.accountID, name: "Inbox", path: "INBOX", specialUse: "\\Trash"
+        )])
+
+        XCTAssertEqual(try fixture.scalar("is_trash", messageID: MessageID("html-1")), 1)
+    }
+
+    /// A mailbox first seen after its messages: they learn which mailbox they are in.
+    func testCachingANewMailboxRefreshesItsMessages() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+
+        try commitHTMLOnly(fixture, id: "html-1", uid: 11, html: "<p>newmailboxterm</p>")
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: "DELETE FROM mailboxes")
+            try SQLiteMailSearchProjectionWriter.refresh(messageID: MessageID("html-1"), database: database)
+        }
+        XCTAssertEqual(try fixture.text("mailbox_ids", messageID: MessageID("html-1")), "")
+
+        try fixture.store.cacheMailboxes([inbox])
+
+        XCTAssertEqual(try fixture.text("mailbox_ids", messageID: MessageID("html-1")), "inbox")
+    }
+
+    /// Stores HTML-only messages indexed before search read HTML text: the projection holds
+    /// no body text for them, as a database from before v72 does.
+    private func storeUnindexedHTMLOnlyMail(_ fixture: CutoverStoreFixture, ids: [String]) throws {
+        for (index, id) in ids.enumerated() {
+            _ = try fixture.commit(fixture.message(
+                id: MessageID(id), subject: "Receipt \(index)", preview: "", body: "",
+                bodyHTML: "<p>Order <b>confirmation\(id)</b> 1234</p>"
+            ))
+        }
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: "UPDATE mail_search_documents SET body_text = ''")
+        }
+    }
+
+    private func backfillMarker(_ fixture: CutoverStoreFixture) throws -> Row? {
+        try fixture.store.databasePool.read { database in
+            try Row.fetchOne(database, sql: "SELECT last_message_id, completed_at FROM mail_search_html_backfill WHERE singleton = 1")
+        }
+    }
+
+    /// v72 only records that the backfill is due; rendering HTML at launch froze the main thread.
+    func testTheHTMLBodyMigrationRendersNothing() throws {
+        let fixture = try CutoverStoreFixture.make(committed: false)
+        defer { fixture.removeArtifacts() }
+        try storeUnindexedHTMLOnlyMail(fixture, ids: ["m1"])
+        // A database from before v72.
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: "DROP TABLE mail_search_html_backfill")
+            try database.execute(sql: "DELETE FROM grdb_migrations WHERE identifier LIKE 'v72-%'")
+        }
+
+        try fixture.store.migrate()
+
+        XCTAssertEqual(try fixture.ftsMatch("confirmationm1"), [], "the migration renders no HTML")
+        let marker = try XCTUnwrap(backfillMarker(fixture))
+        XCTAssertNil(marker["completed_at"] as Double?, "the backfill is recorded as due")
+    }
+
+    /// v74 remakes a list preview stored as the markup of an HTML "plain-text" part.
+    func testTheMarkupPreviewMigrationRemakesPreviewsFromTheStoredBody() throws {
+        // Re-runs a pre-split migration: an unsplit store (P4-f0).
+        let fixture = try CutoverStoreFixture.make(committed: false, coreStore: .none)
+        defer { fixture.removeArtifacts() }
+        let body = "<div style='font-size:16px'>\n<table><tr><td><p>Dein Kaffeeabo steht morgen an.</p></td></tr></table></div>"
+        try fixture.store.databasePool.write { database in
+            for (id, preview, text) in [
+                ("markup", "<div style='font-size:16px'> <table><tr><td><p>Dein Kaff", body),
+                ("link", "<https://example.com/> Hello", "<https://example.com/>\nHello"),
+                ("plain", "Hello there", "Hello there"),
+            ] {
+                try database.executeAppMail(
+                    sql: "INSERT INTO messages (id, from_email, subject, preview, body_text, smart_category) VALUES (?, 'a@example.com', 's', ?, ?, 'other')",
+                    arguments: [id, preview, text]
+                )
+            }
+            try database.execute(sql: "DELETE FROM grdb_migrations WHERE identifier LIKE 'v74-%'")
+        }
+
+        try fixture.store.migrate()
+
+        let previews = try fixture.store.databasePool.read { database in
+            try Row.fetchAll(database, sql: "SELECT id, preview FROM messages WHERE id IN ('markup', 'link', 'plain')")
+                .reduce(into: [String: String]()) { $0[$1["id"]] = $1["preview"] }
+        }
+        XCTAssertEqual(previews, [
+            "markup": "Dein Kaffeeabo steht morgen an.",
+            "link": "Hello",
+            "plain": "Hello there",
+        ])
+    }
+
+    /// v75 remakes a list preview stored as the stylesheet opening a plain-text part.
+    func testTheStylesheetPreviewMigrationRemakesPreviewsFromTheStoredBody() throws {
+        // Re-runs a pre-split migration: an unsplit store (P4-f0).
+        let fixture = try CutoverStoreFixture.make(committed: false, coreStore: .none)
+        defer { fixture.removeArtifacts() }
+        let body = "Coop\n\n.ExternalClass {\nwidth: 100%;\n}\n.ReadMsgBody {\nwidth: 100%;\n}\nEinkauf bewerten"
+        try fixture.store.databasePool.write { database in
+            for (id, preview, text) in [
+                ("stylesheet", "Coop .ExternalClass { width: 100%; } .ReadMsgBody { wid", body),
+                ("code", "return { a, b };", "return { a, b };"),
+            ] {
+                try database.executeAppMail(
+                    sql: "INSERT INTO messages (id, from_email, subject, preview, body_text, smart_category) VALUES (?, 'a@example.com', 's', ?, ?, 'other')",
+                    arguments: [id, preview, text]
+                )
+            }
+            try database.execute(sql: "DELETE FROM grdb_migrations WHERE identifier LIKE 'v75-%'")
+        }
+
+        try fixture.store.migrate()
+
+        let previews = try fixture.store.databasePool.read { database in
+            try Row.fetchAll(database, sql: "SELECT id, preview FROM messages WHERE id IN ('stylesheet', 'code')")
+                .reduce(into: [String: String]()) { $0[$1["id"]] = $1["preview"] }
+        }
+        XCTAssertEqual(previews, [
+            "stylesheet": "Coop Einkauf bewerten",
+            "code": "return { a, b };",
+        ])
+    }
+
     func testSQLiteStoreKeepsCanonicalSearchImplementationAlongsideLegacyCompatibilityAPI() throws {
         let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -15,7 +543,7 @@ final class SQLiteMailSearchTests: XCTestCase {
             encoding: .utf8
         )
         let canonicalServiceSource = try String(
-            contentsOf: repositoryRoot.appendingPathComponent("Sources/PlainpostDB/SQLiteMailSearchService.swift"),
+            contentsOf: repositoryRoot.appendingPathComponent("Sources/PlainpostDB/CoreMailSearchService.swift"),
             encoding: .utf8
         )
 
@@ -118,7 +646,7 @@ final class SQLiteMailSearchTests: XCTestCase {
                 notificationEligible: false
             )
         }
-        let service = SQLiteMailSearchService(store: fixture.store)
+        let service = CoreMailSearchService(store: fixture.store)
         let oldScope = MailSearchSelectionScope(accountIDs: [fixture.account.id])
         let newScope = MailSearchSelectionScope(accountIDs: [secondAccount.id])
         let oldPage = try await service.search(
@@ -177,7 +705,7 @@ final class SQLiteMailSearchTests: XCTestCase {
         try fixture.store.cacheMessageReliably(
             fixture.message(id: replacementID, subject: "Project UID replacement")
         )
-        let service = SQLiteMailSearchService(store: fixture.store)
+        let service = CoreMailSearchService(store: fixture.store)
         let page = try await service.search(.init(query: "project", mode: .messages, limit: 1))
         let cursor = try XCTUnwrap(page.nextCursor)
         let revision = try fixture.searchRevision(accountID: fixture.account.id)
@@ -278,14 +806,6 @@ final class SQLiteMailSearchTests: XCTestCase {
         _ = try fixture.store.markSeen(fixture.messageID, seen: true, actor: fixture.actor)
         XCTAssertEqual(try fixture.scalar("is_seen"), 1)
 
-        try fixture.store.reconcileMailboxState(
-            accountID: fixture.account.id,
-            mailboxPath: "INBOX",
-            uidValidity: 1,
-            states: [IMAPRemoteMessageState(uid: 1, flags: ["\\Seen", "\\Flagged"])]
-        )
-        XCTAssertEqual(try fixture.scalar("is_flagged"), 1)
-
         _ = try fixture.store.addLabel("Delegated", to: fixture.messageID, actor: fixture.actor)
         XCTAssertEqual(try fixture.scalar("is_delegated"), 1)
         XCTAssertEqual(try fixture.ftsMatch("delegated"), [fixture.messageID.rawValue])
@@ -385,32 +905,6 @@ final class SQLiteMailSearchTests: XCTestCase {
         try fixture.assertProjectionParity()
     }
 
-    func testMailboxReconciliationRefreshesEveryAffectedMessageBeforeCommit() throws {
-        let fixture = try CutoverStoreFixture.make(committed: true)
-        defer { fixture.removeArtifacts() }
-        let secondID = MessageID("message-2")
-        _ = try fixture.store.commitIncomingMessage(
-            fixture.message(id: secondID, subject: "Second"),
-            metadata: .init(to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
-            accountID: fixture.account.id,
-            mailboxPath: "INBOX",
-            uidValidity: 1,
-            uid: 2,
-            notificationEligible: false
-        )
-
-        try fixture.store.reconcileMailboxState(
-            accountID: fixture.account.id,
-            mailboxPath: "INBOX",
-            uidValidity: 1,
-            states: [IMAPRemoteMessageState(uid: 1, flags: ["\\Seen"])]
-        )
-
-        XCTAssertEqual(try fixture.scalar("is_seen"), 1)
-        XCTAssertEqual(try fixture.scalar("is_deleted", messageID: secondID), 1)
-        try fixture.assertProjectionParity()
-    }
-
     func testDeleteRefreshesProjectionAndExcludesHit() async throws {
         let fixture = try CutoverStoreFixture.make(committed: true)
         defer { fixture.removeArtifacts() }
@@ -418,7 +912,7 @@ final class SQLiteMailSearchTests: XCTestCase {
         _ = try fixture.store.markDeleted(fixture.messageID, deleted: true, actor: fixture.actor)
 
         XCTAssertEqual(try fixture.scalar("is_deleted"), 1)
-        let response = try await SQLiteMailSearchService(store: fixture.store).search(
+        let response = try await CoreMailSearchService(store: fixture.store).search(
             MailSearchRequest(query: "project", mode: .messages)
         )
         XCTAssertTrue(response.hits.isEmpty)
@@ -502,7 +996,7 @@ final class SQLiteMailSearchTests: XCTestCase {
         XCTAssertEqual(attachmentProjection?["has_attachments"] as Int?, 1)
         XCTAssertEqual(attachmentProjection?["has_documents"] as Int?, 1)
 
-        let service = SQLiteMailSearchService(store: reopened)
+        let service = CoreMailSearchService(store: reopened)
         let scope = MailSearchSelectionScope(
             accountIDs: [fixture.account.id],
             mailboxIDs: [MailboxID("mbx_\(fixture.account.id.rawValue)_sent")]
@@ -522,7 +1016,7 @@ final class SQLiteMailSearchTests: XCTestCase {
         defer { fixture.removeArtifacts() }
         let draft = fixture.sentDraft(id: "sent-rollback")
         let requestID = SendRequestID("sent-rollback")
-        let expectedMessageID = MessageID("msg_sent_\(requestID.rawValue)")
+        let expectedMessageID = SQLiteMailStore.sentCopyID(draft)
         try fixture.store.databasePool.write { database in
             try database.execute(sql: "DROP TABLE mail_search_fts")
         }
@@ -563,6 +1057,102 @@ final class SQLiteMailSearchTests: XCTestCase {
         XCTAssertEqual(counts.2, 0)
         XCTAssertEqual(counts.3, 0)
     }
+
+    // MARK: - Bcc on stored messages
+
+    private func bcc(_ fixture: CutoverStoreFixture, _ id: MessageID) throws -> [EmailAddress] {
+        // An unsplit store (the migration tests) has no core to read through: its own tables.
+        let store = fixture.store
+        return try XCTUnwrap(store.coreStorePath == nil ? store.unsplitMessage(id: id) : store.messageSummary(id: id)).bcc
+    }
+
+    func testIncomingMailKeepsItsBccAndACopyWithoutOneNeverErasesIt() throws {
+        let fixture = try CutoverStoreFixture.make()
+        defer { fixture.removeArtifacts() }
+        let id = MessageID("bcc-incoming")
+        _ = try fixture.store.commitIncomingMessage(
+            fixture.message(id: id, subject: "Sent with Bcc"),
+            metadata: .init(to: [], cc: [], bcc: [EmailAddress("boss@example.com")], attachments: [], messageIdentifiers: []),
+            accountID: fixture.account.id, mailboxPath: "Sent", uidValidity: 1, uid: 40, notificationEligible: false
+        )
+        XCTAssertEqual(try bcc(fixture, id), [EmailAddress("boss@example.com")])
+
+        _ = try fixture.store.commitIncomingMessage(
+            fixture.message(id: id, subject: "Sent with Bcc"),
+            metadata: .init(to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+            accountID: fixture.account.id, mailboxPath: "Archive", uidValidity: 1, uid: 41, notificationEligible: false
+        )
+        XCTAssertEqual(try bcc(fixture, id), [EmailAddress("boss@example.com")], "a copy without the header keeps it")
+    }
+
+    func testPlainpostsOwnSentCopyRecordsItsBcc() throws {
+        let fixture = try CutoverStoreFixture.make()
+        defer { fixture.removeArtifacts() }
+        let base = fixture.sentDraft(id: "bcc-send")
+        let draft = Draft(
+            id: base.id, accountID: base.accountID, from: base.from, to: base.to, cc: [],
+            bcc: [EmailAddress("boss@example.com")], subject: base.subject, bodyPlain: base.bodyPlain,
+            createdBy: base.createdBy, aiGenerated: false, sourceThreadID: base.sourceThreadID
+        )
+        let sent = try fixture.store.recordDirectSentMessage(draft: draft, actor: fixture.actor)
+        XCTAssertEqual(try bcc(fixture, sent.id), [EmailAddress("boss@example.com")])
+    }
+
+    func testACachedMessageKeepsItsBcc() throws {
+        let fixture = try CutoverStoreFixture.make()
+        defer { fixture.removeArtifacts() }
+        let id = MessageID("bcc-cached")
+        try fixture.store.cacheMessage(fixture.message(id: id).withBcc([EmailAddress("boss@example.com")]))
+        XCTAssertEqual(try bcc(fixture, id), [EmailAddress("boss@example.com")])
+    }
+
+    /// A display name in the index ("Big Boss <boss@example.com>") is not three addresses.
+    func testTheBccBackfillReadsDisplayNamesAsOneAddress() throws {
+        // Re-runs a pre-split migration: an unsplit store (P4-f0).
+        let fixture = try CutoverStoreFixture.make(coreStore: .none)
+        defer { fixture.removeArtifacts() }
+        let id = MessageID("bcc-display")
+        _ = try fixture.store.commitIncomingMessage(
+            fixture.message(id: id, subject: "Old sent mail"),
+            metadata: .init(
+                to: [], cc: [], bcc: [EmailAddress("Big Boss <boss@example.com>"), EmailAddress("ann@example.com")],
+                attachments: [], messageIdentifiers: []
+            ),
+            accountID: fixture.account.id, mailboxPath: "Sent", uidValidity: 1, uid: 43, notificationEligible: false
+        )
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: "UPDATE messages SET bcc_emails = '' WHERE id = ?", arguments: [id.rawValue])
+            try database.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v78-message-bcc'")
+        }
+
+        try fixture.store.migrate()
+
+        XCTAssertEqual(Set(try bcc(fixture, id)), [EmailAddress("boss@example.com"), EmailAddress("ann@example.com")])
+    }
+
+    /// v78 fills the Bcc of messages stored before it from the search index, which kept it.
+    func testTheBccMigrationBackfillsFromTheSearchIndex() throws {
+        // Re-runs a pre-split migration: an unsplit store (P4-f0).
+        let fixture = try CutoverStoreFixture.make(coreStore: .none)
+        defer { fixture.removeArtifacts() }
+        let id = MessageID("bcc-backfill")
+        _ = try fixture.store.commitIncomingMessage(
+            fixture.message(id: id, subject: "Old sent mail"),
+            metadata: .init(
+                to: [], cc: [], bcc: [EmailAddress("boss@example.com"), EmailAddress("ann@example.com")],
+                attachments: [], messageIdentifiers: []
+            ),
+            accountID: fixture.account.id, mailboxPath: "Sent", uidValidity: 1, uid: 42, notificationEligible: false
+        )
+        try fixture.store.databasePool.write { database in
+            try database.execute(sql: "UPDATE messages SET bcc_emails = '' WHERE id = ?", arguments: [id.rawValue])
+            try database.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'v78-message-bcc'")
+        }
+
+        try fixture.store.migrate()
+
+        XCTAssertEqual(Set(try bcc(fixture, id)), [EmailAddress("boss@example.com"), EmailAddress("ann@example.com")])
+    }
 }
 
 private final class CutoverStoreFixture {
@@ -589,11 +1179,10 @@ private final class CutoverStoreFixture {
         self.databaseURL = databaseURL
     }
 
-    static func make(committed: Bool = false) throws -> CutoverStoreFixture {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mail-search-cutover-\(UUID().uuidString).sqlite")
+    static func make(committed: Bool = false, coreStore: SQLiteMailStore.CoreStoreAttachment = .automatic) throws -> CutoverStoreFixture {
+        let databaseURL = SQLiteTestFiles.databaseURL("mail-search-cutover")
         let fixture = CutoverStoreFixture(
-            store: try SQLiteMailStore(path: databaseURL.path),
+            store: try SQLiteMailStore(path: databaseURL.path, coreStore: coreStore),
             databaseURL: databaseURL
         )
         try fixture.store.migrate()
@@ -627,7 +1216,10 @@ private final class CutoverStoreFixture {
     func message(
         id: MessageID? = nil,
         subject: String = "Project launch",
-        threadID: ThreadID? = nil
+        threadID: ThreadID? = nil,
+        preview: String = "Project body",
+        body: String = "Project body",
+        bodyHTML: String? = nil
     ) -> MessageSummary {
         MessageSummary(
             id: id ?? messageID,
@@ -635,13 +1227,14 @@ private final class CutoverStoreFixture {
             from: EmailAddress("alex@example.com"),
             fromDisplayName: "Alex",
             subject: subject,
-            preview: "Project body",
+            preview: preview,
             smartCategory: .personal,
             labels: [],
             isSeen: false,
             mailboxPath: "INBOX",
             isDeleted: false,
-            body: "Project body",
+            body: body,
+            bodyHTML: bodyHTML,
             sentAt: Date(timeIntervalSince1970: 1_720_000_000),
             to: [account.email]
         )
@@ -889,7 +1482,7 @@ private final class CutoverStoreFixture {
     }
 
     func removeArtifacts() {
-        try? FileManager.default.removeItem(at: databaseURL)
+        FileManager.default.removeSQLiteDatabase(at: databaseURL)
         try? FileManager.default.removeItem(at: URL(fileURLWithPath: databaseURL.path + "-shm"))
         try? FileManager.default.removeItem(at: URL(fileURLWithPath: databaseURL.path + "-wal"))
     }

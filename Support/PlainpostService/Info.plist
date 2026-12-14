@@ -6,6 +6,8 @@
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>PlainpostService</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.marynavdovenko.Plainpost.Service</string>
     <key>CFBundleInfoDictionaryVersion</key>

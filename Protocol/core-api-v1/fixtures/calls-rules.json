@@ -1,0 +1,792 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Mail rule routing through the ABI (core-account-registry design §3, CR-9; issue #30), on a fresh core: MailRuleRoutes (where each account's rules run, core/policy/rules Route; mail-rules-v1 routing-v1 pins the table) and PreviewRuleOnExisting (a rule on existing mail with that routing), both call or submit, reader or writer; and SetMailRules, which the core no longer takes (its sync pass reads core_mail_rules). The Node-backed routes and previews are pinned on the store by core/engine/device's rules_route_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests. Since #82 also ApplyRuleToExisting, CancelRuleRun, MailRuleRunStatus and ImportMailRuleRuns (Apply to Existing run by the core; mail-rules-v1 apply-v1 pins it on the store), and MailRuleRoutesResult.location (location-v1); Swift reads those cases too (its anyStrings take a dotted path, run.runID, as Go's).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "mail-rule-routes-direct-accounts",
+      "doc": "CR-9: accounts with no stored source read as Direct: their rules run on this device, for new and existing mail alike. One route per account, in request order; no reason or nodeID for a device route.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailRuleRoutes",
+            "accountIDs": [
+              "acc_b",
+              "acc_a"
+            ],
+            "pass": "newMail"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRoutesResult",
+          "routes": [
+            {
+              "accountID": "acc_b",
+              "route": "device"
+            },
+            {
+              "accountID": "acc_a",
+              "route": "device"
+            }
+          ],
+          "location": {
+            "route": "device"
+          }
+        }
+      }
+    },
+    {
+      "id": "mail-rule-routes-as-a-submit",
+      "doc": "CR-9: MailRuleRoutes is a read: call or submit (a reader core answers it the same from its store, the Mac app's Rules settings).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MailRuleRoutes",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "pass": "existingMail"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRoutesResult",
+          "routes": [
+            {
+              "accountID": "acc_a",
+              "route": "device"
+            }
+          ],
+          "location": {
+            "route": "device"
+          }
+        }
+      }
+    },
+    {
+      "id": "mail-rule-routes-refuses-an-unknown-pass",
+      "doc": "CR-9: pass is the closed mailRulePass list.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailRuleRoutes",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "pass": "someday"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "mail-rule-routes-needs-an-account",
+      "doc": "CR-9: accountIDs takes 1 to 200 accounts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailRuleRoutes",
+            "accountIDs": [],
+            "pass": "newMail"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "preview-rule-on-existing-empty-store",
+      "doc": "CR-9: a rule over a store without mail matches nothing: no matches, no counts, no Node accounts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PreviewRuleOnExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "2026-01-01T00:00:00Z",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "PreviewRuleOnExistingResult",
+          "ruleID": "r1",
+          "matches": [],
+          "counts": [],
+          "nodeAccountIDs": []
+        }
+      }
+    },
+    {
+      "id": "preview-rule-on-existing-as-a-submit",
+      "doc": "CR-9: PreviewRuleOnExisting is a read: call or submit (a reader core previews from its store too, the Mac app's Apply to Existing and Block sheets).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PreviewRuleOnExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "2026-01-01T00:00:00Z",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "PreviewRuleOnExistingResult",
+          "ruleID": "r1",
+          "matches": [],
+          "counts": [],
+          "nodeAccountIDs": []
+        }
+      }
+    },
+    {
+      "id": "preview-rule-on-existing-refuses-an-unreadable-rule",
+      "doc": "CR-9: a rule record rules.DecodeRecord wouldn't read (a createdAt that isn't whole-second UTC) is refused before any store is read.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PreviewRuleOnExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "yesterday",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "set-mail-rules-is-gone",
+      "doc": "CR-9: the core's sync pass reads its own rules (core_mail_rules), so the host's SetMailRules push is no longer a request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetMailRules",
+            "rules": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "apply-rule-to-existing-empty-store",
+      "doc": "#82: ApplyRuleToExisting on a store without mail writes an empty run, applied at once; runID is the core's.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DefinitionWrite",
+              "ops": [
+                {
+                  "kind": "PutMailRule",
+                  "rule": {
+                    "kind": "mail_rule.v1",
+                    "id": "r1",
+                    "name": "Tidy",
+                    "isEnabled": true,
+                    "scope": {
+                      "type": "allAccounts"
+                    },
+                    "conditions": [
+                      {
+                        "id": "c",
+                        "field": "from",
+                        "operator": "emailIs",
+                        "value": "news@example.com"
+                      }
+                    ],
+                    "actions": [
+                      "skipInbox",
+                      "suppressNotification"
+                    ],
+                    "labelIDs": [],
+                    "createdAt": "2026-01-01T00:00:00Z",
+                    "updatedAt": "2026-01-01T00:00:00Z"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ApplyRuleToExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "2026-01-01T00:00:00Z",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRunResult",
+          "run": {
+            "runID": "*",
+            "ruleID": "r1",
+            "state": "applied",
+            "messageIDs": [],
+            "totalItems": 0,
+            "enqueuedItems": 0,
+            "completedItems": 0,
+            "failedItems": 0
+          },
+          "existing": false,
+          "skipped": []
+        },
+        "anyStrings": [
+          "run.runID"
+        ]
+      }
+    },
+    {
+      "id": "apply-rule-to-existing-is-idempotent-per-revision",
+      "doc": "#82: the same stored rule again answers its run (existing) and writes nothing.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DefinitionWrite",
+              "ops": [
+                {
+                  "kind": "PutMailRule",
+                  "rule": {
+                    "kind": "mail_rule.v1",
+                    "id": "r1",
+                    "name": "Tidy",
+                    "isEnabled": true,
+                    "scope": {
+                      "type": "allAccounts"
+                    },
+                    "conditions": [
+                      {
+                        "id": "c",
+                        "field": "from",
+                        "operator": "emailIs",
+                        "value": "news@example.com"
+                      }
+                    ],
+                    "actions": [
+                      "skipInbox",
+                      "suppressNotification"
+                    ],
+                    "labelIDs": [],
+                    "createdAt": "2026-01-01T00:00:00Z",
+                    "updatedAt": "2026-01-01T00:00:00Z"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "ApplyRuleToExisting",
+              "rule": {
+                "kind": "mail_rule.v1",
+                "id": "r1",
+                "name": "Tidy",
+                "isEnabled": true,
+                "scope": {
+                  "type": "allAccounts"
+                },
+                "conditions": [
+                  {
+                    "id": "c",
+                    "field": "from",
+                    "operator": "emailIs",
+                    "value": "news@example.com"
+                  }
+                ],
+                "actions": [
+                  "skipInbox",
+                  "suppressNotification"
+                ],
+                "labelIDs": [],
+                "createdAt": "2026-01-01T00:00:00Z",
+                "updatedAt": "2026-01-01T00:00:00Z"
+              },
+              "nodeAccounts": false
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ApplyRuleToExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "2026-01-01T00:00:00Z",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRunResult",
+          "run": {
+            "runID": "*",
+            "ruleID": "r1",
+            "state": "applied",
+            "messageIDs": [],
+            "totalItems": 0,
+            "enqueuedItems": 0,
+            "completedItems": 0,
+            "failedItems": 0
+          },
+          "existing": true,
+          "skipped": []
+        },
+        "anyStrings": [
+          "run.runID"
+        ]
+      }
+    },
+    {
+      "id": "apply-rule-to-existing-refuses-a-rule-not-stored",
+      "doc": "#82: the rule sent must be the stored one: a rule the core doesn't have is refused (ruleChanged), nothing written.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApplyRuleToExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "2026-01-01T00:00:00Z",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRunResult",
+          "refusal": "ruleChanged",
+          "existing": false,
+          "skipped": []
+        }
+      }
+    },
+    {
+      "id": "apply-rule-to-existing-needs-a-writer",
+      "doc": "#82: a reader core runs no rules.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApplyRuleToExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "2026-01-01T00:00:00Z",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "apply-rule-to-existing-refuses-a-negative-window",
+      "doc": "#82: availableAt is seconds since 1970, never below 0.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApplyRuleToExisting",
+            "rule": {
+              "kind": "mail_rule.v1",
+              "id": "r1",
+              "name": "Tidy",
+              "isEnabled": true,
+              "scope": {
+                "type": "allAccounts"
+              },
+              "conditions": [
+                {
+                  "id": "c",
+                  "field": "from",
+                  "operator": "emailIs",
+                  "value": "news@example.com"
+                }
+              ],
+              "actions": [
+                "skipInbox",
+                "suppressNotification"
+              ],
+              "labelIDs": [],
+              "createdAt": "2026-01-01T00:00:00Z",
+              "updatedAt": "2026-01-01T00:00:00Z"
+            },
+            "nodeAccounts": true,
+            "availableAt": -1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "cancel-rule-run-unknown-run",
+      "doc": "#82: Undo of a run the core doesn't have is not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CancelRuleRun",
+            "runID": "rule_run_none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "mail-rule-run-status-unknown-run",
+      "doc": "#82: MailRuleRunStatus is a read (reader or writer); a run the core doesn't have is not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MailRuleRunStatus",
+            "runID": "rule_run_none"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "import-mail-rule-runs-then-read",
+      "doc": "#82, CR-10: an app-DB run handed over once is the core's (applied; its revision unknown), read back with its counts; its request waits in the core's outbox.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "ImportMailRuleRuns",
+              "runs": [
+                {
+                  "runID": "rule_run_old",
+                  "ruleID": "r1",
+                  "createdAt": 1795000000,
+                  "totalItems": 2,
+                  "enqueuedItems": 1,
+                  "nodeID": "node-a",
+                  "requestJSON": "{\"kind\":\"mail_rule_apply.v1\",\"requestedAt\":\"2026-11-20T10:00:00Z\",\"ruleID\":\"r1\",\"runID\":\"rule_run_old\"}",
+                  "operationID": "op-old"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "MailRuleRunStatus",
+            "runID": "rule_run_old"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MailRuleRunStatusResult",
+          "run": {
+            "runID": "rule_run_old",
+            "ruleID": "r1",
+            "state": "applied",
+            "messageIDs": [],
+            "totalItems": 2,
+            "enqueuedItems": 1,
+            "completedItems": 0,
+            "failedItems": 0,
+            "nodeID": "node-a"
+          }
+        }
+      }
+    },
+    {
+      "id": "import-mail-rule-runs-once",
+      "doc": "#82, CR-10: a repeat of the hand-over writes nothing.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "ImportMailRuleRuns",
+              "runs": [
+                {
+                  "runID": "rule_run_old",
+                  "ruleID": "r1",
+                  "createdAt": 1795000000,
+                  "totalItems": 0,
+                  "enqueuedItems": 0
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ImportMailRuleRuns",
+            "runs": [
+              {
+                "runID": "rule_run_old",
+                "ruleID": "r1",
+                "createdAt": 1795000000,
+                "totalItems": 0,
+                "enqueuedItems": 0
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ImportMailRuleRunsResult",
+          "imported": [
+            false
+          ]
+        }
+      }
+    }
+  ]
+}

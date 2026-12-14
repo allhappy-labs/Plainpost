@@ -3,6 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>PLAINPOST_NOTIFICATION_KEYCHAIN_GROUP</key><string>$(AppIdentifierPrefix)com.marynavdovenko.Plainpost.notifications</string>
+    <key>PLAINPOST_NOTIFICATION_APP_GROUP</key><string>group.com.marynavdovenko.Plainpost</string>
+    <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
+    <key>PlainpostCommunicationNotifications</key><string>$(PLAINPOST_NOTIFICATION_AVATARS_ENTITLED)</string>
     <key>CFBundleDisplayName</key><string>Plainpost Notifications</string>
     <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>

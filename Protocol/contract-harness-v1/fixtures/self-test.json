@@ -1,0 +1,15 @@
+{
+  "kind": "contract-harness-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Self-test of the shared vector harness (Spec E, E1). It pins nothing in the product: a tiny calculator that the Swift reader (Tests/PlainpostCoreTests/ContractHarnessVectorTests.swift) and the Go reader (Services/PlainpostGo/protocol/contracttest/contracttest_test.go, TestVectorContractHarness) both implement. 'multiply' is implemented by neither, so its case is pending on both sides and every reader skips it. The two per-side pending cases use ops both readers implement: 'concat-pending-on-go-only' is skipped by Go and run by Swift, 'add-pending-on-swift-only' the reverse, so each reader reports 5 run and 2 skipped.",
+  "source": "spec",
+  "cases": [
+    {"id": "add-two-integers", "doc": "add sums integers", "input": {"op": "add", "values": [2, 3]}, "expect": {"result": 5}},
+    {"id": "add-negative-integer", "doc": "add handles a negative integer", "input": {"op": "add", "values": [-4, 1]}, "expect": {"result": -3}},
+    {"id": "concat-strings", "doc": "concat joins strings, including non-ASCII ones", "input": {"op": "concat", "values": ["plain", "pöst"]}, "expect": {"result": "plainpöst"}},
+    {"id": "not-keeps-booleans", "doc": "not negates a boolean; a boolean never reads as the integer 1 or 0", "input": {"op": "not", "values": [true]}, "expect": {"result": false}},
+    {"id": "multiply-not-built-yet", "doc": "multiply is not implemented by any reader yet, so readers skip this case", "input": {"op": "multiply", "values": [2, 3]}, "expect": {"result": 6}, "pending": "E-1-self-test"},
+    {"id": "concat-pending-on-go-only", "doc": "pending on Go only: Go skips it, Swift still runs and must meet it", "input": {"op": "concat", "values": ["a", "b"]}, "expect": {"result": "ab"}, "pending": {"go": "E-1-self-test"}},
+    {"id": "add-pending-on-swift-only", "doc": "pending on Swift only: Swift skips it, Go still runs and must meet it", "input": {"op": "add", "values": [1, 2]}, "expect": {"result": 3}, "pending": {"swift": "E-1-self-test"}}
+  ]
+}

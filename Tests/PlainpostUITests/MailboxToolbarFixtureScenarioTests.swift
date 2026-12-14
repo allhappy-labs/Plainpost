@@ -1,20 +1,16 @@
+import SwiftUI
+
+// PlainpostDesignSnapshot, the Mac's design-snapshot tool, is a dependency on the Mac only.
+#if os(macOS)
 import XCTest
 @testable import PlainpostDesignSnapshot
 @testable import PlainpostUI
 
 final class MailboxToolbarFixtureScenarioTests: XCTestCase {
-    func testToolbarFixtureScenariosCoverEachPickerSelection() {
+    func testToolbarFixtureScenarios() {
         XCTAssertEqual(
             MailboxToolbarFixtureScenario.all,
             [.focusedList, .board, .splitBoard]
-        )
-        XCTAssertEqual(
-            MailboxToolbarFixtureScenario.all.map(\.selectedInboxMode),
-            [
-                .focusedList,
-                .simpleList,
-                .unreadCards,
-            ]
         )
     }
 
@@ -41,3 +37,4 @@ final class MailboxToolbarFixtureScenarioTests: XCTestCase {
         )
     }
 }
+#endif

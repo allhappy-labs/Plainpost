@@ -4,18 +4,30 @@ set -euo pipefail
 # Calendar contract runner: deterministic Go, native and protocol gates for the
 # node-calendar-v1 contract. Every required owner runs even after an earlier
 # failure; each return code is retained and the run fails if any owner fails,
-# skips a test, or never executes. There is no option to skip an owner.
+# skips a test, or never executes.
+#
+#   Scripts/test-calendar-contract.sh            every owner (the Mac: the Swift
+#                                                owners need it)
+#   Scripts/test-calendar-contract.sh --go-only  protocol, go and pg18 only, for
+#                                                Linux batches (phase 7 plan,
+#                                                "Runners"); swift, parity and
+#                                                assembly are reported NOT RUN and
+#                                                the run passes as "go-only", never
+#                                                as the full contract
 #
 # Owners:
-#   protocol  vectors are current for the schema; the Node's embedded schema copy
+#   protocol  vectors are current for the schema; the codec's embedded schema copy
 #             is exact.
-#   go        go test -race ./internal/node/calendar/... ./internal/node/clientapi
-#             ./internal/node/provider -count=1 against a task-owned disposable
+#   go        go test -race ./core/calendar/... ./internal/node/clientapi
+#             ./core/provider -count=1 against a task-owned disposable
 #             PostgreSQL 18 container (live owners must run, never skip).
-#   swift     swift test --filter 'NodeCalendar|CalendarWeek|CalendarEventEditor|
-#             ThreadInvitation|CalendarOAuth|CalendarSettings|CalendarAcceptance'
-#   parity    the Go and native codecs emit identical accept/reject decisions
-#             and canonical-byte digests for every shared vector.
+#   swift     swift test --filter "$swift_filter" (below): the calendar views
+#             and the calendar service over the core, and the readers through
+#             the core's bridge (P7-d deleted the Swift node-calendar-v1 codec)
+#   parity    the Go reader and the Swift reader through the core's bridge
+#             (CoreNodeCalendarWireVectorTests, DebugCalendarWireCheck; P7-b1)
+#             emit identical accept/reject decisions and canonical-byte digests
+#             for every shared vector.
 #   assembly  go test -race for the config and Node assembly owners and the live
 #             setup/reconnect/reconcile owners outside the go packages.
 #   pg18      bash Scripts/test-postgresql-18-live-matrix.sh --focused
@@ -26,9 +38,26 @@ readonly postgres_image="postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly repo_root
 readonly go_root="$repo_root/Services/PlainpostGo"
-readonly swift_filter='NodeCalendar|CalendarWeek|CalendarEventEditor|ThreadInvitation|CalendarOAuth|CalendarSettings|CalendarAcceptance'
+go_only=0
+case "${1:-}" in
+"") ;;
+--go-only) go_only=1 ;;
+*)
+	echo "usage: $0 [--go-only]" >&2
+	exit 2
+	;;
+esac
+readonly go_only
+readonly swift_filter='CalendarWeek|CalendarEventEditor|ThreadInvitation|CalendarOAuth|CalendarSettings|CalendarAcceptance|CoreCalendarService|CoreNodeCalendarWireVector|CalendarDraftVector|CalendarTimeVector|CalendarEventCreateModel|CalendarSwitchImport|CalendarCreateEffects|CoreCalendarBoundarySource'
 
 required_go_tests=(
+	TestCreateGoogleRetryAfterLostReplyMakesOneEvent
+	TestCreateCalDAVRetryAfterLostReplyMakesOneEvent
+	TestCreateBasicCalDAVInvitationSentOnceAcrossRestart
+	TestCreateMeetPendingConfirmsWithoutSecondRequest
+	TestCreateMeetFailureKeepsEventAndReportsCode
+	# P7-w1: the codec readers (contract vectors, embedded schema, shared vectors, receipt codec) run in
+	# ./core/calendar/wire; the route-body reader stays in clientapi over the HTTP handler.
 	TestCalendarContractVectors
 	TestCalendarContractRouteBodies
 	TestCalendarEmbeddedSchemaMatchesProtocol
@@ -56,6 +85,12 @@ required_go_tests=(
 	TestCalendarLiveInvitationStaysActionableAcrossReconcilerLifetime
 	TestCalendarLiveUnprojectableResourcesAreIsolated
 	TestCalendarEditRefusesTextFittedForDisplay
+	# P7-x2: the engine carved out of clientapi into core/calendar/{admission,delivery,setup,assembly,window}
+	# (the moved tests keep their names and run in ./core/calendar/...).
+	TestAddressPolicyIsAParameterOverAFixedFloor
+	TestCalendarSetupRequestKeepsTheStoredCalDAVCredentialBytes
+	TestWiredCommandsReadTheCurrentOwners
+	TestPagesWalkTheSnapshotWithinTheBound
 	TestConsolidateProjectionIsolatesConflictingExceptions
 	TestCalendarLiveSeriesInvitationOutsideBrowsedWeeksUpdatesExistingCopy
 	TestCalendarLiveOccurrenceInvitationAcrossTimezonesUpdatesExistingSeries
@@ -94,6 +129,9 @@ required_go_tests=(
 	TestCalendarLiveUnknownExistenceNeverCreatesSecondCopy
 	TestCalendarLiveIndexReadinessIgnoresUnsyncableCollections
 	TestCalendarLiveGoogleFreeBusyCalendarDoesNotBlockResolution
+	# P7-v3 (Go half): the twinned readers of calendar-time-v1 and calendar-draft-v1.
+	TestVectorCalendarTime
+	TestVectorCalendarDraft
 )
 # Owners outside the go owner's packages: config and Node assembly, and live
 # repository/config owners of the fix round.
@@ -109,10 +147,6 @@ required_assembly_tests=(
 	TestCalendarLiveUIDIndexCompletenessMigrationResetsCheckpoints
 )
 required_swift_suites=(
-	NodeCalendarContractVectorTests
-	NodeCalendarVectorTests
-	NodeCalendarClientTests
-	NodeCalendarSignedTransportTests
 	CalendarWeekViewModelTests
 	CalendarWeekLayoutTests
 	CalendarEventEditorTests
@@ -121,11 +155,25 @@ required_swift_suites=(
 	CalendarOAuthSessionTests
 	CalendarSettingsGoogleAvailabilityTests
 	CalendarAcceptanceTests
+	# P7-b1: the calendar service over the core, and node-calendar-v1's Swift reader through the bridge.
+	CoreCalendarServiceTests
+	CoreNodeCalendarWireVectorTests
+	# P7-t1: calendar-draft-v1 and calendar-time-v1 through the core (the apps' validation and date rule).
+	CalendarDraftVectorTests
+	CalendarTimeVectorTests
+	# P7-u1: the views on the core (NodeCalendarClientTests' behaviour now CoreCalendarServiceTests' and the Go
+	# nodeclient's); the merged week, the switch's import and the create-effects ledger.
+	CalendarWeekViewModelCoreTests
+	CalendarEventCreateModelTests
+	CalendarSwitchImportTests
+	CalendarCreateEffectsTests
+	# P7-d/R7: no production Swift outside the bridge reaches a node-calendar-v1 route; the deleted client stays gone.
+	CoreCalendarBoundarySourceTests
 )
 
 run_id="$(printf '%s-%s' "$$" "$(date +%s)")"
 readonly run_id
-readonly temp_root="/private/tmp/plainpost-calendar-contract.$run_id"
+readonly temp_root="${TMPDIR:-/tmp}/plainpost-calendar-contract.$run_id"
 readonly container="plainpost-calendar-contract-pg-$run_id"
 mkdir "$temp_root"
 chmod 0700 "$temp_root"
@@ -135,7 +183,8 @@ cleanup() {
 	local status="$?"
 	trap - EXIT INT TERM
 	if ((container_created)); then
-		if ! docker container rm --force "$container" >/dev/null 2>&1; then
+		# --volumes: the image declares VOLUME /var/lib/postgresql, so each run otherwise leaves an anonymous volume.
+		if ! docker container rm --force --volumes "$container" >/dev/null 2>&1; then
 			echo "cleanup: could not remove contract PostgreSQL container $container" >&2
 			status=1
 		fi
@@ -170,7 +219,7 @@ record() {
 
 protocol_owner() {
 	python3 "$repo_root/Scripts/generate-calendar-contract-vectors.py" --check || return 1
-	if ! cmp -s "$repo_root/Protocol/node-calendar-v1/node-calendar.schema.json" "$go_root/internal/node/clientapi/calendar_schema.json"; then
+	if ! cmp -s "$repo_root/Protocol/node-calendar-v1/node-calendar.schema.json" "$go_root/core/calendar/wire/calendar_schema.json"; then
 		echo "Go embedded schema differs from Protocol/node-calendar-v1/node-calendar.schema.json" >&2
 		return 1
 	fi
@@ -202,6 +251,8 @@ start_postgres() {
 	return 1
 }
 
+# go_owner: core/provider's TestLiveMicrosoft* (mail against a real Microsoft account, no calendar owner) need
+# PLAINPOST_TEST_MICROSOFT_* and skip without them, which this owner would count as a failure, so they don't run here.
 go_owner() {
 	start_postgres || return 1
 	local output="$temp_root/go-test.log" status=0 name
@@ -209,7 +260,8 @@ go_owner() {
 		cd "$go_root"
 		env TEST_POSTGRES_URL="$(<"$temp_root/postgres-url")" PLAINPOST_REQUIRE_LIVE_POSTGRES=1 \
 			PLAINPOST_CALENDAR_VECTOR_OUTPUT="$temp_root/go-vectors.txt" \
-			go test -race ./internal/node/calendar/... ./internal/node/clientapi ./internal/node/provider -count=1 -v
+			go test -race -timeout 20m ./core/calendar/... ./internal/node/clientapi ./core/provider -count=1 -v \
+			-skip '^(TestLiveMicrosoft|TestCapture)'
 	) >"$output" 2>&1 || status=$?
 	sed -nE '/^(ok|FAIL|panic:)/p' "$output"
 	if ((status)); then
@@ -217,8 +269,14 @@ go_owner() {
 		echo "go owner exited $status" >&2
 		return "$status"
 	fi
-	if grep -Eq -- '--- SKIP:|\[no test files\]|no tests to run' "$output"; then
-		grep -E -- '--- SKIP:|\[no test files\]|no tests to run' "$output" >&2
+	# Allowed: a vector case pending for Go (a TestVector… subtest the fixture marks pending) and the test-helper
+	# packages that hold no tests of their own. TestCapture* (fixture recording, PLAINPOST_VECTOR_CAPTURE) never runs here.
+	local unexpected
+	unexpected="$(grep -E -- '--- SKIP:|\[no test files\]|no tests to run' "$output" |
+		grep -vE -- '--- SKIP: TestVector[A-Za-z0-9_]*/' |
+		grep -vE -- '[[:space:]](\S*/)?core/calendar/(internal/transcripttest|storetest|storerules)[[:space:]]+\[no test files\]' || true)"
+	if [[ -n "$unexpected" ]]; then
+		printf '%s\n' "$unexpected" >&2
 		echo "go owner skipped a test or ran a package without tests" >&2
 		return 1
 	fi
@@ -229,6 +287,10 @@ go_owner() {
 		fi
 	done
 	[[ -s "$temp_root/go-vectors.txt" ]] || { echo "Go vector report was not written" >&2; return 1; }
+	if ((go_only)); then
+		echo "assembly owners NOT RUN (--go-only)"
+		return 0
+	fi
 	assembly_tests || return 1
 }
 
@@ -265,7 +327,8 @@ swift_owner() {
 	local output="$temp_root/swift-test.log" status=0 suite
 	(
 		cd "$repo_root"
-		env PLAINPOST_CALENDAR_VECTOR_OUTPUT="$temp_root/swift-vectors.txt" "$repo_root/Scripts/swift-test-isolated.sh" --filter "$swift_filter"
+		env PLAINPOST_CALENDAR_BRIDGE_VECTOR_OUTPUT="$temp_root/bridge-vectors.txt" \
+			"$repo_root/Scripts/swift-test-isolated.sh" --filter "$swift_filter"
 	) >"$output" 2>&1 || status=$?
 	sed -nE "/Executed [0-9]+ tests|error: |failed -/p" "$output" | tail -n 20
 	if ((status)); then
@@ -287,14 +350,14 @@ swift_owner() {
 	if ((missing)); then
 		return 1
 	fi
-	[[ -s "$temp_root/swift-vectors.txt" ]] || { echo "native vector report was not written" >&2; return 1; }
+	[[ -s "$temp_root/bridge-vectors.txt" ]] || { echo "bridge vector report was not written" >&2; return 1; }
 }
 
 parity_owner() {
 	local expected
 	expected="$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["cases"]))' "$repo_root/Protocol/node-calendar-v1/fixtures/protocol-v1.json")" || return 1
 	local report
-	for report in go-vectors.txt swift-vectors.txt; do
+	for report in go-vectors.txt bridge-vectors.txt; do
 		if [[ ! -s "$temp_root/$report" ]]; then
 			echo "missing vector report: $report" >&2
 			return 1
@@ -304,22 +367,33 @@ parity_owner() {
 			return 1
 		fi
 	done
-	if ! cmp -s "$temp_root/go-vectors.txt" "$temp_root/swift-vectors.txt"; then
-		echo "Go and native codecs disagree on accept/reject or canonical bytes:" >&2
-		local diff_status=0
-		diff "$temp_root/go-vectors.txt" "$temp_root/swift-vectors.txt" >"$temp_root/parity.diff" || diff_status=$?
-		head -n 40 "$temp_root/parity.diff" >&2
+	# The bridge (P7-b1: the Swift reader through the core's DebugCalendarWireCheck) answers the decision and the
+	# canonical digest, not the length, so it is compared with the Go report's first three columns.
+	cut -f1-3 "$temp_root/go-vectors.txt" >"$temp_root/go-vectors-digest.txt" || return 1
+	local status=0 diff_status
+	if ! cmp -s "$temp_root/go-vectors-digest.txt" "$temp_root/bridge-vectors.txt"; then
+		echo "the Go reader and the Swift reader through the core disagree on accept/reject or canonical bytes:" >&2
+		diff_status=0
+		diff "$temp_root/go-vectors-digest.txt" "$temp_root/bridge-vectors.txt" >"$temp_root/parity-bridge.diff" || diff_status=$?
+		head -n 40 "$temp_root/parity-bridge.diff" >&2
 		echo "diff exited $diff_status" >&2
+		status=1
+	fi
+	if ((status)); then
 		return 1
 	fi
-	echo "Go and native codecs agree on $expected vectors (decisions and canonical digests)"
+	echo "Go and the core through the bridge agree on $expected vectors (decisions and canonical digests)"
 }
 
 pg18_owner() {
 	bash "$repo_root/Scripts/test-postgresql-18-live-matrix.sh" --focused
 }
 
-for owner in protocol go swift parity pg18; do
+owners=(protocol go swift parity pg18)
+if ((go_only)); then
+	owners=(protocol go pg18)
+fi
+for owner in "${owners[@]}"; do
 	echo "calendar contract owner: $owner"
 	if "${owner}_owner"; then
 		record "$owner" 0
@@ -335,8 +409,15 @@ for index in "${!owner_names[@]}"; do
 		failed=1
 	fi
 done
+if ((go_only)); then
+	printf 'calendar contract summary: %-8s NOT RUN (--go-only)\n' swift parity assembly
+fi
 if ((failed)); then
 	echo "calendar contract FAILED" >&2
 	exit 1
+fi
+if ((go_only)); then
+	echo "calendar contract PASS (go-only: swift, parity and assembly not run; the full run is the Mac's)"
+	exit 0
 fi
 echo "calendar contract PASS"

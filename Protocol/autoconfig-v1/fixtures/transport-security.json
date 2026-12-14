@@ -1,0 +1,372 @@
+{
+  "kind": "autoconfig-v1.vectors",
+  "schemaVersion": 1,
+  "description": "How a connection to an account's server is protected when only the host and port are known (core-account-registry design CR-3): loopback is plaintext on this machine, IMAP 143 STARTTLS and else implicit TLS, SMTP 465 implicit TLS, 587 STARTTLS and else an implicit-TLS guess (known false). normalizedHost is the host every check reads. Readers: Services/PlainpostGo/core/policy/transport/vector_test.go (TestVectorTransportSecurity), Tests/PlainpostCoreNodeStoreTests/TransportSecurityVectorTests.swift (CoreMailEngine.Endpoints.standard, until CR-6 deletes the Swift rule).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "transport-imap-993-ssl",
+      "doc": "IMAP on 993 to a remote host is implicit TLS.",
+      "input": {
+        "protocol": "imap",
+        "host": "imap.example.com",
+        "port": 993
+      },
+      "expect": {
+        "security": "ssl",
+        "normalizedHost": "imap.example.com",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-143-starttls",
+      "doc": "IMAP on 143 to a remote host is STARTTLS.",
+      "input": {
+        "protocol": "imap",
+        "host": "imap.example.com",
+        "port": 143
+      },
+      "expect": {
+        "security": "startTLS",
+        "normalizedHost": "imap.example.com",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-other-port-ssl",
+      "doc": "IMAP on any other port to a remote host is implicit TLS.",
+      "input": {
+        "protocol": "imap",
+        "host": "mail.example.com",
+        "port": 1993
+      },
+      "expect": {
+        "security": "ssl",
+        "normalizedHost": "mail.example.com",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-private-ip-starttls",
+      "doc": "A private IPv4 address is a remote server: the port decides.",
+      "input": {
+        "protocol": "imap",
+        "host": "10.0.0.1",
+        "port": 143
+      },
+      "expect": {
+        "security": "startTLS",
+        "normalizedHost": "10.0.0.1",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-localhost-on-this-mac",
+      "doc": "A loopback host is plaintext on this machine, whatever the port (Proton Mail Bridge).",
+      "input": {
+        "protocol": "imap",
+        "host": "localhost",
+        "port": 1143
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "localhost",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-loopback-ipv4-on-this-mac",
+      "doc": "Any address in 127.0.0.0/8 is this machine.",
+      "input": {
+        "protocol": "imap",
+        "host": "127.0.0.1",
+        "port": 1143
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "127.0.0.1",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-loopback-range-on-this-mac",
+      "doc": "127.255.0.9 is in 127.0.0.0/8, so this machine, even on 993.",
+      "input": {
+        "protocol": "imap",
+        "host": "127.255.0.9",
+        "port": 993
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "127.255.0.9",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-bracketed-ipv6-loopback",
+      "doc": "[::1] loses its brackets and is this machine; loopback beats the port.",
+      "input": {
+        "protocol": "imap",
+        "host": "[::1]",
+        "port": 143
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "::1",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-trimmed-upper-localhost",
+      "doc": "Surrounding whitespace goes and the host is lower-cased before the check.",
+      "input": {
+        "protocol": "imap",
+        "host": " LOCALHOST ",
+        "port": 993
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "localhost",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-localhost-root-dot",
+      "doc": "A name's one root dot goes: localhost. is localhost.",
+      "input": {
+        "protocol": "imap",
+        "host": "localhost.",
+        "port": 143
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "localhost",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-ip-trailing-dot-is-remote",
+      "doc": "An IP literal keeps its trailing dot and so is a remote name: implicit TLS.",
+      "input": {
+        "protocol": "imap",
+        "host": "127.0.0.1.",
+        "port": 993
+      },
+      "expect": {
+        "security": "ssl",
+        "normalizedHost": "127.0.0.1.",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-127-prefixed-name-is-remote",
+      "doc": "A name that merely starts with 127. is a remote server.",
+      "input": {
+        "protocol": "imap",
+        "host": "127.example.com",
+        "port": 143
+      },
+      "expect": {
+        "security": "startTLS",
+        "normalizedHost": "127.example.com",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-octet-over-255-is-remote",
+      "doc": "An octet over 255 makes no IPv4 literal: remote.",
+      "input": {
+        "protocol": "imap",
+        "host": "127.0.0.256",
+        "port": 993
+      },
+      "expect": {
+        "security": "ssl",
+        "normalizedHost": "127.0.0.256",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-short-ipv4-is-remote",
+      "doc": "127.1 is not four octets: remote.",
+      "input": {
+        "protocol": "imap",
+        "host": "127.1",
+        "port": 993
+      },
+      "expect": {
+        "security": "ssl",
+        "normalizedHost": "127.1",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-four-digit-octet-is-remote",
+      "doc": "An octet of four digits makes no IPv4 literal: remote.",
+      "input": {
+        "protocol": "imap",
+        "host": "0127.0.0.1",
+        "port": 143
+      },
+      "expect": {
+        "security": "startTLS",
+        "normalizedHost": "0127.0.0.1",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-name-root-dot-lower-cased",
+      "doc": "A remote name loses its root dot and is lower-cased.",
+      "input": {
+        "protocol": "imap",
+        "host": "Imap.Example.COM.",
+        "port": 993
+      },
+      "expect": {
+        "security": "ssl",
+        "normalizedHost": "imap.example.com",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-imap-double-dot-kept",
+      "doc": "Two trailing dots are not a root dot: the host stays as it is.",
+      "input": {
+        "protocol": "imap",
+        "host": "imap.example.com..",
+        "port": 993
+      },
+      "expect": {
+        "security": "ssl",
+        "normalizedHost": "imap.example.com..",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-smtp-465-implicit-tls",
+      "doc": "SMTP on 465 to a remote host is implicit TLS.",
+      "input": {
+        "protocol": "smtp",
+        "host": "smtp.example.com",
+        "port": 465
+      },
+      "expect": {
+        "security": "implicitTLS",
+        "normalizedHost": "smtp.example.com",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-smtp-587-starttls",
+      "doc": "SMTP on 587 to a remote host is STARTTLS.",
+      "input": {
+        "protocol": "smtp",
+        "host": "smtp.example.com",
+        "port": 587
+      },
+      "expect": {
+        "security": "startTLS",
+        "normalizedHost": "smtp.example.com",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-smtp-25-guessed-implicit-tls",
+      "doc": "SMTP on 25 isn't decided by the port rule (setup refuses it): a registration gets implicit TLS, never plaintext.",
+      "input": {
+        "protocol": "smtp",
+        "host": "smtp.example.com",
+        "port": 25
+      },
+      "expect": {
+        "security": "implicitTLS",
+        "normalizedHost": "smtp.example.com",
+        "known": false
+      }
+    },
+    {
+      "id": "transport-smtp-2525-guessed-implicit-tls",
+      "doc": "SMTP on any other port is an implicit-TLS guess, not a decision.",
+      "input": {
+        "protocol": "smtp",
+        "host": "smtp.example.com",
+        "port": 2525
+      },
+      "expect": {
+        "security": "implicitTLS",
+        "normalizedHost": "smtp.example.com",
+        "known": false
+      }
+    },
+    {
+      "id": "transport-smtp-localhost-on-this-mac",
+      "doc": "A loopback SMTP host is plaintext on this machine, whatever the port.",
+      "input": {
+        "protocol": "smtp",
+        "host": "localhost",
+        "port": 1025
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "localhost",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-smtp-loopback-beats-587",
+      "doc": "Loopback beats the port: 127.0.0.1 on 587 is this machine.",
+      "input": {
+        "protocol": "smtp",
+        "host": "127.0.0.1",
+        "port": 587
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "127.0.0.1",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-smtp-bracketed-ipv6-loopback",
+      "doc": "[::1] on 465 is this machine.",
+      "input": {
+        "protocol": "smtp",
+        "host": "[::1]",
+        "port": 465
+      },
+      "expect": {
+        "security": "onThisMac",
+        "normalizedHost": "::1",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-smtp-ip-trailing-dot-is-remote",
+      "doc": "An IP literal with a trailing dot is a remote name: the port decides.",
+      "input": {
+        "protocol": "smtp",
+        "host": "127.0.0.1.",
+        "port": 587
+      },
+      "expect": {
+        "security": "startTLS",
+        "normalizedHost": "127.0.0.1.",
+        "known": true
+      }
+    },
+    {
+      "id": "transport-smtp-full-ipv6-loopback-is-remote",
+      "doc": "Only ::1 is the IPv6 loopback spelling the rule knows; the long form is treated as remote.",
+      "input": {
+        "protocol": "smtp",
+        "host": "0:0:0:0:0:0:0:1",
+        "port": 465
+      },
+      "expect": {
+        "security": "implicitTLS",
+        "normalizedHost": "0:0:0:0:0:0:0:1",
+        "known": true
+      }
+    }
+  ]
+}

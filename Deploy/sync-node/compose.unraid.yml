@@ -1,0 +1,356 @@
+# Database URLs live only in their mounted secret files. This non-secret
+# contract records the only accepted transport shape for both roles; the
+# PostgreSQL server certificate covers DNS name `postgres`.
+x-plainpost-postgres-url-contract: "postgresql://<role>@postgres/<database>?sslmode=verify-full&sslrootcert=/run/plainpost-public/postgres-ca.pem"
+
+services:
+  postgres:
+    image: postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+    platform: linux/amd64
+    user: "70:70"
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-superuser-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      PLAINPOST_CENTRAL_DB_PASSWORD_FILE: /run/secrets/central-db-password
+      PLAINPOST_NODE_DB_PASSWORD_FILE: /run/secrets/node-db-password
+      PLAINPOST_BACKUP_DB_PASSWORD_FILE: /run/secrets/backup-db-password
+      PLAINPOST_RESTORE_ADMIN_DB_PASSWORD_FILE: /run/secrets/restore-admin-db-password
+      PLAINPOST_RESTORE_STAGE_DB_PASSWORD_FILE: /run/secrets/restore-stage-db-password
+    entrypoint: ["/docker-entrypoint-initdb.d/plainpost-postgresql-18-guard"]
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/plainpost-public/postgres-server.crt
+      - -c
+      - ssl_key_file=/run/secrets/postgres-server.key
+      - -c
+      - ssl_ca_file=/run/plainpost-public/postgres-ca.pem
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --host=127.0.0.1 --username=postgres --dbname=postgres"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 20s
+    networks: [postgres-internal]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m", "/var/run/postgresql:rw,noexec,nosuid,size=8m"]
+    security_opt: [no-new-privileges:true]
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: "1.00"
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
+    volumes:
+      - type: bind
+        source: ${PLAINPOST_POSTGRES_DATA_ROOT:?set physical-cache PostgreSQL data root}
+        target: /var/lib/postgresql
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_BUNDLE_ROOT:?set release bundle root}/postgres/init
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/postgres-superuser-password
+        target: /run/secrets/postgres-superuser-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/postgres-server.key
+        target: /run/secrets/postgres-server.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/postgres-ca.pem
+        target: /run/plainpost-public/postgres-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/postgres-server.crt
+        target: /run/plainpost-public/postgres-server.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/central-db-password
+        target: /run/secrets/central-db-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-db-password
+        target: /run/secrets/node-db-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/backup-db-password
+        target: /run/secrets/backup-db-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/restore-admin-db-password
+        target: /run/secrets/restore-admin-db-password
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/restore-stage-db-password
+        target: /run/secrets/restore-stage-db-password
+        read_only: true
+        bind: {create_host_path: false}
+
+  central:
+    image: ${PLAINPOST_CENTRAL_IMAGE:?set immutable Central image}
+    platform: linux/amd64
+    user: "65532:65532"
+    restart: unless-stopped
+    depends_on: {postgres: {condition: service_healthy}}
+    ports:
+      - "${PLAINPOST_TAILSCALE_IPV4:?set Tailscale IPv4}:18081:8080"
+      - "127.0.0.1:18081:8080"
+    environment:
+      PLAINPOST_ENV: production
+      PLAINPOST_API_ADDR: 0.0.0.0:8080
+      PLAINPOST_API_TAILSCALE_ADDR: ${PLAINPOST_TAILSCALE_IPV4:?set Tailscale IPv4}:18081
+      PLAINPOST_TAILSCALE_HOSTNAME: ${PLAINPOST_TAILSCALE_HOSTNAME:?set Tailscale MagicDNS hostname}
+      PLAINPOST_API_PUBLIC_URL: https://${PLAINPOST_TAILSCALE_HOSTNAME:?set Tailscale MagicDNS hostname}:18081
+      PLAINPOST_DATABASE_URL_FILE: /run/secrets/central-database-url
+      PLAINPOST_RATE_LIMIT_PEPPER_FILE: /run/secrets/central-rate-limit-pepper
+      PLAINPOST_NOTIFICATION_APNS: enabled
+      PLAINPOST_NOTIFICATION_APNS_TEAM_ID: ${PLAINPOST_NOTIFICATION_APNS_TEAM_ID:?set APNs team ID}
+      PLAINPOST_NOTIFICATION_APNS_KEY_ID: ${PLAINPOST_NOTIFICATION_APNS_KEY_ID:?set APNs key ID}
+      PLAINPOST_NOTIFICATION_APNS_KEY_FILE: /run/secrets/central-apns-signing-key.p8
+      PLAINPOST_NOTIFICATION_TOKEN_KEY_FILE: /run/secrets/central-notification-token-keyring
+      PLAINPOST_TLS_CERT_FILE: /run/plainpost-public/central-tls.crt
+      PLAINPOST_TLS_KEY_FILE: /run/secrets/central-tls.key
+      PLAINPOST_CENTRAL_LINKS: enabled
+      PLAINPOST_ACCOUNT_IDENTITY_PEPPER_FILE: /run/secrets/account-identity-pepper
+      PLAINPOST_ACCOUNT_OFFLINE_ROOT_KEY_ID: ${PLAINPOST_ACCOUNT_OFFLINE_ROOT_KEY_ID:?set account root key ID}
+      PLAINPOST_ACCOUNT_OFFLINE_ROOT_PUBLIC_KEY_FILE: /run/plainpost-public/account-offline-root.pub
+      PLAINPOST_ACCOUNT_MANIFEST_FILE: /run/plainpost-public/account-manifest.json
+      PLAINPOST_ACCOUNT_PAGINATION_KEYS_FILE: /run/secrets/account-pagination-keys.json
+      PLAINPOST_ACCOUNT_APPLE_MACOS_AUDIENCE: ${PLAINPOST_ACCOUNT_APPLE_MACOS_AUDIENCE:?set macOS audience}
+      PLAINPOST_ACCOUNT_APPLE_IOS_AUDIENCE: ${PLAINPOST_ACCOUNT_APPLE_IOS_AUDIENCE:?set iOS audience}
+      PLAINPOST_ACCOUNT_APPLE_IPADOS_AUDIENCE: ${PLAINPOST_ACCOUNT_APPLE_IPADOS_AUDIENCE:?set iPadOS audience}
+    healthcheck:
+      test: ["CMD", "/plainpost-api", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 20s
+    networks: [postgres-internal, app-egress]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    security_opt: [no-new-privileges:true]
+    cap_drop:
+      - ALL
+    pids_limit: 192
+    mem_limit: 768m
+    cpus: "1.00"
+    logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
+    volumes: &central-volumes
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/central-database-url
+        target: /run/secrets/central-database-url
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/central-rate-limit-pepper
+        target: /run/secrets/central-rate-limit-pepper
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/central-notification-token-keyring
+        target: /run/secrets/central-notification-token-keyring
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/central-apns-signing-key.p8
+        target: /run/secrets/central-apns-signing-key.p8
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/central-tls.key
+        target: /run/secrets/central-tls.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/central-tls.crt
+        target: /run/plainpost-public/central-tls.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/postgres-ca.pem
+        target: /run/plainpost-public/postgres-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/account-identity-pepper
+        target: /run/secrets/account-identity-pepper
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/account-pagination-keys.json
+        target: /run/secrets/account-pagination-keys.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/account-offline-root.pub
+        target: /run/plainpost-public/account-offline-root.pub
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/account-manifest.json
+        target: /run/plainpost-public/account-manifest.json
+        read_only: true
+        bind: {create_host_path: false}
+
+  sync-node:
+    image: ${PLAINPOST_NODE_IMAGE:?set immutable Sync Node image}
+    platform: linux/amd64
+    user: "65532:65532"
+    restart: unless-stopped
+    # Shutdown lets a send under way finish (up to 60 s) before the runtime stops,
+    # within the Node's 90 s shutdown bound; Docker's default 10 s would cut it.
+    stop_grace_period: 120s
+    depends_on: {postgres: {condition: service_healthy}}
+    ports: ["${PLAINPOST_TAILSCALE_IPV4:?set Tailscale IPv4}:18443:8080"]
+    environment:
+      PLAINPOST_NODE_ENV: production
+      PLAINPOST_NODE_DEBUG: disabled
+      PLAINPOST_NODE_DATA_DIR: /var/lib/plainpost
+      PLAINPOST_NODE_DATABASE_URL_FILE: /run/secrets/node-database-url
+      PLAINPOST_NODE_RESTORE_ADMIN_DATABASE_URL_FILE: /run/secrets/node-restore-admin-database-url
+      PLAINPOST_NODE_RESTORE_STAGE_DATABASE_URL_FILE: /run/secrets/node-restore-stage-database-url
+      PLAINPOST_NODE_MASTER_KEY_FILE: /run/secrets/node-master-key
+      PLAINPOST_NODE_MASTER_KEY_VERSION: ${PLAINPOST_NODE_MASTER_KEY_VERSION:?set Node master-key version}
+      PLAINPOST_NODE_BACKUP_ROOT: /var/lib/plainpost/backups
+      PLAINPOST_NODE_BACKUP_KEY_FILE: /run/secrets/node-backup-key
+      PLAINPOST_NODE_ATTACHMENT_STORAGE: filesystem
+      PLAINPOST_NODE_ATTACHMENT_DIR: /var/lib/plainpost/attachments
+      PLAINPOST_NODE_FIXED_ATTACHMENT_DIR: /var/lib/plainpost/attachments
+      PLAINPOST_NODE_ATTACHMENT_QUOTA_BYTES: ${PLAINPOST_NODE_ATTACHMENT_QUOTA_BYTES:?set Node attachment quota}
+      PLAINPOST_NODE_CLIENT_ADDR: 0.0.0.0:8080
+      PLAINPOST_NODE_ADMIN_ADDR: 127.0.0.1:8081
+      PLAINPOST_NODE_METRICS_ADDR: 127.0.0.1:9090
+      PLAINPOST_NODE_METRICS_PRIVATE_NETWORK: disabled
+      # Days finished records are kept before the hourly cleanup (2 to 7).
+      PLAINPOST_NODE_FINISHED_RECORD_RETENTION_DAYS: "7"
+      PLAINPOST_TAILSCALE_HOSTNAME: ${PLAINPOST_TAILSCALE_HOSTNAME:?set Tailscale MagicDNS hostname}
+      PLAINPOST_NODE_CLIENT_PUBLIC_URL: https://${PLAINPOST_TAILSCALE_HOSTNAME:?set Tailscale MagicDNS hostname}:18443
+      PLAINPOST_NODE_CLIENT_TLS_CERT_FILE: /run/plainpost-public/node-tls.crt
+      PLAINPOST_NODE_CLIENT_TLS_KEY_FILE: /run/secrets/node-tls.key
+      PLAINPOST_NODE_CENTRAL_API_URL: ${PLAINPOST_NODE_CENTRAL_API_URL:?set the Central origin}
+      PLAINPOST_NODE_ENROLLMENT_ENDPOINT: https://${PLAINPOST_TAILSCALE_HOSTNAME:?set Tailscale MagicDNS hostname}:18443
+      PLAINPOST_NODE_BOOTSTRAP_VERIFIER_FILE: /run/secrets/node-bootstrap-verifier.json
+      PLAINPOST_NODE_ACCOUNT_BOOTSTRAP_MANIFEST_FILE: /run/plainpost-public/account-manifest.json
+      PLAINPOST_NODE_ACCOUNT_OFFLINE_ROOT_KEY_ID: ${PLAINPOST_ACCOUNT_OFFLINE_ROOT_KEY_ID:?set account root key ID}
+      PLAINPOST_NODE_ACCOUNT_OFFLINE_ROOT_PUBLIC_KEY_FILE: /run/plainpost-public/account-offline-root.pub
+      PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_ID: ${PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_ID:?set Google Calendar Desktop-app OAuth client ID}
+      PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET_FILE: /run/secrets/node-google-calendar-oauth-client-secret
+    healthcheck:
+      test: ["CMD", "/plainpost-sync-node", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 20s
+    networks: [postgres-internal, app-egress]
+    # MagicDNS first, for the tailnet's own names (Central's ts.net address). Docker's
+    # resolver moves on to the fallback when MagicDNS can't answer a public name (mail
+    # providers, Google), which it can't on a host that doesn't use Tailscale DNS.
+    dns: [100.100.100.100, "${PLAINPOST_NODE_FALLBACK_DNS:?set a public DNS resolver for mail providers}"]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    security_opt: [no-new-privileges:true]
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: "1.00"
+    logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
+    volumes:
+      - type: bind
+        source: ${PLAINPOST_NODE_DATA_ROOT:?set physical-cache Node state root}
+        target: /var/lib/plainpost
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_NODE_ATTACHMENTS_ROOT:?set physical-cache Node attachment root}
+        target: /var/lib/plainpost/attachments
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_BACKUP_ROOT:?set physical-cache encrypted backup root}
+        target: /var/lib/plainpost/backups
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_RECEIPTS_ROOT:?set physical-cache receipt root}
+        target: /var/lib/plainpost/receipts
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-database-url
+        target: /run/secrets/node-database-url
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-restore-admin-database-url
+        target: /run/secrets/node-restore-admin-database-url
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-restore-stage-database-url
+        target: /run/secrets/node-restore-stage-database-url
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-master-key
+        target: /run/secrets/node-master-key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-backup-key
+        target: /run/secrets/node-backup-key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-tls.key
+        target: /run/secrets/node-tls.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-bootstrap-verifier.json
+        target: /run/secrets/node-bootstrap-verifier.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_SECRET_ROOT:?set root-owned physical-cache secret root}/node-google-calendar-oauth-client-secret
+        target: /run/secrets/node-google-calendar-oauth-client-secret
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/node-tls.crt
+        target: /run/plainpost-public/node-tls.crt
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/postgres-ca.pem
+        target: /run/plainpost-public/postgres-ca.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/account-manifest.json
+        target: /run/plainpost-public/account-manifest.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${PLAINPOST_PUBLIC_ROOT:?set physical-cache public material root}/account-offline-root.pub
+        target: /run/plainpost-public/account-offline-root.pub
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  postgres-internal:
+    internal: true
+  app-egress: {}

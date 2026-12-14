@@ -1,0 +1,5144 @@
+{
+  "cases" : [
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-important-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700009500,
+          "sentAt" : 1700000450,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002300,
+          "smartCategory" : "social",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_10"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Lunch plans",
+          "threadID" : "thr_uid_9"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi again",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000250,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000150,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly 2",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000400,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "bob@x.example",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "cc",
+          "sentAt" : 1700001500,
+          "smartCategory" : "travel",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Trip",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "sender@x.example",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "team",
+          "sentAt" : 1700001400,
+          "smartCategory" : "support",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Team note",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "y@sub.work.example",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sub",
+          "sentAt" : 1700001300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "pinned@vip.example",
+          "fromDisplayName" : null,
+          "id" : "a09",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "vip",
+          "sentAt" : 1700000900,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "VIP news",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news2@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "digest",
+          "sentAt" : 1700000550,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Digest",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "thanks",
+          "sentAt" : 1700000300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "friend@example.net",
+          "fromDisplayName" : null,
+          "id" : "c01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "dinner",
+          "sentAt" : 1700000175,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Dinner",
+          "threadID" : "thr_c1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "nodate@example.com",
+          "fromDisplayName" : null,
+          "id" : "a26",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "nodate",
+          "sentAt" : null,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No date",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-important-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 16,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-bad-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+
+      ],
+      "splitID" : "bad"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-bad-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 0,
+      "splitID" : "bad"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-f-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "more",
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Budget Q3",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "numbers",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget Q3",
+          "threadID" : "thr_t4"
+        }
+      ],
+      "splitID" : "f"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-f-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "f"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-q-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "zed@z.example",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "zed",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello from Zed",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "q"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-q-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 1,
+      "splitID" : "q"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-notifications-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "tie@example.com",
+          "fromDisplayName" : null,
+          "id" : "a25",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002400,
+          "smartCategory" : "system",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Tie 2",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "tie@example.com",
+          "fromDisplayName" : null,
+          "id" : "a24",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002400,
+          "smartCategory" : "system",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Tie 1",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "released@rule.example",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700001900,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "gone@old.example",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "ping",
+          "sentAt" : 1700001000,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Ping",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alerts@bank.example",
+          "fromDisplayName" : null,
+          "id" : "a06",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "alert",
+          "sentAt" : 1700000600,
+          "smartCategory" : "security",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sign-in",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "ping@service.example",
+          "fromDisplayName" : null,
+          "id" : "b03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "ping",
+          "sentAt" : 1700000350,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Ping",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "notifications"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-notifications-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 6,
+      "splitID" : "notifications"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-eq-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+
+      ],
+      "splitID" : "eq"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-eq-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 0,
+      "splitID" : "eq"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-newsletters-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "Moved@Shop.TEST",
+          "fromDisplayName" : null,
+          "id" : "a08",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sale",
+          "sentAt" : 1700000800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sale",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "c02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000275,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-newsletters-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-team-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "bob@x.example",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "cc",
+          "sentAt" : 1700001500,
+          "smartCategory" : "travel",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Trip",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "sender@x.example",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "team",
+          "sentAt" : 1700001400,
+          "smartCategory" : "support",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Team note",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "y@sub.work.example",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sub",
+          "sentAt" : 1700001300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "team"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-team-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 3,
+      "splitID" : "team"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-label.trips-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "promo@deals.example",
+          "fromDisplayName" : null,
+          "id" : "a27",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "deal",
+          "sentAt" : 1700002700,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Deal",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "agent@travel.example",
+          "fromDisplayName" : null,
+          "id" : "a17",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "flights",
+          "sentAt" : 1700001700,
+          "smartCategory" : "finance",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Flights",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "label.trips"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-label.trips-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "label.trips"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-updates-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "someone@example.org",
+          "fromDisplayName" : null,
+          "id" : "b07",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "unknown",
+          "sentAt" : 1700000750,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Unknown",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "shop@store.example",
+          "fromDisplayName" : null,
+          "id" : "a07",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "paid",
+          "sentAt" : 1700000700,
+          "smartCategory" : "receipt",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Receipt",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "updates"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-updates-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "updates"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-important-acc-a",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002300,
+          "smartCategory" : "social",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_10"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Lunch plans",
+          "threadID" : "thr_uid_9"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly 2",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000400,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "bob@x.example",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "cc",
+          "sentAt" : 1700001500,
+          "smartCategory" : "travel",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Trip",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "sender@x.example",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "team",
+          "sentAt" : 1700001400,
+          "smartCategory" : "support",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Team note",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "y@sub.work.example",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sub",
+          "sentAt" : 1700001300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "pinned@vip.example",
+          "fromDisplayName" : null,
+          "id" : "a09",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "vip",
+          "sentAt" : 1700000900,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "VIP news",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "thanks",
+          "sentAt" : 1700000300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "nodate@example.com",
+          "fromDisplayName" : null,
+          "id" : "a26",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "nodate",
+          "sentAt" : null,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No date",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-important-acc-a",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 11,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-newsletters-acc-a",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "Moved@Shop.TEST",
+          "fromDisplayName" : null,
+          "id" : "a08",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sale",
+          "sentAt" : 1700000800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sale",
+          "threadID" : "thr_t3"
+        }
+      ],
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-newsletters-acc-a",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 1,
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-b"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-important-acc-b",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700009500,
+          "sentAt" : 1700000450,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi again",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000250,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000150,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news2@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "digest",
+          "sentAt" : 1700000550,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Digest",
+          "threadID" : "thr_b2"
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-b"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-important-acc-b",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 4,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-b"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-newsletters-acc-b",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+
+      ],
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-b"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-newsletters-acc-b",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 0,
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-c",
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-important-acc-c+acc-a",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002300,
+          "smartCategory" : "social",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_10"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Lunch plans",
+          "threadID" : "thr_uid_9"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly 2",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000400,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "bob@x.example",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "cc",
+          "sentAt" : 1700001500,
+          "smartCategory" : "travel",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Trip",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "sender@x.example",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "team",
+          "sentAt" : 1700001400,
+          "smartCategory" : "support",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Team note",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "y@sub.work.example",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sub",
+          "sentAt" : 1700001300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "pinned@vip.example",
+          "fromDisplayName" : null,
+          "id" : "a09",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "vip",
+          "sentAt" : 1700000900,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "VIP news",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "thanks",
+          "sentAt" : 1700000300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "friend@example.net",
+          "fromDisplayName" : null,
+          "id" : "c01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "dinner",
+          "sentAt" : 1700000175,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Dinner",
+          "threadID" : "thr_c1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "nodate@example.com",
+          "fromDisplayName" : null,
+          "id" : "a26",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "nodate",
+          "sentAt" : null,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No date",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-c",
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-important-acc-c+acc-a",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 12,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-c",
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-newsletters-acc-c+acc-a",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "Moved@Shop.TEST",
+          "fromDisplayName" : null,
+          "id" : "a08",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sale",
+          "sentAt" : 1700000800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sale",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "c02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000275,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-c",
+          "acc-a"
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-newsletters-acc-c+acc-a",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-important-",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-important-",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 0,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-newsletters-",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+
+      ],
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-newsletters-",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 0,
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 2,
+      "name" : "page-important-all-limit-2",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700009500,
+          "sentAt" : 1700000450,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002300,
+          "smartCategory" : "social",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_10"
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 2,
+      "name" : "count-important-all-limit-2",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 16,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 0,
+      "name" : "page-important-all-limit-0",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700009500,
+          "sentAt" : 1700000450,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 0,
+      "name" : "count-important-all-limit-0",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 16,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-f-all-q",
+      "op" : "splitPage",
+      "query" : "budget",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "more",
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Budget Q3",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "numbers",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget Q3",
+          "threadID" : "thr_t4"
+        }
+      ],
+      "splitID" : "f"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-f-all-q",
+      "op" : "splitCount",
+      "query" : "budget",
+      "result" : 2,
+      "splitID" : "f"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-important-all-q",
+      "op" : "splitPage",
+      "query" : " lunch ",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002300,
+          "smartCategory" : "social",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_10"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Lunch plans",
+          "threadID" : "thr_uid_9"
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-important-all-q",
+      "op" : "splitCount",
+      "query" : " lunch ",
+      "result" : 2,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "page-updates-all-q",
+      "op" : "splitPage",
+      "query" : "100%_",
+      "result" : [
+
+      ],
+      "splitID" : "updates"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "limit" : 50,
+      "name" : "count-updates-all-q",
+      "op" : "splitCount",
+      "query" : "100%_",
+      "result" : 0,
+      "splitID" : "updates"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "name" : "counts-all",
+      "op" : "splitCounts",
+      "overlay" : {
+        "hidden" : [
+
+        ],
+        "seen" : [
+
+        ]
+      },
+      "query" : "",
+      "result" : [
+        {
+          "splitID" : "important",
+          "unread" : 11
+        },
+        {
+          "splitID" : "bad",
+          "unread" : 0
+        },
+        {
+          "splitID" : "f",
+          "unread" : 1
+        },
+        {
+          "splitID" : "q",
+          "unread" : 1
+        },
+        {
+          "splitID" : "notifications",
+          "unread" : 5
+        },
+        {
+          "splitID" : "eq",
+          "unread" : 0
+        },
+        {
+          "splitID" : "newsletters",
+          "unread" : 1
+        },
+        {
+          "splitID" : "team",
+          "unread" : 2
+        },
+        {
+          "splitID" : "label.trips",
+          "unread" : 2
+        },
+        {
+          "splitID" : "updates",
+          "unread" : 1
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-b"
+        ]
+      },
+      "legacy" : false,
+      "name" : "counts-b",
+      "op" : "splitCounts",
+      "overlay" : {
+        "hidden" : [
+
+        ],
+        "seen" : [
+
+        ]
+      },
+      "query" : "",
+      "result" : [
+        {
+          "splitID" : "important",
+          "unread" : 3
+        },
+        {
+          "splitID" : "bad",
+          "unread" : 0
+        },
+        {
+          "splitID" : "f",
+          "unread" : 0
+        },
+        {
+          "splitID" : "q",
+          "unread" : 0
+        },
+        {
+          "splitID" : "notifications",
+          "unread" : 1
+        },
+        {
+          "splitID" : "eq",
+          "unread" : 0
+        },
+        {
+          "splitID" : "newsletters",
+          "unread" : 0
+        },
+        {
+          "splitID" : "team",
+          "unread" : 0
+        },
+        {
+          "splitID" : "label.trips",
+          "unread" : 0
+        },
+        {
+          "splitID" : "updates",
+          "unread" : 0
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "name" : "counts-none",
+      "op" : "splitCounts",
+      "overlay" : {
+        "hidden" : [
+
+        ],
+        "seen" : [
+
+        ]
+      },
+      "query" : "",
+      "result" : [
+        {
+          "splitID" : "important",
+          "unread" : 0
+        },
+        {
+          "splitID" : "bad",
+          "unread" : 0
+        },
+        {
+          "splitID" : "f",
+          "unread" : 0
+        },
+        {
+          "splitID" : "q",
+          "unread" : 0
+        },
+        {
+          "splitID" : "notifications",
+          "unread" : 0
+        },
+        {
+          "splitID" : "eq",
+          "unread" : 0
+        },
+        {
+          "splitID" : "newsletters",
+          "unread" : 0
+        },
+        {
+          "splitID" : "team",
+          "unread" : 0
+        },
+        {
+          "splitID" : "label.trips",
+          "unread" : 0
+        },
+        {
+          "splitID" : "updates",
+          "unread" : 0
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "name" : "counts-all-q",
+      "op" : "splitCounts",
+      "overlay" : {
+        "hidden" : [
+
+        ],
+        "seen" : [
+
+        ]
+      },
+      "query" : "lunch",
+      "result" : [
+        {
+          "splitID" : "important",
+          "unread" : 1
+        },
+        {
+          "splitID" : "bad",
+          "unread" : 0
+        },
+        {
+          "splitID" : "f",
+          "unread" : 0
+        },
+        {
+          "splitID" : "q",
+          "unread" : 0
+        },
+        {
+          "splitID" : "notifications",
+          "unread" : 0
+        },
+        {
+          "splitID" : "eq",
+          "unread" : 0
+        },
+        {
+          "splitID" : "newsletters",
+          "unread" : 0
+        },
+        {
+          "splitID" : "team",
+          "unread" : 0
+        },
+        {
+          "splitID" : "label.trips",
+          "unread" : 0
+        },
+        {
+          "splitID" : "updates",
+          "unread" : 0
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : false,
+      "name" : "counts-all-overlay",
+      "op" : "splitCounts",
+      "overlay" : {
+        "hidden" : [
+          "a04",
+          "zzz"
+        ],
+        "seen" : [
+          {
+            "messageID" : "a01",
+            "seen" : true
+          },
+          {
+            "messageID" : "a12",
+            "seen" : false
+          },
+          {
+            "messageID" : "b01",
+            "seen" : true
+          }
+        ]
+      },
+      "query" : "",
+      "result" : [
+        {
+          "splitID" : "important",
+          "unread" : 8
+        },
+        {
+          "splitID" : "bad",
+          "unread" : 0
+        },
+        {
+          "splitID" : "f",
+          "unread" : 1
+        },
+        {
+          "splitID" : "q",
+          "unread" : 1
+        },
+        {
+          "splitID" : "notifications",
+          "unread" : 5
+        },
+        {
+          "splitID" : "eq",
+          "unread" : 0
+        },
+        {
+          "splitID" : "newsletters",
+          "unread" : 1
+        },
+        {
+          "splitID" : "team",
+          "unread" : 2
+        },
+        {
+          "splitID" : "label.trips",
+          "unread" : 2
+        },
+        {
+          "splitID" : "updates",
+          "unread" : 1
+        }
+      ]
+    },
+    {
+      "messageIDs" : [
+        "c02",
+        "c01",
+        "b08",
+        "b07",
+        "b06",
+        "b05",
+        "b04",
+        "b03",
+        "b02",
+        "b01",
+        "a27",
+        "a26",
+        "a25",
+        "a24",
+        "a23",
+        "a22",
+        "a21",
+        "a20",
+        "a19",
+        "a18",
+        "a17",
+        "a16",
+        "a15",
+        "a14",
+        "a13",
+        "a12",
+        "a11",
+        "a10",
+        "a09",
+        "a08",
+        "a07",
+        "a06",
+        "a05",
+        "a04",
+        "a03",
+        "a02",
+        "a01",
+        "zzz",
+        "a04"
+      ],
+      "name" : "assignments",
+      "op" : "splitAssignments",
+      "result" : [
+        {
+          "messageID" : "c02",
+          "shownInImportant" : false,
+          "splitID" : "newsletters"
+        },
+        {
+          "messageID" : "c01",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "b08",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "b07",
+          "shownInImportant" : false,
+          "splitID" : "updates"
+        },
+        {
+          "messageID" : "b06",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "b05",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "b04",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "b03",
+          "shownInImportant" : false,
+          "splitID" : "notifications"
+        },
+        {
+          "messageID" : "b02",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "b01",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a27",
+          "shownInImportant" : false,
+          "splitID" : "label.trips"
+        },
+        {
+          "messageID" : "a26",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a25",
+          "shownInImportant" : false,
+          "splitID" : "notifications"
+        },
+        {
+          "messageID" : "a24",
+          "shownInImportant" : false,
+          "splitID" : "notifications"
+        },
+        {
+          "messageID" : "a23",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a22",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a21",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a20",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a19",
+          "shownInImportant" : false,
+          "splitID" : "notifications"
+        },
+        {
+          "messageID" : "a18",
+          "shownInImportant" : false,
+          "splitID" : "notifications"
+        },
+        {
+          "messageID" : "a17",
+          "shownInImportant" : false,
+          "splitID" : "label.trips"
+        },
+        {
+          "messageID" : "a16",
+          "shownInImportant" : false,
+          "splitID" : "q"
+        },
+        {
+          "messageID" : "a15",
+          "shownInImportant" : true,
+          "splitID" : "team"
+        },
+        {
+          "messageID" : "a14",
+          "shownInImportant" : true,
+          "splitID" : "team"
+        },
+        {
+          "messageID" : "a13",
+          "shownInImportant" : true,
+          "splitID" : "team"
+        },
+        {
+          "messageID" : "a12",
+          "shownInImportant" : false,
+          "splitID" : "f"
+        },
+        {
+          "messageID" : "a11",
+          "shownInImportant" : false,
+          "splitID" : "f"
+        },
+        {
+          "messageID" : "a10",
+          "shownInImportant" : false,
+          "splitID" : "notifications"
+        },
+        {
+          "messageID" : "a09",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a08",
+          "shownInImportant" : false,
+          "splitID" : "newsletters"
+        },
+        {
+          "messageID" : "a07",
+          "shownInImportant" : false,
+          "splitID" : "updates"
+        },
+        {
+          "messageID" : "a06",
+          "shownInImportant" : false,
+          "splitID" : "notifications"
+        },
+        {
+          "messageID" : "a05",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a04",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a03",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a02",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        },
+        {
+          "messageID" : "a01",
+          "shownInImportant" : true,
+          "splitID" : "important"
+        }
+      ]
+    },
+    {
+      "messageIDs" : [
+        "c02",
+        "c01",
+        "b08",
+        "b07",
+        "b06",
+        "b05",
+        "b04",
+        "b03",
+        "b02",
+        "b01",
+        "a27",
+        "a26",
+        "a25",
+        "a24",
+        "a23",
+        "a22",
+        "a21",
+        "a20",
+        "a19",
+        "a18",
+        "a17",
+        "a16",
+        "a15",
+        "a14",
+        "a13",
+        "a12",
+        "a11",
+        "a10",
+        "a09",
+        "a08",
+        "a07",
+        "a06",
+        "a05",
+        "a04",
+        "a03",
+        "a02",
+        "a01",
+        "zzz",
+        "a04"
+      ],
+      "name" : "unknown-categories",
+      "op" : "unknownCategoryMessages",
+      "result" : [
+        "b07",
+        "a27"
+      ]
+    },
+    {
+      "limit" : 50,
+      "name" : "auto-done-all",
+      "op" : "autoDoneCandidates",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a27"
+        },
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a13"
+        },
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a11"
+        },
+        {
+          "accountID" : "acc-c",
+          "labelID" : "promo",
+          "messageID" : "c02"
+        }
+      ]
+    },
+    {
+      "limit" : 2,
+      "name" : "auto-done-limit-2",
+      "op" : "autoDoneCandidates",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a27"
+        },
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a13"
+        }
+      ]
+    },
+    {
+      "accountIDs" : [
+        "acc-b"
+      ],
+      "limit" : 50,
+      "name" : "auto-done-b",
+      "op" : "autoDoneCandidates",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountIDs" : [
+        "acc-c",
+        "acc-a"
+      ],
+      "limit" : 50,
+      "name" : "auto-done-a-c",
+      "op" : "autoDoneCandidates",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a27"
+        },
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a13"
+        },
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a11"
+        },
+        {
+          "accountID" : "acc-c",
+          "labelID" : "promo",
+          "messageID" : "c02"
+        }
+      ]
+    },
+    {
+      "accountIDs" : [
+
+      ],
+      "limit" : 50,
+      "name" : "auto-done-none",
+      "op" : "autoDoneCandidates",
+      "result" : [
+
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "limit" : 50,
+      "name" : "chips-inbox-all",
+      "op" : "mailboxPageChips",
+      "path" : "INBOX",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "promo@deals.example",
+          "fromDisplayName" : null,
+          "id" : "a27",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "deal",
+          "sentAt" : 1700002700,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Deal",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "tie@example.com",
+          "fromDisplayName" : null,
+          "id" : "a25",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002400,
+          "smartCategory" : "system",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Tie 2",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "tie@example.com",
+          "fromDisplayName" : null,
+          "id" : "a24",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002400,
+          "smartCategory" : "system",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Tie 1",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002300,
+          "smartCategory" : "social",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_10"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Lunch plans",
+          "threadID" : "thr_uid_9"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "released@rule.example",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700001900,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "agent@travel.example",
+          "fromDisplayName" : null,
+          "id" : "a17",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "flights",
+          "sentAt" : 1700001700,
+          "smartCategory" : "finance",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Flights",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "zed@z.example",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "zed",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello from Zed",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "bob@x.example",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "cc",
+          "sentAt" : 1700001500,
+          "smartCategory" : "travel",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Trip",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "sender@x.example",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "team",
+          "sentAt" : 1700001400,
+          "smartCategory" : "support",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Team note",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "y@sub.work.example",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sub",
+          "sentAt" : 1700001300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "more",
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Budget Q3",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "numbers",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget Q3",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "gone@old.example",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "ping",
+          "sentAt" : 1700001000,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Ping",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "pinned@vip.example",
+          "fromDisplayName" : null,
+          "id" : "a09",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "vip",
+          "sentAt" : 1700000900,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "VIP news",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "Moved@Shop.TEST",
+          "fromDisplayName" : null,
+          "id" : "a08",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sale",
+          "sentAt" : 1700000800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sale",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "someone@example.org",
+          "fromDisplayName" : null,
+          "id" : "b07",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "unknown",
+          "sentAt" : 1700000750,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Unknown",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "shop@store.example",
+          "fromDisplayName" : null,
+          "id" : "a07",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "paid",
+          "sentAt" : 1700000700,
+          "smartCategory" : "receipt",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Receipt",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alerts@bank.example",
+          "fromDisplayName" : null,
+          "id" : "a06",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "alert",
+          "sentAt" : 1700000600,
+          "smartCategory" : "security",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sign-in",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news2@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "digest",
+          "sentAt" : 1700000550,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Digest",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly 2",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700009500,
+          "sentAt" : 1700000450,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000400,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "ping@service.example",
+          "fromDisplayName" : null,
+          "id" : "b03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "ping",
+          "sentAt" : 1700000350,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Ping",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "thanks",
+          "sentAt" : 1700000300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "c02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000275,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi again",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000250,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "friend@example.net",
+          "fromDisplayName" : null,
+          "id" : "c01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "dinner",
+          "sentAt" : 1700000175,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Dinner",
+          "threadID" : "thr_c1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000150,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "nodate@example.com",
+          "fromDisplayName" : null,
+          "id" : "a26",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "nodate",
+          "sentAt" : null,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No date",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "limit" : 50,
+      "name" : "chips-archive-all",
+      "op" : "mailboxPageChips",
+      "path" : "Archive",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a21",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "arch",
+          "sentAt" : 1700002100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Archived",
+          "threadID" : "thr_t5"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "old@example.org",
+          "fromDisplayName" : null,
+          "id" : "b08",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "Archive",
+          "preview" : "old",
+          "sentAt" : 1700000850,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Old",
+          "threadID" : null
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : false,
+        "ids" : [
+          "acc-b"
+        ]
+      },
+      "limit" : 50,
+      "name" : "chips-inbox-b",
+      "op" : "mailboxPageChips",
+      "path" : "INBOX",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "someone@example.org",
+          "fromDisplayName" : null,
+          "id" : "b07",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "unknown",
+          "sentAt" : 1700000750,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Unknown",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news2@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "digest",
+          "sentAt" : 1700000550,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Digest",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700009500,
+          "sentAt" : 1700000450,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "ping@service.example",
+          "fromDisplayName" : null,
+          "id" : "b03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "ping",
+          "sentAt" : 1700000350,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Ping",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi again",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000250,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000150,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        }
+      ]
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-important-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700009500,
+          "sentAt" : 1700000450,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a23",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002300,
+          "smartCategory" : "social",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Lunch plans",
+          "threadID" : "thr_uid_10"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "a22",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "lunch",
+          "returnedReminderAt" : 1700009200,
+          "sentAt" : 1700002200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Lunch plans",
+          "threadID" : "thr_uid_9"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi again",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000250,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "carol@example.com",
+          "fromDisplayName" : null,
+          "id" : "b01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "hi",
+          "returnedReminderAt" : 1700009000,
+          "sentAt" : 1700000150,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello",
+          "threadID" : "thr_b1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000500,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly 2",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "a04",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "returnedReminderAt" : 1700008000,
+          "sentAt" : 1700000400,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : "thr_t2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "bob@x.example",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "cc",
+          "sentAt" : 1700001500,
+          "smartCategory" : "travel",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Trip",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "sender@x.example",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "team",
+          "sentAt" : 1700001400,
+          "smartCategory" : "support",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Team note",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "y@sub.work.example",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sub",
+          "sentAt" : 1700001300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "pinned@vip.example",
+          "fromDisplayName" : null,
+          "id" : "a09",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "vip",
+          "sentAt" : 1700000900,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "VIP news",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "news2@paper.example",
+          "fromDisplayName" : null,
+          "id" : "b05",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "digest",
+          "sentAt" : 1700000550,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Digest",
+          "threadID" : "thr_b2"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "thanks",
+          "sentAt" : 1700000300,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "friend@example.net",
+          "fromDisplayName" : null,
+          "id" : "c01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "dinner",
+          "sentAt" : 1700000175,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Dinner",
+          "threadID" : "thr_c1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alice@example.com",
+          "fromDisplayName" : null,
+          "id" : "a01",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "plan",
+          "sentAt" : 1700000100,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Project plan",
+          "threadID" : "thr_t1"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "nodate@example.com",
+          "fromDisplayName" : null,
+          "id" : "a26",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "nodate",
+          "sentAt" : null,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "No date",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-important-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 16,
+      "splitID" : "important"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-bad-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+
+      ],
+      "splitID" : "bad"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-bad-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 0,
+      "splitID" : "bad"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-f-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a12",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "more",
+          "sentAt" : 1700001200,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Re: Budget Q3",
+          "threadID" : "thr_t4"
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "x@work.example",
+          "fromDisplayName" : null,
+          "id" : "a11",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "numbers",
+          "sentAt" : 1700001100,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget Q3",
+          "threadID" : "thr_t4"
+        }
+      ],
+      "splitID" : "f"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-f-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "f"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-q-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "zed@z.example",
+          "fromDisplayName" : null,
+          "id" : "a16",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "zed",
+          "sentAt" : 1700001600,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Hello from Zed",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "q"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-q-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 1,
+      "splitID" : "q"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-notifications-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "tie@example.com",
+          "fromDisplayName" : null,
+          "id" : "a25",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002400,
+          "smartCategory" : "system",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Tie 2",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "tie@example.com",
+          "fromDisplayName" : null,
+          "id" : "a24",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "tie",
+          "sentAt" : 1700002400,
+          "smartCategory" : "system",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Tie 1",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "released@rule.example",
+          "fromDisplayName" : null,
+          "id" : "a19",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "released",
+          "sentAt" : 1700001900,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Released",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "gone@old.example",
+          "fromDisplayName" : null,
+          "id" : "a10",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "ping",
+          "sentAt" : 1700001000,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Ping",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "alerts@bank.example",
+          "fromDisplayName" : null,
+          "id" : "a06",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "alert",
+          "sentAt" : 1700000600,
+          "smartCategory" : "security",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sign-in",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "from" : "ping@service.example",
+          "fromDisplayName" : null,
+          "id" : "b03",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "ping",
+          "sentAt" : 1700000350,
+          "smartCategory" : "notification",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Ping",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "notifications"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-notifications-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 6,
+      "splitID" : "notifications"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-eq-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+
+      ],
+      "splitID" : "eq"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-eq-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 0,
+      "splitID" : "eq"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-newsletters-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "Moved@Shop.TEST",
+          "fromDisplayName" : null,
+          "id" : "a08",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sale",
+          "sentAt" : 1700000800,
+          "smartCategory" : "personal",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Sale",
+          "threadID" : "thr_t3"
+        },
+        {
+          "accountID" : "acc-c",
+          "from" : "news@paper.example",
+          "fromDisplayName" : null,
+          "id" : "c02",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "news",
+          "sentAt" : 1700000275,
+          "smartCategory" : "newsletter",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Weekly",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-newsletters-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "newsletters"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-team-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "bob@x.example",
+          "fromDisplayName" : null,
+          "id" : "a15",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "cc",
+          "sentAt" : 1700001500,
+          "smartCategory" : "travel",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Trip",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "sender@x.example",
+          "fromDisplayName" : null,
+          "id" : "a14",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "team",
+          "sentAt" : 1700001400,
+          "smartCategory" : "support",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Team note",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "y@sub.work.example",
+          "fromDisplayName" : null,
+          "id" : "a13",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "sub",
+          "sentAt" : 1700001300,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Budget",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "team"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-team-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 3,
+      "splitID" : "team"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-label.trips-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "from" : "promo@deals.example",
+          "fromDisplayName" : null,
+          "id" : "a27",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "deal",
+          "sentAt" : 1700002700,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Deal",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "agent@travel.example",
+          "fromDisplayName" : null,
+          "id" : "a17",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "flights",
+          "sentAt" : 1700001700,
+          "smartCategory" : "finance",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Flights",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "label.trips"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-label.trips-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "label.trips"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-page-updates-all",
+      "op" : "splitPage",
+      "query" : "",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "from" : "someone@example.org",
+          "fromDisplayName" : null,
+          "id" : "b07",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : true,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "unknown",
+          "sentAt" : 1700000750,
+          "smartCategory" : "unknown",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Unknown",
+          "threadID" : null
+        },
+        {
+          "accountID" : "acc-a",
+          "from" : "shop@store.example",
+          "fromDisplayName" : null,
+          "id" : "a07",
+          "isDeleted" : false,
+          "isFlagged" : false,
+          "isSeen" : false,
+          "labels" : [
+
+          ],
+          "mailboxPath" : "INBOX",
+          "preview" : "paid",
+          "sentAt" : 1700000700,
+          "smartCategory" : "receipt",
+          "smartConfidence" : null,
+          "smartPriority" : "normal",
+          "smartRequiresAction" : false,
+          "subject" : "Receipt",
+          "threadID" : null
+        }
+      ],
+      "splitID" : "updates"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-count-updates-all",
+      "op" : "splitCount",
+      "query" : "",
+      "result" : 2,
+      "splitID" : "updates"
+    },
+    {
+      "accounts" : {
+        "all" : true,
+        "ids" : [
+
+        ]
+      },
+      "legacy" : true,
+      "name" : "legacy-counts-all",
+      "op" : "splitCounts",
+      "overlay" : {
+        "hidden" : [
+
+        ],
+        "seen" : [
+
+        ]
+      },
+      "query" : "",
+      "result" : [
+        {
+          "splitID" : "important",
+          "unread" : 11
+        },
+        {
+          "splitID" : "bad",
+          "unread" : 0
+        },
+        {
+          "splitID" : "f",
+          "unread" : 1
+        },
+        {
+          "splitID" : "q",
+          "unread" : 1
+        },
+        {
+          "splitID" : "notifications",
+          "unread" : 5
+        },
+        {
+          "splitID" : "eq",
+          "unread" : 0
+        },
+        {
+          "splitID" : "newsletters",
+          "unread" : 1
+        },
+        {
+          "splitID" : "team",
+          "unread" : 2
+        },
+        {
+          "splitID" : "label.trips",
+          "unread" : 2
+        },
+        {
+          "splitID" : "updates",
+          "unread" : 1
+        }
+      ]
+    },
+    {
+      "legacy" : true,
+      "limit" : 50,
+      "name" : "legacy-auto-done-all",
+      "op" : "autoDoneCandidates",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a27"
+        },
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a13"
+        },
+        {
+          "accountID" : "acc-a",
+          "labelID" : "promo",
+          "messageID" : "a11"
+        },
+        {
+          "accountID" : "acc-c",
+          "labelID" : "promo",
+          "messageID" : "c02"
+        }
+      ]
+    }
+  ],
+  "context" : {
+    "accounts" : [
+      {
+        "accountID" : "acc-a",
+        "address" : "Me@A.example"
+      },
+      {
+        "accountID" : "acc-b",
+        "address" : "b@example.com"
+      },
+      {
+        "accountID" : "acc-c",
+        "address" : "c@example.com"
+      }
+    ],
+    "now" : 1700010000,
+    "overrides" : [
+      {
+        "address" : "gone@old.example",
+        "target" : "removed",
+        "updatedAt" : 1700000030
+      },
+      {
+        "address" : "moved@shop.test",
+        "target" : "newsletters",
+        "updatedAt" : 1700000010
+      },
+      {
+        "address" : "Pinned@VIP.example",
+        "target" : "important",
+        "updatedAt" : 1700000020
+      },
+      {
+        "address" : "y@sub.work.example",
+        "target" : "team",
+        "updatedAt" : 1700000040
+      }
+    ],
+    "returns" : [
+      {
+        "accountID" : "acc-b",
+        "returnedAt" : 1700009000,
+        "rfcMessageIDs" : [
+          "<b01@x>"
+        ]
+      },
+      {
+        "accountID" : "acc-b",
+        "returnedAt" : 1700009500,
+        "rfcMessageIDs" : [
+          "<b04@x>"
+        ]
+      },
+      {
+        "accountID" : "acc-b",
+        "returnedAt" : 1700009900,
+        "rfcMessageIDs" : [
+          "<b08@x>"
+        ]
+      },
+      {
+        "accountID" : "acc-a",
+        "returnedAt" : 1700009200,
+        "rfcMessageIDs" : [
+          "<a23@x>"
+        ]
+      },
+      {
+        "accountID" : "acc-a",
+        "returnedAt" : 1700008000,
+        "rfcMessageIDs" : [
+          "<a04@x>",
+          "<missing@x>"
+        ]
+      }
+    ],
+    "smartInboxEnabled" : true,
+    "splits" : [
+      {
+        "alsoShowInImportant" : false,
+        "id" : "bad",
+        "position" : 0.20000000000000001,
+        "source" : {
+          "criteria" : [
+            {
+              "field" : "query",
+              "value" : "colour:red"
+            }
+          ],
+          "kind" : "filter"
+        },
+        "title" : "Bad"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "f",
+        "position" : 0.25,
+        "source" : {
+          "criteria" : [
+            {
+              "field" : "domain",
+              "value" : "work.example"
+            },
+            {
+              "field" : "subjectContains",
+              "value" : "budget"
+            }
+          ],
+          "kind" : "filter"
+        },
+        "title" : "Work budget"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "q",
+        "position" : 0.29999999999999999,
+        "source" : {
+          "criteria" : [
+            {
+              "field" : "query",
+              "value" : "from:zed"
+            }
+          ],
+          "kind" : "filter"
+        },
+        "title" : "Zed"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "notifications",
+        "position" : 1,
+        "source" : {
+          "categories" : [
+            "notification",
+            "security",
+            "system"
+          ],
+          "kind" : "category"
+        },
+        "title" : "Notifications"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "eq",
+        "position" : 2,
+        "source" : {
+          "categories" : [
+            "social"
+          ],
+          "kind" : "category"
+        },
+        "title" : "Social"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "newsletters",
+        "position" : 2,
+        "source" : {
+          "categories" : [
+            "newsletter"
+          ],
+          "kind" : "category"
+        },
+        "title" : "Newsletters"
+      },
+      {
+        "alsoShowInImportant" : true,
+        "id" : "team",
+        "position" : 2.5,
+        "source" : {
+          "criteria" : [
+            {
+              "field" : "recipient",
+              "value" : "team@list.example"
+            }
+          ],
+          "kind" : "filter"
+        },
+        "title" : "Team"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "label.trips",
+        "position" : 2.75,
+        "source" : {
+          "kind" : "label",
+          "labelID" : "trips"
+        },
+        "title" : "Trips"
+      },
+      {
+        "alsoShowInImportant" : false,
+        "id" : "updates",
+        "position" : 3,
+        "source" : {
+          "categories" : [
+            "finance",
+            "receipt",
+            "social",
+            "support",
+            "travel",
+            "unknown"
+          ],
+          "kind" : "category"
+        },
+        "title" : "Updates"
+      }
+    ],
+    "timeZone" : "Europe\/Berlin"
+  }
+}

@@ -21,7 +21,8 @@ SECOND = "example.test/services/later"
 NODE = "example.test/services/cmd/plainpost-sync-node"
 POSTGRES = "example.test/services/internal/node/postgres"
 POSTGRES_OWNERS = ["TestLiveClientAttachmentCapabilityIsDurableScopedUniqueAndCascades",
-                   "TestCalendarLiveDisconnectPreventsLateWrite", "TestCalendarLiveEraseCascades"]
+                   "TestCalendarLiveDisconnectPreventsLateWrite", "TestCalendarLiveEraseCascades",
+                   "TestLiveDestroyingTenantKeyMakesItsContentUnreadable", "TestLiveDestroyedTenantKeyUnreadableInRestoredBackup"]
 NODE_OWNERS = ["TestRestoreReadinessCloseFailurePreservesDependencies",
                "TestRestoreReadinessCloseCanRetryAfterOwnerFailure"]
 
@@ -45,7 +46,7 @@ def events(package, names=("TestOrdinary",), skip=(), no_files=False):
 
 
 class DispatchTests(unittest.TestCase):
-    def run_shell(self, packages=(PACKAGE, SECOND), rows=None, action=None,
+    def run_shell(self, packages=(PACKAGE, SECOND), hosted_packages=(), rows=None, action=None,
                   failure=0, cleanup_failure=False, mode="integration", mutate_dispatch=None):
         with tempfile.TemporaryDirectory(prefix="plainpost-dispatch-") as directory:
             root = Path(directory)
@@ -54,18 +55,24 @@ class DispatchTests(unittest.TestCase):
             owned.mkdir()
             if cleanup_failure:
                 (owned / "retained").write_text("owned cleanup failure fixture")
-            mapping = rows if rows is not None else {p: events(p) for p in packages}
-            data = {"packages": list(packages), "rows": mapping, "failure": failure}
+            mapping = rows if rows is not None else {p: events(p) for p in (*packages, *hosted_packages)}
+            (root / "hosted").mkdir()
+            (root / "Scripts").mkdir()
+            (root / "Scripts/test-central-link-interop.sh").write_text("exit 0\n")
+            data = {"packages": list(packages), "hosted_packages": list(hosted_packages), "rows": mapping, "failure": failure}
             (root / "fixture.json").write_text(json.dumps(data))
             go = root / "bin/go"
-            go.write_text("#!" + sys.executable + "\n" + r'''import json,pathlib,sys
+            go.write_text("#!" + sys.executable + "\n" + r'''import json,os,pathlib,sys
 f=json.loads((pathlib.Path(__file__).resolve().parent.parent/"fixture.json").read_text())
 a=sys.argv[1:]
+hosted=os.path.basename(os.getcwd())=="hosted"
+pk=f["hosted_packages"] if hosted else f["packages"]
 if a[0]=="list":
- if a[-1]=="./...": print("\n".join(f["packages"]))
- else: print(next((p for p in f["packages"] if p.endswith(a[-1].removeprefix("./"))), a[-1]))
+ if a[-1]=="./...":
+  if pk: print("\n".join(pk))
+ else: print(next((p for p in pk if p.endswith(a[-1].removeprefix("./"))), a[-1]))
 elif a[0]=="test":
- p=next((p for p in f["packages"] if p.endswith(a[1].removeprefix("./"))), a[1])
+ p=next((p for p in pk if p.endswith(a[1].removeprefix("./"))), a[1])
  if "-json" in a:
   for row in f["rows"].get(p, []): print(json.dumps(row))
  else:
@@ -76,7 +83,7 @@ else: sys.exit(99)
 ''')
             go.chmod(0o700)
             initialization = SOURCE[SOURCE.index("created_containers=()"):SOURCE.index("readonly ownership_label=")]
-            functions = "\n".join(function(n) for n in ["cleanup", "handle_signal", "stage", "go_test", "unset_matrix_database_environment", "run_backup_tests"])
+            functions = "\n".join(function(n) for n in ["cleanup", "handle_signal", "stage", "go_test_in", "go_test", "unset_matrix_database_environment", "run_backup_tests", "run_interop_tests"])
             traps = SOURCE[SOURCE.index("trap 'cleanup"):SOURCE.index("\nstage()")]
             dispatch = SOURCE[SOURCE.index('if [[ "$mode" == node-lifecycle ]]; then\n\tunset_matrix'):]
             if mutate_dispatch:
@@ -84,9 +91,9 @@ else: sys.exit(99)
             # For function controls use the real final completion/PASS boundary.
             finish = SOURCE[SOURCE.rindex("\nfi\n") + len("\nfi\n"):]
             script = "set -euo pipefail\n" + initialization + functions + traps
-            script += "\ntemp_root=" + shlex.quote(str(owned)) + "\ngo_root=" + shlex.quote(str(root))
+            script += "\ntemp_root=" + shlex.quote(str(owned)) + "\ngo_root=" + shlex.quote(str(root)) + "\nrepo_root=" + shlex.quote(str(root)) + "\nhosted_root=" + shlex.quote(str(root / "hosted"))
             script += "\nmode=" + mode + "\nrace=0\npostgres_image=dummy\n"
-            for key in ["general_url", "general_journal_url", "backup_source_url", "backup_admin_url", "backup_stage_url", "backup_node_url"]:
+            for key in ["general_url", "backup_source_url", "backup_admin_url", "backup_stage_url", "backup_node_url"]:
                 script += key + "=owned-dummy-" + key + "\n"
             script += (action + "\n" + finish) if action is not None else dispatch
             result = subprocess.run(["/bin/bash", "-c", script], env={
@@ -109,7 +116,7 @@ else: sys.exit(99)
     def test_empty_owners_reach_every_declared_package(self):
         r = self.run_shell()
         self.success(r)
-        self.assertEqual(r.stdout.count("matrix stage PASS:"), 2)
+        self.assertEqual(r.stdout.count("matrix stage PASS:"), 3)
         self.assertIn("integration package completion: declared=2 completed=2", r.stdout)
 
     def test_multiple_required_owners_and_relative_selector(self):
@@ -175,8 +182,14 @@ else: sys.exit(99)
     def test_duplicate_inventory_rejected(self):
         self.rejected(self.run_shell(packages=(NODE, NODE), rows={NODE: events(NODE, NODE_OWNERS)}))
 
+    def test_hosted_packages_join_the_inventory(self):
+        r = self.run_shell(packages=(PACKAGE,), hosted_packages=(SECOND,))
+        self.success(r)
+        self.assertIn("integration package completion: declared=2 completed=2", r.stdout)
+        self.assertIn("matrix stage PASS: Central link interop", r.stdout)
+
     def test_partial_dispatch_rejected(self):
-        self.rejected(self.run_shell(mutate_dispatch=lambda s: s.replace('done <<<"$package_inventory"', 'break\n\tdone <<<"$package_inventory"')))
+        self.rejected(self.run_shell(mutate_dispatch=lambda s: s.replace('done <<<"$module_inventory"', 'break\n\tdone <<<"$module_inventory"')))
 
     def test_cleanup_failure_cannot_return_success(self):
         r = self.run_shell(packages=(NODE,), rows={NODE: events(NODE, NODE_OWNERS)}, cleanup_failure=True)

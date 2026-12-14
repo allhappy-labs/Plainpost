@@ -27,6 +27,13 @@ final class PlainpostLocalAIArtifactPayloadTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(PlainpostAIOperationInput.self, from: Data(legacy.utf8)).askMailFilterOverride)
     }
 
+    func testAIOperationInputCarriesSummaryStyle() throws {
+        let input = PlainpostAIOperationInput(operation: .summarizeThread, recordID: "thread-1", providerID: "local", summaryStyle: "one_line")
+        let decoded = try JSONDecoder().decode(PlainpostAIOperationInput.self, from: JSONEncoder().encode(input))
+        XCTAssertEqual(decoded.summaryStyle, "one_line")
+        XCTAssertEqual(decoded.operation.serviceClass, .interactive)
+    }
+
     func testAIOperationInputCarriesDraftTone() throws {
         let input = PlainpostAIOperationInput(
             operation: .draftReply, recordID: "thread-1", providerID: "local",

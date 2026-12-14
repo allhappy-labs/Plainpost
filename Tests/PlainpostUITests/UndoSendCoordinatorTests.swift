@@ -3,6 +3,7 @@ import XCTest
 @testable import PlainpostCore
 import PlainpostDB
 @testable import PlainpostUI
+import Combine
 
 final class UndoSendCoordinatorTests: XCTestCase {
     @MainActor func testUncertainDeliveryShowsReviewStatusWithoutResendAction() async throws {
@@ -38,6 +39,38 @@ final class UndoSendCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.restoreFailedSend()?.subject, snapshot.subject)
     }
 
+    /// A pending send is a host kind on the undo ledger (A6), open until its deadline: Z undoes it through
+    /// `undoPendingSend` (the snackbar's Undo), and once the send has left its entry is gone.
+    @MainActor func testLedgerZUndoesAPendingSendAndTheEntryGoesWhenItLeaves() async throws {
+        let sleeper = ControllableSleeper()
+        let coordinator = UndoSendCoordinator(sender: RecordingSender(), sleep: { duration in try await sleeper.sleep(duration) })
+        let ledger = UndoLedger(transport: nil)
+        coordinator.undoLedger = ledger
+        var undone = 0
+        coordinator.undoPendingSend = {
+            undone += 1
+            _ = coordinator.undoLatestSend()
+        }
+        let snapshot = ComposerRestoreSnapshot.fixture()
+        coordinator.schedule(draft: snapshot.fixtureDraft, restoring: snapshot)
+        guard case let .pending(_, deadline) = coordinator.snackbarState else { return XCTFail("not pending") }
+        let entry = try XCTUnwrap(ledger.newestOpen())
+        XCTAssertEqual(entry.hostKind, .undoSend)
+        XCTAssertEqual(entry.expiresAt, deadline, "open while the send can be undone")
+        XCTAssertTrue(ledger.undoNewest())
+        await waitUntil { undone == 1 }
+        XCTAssertFalse(ledger.canUndo)
+
+        coordinator.schedule(draft: snapshot.fixtureDraft, restoring: snapshot)
+        XCTAssertTrue(ledger.canUndo)
+        // The undone send's sleep is still pending: wait for this send's own before resuming.
+        await waitUntilSleeps(started: 2, in: sleeper)
+        await sleeper.resumeAll()
+        await waitUntil { coordinator.snackbarState == .sent }
+        XCTAssertFalse(ledger.canUndo, "the send left: nothing to undo")
+        XCTAssertEqual(undone, 1)
+    }
+
     @MainActor func testSuccessfulSendReportsItsDraft() async throws {
         let sleeper = ControllableSleeper()
         var sentFrom: [AccountID] = []
@@ -52,6 +85,35 @@ final class UndoSendCoordinatorTests: XCTestCase {
         await sleeper.resumeAll()
         await waitUntil { coordinator.snackbarState == .sent }
         XCTAssertEqual(sentFrom, [AccountID("acc_test")])
+    }
+
+    /// The session schedules a delivered draft's reminder from `onDelivered`; a send that
+    /// fails never calls it.
+    @MainActor func testOnDeliveredSeesOnlyDeliveredDrafts() async throws {
+        let sleeper = ControllableSleeper()
+        var delivered: [DraftID] = []
+        let coordinator = UndoSendCoordinator(sender: RecordingSender(), sleep: { duration in try await sleeper.sleep(duration) })
+        coordinator.onDelivered = { delivered.append($0.id) }
+        let snapshot = ComposerRestoreSnapshot.fixture()
+        coordinator.schedule(draft: snapshot.fixtureDraft, restoring: snapshot)
+        await waitUntilSleepIsPending(in: sleeper)
+        await sleeper.resumeAll()
+        await waitUntil { coordinator.snackbarState == .sent }
+        XCTAssertEqual(delivered, [snapshot.fixtureDraft.id])
+
+        // Its own sleeper: the first coordinator's confirmation clear may still be sleeping on
+        // the other one, which would make the wait below see the wrong sleep.
+        let failingSleeper = ControllableSleeper()
+        let failing = UndoSendCoordinator(
+            sender: RecordingSender(), sleep: { duration in try await failingSleeper.sleep(duration) },
+            validateBeforeSend: { _, _ in throw PlainpostError.permissionDenied("account changed") })
+        var failedDelivered: [DraftID] = []
+        failing.onDelivered = { failedDelivered.append($0.id) }
+        failing.schedule(draft: snapshot.fixtureDraft, restoring: snapshot)
+        await waitUntilSleepIsPending(in: failingSleeper)
+        await failingSleeper.resumeAll()
+        await waitUntil { failing.hasFailedSend }
+        XCTAssertTrue(failedDelivered.isEmpty)
     }
 
     /// The end-of-Undo check compares the draft's account with its source as of Send, so a
@@ -89,6 +151,87 @@ final class UndoSendCoordinatorTests: XCTestCase {
         XCTAssertFalse(coordinator.schedule(draft: draft, restoring: snapshot))
         XCTAssertEqual(coordinator.snackbarState, .uncertain)
     }
+    /// The owner's Mac, 2026-11-09: the runtime was rebuilt while the service was sending a
+    /// Direct draft. The new runtime's coordinator found the intent `submitting` and said
+    /// "Delivery uncertain" although the send went out 13 s later. A send that changed state
+    /// moments ago is followed instead: "Sending…", then the outcome it reaches.
+    @MainActor func testSendStillGoingWhenTheCoordinatorStartsSettlesAsSent() async throws {
+        let sleeper = ControllableSleeper()
+        let clock = ControllableClock(now: Date(timeIntervalSince1970: 1_794_255_908))
+        let draft = ComposerRestoreSnapshot.fixture().fixtureDraft
+        let intent = DirectSendIntent(draftID: draft.id, contentHash: draft.contentHash, accountID: draft.accountID,
+                                      sourceGeneration: 1, state: .submitting,
+                                      updatedAt: clock.now.addingTimeInterval(-2))
+        let stored = IntentStateBox(.submitting)
+        let coordinator = UndoSendCoordinator(
+            sender: RecordingSender(), uncertainIntents: [intent], now: { clock.now },
+            sleep: { try await sleeper.sleep($0) }, intentState: { _ in stored.value })
+        XCTAssertEqual(coordinator.snackbarState, .sending)
+        XCTAssertFalse(coordinator.hasUncertainSend)
+        await waitUntilSleepIsPending(in: sleeper)
+        stored.value = .sent
+        clock.advance(by: 11)
+        await sleeper.resumeAll()
+        await waitUntil { coordinator.snackbarState == .sent }
+    }
+
+    /// A followed send the sender then calls uncertain is uncertain, and its draft can't be sent again.
+    @MainActor func testFollowedSendThatEndsUncertainShowsUncertain() async throws {
+        let sleeper = ControllableSleeper()
+        let clock = ControllableClock(now: Date(timeIntervalSince1970: 1_794_255_908))
+        let snapshot = ComposerRestoreSnapshot.fixture()
+        let draft = snapshot.fixtureDraft
+        let intent = DirectSendIntent(draftID: draft.id, contentHash: draft.contentHash, accountID: draft.accountID,
+                                      sourceGeneration: 1, state: .submitting, updatedAt: clock.now)
+        let stored = IntentStateBox(.submitting)
+        let coordinator = UndoSendCoordinator(
+            sender: RecordingSender(), uncertainIntents: [intent], now: { clock.now },
+            sleep: { try await sleeper.sleep($0) }, intentState: { _ in stored.value })
+        await waitUntilSleepIsPending(in: sleeper)
+        stored.value = .uncertain
+        await sleeper.resumeAll()
+        await waitUntil { coordinator.snackbarState == .uncertain }
+        XCTAssertFalse(coordinator.schedule(draft: draft, restoring: snapshot))
+        XCTAssertEqual(coordinator.snackbarState, .uncertain)
+    }
+
+    /// A send that stays `submitting` past the window (its sender died mid-send) is uncertain.
+    @MainActor func testFollowedSendStuckPastTheWindowIsUncertain() async throws {
+        let sleeper = ControllableSleeper()
+        let clock = ControllableClock(now: Date(timeIntervalSince1970: 1_794_255_908))
+        let draft = ComposerRestoreSnapshot.fixture().fixtureDraft
+        let intent = DirectSendIntent(draftID: draft.id, contentHash: draft.contentHash, accountID: draft.accountID,
+                                      sourceGeneration: 1, state: .submitting, updatedAt: clock.now)
+        let coordinator = UndoSendCoordinator(
+            sender: RecordingSender(), uncertainIntents: [intent], now: { clock.now },
+            sleep: { try await sleeper.sleep($0) }, intentState: { _ in .submitting }, inFlightWindow: 60)
+        await waitUntilSleepIsPending(in: sleeper)
+        clock.advance(by: 30)
+        await sleeper.resumeAll()
+        await waitUntilSleepIsPending(in: sleeper)
+        XCTAssertEqual(coordinator.snackbarState, .sending)
+        clock.advance(by: 31)
+        await sleeper.resumeAll()
+        await waitUntil { coordinator.snackbarState == .uncertain }
+    }
+
+    /// A `submitting` intent already older than the window when the coordinator starts is
+    /// uncertain at once, as is one with no way to follow it.
+    @MainActor func testOldSubmittingIntentIsUncertainAtOnce() throws {
+        let now = Date(timeIntervalSince1970: 1_794_255_908)
+        let draft = ComposerRestoreSnapshot.fixture().fixtureDraft
+        let old = DirectSendIntent(draftID: draft.id, contentHash: draft.contentHash, accountID: draft.accountID,
+                                   sourceGeneration: 1, state: .submitting,
+                                   updatedAt: now.addingTimeInterval(-UndoSendCoordinator.inFlightWindow - 1))
+        let stale = UndoSendCoordinator(sender: RecordingSender(), uncertainIntents: [old], now: { now },
+                                        intentState: { _ in .submitting })
+        XCTAssertEqual(stale.snackbarState, .uncertain)
+        let recent = DirectSendIntent(draftID: draft.id, contentHash: draft.contentHash, accountID: draft.accountID,
+                                      sourceGeneration: 1, state: .submitting, updatedAt: now)
+        let unfollowed = UndoSendCoordinator(sender: RecordingSender(), uncertainIntents: [recent], now: { now })
+        XCTAssertEqual(unfollowed.snackbarState, .uncertain)
+    }
+
     func testLegacyRestoreSnapshotWithoutAttachmentsDecodesAsEmpty() throws {
         let encoded = try JSONEncoder().encode(ComposerRestoreSnapshot.fixture())
         var legacyObject = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -173,7 +316,7 @@ final class UndoSendCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(coordinator.snackbarState, .queuedForSyncNode)
         XCTAssertFalse(coordinator.isSendPending)
-        XCTAssertEqual(UndoSendSnackbar.queuedMessage, "Queued for Sync Node")
+        XCTAssertEqual(UndoSendToast.queuedMessage, "Queued for Plainpost Sync")
     }
 
     @MainActor
@@ -280,6 +423,28 @@ final class UndoSendCoordinatorTests: XCTestCase {
         XCTAssertNil(coordinator.snackbarState)
     }
 
+    /// A failed Send leaves the draft in Drafts: its row says "Draft" again without a restore.
+    @MainActor
+    func testFailedDeliveryGivesTheDraftBackToItsMarker() async throws {
+        let sleeper = ControllableSleeper()
+        let coordinator = UndoSendCoordinator(sender: FailingSender(), sleep: { duration in
+            try await sleeper.sleep(duration)
+        })
+        let id = "drf_failed"
+        let snapshot = ComposerRestoreSnapshot.fixture(draftID: id)
+        let refs = [ReplyDraftRef(draftID: id, threadID: "t1")]
+        let markers = ReplyDraftMarkers(load: { refs })
+        ComposeDraftEvents.postEnded(id, by: nil)
+        XCTAssertTrue(markers.isEnded(id))
+
+        coordinator.schedule(draft: snapshot.fixtureDraft, restoring: snapshot)
+        await waitUntilSleepIsPending(in: sleeper)
+        await sleeper.resumeAll()
+        await waitUntil { coordinator.snackbarState == .failed(snapshot: snapshot) }
+
+        XCTAssertFalse(markers.isEnded(id))
+    }
+
     @MainActor
     func testFailedDeliveryCanRestoreOriginalSnapshot() async throws {
         let sleeper = ControllableSleeper()
@@ -298,6 +463,32 @@ final class UndoSendCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.snackbarState, .failed(snapshot: snapshot))
         XCTAssertEqual(coordinator.restoreFailedSend(), snapshot)
         XCTAssertNil(coordinator.snackbarState)
+    }
+
+    /// A hosted Node's sending cap refused the send: the snackbar says so, and Open Draft still
+    /// brings the message back. Any other refusal keeps "Couldn’t send. Draft saved."
+    @MainActor
+    func testASendOverTheSendingLimitSaysWhyAndOtherFailuresDont() async throws {
+        let limit = PlainpostSyncCopy.sendingLimitReached
+        for (error, reason) in [(PlainpostError.validationFailed(limit), Optional(limit)),
+                                (PlainpostError.validationFailed(MailIntentRouterRefusal.genericMessage), nil)] {
+            let sleeper = ControllableSleeper()
+            let coordinator = UndoSendCoordinator(sender: ThrowingSender(error: error), sleep: { duration in
+                try await sleeper.sleep(duration)
+            })
+            let snapshot = ComposerRestoreSnapshot.fixture()
+
+            coordinator.schedule(draft: snapshot.fixtureDraft, restoring: snapshot)
+            await waitUntilSleepIsPending(in: sleeper)
+            await sleeper.resumeAll()
+            await waitUntil { coordinator.hasFailedSend }
+
+            XCTAssertEqual(coordinator.snackbarState, .failed(snapshot: snapshot, reason: reason))
+            XCTAssertEqual(coordinator.restoreFailedSend(), snapshot)
+        }
+        XCTAssertEqual(UndoSendToast.failedMessage(reason: limit),
+                       "This message has more recipients than Plainpost Sync allows. Draft saved.")
+        XCTAssertEqual(UndoSendToast.failedMessage(reason: nil), "Couldn’t send. Draft saved.")
     }
 
     @MainActor
@@ -386,13 +577,33 @@ final class UndoSendCoordinatorTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) async {
-        for _ in 0..<100 {
+        // Bounded by time, not by a count of yields: under a loaded machine's scheduling a hundred yields can
+        // pass before the coordinator's task runs.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
             if condition() {
                 return
             }
             await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
         XCTFail("Condition was not met.", file: file, line: line)
+    }
+
+    @MainActor
+    private func waitUntilSleeps(
+        started count: Int,
+        in sleeper: ControllableSleeper,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if await sleeper.startedSleeps >= count, await sleeper.hasPendingSleep { return }
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        XCTFail("Expected \(count) sleeps begun.", file: file, line: line)
     }
 
     @MainActor
@@ -401,11 +612,13 @@ final class UndoSendCoordinatorTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) async {
-        for _ in 0..<100 {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
             if await sleeper.hasPendingSleep {
                 return
             }
             await Task.yield()
+            try? await Task.sleep(for: .milliseconds(1))
         }
         XCTFail("Expected a pending sleep.", file: file, line: line)
     }
@@ -423,6 +636,16 @@ private final class RecordingSender: DirectComposerSending, @unchecked Sendable 
     func send(draft: Draft) async throws -> DirectComposerSendResult {
         lock.withLock { storedDrafts.append(draft) }
         return DirectComposerSendResult(messageID: "msg_undo_send", remoteSentCopyAppended: !queued, isQueuedForSyncNode: queued)
+    }
+}
+
+private final class IntentStateBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: DirectSendState?
+    init(_ state: DirectSendState?) { stored = state }
+    var value: DirectSendState? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 
@@ -453,6 +676,11 @@ private struct FailingSender: DirectComposerSending {
     private enum TestFailure: Error {
         case delivery
     }
+}
+
+private struct ThrowingSender: DirectComposerSending {
+    let error: PlainpostError
+    func send(draft: Draft) async throws -> DirectComposerSendResult { throw error }
 }
 
 private struct UncertainSender: DirectComposerSending {
@@ -500,8 +728,12 @@ private actor BlockingSender: DirectComposerSending {
 
 private actor ControllableSleeper {
     private var continuations: [CheckedContinuation<Void, Never>] = []
+    /// Every sleep begun, resumed or not: a cancelled send's sleep stays pending (this sleeper ignores
+    /// cancellation), so a test waiting for a later send's sleep waits for this count.
+    private(set) var startedSleeps = 0
 
     func sleep(_ duration: Duration) async throws {
+        startedSleeps += 1
         await withCheckedContinuation { continuation in
             continuations.append(continuation)
         }
@@ -521,11 +753,12 @@ private actor ControllableSleeper {
 private extension ComposerRestoreSnapshot {
     static func fixture(
         subject: String = "Undo send",
-        attachments: [DraftAttachment] = []
+        attachments: [DraftAttachment] = [],
+        draftID: String? = nil
     ) -> Self {
         Self(to: "alice@example.com", cc: "", bcc: "", subject: subject,
              bodyMarkdown: "Body", attachments: attachments, presentationMode: .newMessage,
-             replyContext: nil, includesQuotedHistory: true)
+             replyContext: nil, includesQuotedHistory: true, draftID: draftID)
     }
 
     var fixtureDraft: Draft {

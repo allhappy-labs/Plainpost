@@ -3,81 +3,10 @@ import Foundation
 @_spi(Testing) import PlainpostAccountProtocol
 import Security
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostNodeTransport
 
 final class NodeTLSClientTests: XCTestCase {
-    func testActivationV3VectorMatchesCanonicalTranscript() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Protocol/node-session-v1/fixtures/session-v3.json")
-        let fixture = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: root)) as? [String: Any])
-        let activation = try XCTUnwrap(fixture["activation"] as? [String: String])
-        let request = try ActivationRequestV3(
-            resultWire: try decode(activation, "resultWire"), refreshWire: try decode(activation, "refreshWire"),
-            leaseWire: try decode(activation, "leaseWire"), trustCommitWire: try decode(activation, "trustCommitWire"),
-            admissionEvidenceWire: try decode(activation, "admissionEvidenceWire"), cleanupCapabilityWire: try decode(activation, "cleanupCapabilityWire"),
-            claimProofSignature: try decode(activation, "claimProofSignature"))
-        XCTAssertEqual(try NodeSessionTranscript.activationV3(request), try NodeSessionWire.decodeBase64URL(try XCTUnwrap(fixture["activationTranscript"] as? String)))
-    }
-
-    func testActivationRetriesTheExactV3BytesOnlyAfterUncertainFailure() async throws {
-        let endpoint = try NodeEndpointURL("https://node.tail1234.ts.net:8443")
-        let request = try ActivationRequestV3(resultWire: Data("result".utf8), refreshWire: Data("refresh".utf8), leaseWire: Data("lease".utf8), trustCommitWire: Data("trust".utf8), admissionEvidenceWire: Data("evidence".utf8), cleanupCapabilityWire: Data("capability".utf8), claimProofSignature: Data(repeating: 1, count: 64))
-        let transport = ActivationRecordingTransport(statuses: [503, 200])
-        let client = NodeActivationClient(endpoint: endpoint, client: NodeTLSClient(transport: transport))
-        await XCTAssertThrowsErrorAsync(try await client.activate(request))
-        try await client.retryUncertainActivation()
-        let bodies = await transport.bodies()
-        XCTAssertEqual(bodies.count, 2)
-        XCTAssertEqual(bodies[0], bodies[1])
-        let pendingReplay = await client.hasPendingActivationReplay
-        XCTAssertTrue(pendingReplay) // local metadata/session completion owns final wipe
-        await client.completeActivation()
-        let completed = await client.hasPendingActivationReplay
-        XCTAssertFalse(completed)
-    }
-
-    func testActivationTreatsCanonicalTransportRejectionAsDefinitive() async throws {
-        let endpoint = try NodeEndpointURL("https://node.tail1234.ts.net:8443")
-        let request = try ActivationRequestV3(resultWire: Data("result".utf8), refreshWire: Data("refresh".utf8), leaseWire: Data("lease".utf8), trustCommitWire: Data("trust".utf8), admissionEvidenceWire: Data("evidence".utf8), cleanupCapabilityWire: Data("capability".utf8), claimProofSignature: Data(repeating: 1, count: 64))
-        let client = NodeActivationClient(endpoint: endpoint, client: NodeTLSClient(transport: NodeHTTPTransportFixture { _ in NodeHTTPResponse(statusCode: 302, url: endpoint.url, headers: [:], body: Data()) }))
-        do { try await client.activate(request); XCTFail("expected definitive rejection") }
-        catch let error as NodeActivationError { XCTAssertEqual(error, .rejected) }
-        let pending = await client.hasPendingActivationReplay
-        XCTAssertFalse(pending)
-    }
-
-    func testActivationKeepsReplayOnlyForTransportAndFiveHundreds() async throws {
-        let endpoint = try NodeEndpointURL("https://node.tail1234.ts.net:8443")
-        let request = try ActivationRequestV3(resultWire: Data("result".utf8), refreshWire: Data("refresh".utf8), leaseWire: Data("lease".utf8), trustCommitWire: Data("trust".utf8), admissionEvidenceWire: Data("evidence".utf8), cleanupCapabilityWire: Data("capability".utf8), claimProofSignature: Data(repeating: 1, count: 64))
-        for (name, result, retained) in [
-            ("four-hundred", Result<NodeHTTPResponse, Error>.success(NodeHTTPResponse(statusCode: 422, url: endpoint.url, headers: [:], body: Data())), false),
-            ("five-hundred", .success(NodeHTTPResponse(statusCode: 503, url: endpoint.url, headers: [:], body: Data())), true),
-            ("oversize", .success(NodeHTTPResponse(statusCode: 200, url: endpoint.url, headers: [:], body: Data(repeating: 1, count: NodeTLSClient.maximumResponseBytes + 1))), false),
-            ("transport", .failure(NodeSessionError.transportFailure), true),
-        ] {
-            let activation = NodeActivationClient(endpoint: endpoint, client: NodeTLSClient(transport: ResultTransport(result: result)))
-            await XCTAssertThrowsErrorAsync(try await activation.activate(request))
-            let pending = await activation.hasPendingActivationReplay
-            XCTAssertEqual(pending, retained, name)
-        }
-    }
-    func testEndpointCipherRequiresExactSetupCodeAndClaimAAD() throws {
-        let binding = try NodeEndpointClaimBinding(
-            nodeID: Data(repeating: 1, count: 16),
-            signingPublicKey: Data(repeating: 2, count: 65),
-            agreementPublicKey: Data(repeating: 3, count: 65),
-            noiseStaticPublicKey: Data(repeating: 4, count: 32),
-            endpointDigest: Data(SHA256.hash(data: Data("https://node.tail1234.ts.net:8443".utf8))),
-            expiresAt: "2026-08-16T12:05:00Z")
-        let ciphertext = try NodeEndpointCipher.sealForTesting(
-            endpoint: "https://node.tail1234.ts.net:8443",
-            setupCode: Data(repeating: 7, count: 32),
-            binding: binding,
-            nonce: Data(repeating: 8, count: 12))
-
-        XCTAssertEqual(try NodeEndpointCipher.open(ciphertext: ciphertext, setupCode: Data(repeating: 7, count: 32), binding: binding).absoluteString, "https://node.tail1234.ts.net:8443")
-        XCTAssertThrowsError(try NodeEndpointCipher.open(ciphertext: ciphertext, setupCode: Data(repeating: 9, count: 32), binding: binding))
-        XCTAssertThrowsError(try NodeEndpointCipher.open(ciphertext: ciphertext, setupCode: Data(repeating: 7, count: 32), binding: try NodeEndpointClaimBinding(nodeID: Data(repeating: 9, count: 16), signingPublicKey: Data(repeating: 2, count: 65), agreementPublicKey: Data(repeating: 3, count: 65), noiseStaticPublicKey: Data(repeating: 4, count: 32), endpointDigest: binding.endpointDigest, expiresAt: binding.expiresAt)))
-    }
 
     func testCanonicalNodeEndpointRejectsNonTailscaleAndAmbiguousURLs() throws {
         XCTAssertEqual(try NodeEndpointURL("https://node.tail1234.ts.net:8443").url.absoluteString, "https://node.tail1234.ts.net:8443")
@@ -531,16 +460,6 @@ final class NodeTLSClientTests: XCTestCase {
     }
 }
 
-private actor ActivationRecordingTransport: NodeHTTPTransport {
-    private var statuses: [Int]; private var received: [Data] = []
-    init(statuses: [Int]) { self.statuses = statuses }
-    func send(_ request: URLRequest, maximumResponseBytes: Int) async throws -> NodeHTTPResponse {
-        received.append(request.httpBody ?? Data())
-        return NodeHTTPResponse(statusCode: statuses.removeFirst(), url: request.url!, headers: [:], body: Data())
-    }
-    func bodies() -> [Data] { received }
-}
-
 private func decode(_ object: [String: String], _ key: String) throws -> Data { try NodeSessionWire.decodeBase64URL(try XCTUnwrap(object[key])) }
 
 private struct NodeHTTPTransportFixture: NodeHTTPTransport {
@@ -715,14 +634,19 @@ private final class HostnameCertificateFixture {
     }
 
     private static func runOpenSSL(_ arguments: [String]) throws {
+        #if !os(macOS)
+        // An iOS-hosted test can't start a process; the hostname policy is checked on macOS.
+        throw XCTSkip("openssl can't run from an iOS-hosted test")
+        #else
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["openssl"] + arguments
         let stderr = Pipe()
         process.standardError = stderr
         try process.run()
-        process.waitUntilExit()
+        try process.waitForExit()
         guard process.terminationStatus == 0 else { throw NSError(domain: "NodeTLSClientTests.openssl", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: String(data: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "openssl failed"]) }
+        #endif
     }
 }
 
@@ -916,4 +840,41 @@ private final class CancellationProbe: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return value
     }
+}
+
+/// A Node whose host isn't found never received the request, on every URLSession path
+/// (from an iPhone log: the app took Tailscale's missing DNS name for a request that may
+/// have been delivered, and replayed it for every request after it).
+final class NodeTLSClientUnreachableTests: XCTestCase {
+    func testAHostThatIsNotFoundSaysTheNodeIsUnreachableOnEveryPath() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HostNotFoundURLProtocol.self]
+        let client = NodeTLSClient(transport: URLSessionNodeHTTPTransport(configuration: configuration))
+        let endpoint = try NodeEndpointURL("https://node.tail1234.ts.net:8443")
+        let request = NodeHTTPRequest(endpoint: endpoint, method: "GET", path: "/v1/status", body: Data())
+
+        await assertNodeUnreachable("send") { _ = try await client.send(request) }
+        await assertNodeUnreachable("scoped send") {
+            _ = try await client.send(request, cancellation: NodeHTTPTransportRequestCancellation())
+        }
+        await assertNodeUnreachable("stream") {
+            _ = try await client.stream(NodeHTTPRequest(endpoint: endpoint, method: "GET", path: "/v1/attachments/item", body: Data()))
+        }
+    }
+
+    private func assertNodeUnreachable(_ name: String, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            XCTFail("\(name) answered")
+        } catch {
+            XCTAssertTrue(NodeSessionError.provesNotSent(error), "\(name): \(error)")
+        }
+    }
+}
+
+private final class HostNotFoundURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost)) }
+    override func stopLoading() {}
 }

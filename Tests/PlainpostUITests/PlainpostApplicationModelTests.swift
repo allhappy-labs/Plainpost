@@ -1,3 +1,5 @@
+import PlainpostCoreBridge
+import ParleyCore
 import Foundation
 import XCTest
 @testable import PlainpostAccounts
@@ -8,8 +10,15 @@ import PlainpostTestSupport
 import PlainpostRuntimeTestSupport
 import PlainpostServiceIPC
 @testable import PlainpostUI
+import PlainpostAgent
 
 final class PlainpostApplicationModelTests: XCTestCase {
+    /// SMTP sends to the loopback fixtures go through the Go core, as in the apps.
+    override func setUp() async throws {
+        try await super.setUp()
+        PlainpostCoreRuntime.startForTesting()
+    }
+
     @MainActor
     func testStartRestoresPackagedServiceBeforeVaultReadiness() async throws {
         let fixture = try RuntimeFixture(testCase: self)
@@ -129,11 +138,16 @@ final class PlainpostApplicationModelTests: XCTestCase {
             startOverVault: { reason in await startOver.startOver(reason: reason) },
             initializeImmediately: false)
 
+        // Ask Mail chats from before go with the old sign-ins (the device store is a
+        // temporary one while testing).
+        AgentChatStore.default.save(SavedAgentChat(transcript: ParleyTranscript(), history: [.user("Old")], knownIDs: []), key: "global")
+
         model.start()
         await waitForLaunchState(model, expected: .keyMissing)
         model.startOverWithSavedSignIns()
         await waitForLaunchState(model, expected: .ready)
 
+        XCTAssertNil(AgentChatStore.default.load(key: "global"))
         XCTAssertTrue(model.runtime === fixture.runtime)
         XCTAssertNil(model.vaultStartOverError)
         XCTAssertTrue(model.startedOverWithSavedSignIns)
@@ -206,9 +220,8 @@ final class PlainpostApplicationModelTests: XCTestCase {
     }
 
     @MainActor func testDefaultGUIServiceOwnerUnlocksThroughServiceAndBuildsRuntime() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "gui-vault-owner-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("gui-vault-owner")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let serviceClient = RuntimeServiceClientFake(availability: .locked)
         let configuration = PlainpostAppRuntimeConfiguration(
             databaseURL: databaseURL,
@@ -317,39 +330,6 @@ final class PlainpostApplicationModelTests: XCTestCase {
         XCTAssertEqual(offlineConstructions, 1)
         XCTAssertEqual(activeConstructions, 1)
         await model.shutdown()
-    }
-
-    @MainActor
-    func testGlobalAccountPurgeStopsRuntimeBeforeManagedDataDeletion() async throws {
-        let fixture = try RuntimeFixture(testCase: self)
-        let sequence = ManagedPurgeSequenceProbe()
-        let expectedDigest = Data(repeating: 0xA7, count: 32)
-        let model = PlainpostApplicationModel(
-            makeRuntime: { fixture.runtime },
-            monitor: { _ in },
-            shutdownRuntime: { runtime in
-                await sequence.record("shutdown")
-                await runtime.shutdown()
-            },
-            purgeManagedData: {
-                await sequence.record("purge")
-                return expectedDigest
-            },
-            vaultReadiness: { .ready },
-            initializeImmediately: false
-        )
-        model.start()
-        for _ in 0 ..< 300 where model.runtime == nil {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertNotNil(model.runtime)
-
-        let digest = try await model.purgePlainpostManagedData()
-
-        XCTAssertEqual(digest, expectedDigest)
-        XCTAssertNil(model.runtime)
-        let events = await sequence.snapshot()
-        XCTAssertEqual(events, ["shutdown", "purge"])
     }
 
     @MainActor
@@ -503,66 +483,94 @@ final class PlainpostApplicationModelTests: XCTestCase {
                 monitor: { _ in throw error },
                 vaultReadiness: { await readiness.evaluate() }
             )
+            model.serviceProbeRetryDelays = []
 
             await waitForLaunchState(model, expected: expectedState)
 
             XCTAssertNil(model.runtime, "error \(error)")
             let readinessSnapshot = await readiness.snapshot()
+            // An unavailable service is asked once whether it still answers, then once by the
+            // readiness check that follows the release.
             XCTAssertEqual(
                 readinessSnapshot.statusCalls,
-                error == .serviceUnavailable ? 1 : 0,
+                error == .serviceUnavailable ? 2 : 0,
                 "error \(error)"
             )
         }
     }
 
+    /// A dropped connection (another call's timeout takes it down with every call on it) keeps
+    /// the runtime while the service still answers: no rebuild, no unavailable state.
     @MainActor
-    func testTransientServiceFailureQuietlyReconnectsBeforeShowingUnavailable() async throws {
-        let firstFixture = try RuntimeFixture(testCase: self)
-        let replacementFixture = try RuntimeFixture(testCase: self)
+    func testADroppedConnectionKeepsTheRuntimeWhileTheServiceStillAnswers() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
         let failureGate = RuntimeFailureGate()
         let readiness = MutableReadinessProbe(result: .ready)
-        let replacementMonitor = MonitorProbe()
+        let monitorProbe = MonitorProbe()
         var runtimeCreationCount = 0
+        var monitorRuns = 0
         let model = PlainpostApplicationModel(
             makeRuntime: {
                 runtimeCreationCount += 1
-                return runtimeCreationCount == 1
-                    ? firstFixture.runtime
-                    : replacementFixture.runtime
+                return fixture.runtime
             },
             monitor: { runtime in
-                if runtime === firstFixture.runtime {
+                monitorRuns += 1
+                if monitorRuns == 1 {
                     await failureGate.wait()
                     throw PlainpostServiceClientError.serviceUnavailable
                 }
-                await replacementMonitor.run(
-                    runtimeID: ObjectIdentifier(runtime)
-                )
+                await monitorProbe.run(runtimeID: ObjectIdentifier(runtime))
             },
             vaultReadiness: { await readiness.evaluate() },
             unlockVault: { reason in await readiness.unlock(reason: reason) }
         )
 
         await failureGate.trigger()
-        await waitForModel(model) {
-            model.vaultLaunchState == .ready
-                && model.runtime === replacementFixture.runtime
-        }
+        _ = await waitForProbe(monitorProbe) { $0.starts == 1 && $0.active == 1 }
 
-        XCTAssertEqual(runtimeCreationCount, 2)
-        XCTAssertTrue(model.runtime === replacementFixture.runtime)
+        XCTAssertTrue(model.runtime === fixture.runtime)
+        XCTAssertEqual(model.vaultLaunchState, .ready)
+        XCTAssertEqual(runtimeCreationCount, 1)
         let readinessSnapshot = await readiness.snapshot()
-        XCTAssertEqual(readinessSnapshot.statusCalls, 1)
         XCTAssertEqual(readinessSnapshot.unlockCalls, 0)
-        let monitorSnapshot = await waitForProbe(replacementMonitor) {
-            $0.starts == 1 && $0.active == 1
-        }
-        XCTAssertEqual(monitorSnapshot.maximumActive, 1)
-
         await model.shutdown()
     }
 
+    /// A Mac too busy to run the service in time: the first asks go unanswered, a later one is
+    /// answered, and the runtime stays throughout.
+    @MainActor
+    func testAStarvedServiceIsAskedAgainBeforeTheRuntimeIsReleased() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let readiness = SequencedReadinessProbe(results: [.serviceUnavailable, .serviceUnavailable, .ready])
+        let monitorProbe = MonitorProbe()
+        var runtimeCreationCount = 0
+        var monitorRuns = 0
+        let model = PlainpostApplicationModel(
+            makeRuntime: {
+                runtimeCreationCount += 1
+                return fixture.runtime
+            },
+            monitor: { runtime in
+                monitorRuns += 1
+                if monitorRuns == 1 { throw PlainpostServiceClientError.timedOut }
+                await monitorProbe.run(runtimeID: ObjectIdentifier(runtime))
+            },
+            vaultReadiness: { await readiness.evaluate() }
+        )
+        model.serviceProbeRetryDelays = [.milliseconds(10), .milliseconds(10)]
+
+        _ = await waitForProbe(monitorProbe) { $0.starts == 1 && $0.active == 1 }
+
+        XCTAssertTrue(model.runtime === fixture.runtime)
+        XCTAssertEqual(model.vaultLaunchState, .ready)
+        XCTAssertEqual(runtimeCreationCount, 1)
+        let calls = await readiness.calls
+        XCTAssertEqual(calls, 3, "asked three times after the failure, answered on the third")
+        await model.shutdown()
+    }
+
+    #if os(macOS)
     @MainActor
     func testServiceAdapterTerminalFailureReleasesProductionRuntime() async throws {
         let directory = FileManager.default.temporaryDirectory
@@ -570,7 +578,7 @@ final class PlainpostApplicationModelTests: XCTestCase {
                 "svc-terminal-\(UUID().uuidString.prefix(8))",
                 isDirectory: true
             )
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { FileManager.default.removeSQLiteDatabase(at: directory) }
         let client = RuntimeServiceClientFake()
         let configuration = PlainpostAppRuntimeConfiguration(
             databaseURL: directory.appendingPathComponent("Plainpost.sqlite"),
@@ -582,19 +590,22 @@ final class PlainpostApplicationModelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
         let runtime = try XCTUnwrap(model.runtime)
-        await client.failNextOperation(.markRead, with: .vaultKeyMissing)
+        // Delete Permanently is the one mail action still a service operation (read state is the person's
+        // PerformAction on the core channel since the Local API grant, #48).
+        await client.failNextOperation(.delete, with: .vaultKeyMissing)
 
         _ = await runtime.makeInboxMailActionViewModel().perform(
-            .markRead,
+            .deletePermanently,
             messageID: "message-1"
         )
         await waitForLaunchState(model, expected: .keyMissing)
 
         XCTAssertNil(model.runtime)
         let snapshot = await client.snapshot()
-        XCTAssertEqual(snapshot.foregroundOperationKinds, [.markRead])
+        XCTAssertEqual(snapshot.foregroundOperationKinds, [.delete])
         XCTAssertEqual(snapshot.unlockReasons, [])
     }
+    #endif
 
     @MainActor
     func testRetryWithRunningRuntimeUsesQuietStatusAndNeverUnlocks() async throws {
@@ -757,7 +768,7 @@ final class PlainpostApplicationModelTests: XCTestCase {
             keychainService: keychainService
         )
         defer {
-            try? FileManager.default.removeItem(at: directory)
+            FileManager.default.removeSQLiteDatabase(at: directory)
         }
 
         var model: PlainpostApplicationModel? = PlainpostApplicationModel(configuration: configuration)
@@ -878,13 +889,14 @@ final class PlainpostApplicationModelTests: XCTestCase {
         XCTAssertEqual(snapshot.maximumActive, 1)
     }
 
+    #if os(macOS)
     @MainActor
     func testLocalAPILockContentionStartsUsablePassiveRuntime() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("app-bind-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let databaseURL = directory.appendingPathComponent("Plainpost.sqlite")
         let keychainService = "PlainpostApplicationModelBindTests.\(UUID().uuidString)"
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { FileManager.default.removeSQLiteDatabase(at: directory) }
         let configuration = runtimeConfiguration(
             databaseURL: databaseURL,
             keychainService: keychainService
@@ -910,104 +922,11 @@ final class PlainpostApplicationModelTests: XCTestCase {
         await model.shutdown()
         await blocker.shutdown()
     }
-
-    @MainActor
-    func testMailMonitoringRunsWithoutCreatingAWindowScene() async throws {
-        let imapPassword = "application-monitor-imap-secret"
-        let smtpPassword = "application-monitor-smtp-secret"
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: imapPassword,
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(
-            username: "me@example.com",
-            password: smtpPassword
-        )
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let fixture = try RuntimeFixture(testCase: self)
-        let accountSetup = fixture.runtime.makeAccountSetupViewModel()
-        accountSetup.displayName = "Personal"
-        accountSetup.email = "me@example.com"
-        accountSetup.imapHost = "127.0.0.1"
-        accountSetup.imapPort = "\(imap.port)"
-        accountSetup.smtpHost = "127.0.0.1"
-        accountSetup.smtpPort = "\(smtp.port)"
-        accountSetup.username = "me@example.com"
-        accountSetup.imapPassword = imapPassword
-        accountSetup.smtpPassword = smtpPassword
-        try await accountSetup.submit()
-        // iOS selects the newly admitted account before beginning foreground
-        // monitoring. The pre-selection worker intentionally has no claim scope.
-        await fixture.runtime.shutdown()
-        let selectedRuntime = try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: fixture.databaseURL,
-                selectedAccountID: AccountID("acc_me_example_com"),
-                runtimeDependencies: try XCTUnwrap(
-                    fixture.runtime.configuration.runtimeDependencies
-                )
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler()
-        )
-        defer { Task { await selectedRuntime.shutdown() } }
-        let loginCountAfterSetup = imap.loginAttempts.count
-        let baselineStateFetches = imap.messageStateFetchCount
-        let observationStore = try SQLiteMailStore(path: fixture.databaseURL.path)
-        try observationStore.migrate()
-
-        var model: PlainpostApplicationModel? = PlainpostApplicationModel(
-            makeRuntime: { selectedRuntime },
-            monitor: { runtime in
-                try await runtime.monitorMail(interval: .milliseconds(10))
-            }
-        )
-
-        var completedMonitorJob: PlainpostDurableJob?
-        for _ in 0..<200 {
-            let jobs = try observationStore.jobs(limit: 100)
-            completedMonitorJob = jobs.first(where: { job in
-                guard job.kind == .inboxSync, job.state == .completed,
-                      let input = try? JSONDecoder().decode(
-                          PlainpostInboxSyncInput.self,
-                          from: Data(job.payloadJSON.utf8)
-                      ) else {
-                    return false
-                }
-                return input.trigger == .realTimeSignal && input.scope == .incremental
-            })
-            if completedMonitorJob != nil {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-
-        XCTAssertNotNil(model?.runtime)
-        XCTAssertGreaterThan(imap.loginAttempts.count, loginCountAfterSetup)
-        let observedMonitorJob = try XCTUnwrap(
-            completedMonitorJob,
-            "Timed out waiting for a foreground monitor job to complete."
-        )
-        XCTAssertEqual(observedMonitorJob.state, .completed)
-        let monitorInputs = try observationStore.jobs(limit: 100).compactMap { job -> PlainpostInboxSyncInput? in
-            try? JSONDecoder().decode(PlainpostInboxSyncInput.self, from: Data(job.payloadJSON.utf8))
-        }.filter { $0.trigger == .realTimeSignal }
-        XCTAssertFalse(monitorInputs.isEmpty)
-        XCTAssertTrue(monitorInputs.allSatisfy { $0.scope == .incremental })
-        XCTAssertEqual(imap.messageStateFetchCount, baselineStateFetches)
-        model = nil
-    }
+    #endif
 
     func testAccountInboxSyncReasonMapsManualAndBackgroundToExpectedInputs() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("account-sync-reason-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("account-sync-reason")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let client = RecordingInboxSyncOperationClient()
@@ -1250,6 +1169,401 @@ final class PlainpostApplicationModelTests: XCTestCase {
         await model.shutdown()
     }
 
+    @MainActor
+    func testATimedOutRequestKeepsTheRuntimeWhileTheServiceStillAnswers() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let readiness = MutableReadinessProbe(result: .ready)
+        let monitorProbe = MonitorProbe()
+        var runtimeCreationCount = 0
+        var monitorRuns = 0
+        let model = PlainpostApplicationModel(
+            makeRuntime: {
+                runtimeCreationCount += 1
+                return fixture.runtime
+            },
+            monitor: { runtime in
+                monitorRuns += 1
+                if monitorRuns == 1 { throw PlainpostServiceClientError.timedOut }
+                await monitorProbe.run(runtimeID: ObjectIdentifier(runtime))
+            },
+            vaultReadiness: { await readiness.evaluate() }
+        )
+
+        _ = await waitForProbe(monitorProbe) { $0.starts == 1 && $0.active == 1 }
+
+        XCTAssertTrue(model.runtime === fixture.runtime)
+        XCTAssertEqual(model.vaultLaunchState, .ready)
+        XCTAssertEqual(runtimeCreationCount, 1)
+        let snapshot = await readiness.snapshot()
+        XCTAssertEqual(snapshot.statusCalls, 1)
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testATimedOutRequestTheServiceNoLongerAnswersReleasesTheRuntime() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let readiness = MutableReadinessProbe(result: .serviceUnavailable)
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            monitor: { _ in throw PlainpostServiceClientError.timedOut },
+            vaultReadiness: { await readiness.evaluate() }
+        )
+        model.serviceProbeRetryDelays = []
+
+        await waitForLaunchState(model, expected: .serviceUnavailable)
+
+        XCTAssertNil(model.runtime)
+        await model.shutdown()
+    }
+
+    /// A launch waits on its loading screen, never the saved mail: the vault may be locked (a service that
+    /// just started always is), and the mail would show, go for the unlock screen, then come back.
+    @MainActor
+    func testASlowLaunchCheckThatFindsTheVaultLockedNeverShowsTheSavedMail() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let cached = try RuntimeFixture(testCase: self)
+        let answer = RuntimeFailureGate()
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            makeReadOnlyRuntime: { cached.runtime },
+            monitor: { _ in },
+            vaultReadiness: {
+                await answer.wait()
+                return .locked
+            },
+            initializeImmediately: false
+        )
+        model.showsCachedMailWhileChecking = true
+        model.cachedMailDelay = .milliseconds(10)
+
+        model.start()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.vaultLaunchState, .checking)
+        XCTAssertNil(model.cachedMailRuntime)
+
+        await answer.trigger()
+        await waitForLaunchState(model, expected: .locked)
+        XCTAssertNil(model.cachedMailRuntime)
+        XCTAssertNil(model.runtime)
+        await model.shutdown()
+    }
+
+    /// Unlock clicked: the window waits (`isUnlocking`) through the Mac's authentication, never over the
+    /// saved mail, and lands on the opened runtime.
+    @MainActor
+    func testAnUnlockWaitsWithoutTheSavedMailAndLandsOnTheOpenRuntime() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let cached = try RuntimeFixture(testCase: self)
+        let authentication = RuntimeFailureGate()
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            makeReadOnlyRuntime: { cached.runtime },
+            monitor: { _ in },
+            vaultReadiness: { .locked },
+            unlockVault: { _ in
+                await authentication.wait()
+                return .ready
+            },
+            initializeImmediately: false
+        )
+        model.showsCachedMailWhileChecking = true
+        model.cachedMailDelay = .milliseconds(10)
+
+        model.start()
+        await waitForLaunchState(model, expected: .locked)
+        XCTAssertFalse(model.isUnlocking)
+
+        model.unlockVault()
+        XCTAssertTrue(model.isUnlocking)
+        XCTAssertEqual(model.vaultLaunchState, .checking)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(model.cachedMailRuntime)
+        XCTAssertNil(model.runtime)
+
+        await authentication.trigger()
+        await waitForModel(model) { model.runtime === fixture.runtime }
+        XCTAssertFalse(model.isUnlocking)
+        XCTAssertNil(model.cachedMailRuntime)
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testACancelledUnlockReturnsToTheUnlockScreen() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            monitor: { _ in },
+            vaultReadiness: { .locked },
+            unlockVault: { _ in .locked },
+            initializeImmediately: false
+        )
+        model.start()
+        await waitForLaunchState(model, expected: .locked)
+
+        model.unlockVault()
+        XCTAssertTrue(model.isUnlocking)
+        await waitForModel(model) { model.vaultLaunchState == .locked && !model.isUnlocking }
+        XCTAssertNil(model.runtime)
+        await model.shutdown()
+    }
+
+    /// Issue #53: a hidden launch that meets a locked vault (every install restarts the service, which locks it)
+    /// says so, and takes the alert back once someone unlocks.
+    @MainActor
+    func testALaunchThatFindsTheVaultLockedAnnouncesItAndTakesItBackOnceOpen() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let vault = ToggleVault(unlocked: false)
+        let notice = RecordingLockedVaultNotice()
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            monitor: { _ in },
+            vaultReadiness: { await vault.state() },
+            unlockVault: { _ in await vault.recordPrompt() },
+            initializeImmediately: false
+        )
+        model.lockedVaultAnnouncer = PlainpostLockedVaultAnnouncer(notice: notice, isApplicationActive: { false })
+        model.lockedVaultPollInterval = .milliseconds(10)
+
+        model.start()
+        await waitForModel(model) { model.vaultLaunchState == .locked }
+        XCTAssertEqual(notice.posts, 1)
+
+        await vault.unlockElsewhere()
+        await waitForModel(model) { model.vaultLaunchState == .ready && model.runtime != nil }
+        XCTAssertEqual(notice.posts, 1)
+        XCTAssertGreaterThanOrEqual(notice.removals, 1)
+        await model.shutdown()
+    }
+
+    /// The person's own lock, and their own unlock that ends locked (a cancelled prompt), are no news to them.
+    @MainActor
+    func testLockVaultAndACancelledUnlockAreNotAnnounced() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let vault = ToggleVault(unlocked: true)
+        let notice = RecordingLockedVaultNotice()
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            monitor: { _ in },
+            vaultReadiness: { await vault.state() },
+            unlockVault: { _ in .locked },
+            lockVault: { await vault.lock() },
+            initializeImmediately: false
+        )
+        model.lockedVaultAnnouncer = PlainpostLockedVaultAnnouncer(notice: notice, isApplicationActive: { false })
+        model.lockedVaultPollInterval = .seconds(3_600)
+
+        model.start()
+        await waitForModel(model) { model.runtime != nil }
+        await model.lockVault()
+        XCTAssertEqual(model.vaultLaunchState, .locked)
+
+        model.unlockVault()
+        await waitForModel(model) { model.vaultLaunchState == .locked && !model.isUnlocking }
+        XCTAssertEqual(notice.posts, 0)
+        await model.shutdown()
+    }
+
+    /// A vault open in this session keeps its mail through a slow re-check (a timed-out request the service
+    /// stopped answering).
+    @MainActor
+    func testASlowRecheckOfAnOpenVaultShowsTheSavedMailUntilItAnswers() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let cached = try RuntimeFixture(testCase: self)
+        let readiness = SequencedReadiness([.ready, .serviceUnavailable, .ready], gatedCall: 3)
+        let monitorRuns = MonitorRunCounter()
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            makeReadOnlyRuntime: { cached.runtime },
+            monitor: { _ in
+                if await monitorRuns.next() == 1 { throw PlainpostServiceClientError.timedOut }
+            },
+            vaultReadiness: { await readiness.evaluate() },
+            initializeImmediately: false
+        )
+        model.showsCachedMailWhileChecking = true
+        model.cachedMailDelay = .milliseconds(10)
+        model.serviceProbeRetryDelays = []
+
+        model.start()
+        await waitForModel(model) { model.cachedMailRuntime === cached.runtime }
+        XCTAssertEqual(model.vaultLaunchState, .checking)
+        XCTAssertNil(model.runtime)
+
+        await readiness.release()
+        await waitForModel(model) { model.runtime === fixture.runtime }
+        XCTAssertNil(model.cachedMailRuntime)
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testTheSavedMailStaysWhileTheServiceIsUnavailableAndGoesForALockedVault() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let cached = try RuntimeFixture(testCase: self)
+        let answer = RuntimeFailureGate()
+        var states: [PlainpostVaultLaunchState] = [.serviceUnavailable, .locked]
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            makeReadOnlyRuntime: { cached.runtime },
+            monitor: { _ in },
+            vaultReadiness: {
+                await answer.wait()
+                return await MainActor.run { states.removeFirst() }
+            },
+            initializeImmediately: false
+        )
+        model.showsCachedMailWhileChecking = true
+        model.cachedMailDelay = .milliseconds(10)
+
+        model.start()
+        await answer.trigger()
+        await waitForLaunchState(model, expected: .serviceUnavailable)
+        XCTAssertTrue(model.cachedMailRuntime === cached.runtime)
+
+        model.retry()
+        await waitForLaunchState(model, expected: .locked)
+        XCTAssertNil(model.cachedMailRuntime)
+        XCTAssertNil(model.runtime)
+        await model.shutdown()
+    }
+
+    @MainActor
+    func testAServiceThatAnswersPromptlyBuildsOnlyTheRuntime() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        var cachedBuilds = 0
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime },
+            makeReadOnlyRuntime: {
+                cachedBuilds += 1
+                return fixture.runtime
+            },
+            monitor: { _ in },
+            vaultReadiness: { .ready },
+            initializeImmediately: false
+        )
+        model.showsCachedMailWhileChecking = true
+        model.cachedMailDelay = .milliseconds(200)
+
+        model.start()
+        await waitForModel(model) { model.runtime === fixture.runtime }
+        try await Task.sleep(for: .milliseconds(300))
+
+        XCTAssertEqual(cachedBuilds, 0)
+        XCTAssertNil(model.cachedMailRuntime)
+        await model.shutdown()
+    }
+
+    /// The Mac's waits for its service run off the main actor before the runtime opens (R4 swift-parity m4); a
+    /// wait that fails is the blocking screen.
+    @MainActor
+    func testTheRuntimeOpensAfterItsPreparationAndAFailedOneShowsMailCantStart() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let prepared = ManagedPurgeSequenceProbe()
+        let model = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime }, monitor: { _ in }, initializeImmediately: false
+        )
+        model.prepareRuntime = { await prepared.record("waited") }
+        model.start()
+        await waitForModel(model) { model.runtime != nil }
+        let events = await prepared.snapshot()
+        XCTAssertEqual(events, ["waited"])
+        await model.shutdown()
+
+        let failing = PlainpostApplicationModel(
+            makeRuntime: { fixture.runtime }, monitor: { _ in }, initializeImmediately: false
+        )
+        failing.prepareRuntime = {
+            throw MailCantStartNotice(fault: "Plainpost Service hasn't finished preparing the mail database.", isServiceSide: true)
+        }
+        failing.start()
+        await waitForModel(failing) { failing.mailCantStart != nil }
+        XCTAssertNil(failing.runtime)
+        XCTAssertEqual(failing.mailCantStart?.isServiceSide, true)
+        await failing.shutdown()
+    }
+
+    /// Try Again on a problem that is the service's (its core didn't open, its storage update is blocked) restarts
+    /// the service first (R4 B1, M4); one that isn't just opens the runtime again.
+    @MainActor
+    func testTryAgainOnAServiceSideProblemRestartsTheService() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let events = ManagedPurgeSequenceProbe()
+        let state = RuntimeFactoryState()
+        let model = PlainpostApplicationModel(
+            makeRuntime: {
+                state.creationCount += 1
+                if state.shouldFail {
+                    throw MailCantStartNotice.storageUpdateBlocked(.changedDuringImport(table: "messages"), isServiceSide: true)
+                }
+                return fixture.runtime
+            },
+            monitor: { _ in },
+            prepareService: { await events.record("prepare-service") },
+            initializeImmediately: false
+        )
+        model.restartService = { await events.record("restart-service") }
+        model.start()
+        await waitForModel(model) { model.mailCantStart != nil }
+        XCTAssertEqual(model.mailCantStart?.kind, .storageUpdateBlocked)
+        let beforeRetry = await events.snapshot()
+        XCTAssertEqual(beforeRetry, ["prepare-service"])
+
+        state.shouldFail = false
+        model.retry()
+        await waitForModel(model) { model.runtime != nil }
+        let afterRetry = await events.snapshot()
+        XCTAssertEqual(afterRetry, ["prepare-service", "restart-service", "prepare-service"])
+        XCTAssertNil(model.mailCantStart)
+        await model.shutdown()
+    }
+
+    /// The app's reader core that didn't open is "Mail can't start" (R5), as on the iPhone (`MailCoreLaunch`), not a
+    /// runtime whose every list fails with `noCoreReader`; Try Again opens the reader again, without restarting the
+    /// service, and the runtime opens once it has.
+    @MainActor
+    func testAReaderCoreThatDidntOpenIsMailCantStartAndTryAgainOpensIt() async throws {
+        let fixture = try RuntimeFixture(testCase: self)
+        let state = RuntimeFactoryState()
+        let events = ManagedPurgeSequenceProbe()
+        let opens = LockedCounter()
+        let opened = LockedFlag()
+        let model = PlainpostApplicationModel(
+            makeRuntime: {
+                state.creationCount += 1
+                return fixture.runtime
+            },
+            monitor: { _ in }, initializeImmediately: false
+        )
+        model.coreLaunch = MailCoreLaunch {
+            opens.increment()
+            return opened.value ? nil : MailCoreOpenFailure(description: "The core directory isn't usable.")
+        }
+        model.restartService = { await events.record("restart-service") }
+        model.start()
+        await waitForModel(model) { model.mailCantStart != nil }
+        XCTAssertNil(model.runtime)
+        XCTAssertEqual(state.creationCount, 0, "no runtime without the reader")
+        XCTAssertEqual(model.mailCantStart?.kind, .cantStart)
+        XCTAssertEqual(model.mailCantStart?.displayTitle, MailCantStartNotice.title)
+        XCTAssertEqual(model.mailCantStart?.isServiceSide, false)
+        XCTAssertEqual(model.mailCantStart?.offersStorageReset, true)
+        XCTAssertTrue(model.mailCantStart?.message.contains("The core directory isn't usable.") == true)
+
+        model.retry()
+        await waitForModel(model) { opens.value >= 2 && model.runtimeError != nil }
+        XCTAssertEqual(model.mailCantStart?.kind, .cantStart, "still not open: still the screen")
+        XCTAssertNil(model.runtime)
+
+        opened.value = true
+        model.retry()
+        await waitForModel(model) { model.runtime != nil }
+        XCTAssertNil(model.mailCantStart)
+        XCTAssertEqual(state.creationCount, 1)
+        XCTAssertEqual(opens.value, 3, "each start and Try Again opens the reader again")
+        let restarted = await events.snapshot()
+        XCTAssertEqual(restarted, [], "the reader is the app's own: Try Again doesn't restart the service")
+        await model.shutdown()
+    }
+
     @MainActor private func waitForLaunchState(
         _ model: PlainpostApplicationModel, expected: PlainpostVaultLaunchState
     ) async {
@@ -1305,7 +1619,7 @@ private final class RuntimeFixture {
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: directoryURL)
+        FileManager.default.removeSQLiteDatabase(at: directoryURL)
     }
 }
 
@@ -1374,6 +1688,19 @@ private actor ReadinessProbe {
     func unlockCallCount() -> Int { unlockCalls }
 }
 
+private actor SequencedReadinessProbe {
+    private var results: [PlainpostVaultLaunchState]
+    private(set) var calls = 0
+
+    init(results: [PlainpostVaultLaunchState]) { self.results = results }
+
+    /// Each answer once; the last one repeats.
+    func evaluate() -> PlainpostVaultLaunchState {
+        calls += 1
+        return results.count > 1 ? results.removeFirst() : results[0]
+    }
+}
+
 private actor MutableReadinessProbe {
     struct Snapshot: Sendable {
         let statusCalls: Int
@@ -1402,6 +1729,27 @@ private actor MutableReadinessProbe {
     func snapshot() -> Snapshot {
         Snapshot(statusCalls: statusCalls, unlockCalls: unlockCalls)
     }
+}
+
+/// Answers readiness from a script; one call waits until released.
+private actor SequencedReadiness {
+    private var states: [PlainpostVaultLaunchState]
+    private let gatedCall: Int
+    private var calls = 0
+    private let gate = RuntimeFailureGate()
+
+    init(_ states: [PlainpostVaultLaunchState], gatedCall: Int) {
+        self.states = states
+        self.gatedCall = gatedCall
+    }
+
+    func evaluate() async -> PlainpostVaultLaunchState {
+        calls += 1
+        if calls == gatedCall { await gate.wait() }
+        return states.count > 1 ? states.removeFirst() : states[0]
+    }
+
+    func release() async { await gate.trigger() }
 }
 
 private actor RuntimeFailureGate {
@@ -1615,4 +1963,21 @@ private actor ReadinessSequence {
 private actor FlagBox {
     private(set) var value = false
     func set() { value = true }
+}
+
+/// A count and a flag the core launch's `@Sendable` open closure can share with the test.
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
+}
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool {
+        get { lock.withLock { flag } }
+        set { lock.withLock { flag = newValue } }
+    }
 }

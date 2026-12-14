@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PlainpostTestSupport
 
 /// Runs `Scripts/test-service-keychain-group-contract.sh` against a fake
 /// signed bundle; no real codesign, keychain or signing identity is used.
@@ -68,7 +69,7 @@ final class ServiceKeychainGroupContractScriptTests: XCTestCase {
         process.standardError = pipe
         try process.run()
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
+        try process.waitForExit()
         return (process.terminationStatus, output)
     }
 }

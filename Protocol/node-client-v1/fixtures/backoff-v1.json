@@ -1,0 +1,2409 @@
+{
+  "kind": "node-client-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Back-off schedules of the Node client, captured from Swift (P6-v1). Kinds: directDeferral {attempt} -> {seconds} (MailIntentRouter.directDeferralBackoff); mirrorBackoff {failures, random} -> {delayMs} (NodeMailMirrorBackoff, random is the jitter draw, clamped to [0.5, 1]); constants -> the deferral limits and the mirror loop's timing; scenario (router-v1's vocabulary: setup.accounts, setup.zeroBackoff, steps seedMessage, perform, dispatchPending, directUnreachable, flip, advance; observations result, requests, direct, intents with deferrals, deferralReason and nextAttemptAt in seconds from the scenario's start); mirrorLoop {setup.random; steps pass {outcome: fail (no session: the Node is unreachable) | ok}} -> per pass {outcome, reportsUnreachable, statusChanged, waitMs} (NodeMailMirrorLoop: one pass, then the wait it asks for; statusChanged: the loop posted its rows' status signal during the pass, a .mailbox store change, observed, not derived). The loop runs with changeWaitMilliseconds 0 (no long-poll: the scripted Node offers none), so an ok pass waits the 60 s tick (mirrorTickMs), the fallback when a Node can't long-poll, not the 25 s long-poll (mirrorChangeWaitMs). Readers: NodeClientVectorCaptureTests (Swift, macOS), core/nodeclient/router and core/nodeclient/mirror TestVectorBackoff (Go, P6-r1, P6-m). No case is pending.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "direct-deferral-attempt-0",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 0): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 0
+      },
+      "expect": {
+        "seconds": 30
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-1",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 1): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 1
+      },
+      "expect": {
+        "seconds": 30
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-2",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 2): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 2
+      },
+      "expect": {
+        "seconds": 60
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-3",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 3): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 3
+      },
+      "expect": {
+        "seconds": 120
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-4",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 4): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 4
+      },
+      "expect": {
+        "seconds": 240
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-5",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 5): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 5
+      },
+      "expect": {
+        "seconds": 300
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-6",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 6): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 6
+      },
+      "expect": {
+        "seconds": 300
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-7",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 7): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 7
+      },
+      "expect": {
+        "seconds": 300
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-10",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 10): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 10
+      },
+      "expect": {
+        "seconds": 300
+      }
+    },
+    {
+      "id": "mirror-backoff-0-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 0) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 0,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 2000
+      }
+    },
+    {
+      "id": "mirror-backoff-1-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 1) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 1,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 2000
+      }
+    },
+    {
+      "id": "mirror-backoff-2-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 2) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 2,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 4000
+      }
+    },
+    {
+      "id": "mirror-backoff-3-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 3) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 3,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 8000
+      }
+    },
+    {
+      "id": "mirror-backoff-4-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 4) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 4,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 16000
+      }
+    },
+    {
+      "id": "mirror-backoff-5-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 5) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 5,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 32000
+      }
+    },
+    {
+      "id": "mirror-backoff-6-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 6) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 6,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 64000
+      }
+    },
+    {
+      "id": "mirror-backoff-7-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 7) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 7,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 128000
+      }
+    },
+    {
+      "id": "mirror-backoff-8-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 8) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 8,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 256000
+      }
+    },
+    {
+      "id": "mirror-backoff-9-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 9) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 9,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 300000
+      }
+    },
+    {
+      "id": "mirror-backoff-31-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 31) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 31,
+        "random": 1
+      },
+      "expect": {
+        "delayMs": 300000
+      }
+    },
+    {
+      "id": "mirror-backoff-1-failures-random-0p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 1) with the draw 0.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 1,
+        "random": 0.5
+      },
+      "expect": {
+        "delayMs": 1000
+      }
+    },
+    {
+      "id": "mirror-backoff-3-failures-random-0p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 3) with the draw 0.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 3,
+        "random": 0.5
+      },
+      "expect": {
+        "delayMs": 4000
+      }
+    },
+    {
+      "id": "mirror-backoff-9-failures-random-0p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 9) with the draw 0.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 9,
+        "random": 0.5
+      },
+      "expect": {
+        "delayMs": 150000
+      }
+    },
+    {
+      "id": "mirror-backoff-2-failures-random-0p75",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 2) with the draw 0.75: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 2,
+        "random": 0.75
+      },
+      "expect": {
+        "delayMs": 3000
+      }
+    },
+    {
+      "id": "mirror-backoff-4-failures-random-0p25",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 4) with the draw 0.25: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 4,
+        "random": 0.25
+      },
+      "expect": {
+        "delayMs": 8000
+      }
+    },
+    {
+      "id": "mirror-backoff-4-failures-random-1p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 4) with the draw 1.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 4,
+        "random": 1.5
+      },
+      "expect": {
+        "delayMs": 16000
+      }
+    },
+    {
+      "id": "backoff-constants",
+      "doc": "The deferral limits (MailIntentRouter.swift:150-170) and the mirror loop's timing (NodeMailMirrorLoop.swift:65-75, :136).",
+      "input": {
+        "kind": "constants"
+      },
+      "expect": {
+        "directDeferralLimit": 10,
+        "directDeferralMaxAgeSeconds": 86400,
+        "directDeferralRestartGapSeconds": 600,
+        "directDeferralWindowSeconds": 1800,
+        "mirrorBackoffBaseMs": 2000,
+        "mirrorBackoffMaximumMs": 300000,
+        "mirrorChangeWaitMs": 25000,
+        "mirrorHydrationBatch": 50,
+        "mirrorHydrationChunk": 5,
+        "mirrorMinimumQuietPollMs": 1000,
+        "mirrorTickMs": 60000,
+        "mirrorUnreachableAfterFailures": 3
+      }
+    },
+    {
+      "id": "ed5b8178a-one-failed-pass-is-not-unreachable",
+      "doc": "2026-10-23 (ed5b8178a): one failed pass, a phone's network waking up, doesn't report the Node unreachable; NodeMailMirrorTests.testOneFailedPassIsNotUnreachable.",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 2000
+          },
+          {
+            "outcome": "caughtUp",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "id": "ed5b8178a-two-failed-passes-are-not-unreachable",
+      "doc": "2026-10-23 (ed5b8178a): two failed passes in a row still aren't unreachable (unreachableAfterFailures = 3).",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 2000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 4000
+          },
+          {
+            "outcome": "caughtUp",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "id": "ed5b8178a-three-failed-passes-are-unreachable-until-a-pass-succeeds",
+      "doc": "2026-10-23 (ed5b8178a): the third failed pass in a row reports unreachable; the next one that reaches the Node clears it and signals the rows (NodeMailMirrorTests, the unreachable streak test above :859).",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 2000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 4000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": true,
+            "waitMs": 8000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 16000
+          },
+          {
+            "outcome": "caughtUp",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 60000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 2000
+          }
+        ]
+      }
+    },
+    {
+      "id": "ed5b8178a-a-restarted-mirror-that-reaches-the-node-signals-the-rows",
+      "doc": "2026-10-23 (ed5b8178a): a new loop's first pass changes what it reports (nil to reachable), so it signals the rows; DeviceNodeMailBridgeFastOpenTests.testARestartedMirrorThatReachesTheNodeTellsTheRowsTheNodeIsBack.",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "ok"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "outcome": "caughtUp",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 60000
+          },
+          {
+            "outcome": "caughtUp",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "id": "mirror-loop-failures-back-off-to-the-cap",
+      "doc": "Failed passes wait 2, 4, 8 … s, capped at 300 s (draw 1); a caught-up pass waits the 60 s tick when the Node can't hold delta reads (NodeMailMirrorLoop.run).",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 2000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 4000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": true,
+            "waitMs": 8000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 16000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 32000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 64000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 128000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 256000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 300000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 300000
+          },
+          {
+            "outcome": "caughtUp",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 60000
+          }
+        ]
+      }
+    },
+    {
+      "id": "mirror-loop-failures-back-off-with-jitter",
+      "doc": "The same streak with the draw 0.5: every wait is halved.",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 0.5
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 1000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 2000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": true,
+            "waitMs": 4000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": true,
+            "statusChanged": false,
+            "waitMs": 8000
+          },
+          {
+            "outcome": "caughtUp",
+            "reportsUnreachable": false,
+            "statusChanged": true,
+            "waitMs": 60000
+          },
+          {
+            "outcome": "failed",
+            "reportsUnreachable": false,
+            "statusChanged": false,
+            "waitMs": 1000
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-schedule",
+      "doc": "A transiently deferred Direct row waits 30, 60, 120, 240, 300 s between attempts; a pass before its time skips it (MailIntentRouterDeferralTests.testADeferredRowStopsThePassAndLaterPassesSkipItWhileItBacksOff).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ]
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 31
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 61
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 121
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 241
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 299
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 2
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "detail": "Plainpost couldn't reach your mail server. It will retry.",
+              "outcome": "waitingForNode",
+              "route": null,
+              "state": "pending"
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 91,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 91,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 212,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 212,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 453,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 453,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 754,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 754,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 754,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 754,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": 1055,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-fails-after-ten-attempts",
+      "doc": "A permanently unreachable server gets 10 attempts, then the row fails with its reason (MailIntentRouterDeferralTests.testAPermanentlyUnreachableServerGetsBoundedAttemptsThenFailsWithANotice).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "detail": "Plainpost couldn't reach your mail server. It will retry.",
+              "outcome": "waitingForNode",
+              "route": null,
+              "state": "pending"
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 1,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 1,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 2,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 2,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 3,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 3,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 4,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 4,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": 5,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": 5,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 7,
+                "nextAttemptAt": 6,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 7,
+                "nextAttemptAt": 6,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 8,
+                "nextAttemptAt": 7,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 8,
+                "nextAttemptAt": 7,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 9,
+                "nextAttemptAt": 8,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 9,
+                "nextAttemptAt": 8,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 9,
+                "nextAttemptAt": null,
+                "route": "direct",
+                "state": "failed"
+              }
+            },
+            "requests": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-sleep-gap-starts-a-new-run",
+      "doc": "A gap longer than 600 s since the last deferral starts a new run: one error after it isn't the last straw (MailIntentRouterDeferralTests.testASleepGapStartsANewRunSoOneErrorDoesNotFailTheRow).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 3600
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "detail": "Plainpost couldn't reach your mail server. It will retry.",
+              "outcome": "waitingForNode",
+              "route": null,
+              "state": "pending"
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 1,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 1,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 2,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 2,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 3,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 3,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 4,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 4,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": 5,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": 5,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 7,
+                "nextAttemptAt": 6,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 7,
+                "nextAttemptAt": 6,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 8,
+                "nextAttemptAt": 7,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 8,
+                "nextAttemptAt": 7,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 9,
+                "nextAttemptAt": 8,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 9,
+                "nextAttemptAt": 8,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 3608,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-window-ends-the-run",
+      "doc": "Deferrals that keep coming within 600 s of each other fail the row once the run spans 1,800 s (MailIntentRouter.directDeferralWindow).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "detail": "Plainpost couldn't reach your mail server. It will retry.",
+              "outcome": "waitingForNode",
+              "route": null,
+              "state": "pending"
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 300,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 2,
+                "nextAttemptAt": 300,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 600,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 3,
+                "nextAttemptAt": 600,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 900,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 4,
+                "nextAttemptAt": 900,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 1200,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 5,
+                "nextAttemptAt": 1200,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": 1500,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": 1500,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": null,
+                "route": "direct",
+                "state": "failed"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": null,
+                "route": "direct",
+                "state": "failed"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 6,
+                "nextAttemptAt": null,
+                "route": "direct",
+                "state": "failed"
+              }
+            },
+            "requests": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-row-older-than-a-day-fails",
+      "doc": "A row journaled more than 86,400 s ago fails at its next transient deferral, whatever its run (MailIntentRouterDeferralTests.testARowOlderThanADayFailsAtItsNextTransientDeferral).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 86401
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "detail": "Plainpost couldn't reach your mail server. It will retry.",
+              "outcome": "waitingForNode",
+              "route": null,
+              "state": "pending"
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 0,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": null,
+                "route": "direct",
+                "state": "failed"
+              }
+            },
+            "requests": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-success-clears-the-state",
+      "doc": "A deferred row that then reaches its server is confirmed and keeps no deferral (MailIntentRouterDeferralTests.testASuccessClearsTheDeferralState).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ]
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "directUnreachable",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 31
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "detail": "Plainpost couldn't reach your mail server. It will retry.",
+              "outcome": "waitingForNode",
+              "route": null,
+              "state": "pending"
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "route": "direct",
+                "state": "confirmed"
+              }
+            },
+            "requests": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-reconnect-sends-through-the-node-at-once",
+      "doc": "A row backing off in fallback goes through the Node at once when the account returns to it (MailIntentRouterDeferralTests.testAReconnectSendsABackingOffRowThroughTheNodeAtOnce).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": true
+          },
+          {
+            "op": "flip",
+            "mode": "fallback"
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "flip",
+            "mode": "node"
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": [],
+            "result": {
+              "written": true
+            }
+          },
+          {
+            "direct": [],
+            "intents": {},
+            "requests": []
+          },
+          {
+            "direct": [
+              "mark_read m1"
+            ],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "detail": "Plainpost couldn't reach your mail server. It will retry.",
+              "outcome": "waitingForNode",
+              "route": null,
+              "state": "pending"
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "deferralReason": "mail_server_unreachable",
+                "deferrals": 1,
+                "nextAttemptAt": 30,
+                "route": null,
+                "state": "pending"
+              }
+            },
+            "requests": [],
+            "result": {
+              "written": true
+            }
+          },
+          {
+            "direct": [],
+            "intents": {
+              "i1": {
+                "route": "node",
+                "state": "confirmed"
+              }
+            },
+            "requests": [
+              "GET /v1/mail/accounts",
+              "POST /v1/mutations"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

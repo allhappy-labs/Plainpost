@@ -28,7 +28,7 @@ final class AIServiceTests: XCTestCase {
 
         _ = try await service.summarizeThread(
             SummarizeThreadInput(
-                threadID: ThreadID(MailThreading.conversationKey(for: selected)), style: .short
+                threadID: ThreadID(MailThreading.listGroupKey(for: selected)), style: .short
             ), actor: PlainpostFixtures.codexActor
         )
 
@@ -164,6 +164,165 @@ final class AIServiceTests: XCTestCase {
         XCTAssertEqual(try store.draft(id: draft.id), draft)
     }
 
+    /// A message filed in Sent from an alias no account lists is still the user's own.
+    func testDraftReplyToAnAliasMessageFiledInSentAddressesWhomItWasSentTo() async throws {
+        let account = PlainpostFixtures.personalAccount
+        let store = InMemoryMailStore(
+            accounts: [account],
+            mailboxes: [Mailbox(id: MailboxID("mbx_sent"), accountID: account.id, name: "Sent", path: "Sent", specialUse: "\\Sent")],
+            messages: [
+                MessageSummary(
+                    id: MessageID("msg_alias_sent"), threadID: nil, from: EmailAddress("alias@other.example"),
+                    subject: "Plan", preview: "Hi", smartCategory: .personal, labels: [], isSeen: true,
+                    mailboxPath: "Sent", isDeleted: false, body: "Hi",
+                    to: [EmailAddress("maria@example.org")]
+                ),
+            ]
+        )
+        let service = LocalAIService(provider: DeterministicAIProvider(), store: store)
+
+        let draft = try await service.draftReply(
+            DraftReplyInput(
+                messageID: MessageID("msg_alias_sent"), accountID: account.id,
+                tone: .neutral, instructions: "", replyAll: false
+            ),
+            actor: PlainpostFixtures.codexActor
+        )
+
+        XCTAssertEqual(draft.to, [EmailAddress("maria@example.org")])
+    }
+
+    private func threadStore(
+        participants: [String], messages: [(id: String, from: String, to: [String], sentAt: Double)]
+    ) -> (InMemoryMailStore, MailThread) {
+        let account = PlainpostFixtures.personalAccount
+        let thread = MailThread(
+            id: ThreadID("thr_order"), accountID: account.id, subjectNormalized: "plan",
+            participantEmails: participants.map { EmailAddress($0) }
+        )
+        let store = InMemoryMailStore(
+            accounts: [account],
+            messages: messages.map {
+                MessageSummary(
+                    id: MessageID($0.id), threadID: thread.id, from: EmailAddress($0.from), subject: "Plan",
+                    preview: "Hi", smartCategory: .personal, labels: [], isSeen: true,
+                    mailboxPath: "INBOX", isDeleted: false, body: "Hi",
+                    sentAt: Date(timeIntervalSince1970: $0.sentAt), to: $0.to.map { EmailAddress($0) }
+                )
+            },
+            threads: [thread]
+        )
+        return (store, thread)
+    }
+
+    /// The reply follows the thread's newest message, whatever order the participants are listed in.
+    func testThreadDraftReplyToMariasNewestMessageAddressesMaria() async throws {
+        let me = PlainpostFixtures.personalAccount.email.rawValue
+        let (store, thread) = threadStore(
+            participants: ["tom@example.org", me, "maria@example.org"],
+            messages: [
+                (id: "a", from: me, to: ["tom@example.org"], sentAt: 1),
+                (id: "b", from: "maria@example.org", to: [me], sentAt: 2),
+            ]
+        )
+        let service = LocalAIService(provider: DeterministicAIProvider(), store: store)
+        let draft = try await service.draftReply(
+            DraftReplyInput(threadID: thread.id, tone: .neutral, instructions: "", replyAll: false),
+            actor: PlainpostFixtures.codexActor
+        )
+        XCTAssertEqual(draft.to, [EmailAddress("maria@example.org")])
+    }
+
+    /// The draft answers the newest message sent to you, even when you wrote last (spec §2).
+    func testThreadDraftWhenYouWroteLastAnswersTheNewestIncomingMessage() async throws {
+        let me = PlainpostFixtures.personalAccount.email.rawValue
+        let (store, thread) = threadStore(
+            participants: ["tom@example.org", me, "maria@example.org"],
+            messages: [
+                (id: "a", from: "tom@example.org", to: [me], sentAt: 1),
+                (id: "b", from: me, to: ["maria@example.org"], sentAt: 2),
+            ]
+        )
+        let service = LocalAIService(provider: DeterministicAIProvider(), store: store)
+        let draft = try await service.draftReply(
+            DraftReplyInput(threadID: thread.id, tone: .neutral, instructions: "", replyAll: false),
+            actor: PlainpostFixtures.codexActor
+        )
+        XCTAssertEqual(draft.to, [EmailAddress("tom@example.org")])
+    }
+
+    func testAMessageFromAnAliasFiledInSentIsNeverTheAnsweredOne() async throws {
+        let account = PlainpostFixtures.personalAccount
+        let thread = MailThread(
+            id: ThreadID("thr_alias"), accountID: account.id, subjectNormalized: "plan",
+            participantEmails: [account.email, EmailAddress("maria@example.org")]
+        )
+        let store = InMemoryMailStore(
+            accounts: [account],
+            mailboxes: [Mailbox(id: MailboxID("mbx_sent"), accountID: account.id, name: "Sent", path: "Sent", specialUse: "\\Sent")],
+            messages: [
+                MessageSummary(
+                    id: MessageID("m1"), threadID: thread.id, from: EmailAddress("maria@example.org"),
+                    subject: "Plan", preview: "Hi", smartCategory: .personal, labels: [], isSeen: true,
+                    mailboxPath: "INBOX", isDeleted: false, body: "Geht Dienstag?",
+                    sentAt: Date(timeIntervalSince1970: 1), to: [account.email]
+                ),
+                MessageSummary(
+                    id: MessageID("m2"), threadID: thread.id, from: EmailAddress("alias@other.example"),
+                    subject: "Plan", preview: "Hi", smartCategory: .personal, labels: [], isSeen: true,
+                    mailboxPath: "Sent", isDeleted: false, body: "Moment",
+                    sentAt: Date(timeIntervalSince1970: 2), to: [EmailAddress("maria@example.org")]
+                ),
+            ],
+            threads: [thread]
+        )
+        let service = LocalAIService(provider: DeterministicAIProvider(), store: store)
+        let draft = try await service.draftReply(
+            DraftReplyInput(threadID: thread.id, tone: .neutral, instructions: "", replyAll: false),
+            actor: PlainpostFixtures.codexActor
+        )
+        XCTAssertEqual(draft.to, [EmailAddress("maria@example.org")])
+    }
+
+    func testMessageIDDraftReadsTheWholeConversation() async throws {
+        let me = PlainpostFixtures.personalAccount.email.rawValue
+        let (store, _) = threadStore(
+            participants: [me, "maria@example.org"],
+            messages: [
+                (id: "a", from: "maria@example.org", to: [me], sentAt: 1),
+                (id: "b", from: me, to: ["maria@example.org"], sentAt: 2),
+                (id: "c", from: "maria@example.org", to: [me], sentAt: 3),
+            ]
+        )
+        let provider = PromptRecordingAIProvider(maxContextTokens: 32_768)
+        let service = LocalAIService(provider: provider, store: store)
+        let draft = try await service.draftReply(
+            DraftReplyInput(
+                messageID: MessageID("b"), accountID: PlainpostFixtures.personalAccount.id,
+                tone: .neutral, instructions: "", replyAll: false
+            ),
+            actor: PlainpostFixtures.codexActor
+        )
+        let recordedPrompt = await provider.lastPrompt
+        let prompt = try XCTUnwrap(recordedPrompt)
+        XCTAssertTrue(prompt.contains("Message 3 of 3 (REPLY TO THIS MESSAGE)"), prompt)
+        XCTAssertTrue(prompt.contains("Message 1 of 3"), prompt)
+        XCTAssertEqual(draft.to, [EmailAddress("maria@example.org")])
+    }
+
+    func testDraftPromptCarriesTheStoredWritingStyle() async throws {
+        let store = InMemoryMailStore.seededForStage0()
+        let provider = PromptRecordingAIProvider(maxContextTokens: 4_096)
+        let service = LocalAIService(provider: provider, store: store, writingStyle: "Short and warm.")
+        _ = try await service.draftReply(
+            DraftReplyInput(threadID: ThreadID("thr_alice_1"), tone: .neutral, instructions: "", replyAll: false),
+            actor: PlainpostFixtures.codexActor
+        )
+        let recordedPrompt = await provider.lastPrompt
+        let prompt = try XCTUnwrap(recordedPrompt)
+        XCTAssertTrue(prompt.contains("Write the way this person writes:\nShort and warm."), prompt)
+    }
+
     func testDraftReplyCreatesEditableDraftWithoutRecipientForSelfOnlyThread() async throws {
         let account = PlainpostFixtures.personalAccount
         let thread = MailThread(
@@ -217,7 +376,7 @@ final class AIServiceTests: XCTestCase {
         let prompt = try XCTUnwrap(recordedPrompt)
         XCTAssertTrue(prompt.contains("Write an editable formal email reply"), prompt)
         XCTAssertTrue(prompt.contains("User instructions: Ask for an extension"), prompt)
-        XCTAssertTrue(prompt.contains("Write the reply in the same language as the newest message in the thread."), prompt)
+        XCTAssertTrue(prompt.contains("Write the reply in the language of the message marked REPLY TO THIS MESSAGE."), prompt)
     }
 
     func testRewriteDraftReturnsRevisionWithoutMutatingDraft() async throws {

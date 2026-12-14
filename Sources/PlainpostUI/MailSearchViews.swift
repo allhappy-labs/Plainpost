@@ -30,11 +30,11 @@ struct MailSearchTip: Equatable {
 
     private static func tint(for field: String) -> Color {
         switch field {
-        case "from", "to", "cc", "bcc", "participants": MailDesign.accentBlue
+        case "from", "to", "cc", "bcc", "participants": PlainpostTokens.Palette.accent
         case "filename", "has", "with": .green
         case "in", "mailbox": .orange
         case "since", "after", "before", "on", "date": .red
-        default: MailDesign.secondaryText
+        default: PlainpostTokens.Palette.secondaryText
         }
     }
 }
@@ -143,16 +143,13 @@ enum MailSearchReturnOrigin {
 
 enum MailSearchReturnAction: Equatable {
     case applySuggestion(MailSearchSuggestionItem)
+    case askMail
     case openResult(MailSearchHit)
     case submitSearch
 }
 
 enum MailSearchPresentation {
     static let examples = MailSearchTip.reference
-
-    private static let suggestionOrder: [MailSearchSuggestionKind] = [
-        .recent, .people, .fields, .filters,
-    ]
 
     static func accountAccessibilityLabel(_ account: MailSearchAccount) -> String {
         "Search \(account.displayName), \(account.email)"
@@ -200,6 +197,23 @@ enum MailSearchPresentation {
         return "Accounts \(accountNames.joined(separator: ", ")); mailboxes \(mailboxNames.joined(separator: ", "))"
     }
 
+    /// The Mac's Scope chip in the Refine row: "Scope: All mail", the one account or mailbox
+    /// it narrows to by name, else how many it narrows to.
+    static func scopeChipTitle(
+        _ scope: MailSearchSelectionScope,
+        accounts: [MailSearchAccount],
+        mailboxes: [MailSearchMailbox]
+    ) -> String {
+        let count = scope.accountIDs.count + scope.mailboxIDs.count
+        guard count > 0 else { return "Scope: All mail" }
+        guard count == 1 else { return "Scope: \(count) selected" }
+        if let accountID = scope.accountIDs.first {
+            return "Scope: " + (accounts.first(where: { $0.id == accountID })?.displayName ?? accountID.rawValue)
+        }
+        let mailboxID = scope.mailboxIDs[0]
+        return "Scope: " + (mailboxes.first(where: { $0.id == mailboxID })?.displayName ?? mailboxID.rawValue)
+    }
+
     static func tipAccessibilityLabel(_ tip: MailSearchTip) -> String {
         "Insert \(tip.insertion)"
     }
@@ -223,14 +237,6 @@ enum MailSearchPresentation {
         "account \(resultAccountDisplayName(accountID, accountDisplayNames: accountDisplayNames))"
     }
 
-    static func orderedSuggestionSections(
-        _ sections: [MailSearchSuggestionSection]
-    ) -> [MailSearchSuggestionSection] {
-        suggestionOrder.compactMap { kind in
-            sections.first { $0.kind == kind && !$0.items.isEmpty }
-        }
-    }
-
     static func suggestionForReturn(
         sections: [MailSearchSuggestionSection],
         selectedID: String?,
@@ -240,17 +246,35 @@ enum MailSearchPresentation {
         return sections.lazy.flatMap(\.items).first { $0.id == selectedID }
     }
 
+    static func suggestionIDs(
+        sections: [MailSearchSuggestionSection],
+        query: String,
+        canAskMail: Bool
+    ) -> [String] {
+        var ids = sections.flatMap { $0.items.map(\.id) }
+        if !ids.isEmpty, canAskMail, MailSearchAskMailCard.title(for: query) != nil {
+            ids.append(MailSearchAskMailCard.suggestionID)
+        }
+        return ids
+    }
+
     static func actionForReturn(
         sections: [MailSearchSuggestionSection],
         selectedID: String?,
         isVisible: Bool,
         hit: MailSearchHit?,
-        origin: MailSearchReturnOrigin
+        origin: MailSearchReturnOrigin,
+        query: String = "",
+        canAskMail: Bool = false
     ) -> MailSearchReturnAction {
         if let suggestion = suggestionForReturn(
             sections: sections, selectedID: selectedID, isVisible: isVisible
         ) {
             return .applySuggestion(suggestion)
+        }
+        if isVisible, canAskMail, selectedID == MailSearchAskMailCard.suggestionID,
+           MailSearchAskMailCard.title(for: query) != nil {
+            return .askMail
         }
         if case .results = origin, let hit { return .openResult(hit) }
         return .submitSearch
@@ -258,8 +282,8 @@ enum MailSearchPresentation {
 
     static func showsAskMail(in state: MailSearchViewState) -> Bool {
         switch state {
-        case .initial, .empty: true
-        case .suggesting, .searching, .results, .invalid, .rebuilding, .unavailable: false
+        case .initial, .empty, .results: true
+        case .suggesting, .searching, .invalid, .rebuilding, .unavailable: false
         }
     }
 
@@ -310,8 +334,10 @@ enum MailSearchPresentation {
         return runs
     }
 
-    static func editableTokens(in query: String) -> [MailSearchEditableToken] {
-        guard let tokens = try? MailSearchQueryParser().parse(query).tokens else { return [] }
+    /// The field tokens (`field:value`, `field:(…)`) among a query's presentation tokens, with their source text.
+    static func editableTokens(
+        in query: String, presentationTokens tokens: [MailSearchPresentationToken]
+    ) -> [MailSearchEditableToken] {
         let source = query as NSString
         var result: [MailSearchEditableToken] = []
         var index = 0
@@ -494,27 +520,12 @@ enum MailSearchPresentation {
     }
 }
 
-struct MailSearchResultCountPresentation: Equatable {
-    let label: String
-    let showsLoadingFooter: Bool
-
-    static func loaded(_ loadedCount: Int) -> MailSearchResultCountPresentation {
-        let safeLoadedCount = max(0, loadedCount)
-        return MailSearchResultCountPresentation(
-            label: safeLoadedCount == 1
-                ? "1 loaded result"
-                : "\(safeLoadedCount) loaded results",
-            showsLoadingFooter: false
-        )
-    }
-}
-
 public struct MailSearchWorkspace: View {
     @ObservedObject private var viewModel: MailSearchViewModel
     private let close: () -> Void
     private let openResult: (MessageID) -> Void
     private let askMail: (() -> Void)?
-    private let rebuildIndex: (() -> Void)?
+    private let openSyncSettings: (([AccountID]) -> Void)?
     private let forceSearchFocusAppearance: Bool
 
     @State private var focusGeneration = 0
@@ -522,20 +533,32 @@ public struct MailSearchWorkspace: View {
     @State private var searchIsFocused = false
     @State private var selectedSuggestionID: String?
     @State private var suggestionsDismissed = false
+    /// Whether the header sits right beside the rail (no pinned drawer between), so in the
+    /// title bar band it keeps clear of the traffic lights as the list header does.
+    private let besideRail: Bool
+    #if os(macOS)
+    /// The title bar band the header sits in (`mailTitleBarBand()`), 0 under it.
+    @Environment(\.mailTitleBarInset) private var titleBarInset
+    /// The context column over the results' trailing side (`AskMailSidePanel`): search ends at
+    /// it, as the inbox's rows do.
+    @Environment(\.mailboxTrailingOverlayInset) private var trailingOverlayInset
+    #endif
 
     public init(
         viewModel: MailSearchViewModel,
         close: @escaping () -> Void,
         openResult: @escaping (MessageID) -> Void,
         askMail: (() -> Void)? = nil,
-        rebuildIndex: (() -> Void)? = nil,
-        forceSearchFocusAppearance: Bool = false
+        openSyncSettings: (([AccountID]) -> Void)? = nil,
+        forceSearchFocusAppearance: Bool = false,
+        besideRail: Bool = false
     ) {
+        self.besideRail = besideRail
         self.viewModel = viewModel
         self.close = close
         self.openResult = openResult
         self.askMail = askMail
-        self.rebuildIndex = rebuildIndex
+        self.openSyncSettings = openSyncSettings
         self.forceSearchFocusAppearance = forceSearchFocusAppearance
     }
 
@@ -548,16 +571,26 @@ public struct MailSearchWorkspace: View {
                     MailSearchSuggestionPopover(
                         sections: orderedSuggestions,
                         selectedID: selectedSuggestionID,
+                        query: viewModel.query,
+                        askMail: askMail == nil ? nil : { triggerAskMailFromPopover() },
                         select: applySuggestion
                     )
                     .padding(.horizontal, searchSuggestionInset)
-                    .padding(.top, 2)
+                    .padding(.top, PlainpostTokens.Spacing.xxs)
+                    // Under the field, its leading edge on the field's.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .zIndex(4)
                 }
             }
         }
-        .background(MailDesign.background)
-        .foregroundStyle(MailDesign.primaryText)
+        #if os(macOS)
+        .padding(.trailing, trailingOverlayInset)
+        // The mail list's surface, so search and the list are one place.
+        .background(PlainpostTokens.Palette.canvas)
+        #else
+        .background(PlainpostTokens.Palette.windowBackground)
+        #endif
+        .foregroundStyle(PlainpostTokens.Palette.primaryText)
         .onAppear {
             focusGeneration &+= 1
             viewModel.prepareInitialSearchSuggestions()
@@ -580,27 +613,26 @@ public struct MailSearchWorkspace: View {
         .accessibilityElement(children: .contain)
     }
 
+    /// ✕ in the field while there's a query.
+    private var clearAction: (() -> Void)? {
+        viewModel.query.isEmpty ? nil : { clearSearch() }
+    }
+
     private var searchHeader: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: PlainpostTokens.Spacing.s) {
+                // The app's one back glyph, the reader's, in its quiet icon style.
                 Button(action: close) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .background(MailDesign.control.opacity(0.82), in: Circle())
-                        .overlay(Circle().stroke(MailDesign.stroke))
+                    PlainpostIconGlyph(systemImage: "arrow.left")
                 }
                 .buttonStyle(.plain)
-                .contentShape(Circle())
+                .plainpostIconControl(.tile)
                 .help("Back to mail (Esc)")
                 .accessibilityLabel("Back to mail")
 
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(showsSearchFocus ? MailDesign.accentBlue : MailDesign.secondaryText)
-                        .accessibilityHidden(true)
-
+                // The app's one search field chrome (`SearchField(.inline)`): a soft fill, and
+                // while focused a 1 pt hairline and a soft accent glow, not a heavy ring.
+                SearchField(style: .inline, isFocused: showsSearchFocus, clear: clearAction) {
                     MailSearchTextField(
                         text: $viewModel.query,
                         focusGeneration: focusGeneration,
@@ -615,55 +647,47 @@ public struct MailSearchWorkspace: View {
                             }
                         }
                     )
-
-                    if !viewModel.query.isEmpty {
-                        Button(action: clearSearch) {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(MailDesign.secondaryText)
-                                .frame(width: 28, height: 28)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Clear search")
-                        .accessibilityLabel("Clear search")
-                    }
-
+                } trailing: {
+                    #if os(iOS)
                     accountMenu
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 52)
-                .background(MailDesign.control.opacity(showsSearchFocus ? 0.72 : 0.46), in: RoundedRectangle(cornerRadius: 11))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 11)
-                        .stroke(
-                            showsSearchFocus ? MailDesign.accentBlue : MailDesign.stroke,
-                            lineWidth: showsSearchFocus ? 2 : 1
-                        )
+                    #endif
                 }
 
                 #if !os(iOS)
-                Picker("Result type", selection: $viewModel.mode) {
-                    Text("Conversations").tag(MailSearchMode.conversations)
-                    Text("Messages").tag(MailSearchMode.messages)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 250)
-                .accessibilityLabel("Search result type")
-                .accessibilityValue(viewModel.mode == .conversations ? "Conversations" : "Messages")
+                // The field takes the row up to the result-type switch (r8 panel: a 545 pt field
+                // stopped mid-window over empty toolbar); Scope sits in the Refine row below.
+                MailSearchModeSwitch(mode: $viewModel.mode)
+                    .padding(.leading, PlainpostTokens.Spacing.xs)
                 #endif
             }
-            #if os(iOS)
-            Picker("Result type", selection: $viewModel.mode) {
-                Text("Conversations").tag(MailSearchMode.conversations)
-                Text("Messages").tag(MailSearchMode.messages)
+            #if os(macOS)
+            // The header ends where the capped result rows do (they start at the list's margin).
+            .frame(
+                maxWidth: max(0, MacMailRowNativePainter.rowInset + MailboxListMetrics.maxRowWidth - searchContentInset),
+                alignment: .leading
+            )
+            #endif
+
+            #if os(macOS)
+            // Scope first, then the refinements: one chip row under the field, in the results,
+            // tips and empty states alike.
+            MailSearchRefinementRow(
+                refinements: showsRefinements ? refinements : [],
+                apply: applyRefinement
+            ) {
+                accountMenu
             }
-            .pickerStyle(.segmented)
-            .accessibilityLabel("Search result type")
-            .accessibilityValue(viewModel.mode == .conversations ? "Conversations" : "Messages")
+            // "Refine" on the results' text edge, over the count and the senders.
+            .padding(.leading, max(0, MailSearchResultList.headerInset - searchContentInset))
+            .padding(.top, PlainpostTokens.Spacing.xxs)
+            #endif
+            #if os(iOS)
+            MailSearchModeChip(mode: $viewModel.mode)
             #endif
 
             if !viewModel.scope.accountIDs.isEmpty || !viewModel.scope.mailboxIDs.isEmpty {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: PlainpostTokens.Spacing.s) {
                         ForEach(viewModel.scope.accountIDs, id: \.self) { accountID in
                             MailSearchRemovableChip(
                                 label: accountName(accountID),
@@ -685,13 +709,13 @@ public struct MailSearchWorkspace: View {
                 .accessibilityLabel("Search scope")
             }
 
-            let tokens = MailSearchPresentation.editableTokens(in: viewModel.query)
+            let tokens = viewModel.editableTokens
             if !tokens.isEmpty {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: PlainpostTokens.Spacing.s) {
                         Text("Filters")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(MailDesign.secondaryText)
+                            .foregroundStyle(PlainpostTokens.Palette.secondaryText)
                         ForEach(tokens) { token in
                             MailSearchRemovableChip(
                                 label: token.text,
@@ -706,16 +730,45 @@ public struct MailSearchWorkspace: View {
                 .accessibilityLabel("Editable search filters")
             }
         }
-        .padding(.horizontal, searchContentInset)
-        .padding(.top, 20)
-        .padding(.bottom, 14)
+        .padding(.leading, searchContentInset)
+        .padding(.trailing, searchTrailingInset)
+        .padding(.top, headerTopPadding)
+        .padding(.bottom, PlainpostTokens.Spacing.s)
     }
 
+    /// The field's height: a regular control, not a hero field, inset from the window's top
+    /// edge and centred on the traffic lights' row in the title bar band.
+    static let fieldHeight: CGFloat = SearchFieldLook.inlineHeight
+    /// The back chevron and the gap after it, which the suggestions and chips line up past.
+    private static let backColumn: CGFloat = 28 + 8
+
+    /// The field's row centres where the list header's controls do: on the traffic lights in
+    /// the title bar band, else on the header's usual row.
+    private var headerTopPadding: CGFloat {
+        #if os(iOS)
+        20
+        #else
+        if titleBarInset > 0 {
+            return max(0, ((titleBarInset - Self.fieldHeight) / 2).rounded(.down))
+        }
+        return max(0, MailHeaderMetrics.topPadding - (Self.fieldHeight - MailHeaderMetrics.controlSize) / 2)
+        #endif
+    }
+
+    /// As the mail list header's leading inset, clear of the traffic lights beside the rail.
     private var searchContentInset: CGFloat {
         #if os(iOS)
         16
         #else
-        24
+        MailHeaderMetrics.leadingPadding(titleBarInset: titleBarInset, besideRail: besideRail, standard: 14)
+        #endif
+    }
+
+    private var searchTrailingInset: CGFloat {
+        #if os(iOS)
+        16
+        #else
+        14
         #endif
     }
 
@@ -723,7 +776,7 @@ public struct MailSearchWorkspace: View {
         #if os(iOS)
         16
         #else
-        86
+        searchContentInset + Self.backColumn
         #endif
     }
 
@@ -731,89 +784,35 @@ public struct MailSearchWorkspace: View {
         #if os(iOS)
         0
         #else
-        60
+        Self.backColumn
         #endif
     }
 
     private var accountMenu: some View {
-        Menu {
-            Button {
+        MailSearchAccountScopeMenu(
+            scope: viewModel.scope,
+            accounts: viewModel.accounts,
+            mailboxes: viewModel.mailboxes,
+            scopeLabel: scopeLabel,
+            resetScope: {
                 viewModel.scope = MailSearchScopeSelection.reset(viewModel.scope)
                 focusGeneration &+= 1
-            } label: {
-                if MailSearchScopeSelection.isAll(viewModel.scope) {
-                    Label("All accounts and mailboxes", systemImage: "checkmark")
-                } else {
-                    Text("All accounts and mailboxes")
-                }
+            },
+            toggleAccount: { accountID in
+                toggleAccount(accountID)
+                focusGeneration &+= 1
+            },
+            toggleMailbox: { mailboxID in
+                toggleMailbox(mailboxID)
+                focusGeneration &+= 1
             }
+        )
+        .equatable()
+    }
 
-            if !viewModel.accounts.isEmpty {
-                Section("Accounts") {
-                    ForEach(viewModel.accounts) { account in
-                        Button {
-                            toggleAccount(account.id)
-                            focusGeneration &+= 1
-                        } label: {
-                            if viewModel.scope.accountIDs.contains(account.id) {
-                                Label(account.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(account.displayName)
-                            }
-                        }
-                        .accessibilityLabel(Text(MailSearchPresentation.accountAccessibilityLabel(account)))
-                    }
-                }
-            }
-
-            if !viewModel.mailboxes.isEmpty {
-                Section("Mailboxes") {
-                    ForEach(viewModel.mailboxes) { mailbox in
-                        Button {
-                            toggleMailbox(mailbox.id)
-                            focusGeneration &+= 1
-                        } label: {
-                            if viewModel.scope.mailboxIDs.contains(mailbox.id) {
-                                Label(
-                                    MailSearchPresentation.mailboxDisplayLabel(
-                                        mailbox,
-                                        accounts: viewModel.accounts
-                                    ),
-                                    systemImage: "checkmark"
-                                )
-                            } else {
-                                Text(MailSearchPresentation.mailboxDisplayLabel(
-                                    mailbox,
-                                    accounts: viewModel.accounts
-                                ))
-                            }
-                        }
-                        .accessibilityLabel(Text(MailSearchPresentation.mailboxAccessibilityLabel(
-                            mailbox,
-                            accounts: viewModel.accounts
-                        )))
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text("Scope")
-                    .lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .accessibilityHidden(true)
-            }
-            .font(.callout.weight(.semibold))
-            .foregroundStyle(MailDesign.primaryText)
-            .padding(.horizontal, 9)
-            .frame(height: 32)
-            .contentShape(Rectangle())
-        }
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .help("Choose accounts and mailboxes to search")
-        .accessibilityLabel("Search scope")
-        .accessibilityValue(scopeLabel)
+    /// How many accounts and mailboxes the scope narrows to.
+    private var scopeCount: Int {
+        viewModel.scope.accountIDs.count + viewModel.scope.mailboxIDs.count
     }
 
     private var showsSearchFocus: Bool {
@@ -829,15 +828,19 @@ public struct MailSearchWorkspace: View {
     }
 
     private var orderedSuggestions: [MailSearchSuggestionSection] {
-        MailSearchPresentation.orderedSuggestionSections(viewModel.suggestions)
+        MailSearchSuggestions.orderedSections(viewModel.suggestions)
     }
 
     private var suggestionIDs: [String] {
-        orderedSuggestions.flatMap { $0.items.map(\.id) }
+        MailSearchPresentation.suggestionIDs(
+            sections: orderedSuggestions,
+            query: viewModel.query,
+            canAskMail: askMail != nil
+        )
     }
 
     private var showsSuggestionPopover: Bool {
-        showsSearchFocus && !suggestionsDismissed && !suggestionIDs.isEmpty
+        showsSearchFocus && !suggestionsDismissed && !orderedSuggestions.isEmpty
     }
 
     @ViewBuilder
@@ -852,8 +855,7 @@ public struct MailSearchWorkspace: View {
                 resultList
             } else {
                 MailSearchCenteredState {
-                    ProgressView("Searching mail")
-                        .controlSize(.regular)
+                    LoadingRow("Searching mail")
                 }
             }
         case .results:
@@ -865,36 +867,45 @@ public struct MailSearchWorkspace: View {
                     detail: "Mail is retained. Search will be available after the local index is ready.",
                     systemImage: "arrow.triangle.2.circlepath",
                     primaryTitle: "Retry",
-                    primaryAction: viewModel.retry,
-                    secondaryTitle: rebuildIndex == nil ? nil : "Rebuild Index",
-                    secondaryAction: rebuildIndex
+                    primaryAction: viewModel.retry
                 )
             }
         case .empty:
-            MailSearchEmptyState(insert: requestInsertion, askMail: askMail)
+            MailSearchEmptyState(
+                insert: requestInsertion,
+                askMail: askMail,
+                bodySearchNote: viewModel.bodySearchNote,
+                openSyncSettings: openSyncSettings
+            )
         case .invalid(let message):
             MailSearchCenteredState {
-                MailSearchInlineError(message: message)
+                EmptyState(
+                    "Check your search", systemImage: "exclamationmark.triangle", message: message,
+                    tint: PlainpostTokens.Palette.statusWarning, size: .compact)
             }
         case .unavailable:
             if viewModel.rows.isEmpty {
                 MailSearchCenteredState {
                     MailSearchActionState(
                         title: "Search is unavailable",
-                        detail: "Your query is still here. Retry or rebuild the local index; mail is retained.",
+                        detail: "Your query is still here. Retry in a moment; mail is retained.",
                         systemImage: "exclamationmark.magnifyingglass",
                         primaryTitle: "Retry",
-                        primaryAction: viewModel.retry,
-                        secondaryTitle: rebuildIndex == nil ? nil : "Rebuild Index",
-                        secondaryAction: rebuildIndex
+                        primaryAction: viewModel.retry
                     )
                 }
             } else {
-                VStack(spacing: 12) {
+                VStack(spacing: PlainpostTokens.Spacing.m) {
                     resultList
-                    MailSearchPageError(retry: viewModel.retry)
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 16)
+                    PlainpostNotice(
+                        .warning, message: "More results couldn’t be loaded.",
+                        systemImage: "exclamationmark.arrow.triangle.2.circlepath", actionsPlacement: .trailing
+                    ) {
+                        Button("Retry", action: viewModel.retry)
+                            .buttonStyle(.plainpost(.secondary, size: .small))
+                    }
+                    .padding(.horizontal, PlainpostTokens.Spacing.xxl)
+                    .padding(.bottom, PlainpostTokens.Spacing.l)
                 }
             }
         }
@@ -907,7 +918,7 @@ public struct MailSearchWorkspace: View {
         }()
         return MailSearchResultList(
             results: viewModel.rows,
-            countPresentation: .loaded(viewModel.rows.count),
+            countLabel: viewModel.resultCountLabel,
             isReplacing: MailSearchPresentation.showsRetainedLoading(in: viewModel.state),
             hasMore: hasMore,
             showsAccount: !MailSearchEffectiveScope.isExactlyOneAccount(
@@ -925,8 +936,33 @@ public struct MailSearchWorkspace: View {
             selection: $viewModel.selectedHitID,
             loadMore: viewModel.loadNextPageIfNeeded,
             open: { openResult(viewModel.messageToOpen(for: $0)) },
-            submit: { submit(origin: .results) }
+            submit: { submit(origin: .results) },
+            isSearchingProvider: viewModel.isSearchingProvider,
+            query: viewModel.query,
+            askMail: MailSearchPresentation.showsAskMail(in: viewModel.state) ? askMail : nil,
+            bodySearchNote: viewModel.bodySearchNote,
+            openSyncSettings: openSyncSettings,
+            // On the Mac the Refine row sits in the header, with Scope.
+            refinements: Self.refinementsInList ? refinements : [],
+            refine: applyRefinement
         )
+    }
+
+    private var refinements: [MailSearchRefinement] { viewModel.refinements }
+
+    /// The refinements show over results (kept on screen while the next search runs).
+    private var showsRefinements: Bool {
+        MailContextColumn.searchShowsResults(viewModel.state)
+    }
+
+    #if os(macOS)
+    private static let refinementsInList = false
+    #else
+    private static let refinementsInList = true
+    #endif
+
+    private func applyRefinement(_ application: MailSearchRefinementApplication) {
+        viewModel.applyRefinement(application)
     }
 
     private func requestInsertion(_ insertion: String) {
@@ -959,15 +995,25 @@ public struct MailSearchWorkspace: View {
             selectedID: selectedSuggestionID,
             isVisible: showsSuggestionPopover,
             hit: viewModel.hitToOpenOnReturn(),
-            origin: origin
+            origin: origin,
+            query: viewModel.query,
+            canAskMail: askMail != nil
         ) {
         case .applySuggestion(let suggestion):
             applySuggestion(suggestion)
+        case .askMail:
+            triggerAskMailFromPopover()
         case .openResult(let hit):
             openResult(viewModel.messageToOpen(for: hit))
         case .submitSearch:
             viewModel.submit()
         }
+    }
+
+    private func triggerAskMailFromPopover() {
+        selectedSuggestionID = nil
+        suggestionsDismissed = true
+        askMail?()
     }
 
     private func handleKeyboardCommand(_ command: MailSearchKeyboardCommand) -> Bool {
@@ -1001,7 +1047,9 @@ public struct MailSearchWorkspace: View {
             selectedSuggestionID = nil
             return
         }
-        requestInsertion(current.insertion, replacementRange: current.replacementRange)
+        // Applied at the field's caret (`MailSearchSuggestions.applying`, as the iPhone applies it).
+        insertionRequest = MailSearchInsertionRequest(id: UUID(), suggestion: current)
+        focusGeneration &+= 1
         selectedSuggestionID = nil
         suggestionsDismissed = true
     }
@@ -1074,90 +1122,85 @@ private struct MailSearchCenteredState<Content: View>: View {
     }
 }
 
+/// A scope or filter on the search, as the app's one removable chip (`PlainpostChip`), in the
+/// accent while it narrows the results. A click anywhere on it removes it, as before.
 private struct MailSearchRemovableChip: View {
     let label: String
     let systemImage: String
     let remove: () -> Void
 
     var body: some View {
-        Button(action: remove) {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .accessibilityHidden(true)
-                Text(label)
-                    .lineLimit(1)
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .accessibilityHidden(true)
-            }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 9)
-            .frame(height: 28)
-            .background(MailDesign.selectionSoft, in: Capsule())
-            .overlay(Capsule().stroke(MailDesign.strokeStrong))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Remove \(label)")
+        PlainpostChip(text: label, style: .removable, tint: PlainpostTokens.Palette.accent, systemImage: systemImage, onRemove: remove)
+            .frame(minHeight: PlainpostTokens.Metrics.hitTarget)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: remove)
     }
 }
 
 private struct MailSearchSuggestionPopover: View {
     let sections: [MailSearchSuggestionSection]
     let selectedID: String?
+    let query: String
+    let askMail: (() -> Void)?
     let select: (MailSearchSuggestionItem) -> Void
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xs) {
                 ForEach(sections, id: \.kind.rawValue) { section in
-                    Text(title(for: section.kind))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(MailDesign.secondaryText)
-                        .padding(.horizontal, 12)
-                        .padding(.top, 9)
-                        .accessibilityAddTraits(.isHeader)
+                    SectionHeader(title(for: section.kind))
+                        .padding(.horizontal, PlainpostTokens.Spacing.m)
+                        .padding(.top, PlainpostTokens.Spacing.s)
 
                     ForEach(section.items) { item in
+                        let highlighted = selectedID == item.id
                         Button { select(item) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: symbol(for: section.kind))
-                                    .frame(width: 20)
-                                    .foregroundStyle(MailDesign.accentBlue)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                        .font(.callout.weight(.semibold))
-                                        .foregroundStyle(MailDesign.primaryText)
-                                        .lineLimit(1)
-                                    Text(item.detail)
-                                        .font(.caption)
-                                        .foregroundStyle(MailDesign.secondaryText)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
+                            // A palette result's row (`PlainpostRow`): the field's ↑↓ highlight
+                            // and ↩ on the Mac; the iPhone list's touch row.
+                            PlainpostRow(
+                                systemImage: symbol(for: section.kind), title: item.title, subtitle: item.detail,
+                                style: Self.rowStyle, isSelected: highlighted
+                            ) {
                                 #if os(macOS)
-                                if selectedID == item.id {
-                                    Text("Return")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(MailDesign.secondaryText)
-                                }
+                                if highlighted { Keycap("↩", on: .overlay) }
                                 #endif
                             }
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .background(
-                                selectedID == item.id ? MailDesign.selectionSoft : Color.clear,
-                                in: RoundedRectangle(cornerRadius: MailDesign.Radius.control)
-                            )
-                            .contentShape(Rectangle())
+                            #if os(iOS)
+                            .padding(.horizontal, PlainpostTokens.Spacing.m)
+                            .frame(minHeight: PlainpostTokens.Metrics.hitTarget)
+                            #endif
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(item.title), \(item.detail)")
+                        .accessibilityIdentifier("search.suggestion.\(item.id)")
                         .accessibilityAddTraits(selectedID == item.id ? .isSelected : [])
                     }
                 }
+                if let askMail, let title = MailSearchAskMailCard.title(for: query) {
+                    let highlighted = selectedID == MailSearchAskMailCard.suggestionID
+                    Divider()
+                        .padding(.horizontal, PlainpostTokens.Spacing.s)
+                        .padding(.top, PlainpostTokens.Spacing.xs)
+                    Button(action: askMail) {
+                        PlainpostRow(
+                            systemImage: "sparkles", title: title,
+                            style: Self.rowStyle, isSelected: highlighted
+                        ) {
+                            #if os(macOS)
+                            if highlighted { Keycap("↩", on: .overlay) }
+                            #endif
+                        }
+                        #if os(iOS)
+                        .padding(.horizontal, PlainpostTokens.Spacing.m)
+                        .frame(minHeight: PlainpostTokens.Metrics.hitTarget)
+                        #endif
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("search.suggestion.ask-mail")
+                    .accessibilityAddTraits(highlighted ? .isSelected : [])
+                }
             }
-            .padding(8)
+            .padding(PlainpostTokens.Spacing.s)
         }
         #if os(iOS)
         // Keep live suggestions from swallowing most of the result area on
@@ -1165,12 +1208,20 @@ private struct MailSearchSuggestionPopover: View {
         // there are more matches than fit in this compact panel.
         .frame(maxWidth: 720, maxHeight: 144)
         #else
-        .frame(maxWidth: 720, maxHeight: 390)
+        .frame(maxWidth: SearchFieldLook.inlineMaxWidth, maxHeight: 390)
         #endif
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: MailDesign.Radius.panel))
-        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.panel).stroke(MailDesign.strokeStrong))
-        .shadow(color: .black.opacity(0.18), radius: 22, y: 12)
+        // The palettes' overlay surface: one recipe for everything floating over the window.
+        .plainpostSurface(.overlay, radius: PlainpostTokens.Radius.card)
         .accessibilityLabel("Search suggestions")
+    }
+
+    /// The Mac's palette rows; the iPhone's touch rows.
+    private static var rowStyle: PlainpostRowStyle {
+        #if os(macOS)
+        .palette
+        #else
+        .list
+        #endif
     }
 
     private func title(for kind: MailSearchSuggestionKind) -> String {
@@ -1198,50 +1249,121 @@ private struct MailSearchActionState: View {
     let systemImage: String
     let primaryTitle: String
     let primaryAction: () -> Void
-    let secondaryTitle: String?
-    let secondaryAction: (() -> Void)?
 
     var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: systemImage)
-        } description: {
-            Text(detail)
-        } actions: {
-            HStack {
-                Button(primaryTitle, action: primaryAction)
-                if let secondaryTitle, let secondaryAction {
-                    Button(secondaryTitle, action: secondaryAction)
+        EmptyState(title, systemImage: systemImage, message: detail, tint: MailEmptyStateTint.neutral) {
+            Button(primaryTitle, action: primaryAction)
+        }
+    }
+}
+
+/// After search hits (or an empty search): Ask Mail, for what a search can't answer.
+/// Shared by Mac (`MailSearchResultList`) and iPhone (`MobileSearchScreen`).
+struct MailSearchAskMailCard: View {
+    static let suggestionID = "ask-mail"
+
+    let query: String
+    let action: () -> Void
+
+    /// "Ask Mail about “<query>”" when `query` has non-whitespace text; nil otherwise.
+    static func title(for query: String) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return "Ask Mail about “\(trimmed)”"
+    }
+
+    var body: some View {
+        if let title = Self.title(for: query) {
+            Button(action: action) {
+                Label {
+                    Text(title).lineLimit(1)
+                } icon: {
+                    Image(systemName: "sparkles").foregroundStyle(PlainpostTokens.Palette.accent)
                 }
+                .font(PlainpostTokens.Typography.body)
+                .frame(maxWidth: .infinity, minHeight: Self.minHeight, alignment: .leading)
+                .padding(.horizontal, PlainpostTokens.Spacing.m)
+                .background(
+                    MailSearchRefinementChip.fill,
+                    in: RoundedRectangle(cornerRadius: PlainpostTokens.Radius.card, style: .continuous)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("search.ask-mail")
+        }
+    }
+
+    #if os(iOS)
+    private static let minHeight: CGFloat = 44
+    #else
+    private static let minHeight: CGFloat = 36
+    #endif
+}
+
+/// Shared footer note below search results and empty states on both Mac and iPhone: reports what remote
+/// search covered and, for partial-history accounts whose server search couldn't complete, offers a link
+/// straight to Sync Settings.
+struct MailSearchFooterNoteView: View {
+    let note: MailSearchBodySearchNote
+    var openSyncSettings: (([AccountID]) -> Void)? = nil
+    var centered: Bool = false
+
+    var body: some View {
+        VStack(alignment: centered ? .center : .leading, spacing: PlainpostTokens.Spacing.xs) {
+            Text(note.text)
+                .font(.caption)
+                .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                .multilineTextAlignment(centered ? .center : .leading)
+                .accessibilityIdentifier("search.body-search-note")
+            if !note.settingsAccountIDs.isEmpty, let openSyncSettings {
+                Button(PlainpostSyncCopy.syncSettingsButton) {
+                    openSyncSettings(note.settingsAccountIDs)
+                }
+                .font(.caption.weight(.medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(PlainpostTokens.Palette.accent)
+                .accessibilityIdentifier("search.sync-settings-link")
             }
         }
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
     }
 }
 
 private struct MailSearchEmptyState: View {
     let insert: (String) -> Void
     let askMail: (() -> Void)?
+    let bodySearchNote: MailSearchBodySearchNote?
+    let openSyncSettings: (([AccountID]) -> Void)?
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 34, weight: .medium))
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .accessibilityHidden(true)
-                Text("No matching emails")
-                    .font(.title2.weight(.semibold))
-                Text("Change a clause or try a narrower field from the shared search syntax.")
-                    .font(.callout)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .multilineTextAlignment(.center)
+            // The empty state, then the examples at the page's width (an empty state's text
+            // column would squeeze their grid to one column).
+            VStack(spacing: PlainpostTokens.Spacing.xl) {
+                EmptyState(
+                    "No matching emails",
+                    systemImage: "magnifyingglass",
+                    message: "Change a clause or try a narrower field from the shared search syntax.",
+                    tint: MailEmptyStateTint.neutral
+                ) {
+                    if let bodySearchNote {
+                        MailSearchFooterNoteView(
+                            note: bodySearchNote,
+                            openSyncSettings: openSyncSettings,
+                            centered: true
+                        )
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
                 MailSearchExampleButtons(insert: insert)
                 if let askMail {
                     Button("Try Ask Mail", systemImage: "sparkles", action: askMail)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.plainpost(.primary))
                 }
             }
             .frame(maxWidth: 700)
-            .padding(40)
+            .padding(PlainpostTokens.Spacing.xxl + PlainpostTokens.Spacing.l)
             .frame(maxWidth: .infinity)
         }
     }
@@ -1257,17 +1379,17 @@ private struct MailSearchExampleButtons: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 10)], spacing: 10) {
                 ForEach(MailSearchPresentation.examples.prefix(8), id: \.insertion) { tip in
                     Button { insert(tip.insertion) } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: PlainpostTokens.Spacing.s) {
                             Image(systemName: tip.systemImage)
                                 .foregroundStyle(tip.tint)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(tip.insertion)
                                     .font(.callout.weight(.semibold))
-                                    .foregroundStyle(MailDesign.primaryText)
+                                    .foregroundStyle(PlainpostTokens.Palette.primaryText)
                                 Text(tip.description)
                                     .font(.caption)
-                                    .foregroundStyle(MailDesign.secondaryText)
+                                    .foregroundStyle(PlainpostTokens.Palette.secondaryText)
                                     #if os(macOS)
                                     .lineLimit(1)
                                     #endif
@@ -1276,8 +1398,8 @@ private struct MailSearchExampleButtons: View {
                         }
                         .padding(.horizontal, 11)
                         .frame(minHeight: 48)
-                        .background(MailDesign.control.opacity(0.55), in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-                        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.control).stroke(MailDesign.stroke))
+                        .background(PlainpostTokens.Palette.softFill.opacity(0.55), in: RoundedRectangle(cornerRadius: PlainpostTokens.Radius.control))
+                        .overlay(RoundedRectangle(cornerRadius: PlainpostTokens.Radius.control).stroke(PlainpostTokens.Palette.hairline))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(MailSearchPresentation.tipAccessibilityLabel(tip))
@@ -1303,10 +1425,10 @@ struct MailSearchTips: View {
                 VStack(alignment: .leading, spacing: 34) {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("Search your mail")
-                            .font(.title2.weight(.semibold))
+                            .font(PlainpostTokens.Typography.pageTitle)
                         Text("Use plain words, phrases, or local field filters. Conversations are grouped by default.")
                             .font(.callout)
-                            .foregroundStyle(MailDesign.secondaryText)
+                            .foregroundStyle(PlainpostTokens.Palette.secondaryText)
                     }
 
                     HStack(alignment: .top, spacing: 34) {
@@ -1325,13 +1447,13 @@ struct MailSearchTips: View {
 
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "person.2.badge.gearshape")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(MailDesign.accentTeal)
+                            .font(PlainpostTokens.Typography.glyph(PlainpostTokens.Metrics.Glyph.l, weight: .semibold))
+                            .foregroundStyle(PlainpostTokens.Palette.accent)
                             .frame(width: 20)
                             .accessibilityHidden(true)
                         Text("Combine keywords for better results. For example, from:alex has:attachment")
                             .font(.callout)
-                            .foregroundStyle(MailDesign.secondaryText)
+                            .foregroundStyle(PlainpostTokens.Palette.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .accessibilityElement(children: .combine)
@@ -1343,17 +1465,17 @@ struct MailSearchTips: View {
                                     .font(.callout.weight(.semibold))
                                 Text("Ask Mail is separate from deterministic local search.")
                                     .font(.caption)
-                                    .foregroundStyle(MailDesign.secondaryText)
+                                    .foregroundStyle(PlainpostTokens.Palette.secondaryText)
                             }
                             #if os(macOS)
                             Spacer()
                             #endif
                             Button("Try Ask Mail", systemImage: "sparkles", action: askMail)
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.plainpost(.primary))
                         }
-                        .padding(16)
-                        .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: MailDesign.Radius.panel))
-                        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.panel).stroke(MailDesign.stroke))
+                        .padding(PlainpostTokens.Spacing.l)
+                        .background(PlainpostTokens.Palette.cardFill, in: RoundedRectangle(cornerRadius: PlainpostTokens.Radius.panel))
+                        .overlay(RoundedRectangle(cornerRadius: PlainpostTokens.Radius.panel).stroke(PlainpostTokens.Palette.hairline))
                     }
                 }
                 .padding(.horizontal, contentInset)
@@ -1397,18 +1519,18 @@ private struct MailSearchTipButton: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 11) {
                 Image(systemName: tip.systemImage)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(PlainpostTokens.Typography.glyph(PlainpostTokens.Metrics.Glyph.m, weight: .semibold))
                     .foregroundStyle(tip.tint)
                     .frame(width: 20, height: 20)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(tip.insertion)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(MailDesign.primaryText)
+                        .font(PlainpostTokens.Typography.panelTitle)
+                        .foregroundStyle(PlainpostTokens.Palette.primaryText)
                     Text(tip.description)
                         .font(.callout)
-                        .foregroundStyle(MailDesign.secondaryText)
+                        .foregroundStyle(PlainpostTokens.Palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -1421,9 +1543,332 @@ private struct MailSearchTipButton: View {
     }
 }
 
+/// Conversations / Messages, in the inbox header's tab language: the chosen one on a grey pill.
+struct MailSearchModeSwitch: View {
+    @Binding var mode: MailSearchMode
+
+    /// The header's control height and corners, shared with the Scope menu beside it.
+    static let height: CGFloat = PlainpostSegmentedMetrics.height
+    static let radius: CGFloat = PlainpostSegmentedMetrics.radius
+    static let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+    var body: some View {
+        // The app's one segmented control (`PlainpostSegmentedControl`).
+        PlainpostSegmentedControl(
+            options: [MailSearchMode.conversations, .messages], selection: $mode, height: Self.height,
+            title: { $0 == .conversations ? "Conversations" : "Messages" }
+        )
+        .fixedSize()
+        .accessibilityLabel("Search result type")
+        .accessibilityValue(mode == .conversations ? "Conversations" : "Messages")
+    }
+}
+
+/// Isolated scope menu for search: equatable on scope/accounts/mailboxes so streaming results
+/// don't rebuild an open Scope menu.
+private struct MailSearchAccountScopeMenu: View, Equatable {
+    let scope: MailSearchSelectionScope
+    let accounts: [MailSearchAccount]
+    let mailboxes: [MailSearchMailbox]
+    let scopeLabel: String
+    let resetScope: () -> Void
+    let toggleAccount: (AccountID) -> Void
+    let toggleMailbox: (MailboxID) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.scope == rhs.scope
+            && lhs.accounts == rhs.accounts
+            && lhs.mailboxes == rhs.mailboxes
+            && lhs.scopeLabel == rhs.scopeLabel
+    }
+
+    private var scopeCount: Int {
+        scope.accountIDs.count + scope.mailboxIDs.count
+    }
+
+    var body: some View {
+        Menu {
+            Button(action: resetScope) {
+                if MailSearchScopeSelection.isAll(scope) {
+                    Label("All accounts and mailboxes", systemImage: "checkmark")
+                } else {
+                    Text("All accounts and mailboxes")
+                }
+            }
+
+            if !accounts.isEmpty {
+                Section("Accounts") {
+                    ForEach(accounts) { account in
+                        Button {
+                            toggleAccount(account.id)
+                        } label: {
+                            if scope.accountIDs.contains(account.id) {
+                                Label(account.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(account.displayName)
+                            }
+                        }
+                        .accessibilityLabel(Text(MailSearchPresentation.accountAccessibilityLabel(account)))
+                    }
+                }
+            }
+
+            if !mailboxes.isEmpty {
+                Section("Mailboxes") {
+                    ForEach(mailboxes) { mailbox in
+                        Button {
+                            toggleMailbox(mailbox.id)
+                        } label: {
+                            let label = MailSearchPresentation.mailboxDisplayLabel(mailbox, accounts: accounts)
+                            if scope.mailboxIDs.contains(mailbox.id) {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                        .accessibilityLabel(Text(MailSearchPresentation.mailboxAccessibilityLabel(
+                            mailbox,
+                            accounts: accounts
+                        )))
+                    }
+                }
+            }
+        } label: {
+            #if os(macOS)
+            // A Refine chip with a pop-up's chevron, in the accent while it narrows the search.
+            MailSearchRefinementChip.chipLabel(
+                systemImage: "tray.2",
+                title: MailSearchPresentation.scopeChipTitle(
+                    scope, accounts: accounts, mailboxes: mailboxes
+                ),
+                menu: true,
+                isOn: !MailSearchScopeSelection.isAll(scope)
+            )
+            #else
+            HStack(spacing: 6) {
+                Text(MailSearchScopeSelection.isAll(scope) ? "Scope" : "Scope · \(scopeCount)")
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(PlainpostTokens.Typography.glyph(PlainpostTokens.Metrics.Glyph.xxs, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .font(PlainpostTokens.Typography.caption.weight(.medium))
+            .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 26)
+            .contentShape(Rectangle())
+            #endif
+        }
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .buttonStyle(.plain)
+        .help("Choose accounts and mailboxes to search")
+        .accessibilityLabel("Search scope")
+        .accessibilityValue(scopeLabel)
+    }
+}
+
+#if os(iOS)
+/// Conversations or Messages as the first chip of the iPhone's refine row: a menu of the two,
+/// in the refinements' own chip.
+struct MailSearchModeChip: View {
+    @Binding var mode: MailSearchMode
+
+    static func title(_ mode: MailSearchMode) -> String { mode == .conversations ? "Conversations" : "Messages" }
+    static func systemImage(_ mode: MailSearchMode) -> String {
+        mode == .conversations ? "bubble.left.and.bubble.right" : "envelope"
+    }
+
+    var body: some View {
+        MailSearchModeMenu(mode: mode, setMode: { mode = $0 })
+            .equatable()
+    }
+}
+
+private struct MailSearchModeMenu: View, Equatable {
+    let mode: MailSearchMode
+    let setMode: (MailSearchMode) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.mode == rhs.mode
+    }
+
+    var body: some View {
+        Menu {
+            Picker("Result type", selection: Binding(get: { mode }, set: setMode)) {
+                ForEach([MailSearchMode.conversations, .messages], id: \.self) { option in
+                    Label(MailSearchModeChip.title(option), systemImage: MailSearchModeChip.systemImage(option)).tag(option)
+                }
+            }
+        } label: {
+            MailSearchRefinementChip.chipLabel(
+                systemImage: MailSearchModeChip.systemImage(mode),
+                title: MailSearchModeChip.title(mode),
+                menu: true
+            )
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Search result type")
+        .accessibilityValue(MailSearchModeChip.title(mode))
+        .accessibilityIdentifier("search.mode")
+    }
+}
+#endif
+
+/// A search hit as a mail list row reads: the sender's name (never a bare address), the subject
+/// once, then the matching text with its matches marked, and the date. When the match is the
+/// subject itself, the subject carries the marks and no snippet repeats it.
+struct MailSearchResultRowPresentation: Equatable {
+    /// The sender column: on the Mac the mail list's fixed 150 pt, so a result's subject starts
+    /// where an inbox row's does.
+    static var senderColumnWidth: CGFloat {
+        #if os(macOS)
+        MailboxListMetrics.wide.senderColumnWidth ?? 150
+        #else
+        MailboxListMetrics.wide.senderColumnWidth ?? 220
+        #endif
+    }
+
+    let senderAddress: String
+    let senderName: String
+    let subject: [MailSearchTextRun]
+    let snippet: [MailSearchTextRun]
+    let dateLabel: String
+    let isUnread: Bool
+    let isFlagged: Bool
+    /// The conversation's message count, when it has more than one.
+    let threadCount: Int?
+    let hasAttachments: Bool
+
+    /// "Swiss Post, Parcel update", as a mailbox row reads.
+    var accessibilityLabel: String {
+        MailRowText(
+            sender: senderAddress,
+            senderDisplayName: senderName,
+            subject: subject.map(\.text).joined(),
+            preview: ""
+        ).accessibilityLabel
+    }
+
+    /// Unread, starred, and attachment state for VoiceOver.
+    var accessibilityValue: String {
+        var parts: [String] = []
+        if isUnread { parts.append("Unread") }
+        if isFlagged { parts.append("Starred") }
+        if hasAttachments { parts.append("Has attachment") }
+        return parts.joined(separator: ", ")
+    }
+
+    static func make(
+        _ hit: MailSearchHit,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        locale: Locale = .current
+    ) -> Self {
+        switch hit {
+        case .conversation(let conversation):
+            let address = conversation.bestMatchSender?.rawValue
+                ?? conversation.participants.first(where: Self.isAddress)
+                ?? conversation.participants.first
+                ?? ""
+            let name = conversation.bestMatchSenderDisplayName
+                ?? (conversation.bestMatchSender == nil
+                    ? conversation.participants.first { !Self.isAddress($0) }
+                    : nil)
+            let text = Self.subjectAndSnippet(
+                subject: conversation.subject, subjectSnippet: conversation.subjectSnippet, snippet: conversation.snippet
+            )
+            return Self(
+                senderAddress: address,
+                senderName: MailSenderIdentity(sender: address, displayName: name).displayName,
+                subject: text.subject,
+                snippet: text.snippet,
+                dateLabel: MailTimestampFormatter.inboxLabel(
+                    for: conversation.latestActivity, now: now, calendar: calendar, locale: locale
+                ),
+                isUnread: conversation.unreadMessageCount > 0,
+                isFlagged: false,
+                threadCount: Self.threadCount(conversation),
+                hasAttachments: conversation.hasAttachments
+            )
+        case .message(let message):
+            let text = Self.subjectAndSnippet(
+                subject: message.subject, subjectSnippet: message.subjectSnippet, snippet: message.snippet
+            )
+            return Self(
+                senderAddress: message.sender.rawValue,
+                senderName: MailSenderIdentity(
+                    sender: message.sender.rawValue, displayName: message.senderDisplayName
+                ).displayName,
+                subject: text.subject,
+                snippet: text.snippet,
+                dateLabel: MailTimestampFormatter.inboxLabel(
+                    for: message.sentAt, now: now, calendar: calendar, locale: locale
+                ),
+                isUnread: message.isUnread,
+                isFlagged: message.isFlagged,
+                threadCount: nil,
+                hasAttachments: message.hasAttachments
+            )
+        }
+    }
+
+    /// The count chip, as the mail list's: the conversation's messages outside Sent (what Inbox
+    /// lists of it), or all of them when every one is yours; none for a single message.
+    static func threadCount(_ conversation: MailConversationSearchHit) -> Int? {
+        let received = conversation.receivedMessageCount ?? conversation.totalMessageCount
+        let count = received > 0 ? received : conversation.totalMessageCount
+        return count > 1 ? count : nil
+    }
+
+    private static func isAddress(_ value: String) -> Bool {
+        value.contains("@")
+    }
+
+    /// The subject, its matches marked when the source marked them (`subjectSnippet`, used
+    /// only when it is the whole subject), then the context snippet unless it repeats it.
+    static func subjectAndSnippet(
+        subject: String, subjectSnippet: MailSearchSnippet? = nil, snippet: MailSearchSnippet
+    ) -> (subject: [MailSearchTextRun], snippet: [MailSearchTextRun]) {
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSnippet = snippet.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let subjectSnippet, !trimmedSubject.isEmpty,
+           subjectSnippet.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedSubject {
+            let repeats = trimmedSnippet.isEmpty
+                || trimmedSnippet.compare(trimmedSubject, options: [.caseInsensitive]) == .orderedSame
+            return (
+                MailSearchPresentation.highlightedRuns(for: subjectSnippet),
+                repeats ? [] : MailSearchPresentation.highlightedRuns(for: snippet)
+            )
+        }
+        return plainSubjectAndSnippet(subject: subject, snippet: snippet)
+    }
+
+    private static func plainSubjectAndSnippet(
+        subject: String, snippet: MailSearchSnippet
+    ) -> (subject: [MailSearchTextRun], snippet: [MailSearchTextRun]) {
+        let trimmedSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSnippet = snippet.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedSubject.isEmpty {
+            let fallback = [MailSearchTextRun(text: "(No subject)", isHighlighted: false)]
+            return (fallback, trimmedSnippet.isEmpty ? [] : MailSearchPresentation.highlightedRuns(for: snippet))
+        }
+        if trimmedSnippet.compare(trimmedSubject, options: [.caseInsensitive]) == .orderedSame {
+            return (MailSearchPresentation.highlightedRuns(for: snippet), [])
+        }
+        return (
+            [MailSearchTextRun(text: subject, isHighlighted: false)],
+            trimmedSnippet.isEmpty ? [] : MailSearchPresentation.highlightedRuns(for: snippet)
+        )
+    }
+}
+
 struct MailSearchResultList: View {
     let results: [MailSearchHit]
-    let countPresentation: MailSearchResultCountPresentation
+    /// "1 conversation", "20+ messages" (`MailSearchViewModel.resultCountLabel`).
+    let countLabel: String
     let isReplacing: Bool
     let hasMore: Bool
     let showsAccount: Bool
@@ -1433,29 +1878,58 @@ struct MailSearchResultList: View {
     let loadMore: (String) -> Void
     let open: (MailSearchHit) -> Void
     let submit: () -> Void
+    var isSearchingProvider: Bool = false
+    /// The query shown in the Ask Mail escalation card after results, when Ask Mail is available.
+    var query: String = ""
+    var askMail: (() -> Void)? = nil
+    /// Whether the search looked inside messages or older server mail (`MailSearchBodySearchNote`), as the last row.
+    var bodySearchNote: MailSearchBodySearchNote? = nil
+    var openSyncSettings: (([AccountID]) -> Void)? = nil
+    /// Quiet refinement chips above the results (`MailSearchRefinements`).
+    var refinements: [MailSearchRefinement] = []
+    var refine: (MailSearchRefinementApplication) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(countPresentation.label)
-                    .font(.headline)
+            // The filters first, directly under the search field: they stay put as results
+            // come and go, and read as the way to narrow what follows.
+            if !refinements.isEmpty {
+                MailSearchRefinementRow(refinements: refinements, apply: refine)
+                    .padding(.leading, Self.headerInset)
+                    .padding(.trailing, 14)
+                    .padding(.top, 6)
+                    .padding(.bottom, PlainpostTokens.Spacing.xxs)
+            }
+            HStack(spacing: PlainpostTokens.Spacing.s) {
+                Text(countLabel)
+                    #if os(macOS)
+                    // A quiet section label, as the mail list's date headers ("Today"): a count,
+                    // not a heading.
+                    .font(PlainpostTokens.Typography.footnote.weight(.medium))
+                    .foregroundStyle(MailListDateHeaderMetrics.color)
+                    #else
+                    .font(PlainpostTokens.Typography.sectionHeader)
+                    .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                    #endif
+                    .monospacedDigit()
+                    .accessibilityIdentifier("search.result-count")
                 if isReplacing {
                     ProgressView()
                         .controlSize(.small)
-                    Text("Updating results")
-                        .font(.caption)
-                        .foregroundStyle(MailDesign.secondaryText)
                         .accessibilityLabel("Updating search results. Previous results remain visible.")
                 }
                 Spacer()
-                #if os(macOS)
-                Text("Return opens selected email")
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-                #endif
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 12)
+            .padding(.leading, Self.headerInset)
+            .padding(.trailing, 14)
+            #if os(macOS)
+            // A steady height, whether or not the spinner shows.
+            .frame(height: 18)
+            .padding(.top, 10)
+            .padding(.bottom, PlainpostTokens.Spacing.xs)
+            #else
+            .frame(height: 28)
+            #endif
 
             List(selection: $selection) {
                 ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
@@ -1469,7 +1943,8 @@ struct MailSearchResultList: View {
                         loadedCount: results.count
                     )
                     .tag(result.id)
-                    .listRowInsets(EdgeInsets(top: 3, leading: 18, bottom: 3, trailing: 18))
+                    .accessibilityIdentifier("search.result.\(result.id)")
+                    .listRowInsets(Self.rowInsets)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                     .onTapGesture(count: Self.openTapCount) { open(result) }
@@ -1479,30 +1954,81 @@ struct MailSearchResultList: View {
                     .onAppear { loadMore(result.id) }
                 }
 
-                if hasMore || countPresentation.showsLoadingFooter {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Loading more results")
-                            .font(.caption)
-                            .foregroundStyle(MailDesign.secondaryText)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                if hasMore {
+                    LoadingRow(isSearchingProvider ? PlainpostSyncCopy.searchingMoreMessages : "Loading more results")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, PlainpostTokens.Spacing.m)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .selectionDisabled()
+                        .accessibilityIdentifier(isSearchingProvider ? "search.searching-older" : "search.loading-more")
+                        .onAppear {
+                            if let last = results.last { loadMore(last.id) }
+                        }
+                }
+
+                if let askMail, MailSearchAskMailCard.title(for: query) != nil {
+                    MailSearchAskMailCard(query: query, action: askMail)
+                        #if os(macOS)
+                        // Inside AppKit's `.plain` List cell (which already applies `MacMailRowNativePainter.rowInset`),
+                        // align with `MailSearchResultRow`'s sender column and trailing content edge.
+                        .padding(.leading, MailListDateHeaderMetrics.leadingInset)
+                        .padding(.trailing, MailboxListMetrics.horizontalPadding)
+                        .padding(.top, PlainpostTokens.Spacing.m)
+                        .frame(maxWidth: MailboxListMetrics.maxRowWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        #else
+                        .padding(.horizontal, 16)
+                        .padding(.top, PlainpostTokens.Spacing.l)
+                        #endif
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .selectionDisabled()
+                }
+
+                if let bodySearchNote {
+                    MailSearchFooterNoteView(
+                        note: bodySearchNote,
+                        openSyncSettings: openSyncSettings,
+                        centered: true
+                    )
+                    .padding(.vertical, 10)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
-                    .onAppear {
-                        if let last = results.last { loadMore(last.id) }
-                    }
+                    .selectionDisabled()
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .accessibilityIdentifier("search.results")
+            #if os(macOS)
+            // The row's accent fill and bar are the selection, as in the mail list.
+            .hidesNativeSelectionHighlight()
+            #endif
             .onKeyPress(.return) {
                 submit()
                 return .handled
             }
         }
+    }
+
+    /// The count line starts where the rows' senders do, as the mail list's date headers
+    /// ("Today") do: the list row's inset, then the row's read-dot gutter.
+    static var headerInset: CGFloat {
+        #if os(iOS)
+        16
+        #else
+        MacMailRowNativePainter.rowInset + MailListDateHeaderMetrics.leadingInset
+        #endif
+    }
+
+    private static var rowInsets: EdgeInsets {
+        #if os(iOS)
+        EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 12)
+        #else
+        EdgeInsets()
+        #endif
     }
 
     private static var openTapCount: Int {
@@ -1514,6 +2040,9 @@ struct MailSearchResultList: View {
     }
 }
 
+/// One hit in the mail list's row grammar (`MailboxListMetrics.wide`): unread dot, sender
+/// column (no avatar on the Mac), subject then the marked snippet on one line, and a trailing
+/// cluster.
 private struct MailSearchResultRow: View {
     let result: MailSearchHit
     let showsAccount: Bool
@@ -1523,24 +2052,59 @@ private struct MailSearchResultRow: View {
     let position: Int
     let loadedCount: Int
 
+    private var metrics: MailboxListMetrics { .wide }
+
     var body: some View {
-        Group {
-            switch result {
-            case .conversation(let conversation):
-                conversationRow(conversation)
-            case .message(let message):
-                messageRow(message)
+        let row = MailSearchResultRowPresentation.make(result)
+        HStack(spacing: Self.spacing) {
+            leadingIdentity(row)
+            // The sender and the thread's count after it, as the inbox row sets them.
+            MailRowSenderLabel(name: row.senderName, count: row.threadCount, isUnread: row.isUnread)
+                .frame(width: MailSearchResultRowPresentation.senderColumnWidth, alignment: .leading)
+            #if os(macOS)
+            // The gap as a view of its own: a trailing padding on the sender came out as none in
+            // the search list's rows.
+            Color.clear
+                .frame(width: MailboxListMetrics.senderSubjectGap, height: 1)
+                .accessibilityHidden(true)
+            #endif
+            MailSearchHighlightedLine(
+                subject: row.subject, snippet: row.snippet,
+                subjectWeight: row.isUnread ? MailboxRowLines.unreadSubjectWeight : MailboxRowLines.readSubjectWeight,
+                subjectColor: MailboxRowStyle.subjectColor(unread: row.isUnread),
+                snippetColor: MailboxRowStyle.previewColor(unread: row.isUnread)
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+            // The snippet runs to 8 pt before the clip or the star's lane, as a list row's preview does.
+            .padding(.trailing, MailboxListMetrics.chipSlotGap)
+            #endif
+            trailing(row)
+        }
+        .padding(.leading, MailboxListMetrics.leadingPadding)
+        .padding(.trailing, MailboxListMetrics.horizontalPadding)
+        .frame(height: metrics.fixedRowHeight)
+        #if os(macOS)
+        // The inbox row's neutral selection under the accent bar, and its quieter hover.
+        .listRowChrome(selected: selected)
+        #else
+        .background {
+            if selected { PlainpostTokens.Palette.selectionFill }
+        }
+        .overlay(alignment: .leading) {
+            if selected {
+                PlainpostTokens.Palette.selectionBar
+                    .frame(width: PlainpostTokens.Shell.selectionBarWidth)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 11)
+        #endif
+        #if os(macOS)
+        // Capped as the inbox's rows are (`MailboxListMetrics.maxRowWidth`), so the time sits
+        // near the text; at wide widths the context column beside search ends them first.
+        .frame(maxWidth: MailboxListMetrics.maxRowWidth, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? MailDesign.selectionSoft : Color.clear, in: RoundedRectangle(cornerRadius: MailDesign.Radius.row))
-        .overlay {
-            RoundedRectangle(cornerRadius: MailDesign.Radius.row)
-                .stroke(selected ? MailDesign.strokeStrong : MailDesign.stroke.opacity(0.42))
-        }
-        .contentShape(RoundedRectangle(cornerRadius: MailDesign.Radius.row))
+        #endif
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibility.label)
         .accessibilityValue(accessibility.value)
@@ -1550,141 +2114,68 @@ private struct MailSearchResultRow: View {
         .accessibilityHint("Result \(position) of \(loadedCount) loaded. Return opens this email.")
         #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(showsAccount ? accountDisplayName : "")
     }
 
-    private func conversationRow(_ hit: MailConversationSearchHit) -> some View {
-        // The best match's sender, as the iPhone list uses (MobileSearchScreen); `participants`
-        // is sorted and mixes in recipients, so it is only the fallback for conversations that
-        // don't carry the sender. Ledger Task 19.
-        let avatarAddress = hit.bestMatchSender?.rawValue ?? hit.participants.first ?? "Conversation"
-        let avatarName = hit.bestMatchSenderDisplayName ?? hit.participants.first
-        return HStack(spacing: 14) {
-            unreadIndicator(hit.unreadMessageCount > 0)
-            MailSenderAvatar(
-                sender: avatarAddress,
-                displayName: avatarName,
-                size: 40
-            )
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Text(hit.participants.isEmpty ? "Conversation" : hit.participants.joined(separator: ", "))
-                        .font(.callout.weight(hit.unreadMessageCount > 0 ? .semibold : .medium))
-                        .lineLimit(1)
-                    accountBadge
-                    Spacer(minLength: 12)
-                    dateLabel(hit.latestActivity)
-                }
-                Text(hit.subject.isEmpty ? "(No subject)" : hit.subject)
-                    .font(.callout.weight(hit.unreadMessageCount > 0 ? .semibold : .regular))
-                    .lineLimit(1)
-                MailSearchHighlightedText(snippet: hit.snippet)
-                    .font(.callout)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .lineLimit(2)
-                HStack(spacing: 8) {
-                    MailSearchMetadataBadge(
-                        label: "\(hit.matchingMessageCount) \(hit.matchingMessageCount == 1 ? "match" : "matches")",
-                        systemImage: "magnifyingglass"
-                    )
-                    MailSearchMetadataBadge(
-                        label: "\(hit.totalMessageCount) \(hit.totalMessageCount == 1 ? "message" : "messages")",
-                        systemImage: "bubble.left.and.bubble.right"
-                    )
-                    if hit.unreadMessageCount > 0 {
-                        MailSearchMetadataBadge(label: "\(hit.unreadMessageCount) unread", systemImage: "envelope.badge")
-                    }
-                    attachmentBadges(attachments: hit.hasAttachments, documents: hit.hasDocuments)
-                }
-            }
-        }
-    }
+    /// Between the row's parts; on the Mac the dot's gutter and the sender column carry their
+    /// own space, as in the mail list.
+    #if os(macOS)
+    private static let spacing: CGFloat = 0
+    #else
+    private static let spacing: CGFloat = MailboxListMetrics.contentSpacing
+    #endif
 
-    private func messageRow(_ hit: MailMessageSearchHit) -> some View {
-        HStack(spacing: 14) {
-            unreadIndicator(hit.isUnread)
-            MailSenderAvatar(
-                sender: hit.sender.rawValue,
-                displayName: hit.senderDisplayName,
-                size: 40
-            )
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Text(messageSenderName(hit))
-                        .font(.callout.weight(hit.isUnread ? .semibold : .medium))
-                        .lineLimit(1)
-                    if !hit.recipients.isEmpty {
-                        Text("to \(hit.recipients.map(\.rawValue).joined(separator: ", "))")
-                            .font(.caption)
-                            .foregroundStyle(MailDesign.secondaryText)
-                            .lineLimit(1)
-                    }
-                    accountBadge
-                    Spacer(minLength: 12)
-                    dateLabel(hit.sentAt)
-                }
-                Text(hit.subject.isEmpty ? "(No subject)" : hit.subject)
-                    .font(.callout.weight(hit.isUnread ? .semibold : .regular))
-                    .lineLimit(1)
-                MailSearchHighlightedText(snippet: hit.snippet)
-                    .font(.callout)
-                    .foregroundStyle(MailDesign.secondaryText)
-                    .lineLimit(2)
-                HStack(spacing: 8) {
-                    MailSearchMetadataBadge(label: hit.isUnread ? "Unread" : "Read", systemImage: hit.isUnread ? "envelope.badge" : "envelope.open")
-                    if hit.isFlagged {
-                        MailSearchMetadataBadge(label: "Flagged", systemImage: "flag.fill")
-                    }
-                    if hit.isDelegated {
-                        MailSearchMetadataBadge(label: "Delegated", systemImage: "arrow.right.circle")
-                    }
-                    attachmentBadges(attachments: hit.hasAttachments, documents: hit.hasDocuments)
-                }
-            }
-        }
-    }
-
-    private func unreadIndicator(_ unread: Bool) -> some View {
-        Circle()
-            .fill(unread ? MailDesign.unread : Color.clear)
-            .frame(width: 7, height: 7)
-            .overlay(Circle().stroke(unread ? Color.clear : MailDesign.strokeStrong))
+    /// The read dot's gutter, as the mail list's row draws it; no avatar.
+    @ViewBuilder
+    private func leadingIdentity(_ row: MailSearchResultRowPresentation) -> some View {
+        #if os(macOS)
+        MailboxUnreadDot(isUnread: row.isUnread)
+        Color.clear
+            .frame(width: MailboxListMetrics.unreadGutterSpacing, height: 1)
             .accessibilityHidden(true)
+        #else
+        Circle()
+            .fill(row.isUnread ? PlainpostTokens.Palette.accent : Color.clear)
+            .frame(width: MailboxListMetrics.unreadDotDiameter, height: MailboxListMetrics.unreadDotDiameter)
+            .accessibilityHidden(true)
+        #endif
     }
 
-    @ViewBuilder
-    private var accountBadge: some View {
-        if showsAccount {
-            Text(accountDisplayName)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(selected ? MailDesign.primaryText : MailDesign.accentBlue)
-                .padding(.horizontal, 6)
-                .frame(height: 18)
-                .background(MailDesign.selectionSoft, in: Capsule())
+    /// The attachment's clip, then the mail list's lanes: the star's lane and the time's, so a
+    /// result's star and time sit where an inbox row's do (its count is beside the sender). The
+    /// account is in the row's tooltip and accessibility label, not a dot (it read as a second,
+    /// pink unread mark).
+    private func trailing(_ row: MailSearchResultRowPresentation) -> some View {
+        #if os(macOS)
+        // The clip where an inbox row's chips end (only when there is one), then the lanes: a
+        // result's star and time sit where an inbox row's do, and its snippet runs on to them.
+        HStack(spacing: MailboxListMetrics.chipSlotGap) {
+            if row.hasAttachments {
+                Image(systemName: "paperclip")
+                    .font(PlainpostTokens.Typography.glyph(PlainpostTokens.Metrics.Glyph.xs))
+                    .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
+            MailboxRowStateLanes(isFlagged: row.isFlagged, dateLabel: row.dateLabel)
+                .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                .lineLimit(1)
         }
-    }
-
-    @ViewBuilder
-    private func dateLabel(_ date: Date?) -> some View {
-        if let date {
-            Text(date, format: .dateTime.day().month(.abbreviated).year())
-                .font(.caption)
-                .foregroundStyle(MailDesign.secondaryText)
+        .fixedSize()
+        #else
+        HStack(spacing: MailboxRowStyle.clusterSpacing) {
+            if row.hasAttachments {
+                Image(systemName: "paperclip")
+                    .font(PlainpostTokens.Typography.glyph(PlainpostTokens.Metrics.Glyph.xs))
+                    .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                    .accessibilityHidden(true)
+            }
+            MailboxRowStateLanes(isFlagged: row.isFlagged, dateLabel: row.dateLabel)
+                .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                .lineLimit(1)
         }
-    }
-
-    @ViewBuilder
-    private func attachmentBadges(attachments: Bool, documents: Bool) -> some View {
-        if attachments {
-            MailSearchMetadataBadge(label: "Attachment", systemImage: "paperclip")
-        }
-        if documents {
-            MailSearchMetadataBadge(label: "Document", systemImage: "doc.text")
-        }
-    }
-
-    private func messageSenderName(_ hit: MailMessageSearchHit) -> String {
-        let value = hit.senderDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value?.isEmpty == false ? value! : hit.sender.rawValue
+        .fixedSize()
+        #endif
     }
 
     private var accessibility: MailSearchResultAccessibility {
@@ -1711,78 +2202,74 @@ private struct MailSearchResultRow: View {
     }
 }
 
-private struct MailSearchHighlightedText: View {
-    let snippet: MailSearchSnippet
+/// Subject (primary) then snippet (secondary) as one truncating line; each match sits on a
+/// tinted background, not just bold.
+private struct MailSearchHighlightedLine: View {
+    let subject: [MailSearchTextRun]
+    let snippet: [MailSearchTextRun]
+    let subjectWeight: Font.Weight
+    var subjectColor: Color = PlainpostTokens.Palette.primaryText
+    var snippetColor: Color = PlainpostTokens.Palette.secondaryText
 
     var body: some View {
-        Text(attributedText)
-            .accessibilityLabel(snippet.text)
+        line
+            .font(PlainpostTokens.Typography.body)
+            .lineLimit(1)
+            .textRenderer(MailSearchMatchRenderer(fill: MailSearchMatchRenderer.matchFill))
+            .accessibilityLabel(plainText)
     }
 
-    private var attributedText: AttributedString {
-        MailSearchPresentation.highlightedRuns(for: snippet).reduce(into: AttributedString()) {
-            value, run in
-            var segment = AttributedString(run.text)
-            if run.isHighlighted {
-                segment.inlinePresentationIntent = .stronglyEmphasized
+    private var plainText: String {
+        (subject + snippet).map(\.text).joined()
+    }
+
+    private var line: Text {
+        let subjectText = MailSearchMatchRenderer.text(subject, weight: subjectWeight, color: subjectColor)
+        if snippet.isEmpty { return subjectText }
+        let snippetText = MailSearchMatchRenderer.text(snippet, weight: .regular, color: snippetColor)
+        return Text("\(subjectText)\(Text(verbatim: "  "))\(snippetText)")
+    }
+}
+
+/// Marks a search match in a line of text, for `MailSearchMatchRenderer`.
+struct MailSearchMatchAttribute: TextAttribute {}
+
+/// Draws each marked match on a soft rounded mark (3 pt corners, 2 pt of padding each side),
+/// under the text.
+struct MailSearchMatchRenderer: TextRenderer {
+    /// A warm amber mark (25%) under primary semibold text: the eye finds it at once, and it
+    /// never reads as the blue of a selection, nor disappears on the selected row's fill.
+    static let matchFill = PlainpostTokens.Palette.dynamic(
+        light: 0xF5B400, dark: 0xFACC15, lightAlpha: 0.32, darkAlpha: 0.25
+    )
+
+    let fill: Color
+
+    /// `runs` as one `Text`, each match semibold in the primary colour and marked for this renderer.
+    static func text(_ runs: [MailSearchTextRun], weight: Font.Weight = .regular, color: Color) -> Text {
+        runs.reduce(Text(verbatim: "")) { value, run in
+            let segment = Text(verbatim: run.text)
+                .fontWeight(run.isHighlighted ? .semibold : weight)
+                .foregroundStyle(run.isHighlighted ? PlainpostTokens.Palette.primaryText : color)
+            return Text("\(value)\(run.isHighlighted ? segment.customAttribute(MailSearchMatchAttribute()) : segment)")
+        }
+    }
+    static let cornerRadius: CGFloat = PlainpostTokens.Radius.tag
+    /// How far the mark reaches past the match's glyphs on each side: into the word space
+    /// beside it, so the match isn't cut hard at its first and last letter.
+    static let horizontalOutset: CGFloat = 2
+
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout {
+            for run in line where run[MailSearchMatchAttribute.self] != nil {
+                let rect = run.typographicBounds.rect.insetBy(dx: -Self.horizontalOutset, dy: 0)
+                context.fill(
+                    RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous).path(in: rect),
+                    with: .color(fill)
+                )
             }
-            value.append(segment)
+            context.draw(line)
         }
     }
 }
 
-private struct MailSearchMetadataBadge: View {
-    let label: String
-    let systemImage: String
-
-    var body: some View {
-        Label(label, systemImage: systemImage)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(MailDesign.secondaryText)
-            .labelStyle(.titleAndIcon)
-    }
-}
-
-struct MailSearchInlineError: View {
-    let message: String
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            Text("Check your search")
-                .font(.title3.weight(.semibold))
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(MailDesign.secondaryText)
-                .multilineTextAlignment(.center)
-        }
-        .padding(22)
-        .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: MailDesign.Radius.panel))
-        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.panel).stroke(MailDesign.stroke))
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct MailSearchPageError: View {
-    let retry: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            Text("More results couldn’t be loaded.")
-                .font(.callout)
-            Spacer()
-            Button("Retry", action: retry)
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 46)
-        .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.control).stroke(MailDesign.stroke))
-        .accessibilityElement(children: .contain)
-    }
-}

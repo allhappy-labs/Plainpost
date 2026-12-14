@@ -1,0 +1,429 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The router's send paths (Spec A phase 6, P6-r2): SendMailIntent, JournalArchiveBatch, DispatchArchiveBatch, ApprovedSendRoute and SubmitScheduledJobOperation. These pin the refusals a fresh core gives: the role, submit only, the bounds and hash checks, not_found, and the scheduled-job body check (node_failure pathNotAllowed before the host is asked). A seeded store's sends, batches and approvals are core/nodeclient/router's scenarios and core/ffi's submit_intents_send_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "send-mail-intent-reader-forbidden",
+      "doc": "The router runs on the writer core: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendMailIntent",
+            "draftID": "drf-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "send-mail-intent-call-unsupported",
+      "doc": "A send may reach the Node or the provider: SendMailIntent is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendMailIntent",
+            "draftID": "drf-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "send-mail-intent-unknown-draft",
+      "doc": "No draft has the ID: not_found, and nothing is journaled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendMailIntent",
+            "draftID": "drf-missing"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "send-mail-intent-empty-draft-id",
+      "doc": "draftID is 1…256 characters (the schema bound).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendMailIntent",
+            "draftID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-mail-intent-bad-hash",
+      "doc": "approvedContentHash is a SHA-256 in lower-case hex.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendMailIntent",
+            "draftID": "drf-1",
+            "approvedContentHash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "journal-archive-batch-reader-forbidden",
+      "doc": "The archive batch is the writer's.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "JournalArchiveBatch",
+            "messageIDs": [
+              "msg-1"
+            ],
+            "archiveMailbox": "Archive"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "journal-archive-batch-call-unsupported",
+      "doc": "JournalArchiveBatch is submit only, as every router request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "JournalArchiveBatch",
+            "messageIDs": [
+              "msg-1"
+            ],
+            "archiveMailbox": "Archive"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "journal-archive-batch-empty",
+      "doc": "messageIDs has at least one ID (the schema bound).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "JournalArchiveBatch",
+            "messageIDs": [],
+            "archiveMailbox": "Archive"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "journal-archive-batch-empty-folder",
+      "doc": "archiveMailbox is 1…1024 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "JournalArchiveBatch",
+            "messageIDs": [
+              "msg-1"
+            ],
+            "archiveMailbox": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "journal-archive-batch-unknown-message",
+      "doc": "No message has an ID: not_found, and nothing is journaled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "JournalArchiveBatch",
+            "messageIDs": [
+              "msg-missing"
+            ],
+            "archiveMailbox": "Archive"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "dispatch-archive-batch-reader-forbidden",
+      "doc": "Dispatching is the writer's.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DispatchArchiveBatch",
+            "operationIDs": [
+              "00000000-0000-4000-8000-000000000001"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "dispatch-archive-batch-empty",
+      "doc": "operationIDs has at least one ID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DispatchArchiveBatch",
+            "operationIDs": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "approved-send-route-reader-forbidden",
+      "doc": "Approved delivery is the writer's (the Mac service's).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ApprovedSendRoute",
+            "sendRequestID": "srq_drf-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "approved-send-route-call-unsupported",
+      "doc": "ApprovedSendRoute is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApprovedSendRoute",
+            "sendRequestID": "srq_drf-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "approved-send-route-unknown-request",
+      "doc": "No send request has the ID: not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ApprovedSendRoute",
+            "sendRequestID": "srq_missing"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "approved-send-route-bad-hash",
+      "doc": "approvedContentHash is a SHA-256 in lower-case hex.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ApprovedSendRoute",
+            "sendRequestID": "srq_drf-1",
+            "approvedContentHash": "xyz"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "submit-scheduled-job-operation-reader-forbidden",
+      "doc": "The Node lane runs in the writer core.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SubmitScheduledJobOperation",
+            "nodeAccountID": "node-acc",
+            "body": "e30="
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "submit-scheduled-job-operation-call-unsupported",
+      "doc": "A scheduled-job operation waits on the host and the Node: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SubmitScheduledJobOperation",
+            "nodeAccountID": "node-acc",
+            "body": "e30="
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "submit-scheduled-job-operation-bad-base64",
+      "doc": "body is standard base64.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SubmitScheduledJobOperation",
+            "nodeAccountID": "node-acc",
+            "body": "not base64!"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "submit-scheduled-job-operation-not-a-scheduler-operation",
+      "doc": "Only schedule_job, update_scheduled_job and cancel_scheduled_job decode (the broker's pathNotAllowed): a mail write can't come this way, and nothing is asked of the host.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SubmitScheduledJobOperation",
+            "nodeAccountID": "node-acc",
+            "body": "eyJpZGVtcG90ZW5jeUtleSI6ImsxIiwiam9iSUQiOiJqMSIsImtpbmQiOiJwbGFpbnBvc3QuYXBwLnNjaGVkdWxlZC1qb2Itb3BlcmF0aW9uLnYxIiwibG9naWNhbE1haWxib3hJRCI6IngiLCJvcGVyYXRpb24iOiJhcmNoaXZlIn0="
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "node_failure"
+      }
+    }
+  ]
+}

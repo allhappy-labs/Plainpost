@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import PlainpostNodeMailMode
 import PlainpostServiceIPC
 import PlainpostServiceRuntime
 
@@ -27,21 +26,16 @@ struct PlainpostServiceExecutable {
             )
             listener.delegate = composition.listener
             listener.resume()
-            // Node mail mode (mirror, router session provider, reachability
-            // supervisor) runs for the service's lifetime, app or no app.
-            let nodeMailMirror = composition.nodeMailMirror
-            let nodeReachability = composition.nodeReachability
-            let mailIntentRouter = composition.mailIntentRouter
+            // The core's Node client (mirror, intent router, reachability supervisor, switcher) runs for the
+            // service's lifetime, app or no app: started once the listener answers, for this Mac's Node-account
+            // membership (none on a Direct Mac), with the vault state the operations already gave it.
+            let nodeClient = composition.nodeClient
+            let operations = composition.operations
             Task {
-                await PlainpostServiceComposition.startNodeMailMode(
-                    router: mailIntentRouter, mirror: nodeMailMirror, reachability: nodeReachability
-                )
+                await operations.setNodeClient(nodeClient)
+                await nodeClient?.start()
             }
-            let shutdownSignals = makeShutdownSignals(
-                lifecycle: composition.lifecycle,
-                nodeMailMirror: nodeMailMirror,
-                nodeReachability: nodeReachability
-            )
+            let shutdownSignals = makeShutdownSignals(lifecycle: composition.lifecycle, nodeClient: nodeClient)
             withExtendedLifetime(
                 (composition, listener, shutdownSignals)
             ) {
@@ -83,8 +77,7 @@ struct PlainpostServiceExecutable {
 
     private static func makeShutdownSignals(
         lifecycle: PlainpostServiceLifecycleCoordinator,
-        nodeMailMirror: NodeMailMirrorLoop?,
-        nodeReachability: NodeReachabilitySupervisor?
+        nodeClient: ServiceNodeClient?
     ) -> [DispatchSourceSignal] {
         [SIGTERM, SIGINT].map { signalNumber in
             Darwin.signal(signalNumber, SIG_IGN)
@@ -94,9 +87,7 @@ struct PlainpostServiceExecutable {
             )
             source.setEventHandler {
                 Task {
-                    await PlainpostServiceComposition.stopNodeMailMode(
-                        mirror: nodeMailMirror, reachability: nodeReachability
-                    )
+                    await nodeClient?.stop()
                     await lifecycle.shutdown()
                     exit(EXIT_SUCCESS)
                 }

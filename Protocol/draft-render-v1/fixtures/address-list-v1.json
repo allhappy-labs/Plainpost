@@ -1,0 +1,189 @@
+{
+  "kind": "draft-render-v1.vectors",
+  "schemaVersion": 1,
+  "description": "MailboxHeaderFormat.addressListLines: a To or Cc header's lines (joined with CRLF in the message). Captured from Swift; readers: Tests/PlainpostCoreTests/DraftRenderVectorTests.swift, Services/PlainpostGo/core/mail/compose/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "unnamed-long",
+      "doc": "Unnamed lists stay on one line.",
+      "input": {
+        "header": "To",
+        "mailboxes": [
+          {
+            "address": "someone.with.a.long.address0@example.test"
+          },
+          {
+            "address": "someone.with.a.long.address1@example.test"
+          },
+          {
+            "address": "someone.with.a.long.address2@example.test"
+          },
+          {
+            "address": "someone.with.a.long.address3@example.test"
+          },
+          {
+            "address": "someone.with.a.long.address4@example.test"
+          }
+        ]
+      },
+      "expect": {
+        "lines": [
+          "To: someone.with.a.long.address0@example.test, someone.with.a.long.address1@example.test, someone.with.a.long.address2@example.test, someone.with.a.long.address3@example.test, someone.with.a.long.address4@example.test"
+        ]
+      }
+    },
+    {
+      "id": "named-short",
+      "doc": "A short named list is one line.",
+      "input": {
+        "header": "To",
+        "mailboxes": [
+          {
+            "address": "a@x.test",
+            "name": "A"
+          },
+          {
+            "address": "b@x.test"
+          }
+        ]
+      },
+      "expect": {
+        "lines": [
+          "To: A <a@x.test>, b@x.test"
+        ]
+      }
+    },
+    {
+      "id": "named-fold",
+      "doc": "A named list folds between mailboxes.",
+      "input": {
+        "header": "To",
+        "mailboxes": [
+          {
+            "address": "anna@example.test",
+            "name": "Anna Berg"
+          },
+          {
+            "address": "ben@example.test",
+            "name": "Ben Carter"
+          },
+          {
+            "address": "cleo@example.test",
+            "name": "Cleo Dubois"
+          }
+        ]
+      },
+      "expect": {
+        "lines": [
+          "To: Anna Berg <anna@example.test>, Ben Carter <ben@example.test>, Cleo Dubois",
+          " <cleo@example.test>"
+        ]
+      }
+    },
+    {
+      "id": "encoded-words-fold",
+      "doc": "Encoded words of one name fold among themselves.",
+      "input": {
+        "header": "Cc",
+        "mailboxes": [
+          {
+            "address": "anna@example.test",
+            "name": "ÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄÄ"
+          },
+          {
+            "address": "ben@example.test",
+            "name": "Bö"
+          }
+        ]
+      },
+      "expect": {
+        "lines": [
+          "Cc: =?UTF-8?B?w4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4TDhMOEw4Q=?=",
+          " =?UTF-8?B?w4TDhMOEw4TDhMOEw4TDhA==?= <anna@example.test>, =?UTF-8?B?QsO2?=",
+          " <ben@example.test>"
+        ]
+      }
+    },
+    {
+      "id": "long-address-alone",
+      "doc": "An entry longer than 78 stays whole on its line.",
+      "input": {
+        "header": "To",
+        "mailboxes": [
+          {
+            "address": "x@x.test",
+            "name": "X"
+          },
+          {
+            "address": "a-really-long-local-part-that-goes-on-and-on-and-on-forever@a-long-domain.example.test"
+          }
+        ]
+      },
+      "expect": {
+        "lines": [
+          "To: X <x@x.test>,",
+          " a-really-long-local-part-that-goes-on-and-on-and-on-forever@a-long-domain.example.test"
+        ]
+      }
+    },
+    {
+      "id": "quoted-name-spaces-fold",
+      "doc": "A quoted name can fold at its inner spaces.",
+      "input": {
+        "header": "To",
+        "mailboxes": [
+          {
+            "address": "anna@example.test",
+            "name": "Berg, Anna Maria Theresa Katharina"
+          },
+          {
+            "address": "ben@example.test",
+            "name": "Carter, Ben Alexander Maximilian"
+          }
+        ]
+      },
+      "expect": {
+        "lines": [
+          "To: \"Berg, Anna Maria Theresa Katharina\" <anna@example.test>, \"Carter, Ben",
+          " Alexander Maximilian\" <ben@example.test>"
+        ]
+      }
+    },
+    {
+      "id": "names-dropped-unnamed",
+      "doc": "Names equal to the address make the list unnamed again.",
+      "input": {
+        "header": "To",
+        "mailboxes": [
+          {
+            "address": "a@x.test",
+            "name": "a@x.test"
+          },
+          {
+            "address": "b@x.test",
+            "name": " "
+          }
+        ]
+      },
+      "expect": {
+        "lines": [
+          "To: a@x.test, b@x.test"
+        ]
+      }
+    },
+    {
+      "id": "no-mailboxes",
+      "doc": "No mailboxes.",
+      "input": {
+        "header": "To",
+        "mailboxes": []
+      },
+      "expect": {
+        "lines": [
+          "To: "
+        ]
+      }
+    }
+  ]
+}

@@ -7,41 +7,6 @@ import PlainpostNodeTransport
 
 @MainActor
 final class SyncNodeBootstrapImportViewModelTests: XCTestCase {
-    func testServerOriginEditPreservesProtectedNodeIdentityAndAdvancesGeneration() throws {
-        let store = InMemoryBootstrapProfileStore()
-        let access = BootstrapFileAccessRecorder(document: canonicalBootstrapProfile())
-        let model = SyncNodeBootstrapImportViewModel(store: store, fileAccess: access.adapter)
-        model.importFile(at: URL(fileURLWithPath: "/protected/setup.plainpostserver"))
-        let original = try XCTUnwrap(try model.loadProfile())
-
-        let result = model.replaceServerOrigin("https://replacement.tail1234.ts.net:19443")
-
-        XCTAssertEqual(
-            result,
-            .saved(
-                origin: "https://replacement.tail1234.ts.net:19443",
-                nodeFingerprint: "11:11:11:11:11:11"
-            )
-        )
-        let replacement = try XCTUnwrap(try model.loadProfile())
-        XCTAssertEqual(replacement.canonicalOrigin.url.absoluteString, "https://replacement.tail1234.ts.net:19443")
-        XCTAssertEqual(replacement.nodeDeviceID, original.nodeDeviceID)
-        XCTAssertEqual(replacement.signingKeyDigest, original.signingKeyDigest)
-        XCTAssertEqual(replacement.capabilityID, original.capabilityID)
-        XCTAssertEqual(model.profileGeneration, 2)
-    }
-
-    func testServerOriginEditRejectsInvalidAddressWithoutChangingProfile() throws {
-        let store = InMemoryBootstrapProfileStore()
-        let access = BootstrapFileAccessRecorder(document: canonicalBootstrapProfile())
-        let model = SyncNodeBootstrapImportViewModel(store: store, fileAccess: access.adapter)
-        model.importFile(at: URL(fileURLWithPath: "/protected/setup.plainpostserver"))
-        let original = try XCTUnwrap(try model.loadProfile())
-
-        XCTAssertEqual(model.replaceServerOrigin("http://replacement.example"), .invalidAddress)
-        XCTAssertEqual(try model.loadProfile(), original)
-        XCTAssertEqual(model.profileGeneration, 1)
-    }
 
     func testImportsLocalProfileThroughSecurityScopeWithBoundedReadAndRedactedPresentation() throws {
         let store = InMemoryBootstrapProfileStore()
@@ -63,25 +28,9 @@ final class SyncNodeBootstrapImportViewModelTests: XCTestCase {
         let presentation = String(describing: model.presentation)
         XCTAssertFalse(presentation.contains("paWlpaWl"))
         XCTAssertFalse(presentation.contains("11111111-1111-4111-8111-111111111111"))
-        XCTAssertEqual(model.profileGeneration, 1)
     }
 
-    func testFileImporterAndOpenURLUseTheSameImportPath() throws {
-        let store = InMemoryBootstrapProfileStore()
-        let access = BootstrapFileAccessRecorder(document: canonicalBootstrapProfile())
-        let model = SyncNodeBootstrapImportViewModel(store: store, fileAccess: access.adapter)
-        let first = URL(fileURLWithPath: "/protected/first.plainpostserver")
-        let second = URL(fileURLWithPath: "/protected/second.plainpostserver")
-
-        model.handleFileImporter(.success([first]))
-        model.importFile(at: second)
-
-        XCTAssertEqual(access.startedURLs, [first, second])
-        XCTAssertEqual(store.importedProfiles.count, 2)
-        XCTAssertEqual(model.profileGeneration, 1, "an exact duplicate does not invalidate an enrollment generation")
-    }
-
-    func testRejectsRemoteCustomWrongExtensionAndMultipleFileURLsWithoutReading() {
+    func testRejectsRemoteCustomAndWrongExtensionURLsWithoutReading() {
         let store = InMemoryBootstrapProfileStore()
         let access = BootstrapFileAccessRecorder(document: canonicalBootstrapProfile())
         let model = SyncNodeBootstrapImportViewModel(store: store, fileAccess: access.adapter)
@@ -95,11 +44,6 @@ final class SyncNodeBootstrapImportViewModelTests: XCTestCase {
             model.importFile(at: url)
             XCTAssertEqual(model.presentation, .failure(message: SyncNodeBootstrapImportViewModel.failureMessage))
         }
-        model.handleFileImporter(.success([
-            URL(fileURLWithPath: "/protected/one.plainpostserver"),
-            URL(fileURLWithPath: "/protected/two.plainpostserver"),
-        ]))
-
         XCTAssertTrue(access.startedURLs.isEmpty)
         XCTAssertTrue(store.importedProfiles.isEmpty)
     }
@@ -118,8 +62,6 @@ final class SyncNodeBootstrapImportViewModelTests: XCTestCase {
 
             XCTAssertEqual(model.presentation, .failure(message: SyncNodeBootstrapImportViewModel.failureMessage))
             XCTAssertFalse(String(describing: model.presentation).contains(privateError))
-            model.presentFileImporter()
-            XCTAssertTrue(model.isFileImporterPresented)
         }
     }
 
@@ -147,24 +89,7 @@ final class SyncNodeBootstrapImportViewModelTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: oversized).count, SyncNodeBootstrapProfile.maximumDocumentBytes + 1)
     }
 
-    func testProfileIdentityChangeAdvancesGenerationButOldRetirementCannotClearNewImport() throws {
-        let store = InMemoryBootstrapProfileStore()
-        let firstAccess = BootstrapFileAccessRecorder(document: canonicalBootstrapProfile(capabilityByte: 0xA5))
-        let model = SyncNodeBootstrapImportViewModel(store: store, fileAccess: firstAccess.adapter)
-        model.importFile(at: URL(fileURLWithPath: "/protected/first.plainpostserver"))
-        let oldProfile = try XCTUnwrap(try model.loadProfile())
-        XCTAssertEqual(model.profileGeneration, 1)
-
-        let secondAccess = BootstrapFileAccessRecorder(document: canonicalBootstrapProfile(capabilityByte: 0xA6))
-        model.fileAccess = secondAccess.adapter
-        model.importFile(at: URL(fileURLWithPath: "/protected/second.plainpostserver"))
-        XCTAssertEqual(model.profileGeneration, 2)
-
-        try model.retireProfile(expectedCapabilityID: oldProfile.capabilityID)
-        XCTAssertNotNil(try model.loadProfile())
-    }
-
-    func testSameCapabilityIDDivergenceShowsSafeErrorWithoutChangingProfileOrGeneration() throws {
+    func testSameCapabilityIDDivergenceShowsSafeErrorWithoutChangingProfile() throws {
         let store = InMemoryBootstrapProfileStore()
         let firstAccess = BootstrapFileAccessRecorder(
             document: canonicalBootstrapProfile(capabilityByte: 0xA5)
@@ -172,7 +97,6 @@ final class SyncNodeBootstrapImportViewModelTests: XCTestCase {
         let model = SyncNodeBootstrapImportViewModel(store: store, fileAccess: firstAccess.adapter)
         model.importFile(at: URL(fileURLWithPath: "/protected/first.plainpostserver"))
         let original = try XCTUnwrap(try model.loadProfile())
-        XCTAssertEqual(model.profileGeneration, 1)
 
         let divergentAccess = BootstrapFileAccessRecorder(
             document: canonicalBootstrapProfile(
@@ -187,7 +111,6 @@ final class SyncNodeBootstrapImportViewModelTests: XCTestCase {
             model.presentation,
             .failure(message: SyncNodeBootstrapImportViewModel.failureMessage)
         )
-        XCTAssertEqual(model.profileGeneration, 1)
         XCTAssertEqual(try model.loadProfile(), original)
     }
 }
@@ -203,7 +126,7 @@ private func canonicalBootstrapProfile(
     let capability = Data(repeating: capabilityByte, count: 32).base64URLEncoded
     return Data(
         """
-        {"capability":"\(capability)","capabilityID":"\(capabilityID)","canonicalOrigin":"https://node.tail1234.ts.net:18443","kind":"sync-node.bootstrap-profile.v1","nodeDeviceID":"11111111-1111-4111-8111-111111111111","signingKeyDigest":"ERERERERERERERERERERERERERERERERERERERERERE"}
+        {"capability":"\(capability)","capabilityID":"\(capabilityID)","canonicalOrigin":"https://node.tail1234.ts.net:18443","kind":"sync-node.bootstrap-profile.v3","nodeDeviceID":"11111111-1111-4111-8111-111111111111","purpose":"genesis","signingKeyDigest":"ERERERERERERERERERERERERERERERERERERERERERE"}
 
         """.utf8
     )
@@ -264,21 +187,6 @@ private final class InMemoryBootstrapProfileStore: SyncNodeBootstrapProfileStori
             }
             self.profile = profile
             importedProfiles.append(profile)
-        }
-    }
-
-    func replaceOrigin(
-        _ origin: NodeEndpointURL,
-        expectedCapabilityID: Data
-    ) throws -> SyncNodeBootstrapProfile {
-        try lock.withLock {
-            guard let profile, profile.capabilityID == expectedCapabilityID else {
-                throw AccountRuntimeError.corruptSecret
-            }
-            let replacement = try profile.replacingOrigin(with: origin)
-            self.profile = replacement
-            importedProfiles.append(replacement)
-            return replacement
         }
     }
 

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="s" cx="486" cy="508" r="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#B8FBFF"/>
+      <stop offset="0.55" stop-color="#3FDDF0"/>
+      <stop offset="1" stop-color="#14A9D8"/>
+    </radialGradient>
+  </defs>
+  <circle cx="500" cy="525" r="52" fill="url(#s)"/>
+</svg>

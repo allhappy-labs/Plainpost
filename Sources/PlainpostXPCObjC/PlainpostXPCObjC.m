@@ -76,6 +76,12 @@ static BOOL PlainpostValidForegroundOperationKind(
         case PlainpostForegroundOperationKindUnflag:
         case PlainpostForegroundOperationKindMove:
         case PlainpostForegroundOperationKindReplaceGoogleAccountCredential:
+        case PlainpostForegroundOperationKindUploadNodeDraft:
+        case PlainpostForegroundOperationKindJournalArchiveBatch:
+        case PlainpostForegroundOperationKindDispatchArchiveBatch:
+        case PlainpostForegroundOperationKindMicrosoftAccountAdd:
+        case PlainpostForegroundOperationKindReplaceMicrosoftAccountCredential:
+        case PlainpostForegroundOperationKindSwitchGoogleAccountToAppPassword:
             return YES;
     }
     return NO;
@@ -264,308 +270,6 @@ static BOOL PlainpostValidStableIdentifier(NSString *value) {
     [coder encodeInteger:_schemaVersion forKey:@"schemaVersion"];
     [coder encodeInteger:_recoveredJobCount forKey:@"recoveredJobCount"];
     [coder encodeInteger:_processedJobCount forKey:@"processedJobCount"];
-}
-
-@end
-
-@implementation PlainpostSmartInboxBatchRequestDTO
-
-+ (BOOL)supportsSecureCoding {
-    return YES;
-}
-
-- (instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                             accountID:(NSString *)accountID
-                              category:(NSString *)category
-                                action:(NSString *)action
-                        archiveMailbox:(NSString *)archiveMailbox {
-    NSString *immutableAccountID = [accountID copy];
-    NSString *immutableCategory = [category copy];
-    NSString *immutableAction = [action copy];
-    NSString *immutableArchiveMailbox = [archiveMailbox copy];
-    NSUInteger payloadSize = 0;
-    if (!PlainpostValidSchemaVersion(schemaVersion) ||
-        !PlainpostValidStableIdentifier(immutableAccountID) ||
-        !PlainpostValidStableIdentifier(immutableCategory) ||
-        !PlainpostValidStableIdentifier(immutableAction) ||
-        !PlainpostValidStableIdentifier(immutableArchiveMailbox) ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableAccountID,
-            YES
-        ) ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableCategory,
-            YES
-        ) ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableAction,
-            YES
-        ) ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableArchiveMailbox,
-            YES
-        )) {
-        return nil;
-    }
-    self = [super init];
-    if (self) {
-        _schemaVersion = schemaVersion;
-        _accountID = immutableAccountID;
-        _category = immutableCategory;
-        _action = immutableAction;
-        _archiveMailbox = immutableArchiveMailbox;
-    }
-    return self;
-}
-
-- (instancetype)initWithCoder:(NSCoder *)coder {
-    if (![coder containsValueForKey:@"schemaVersion"]) {
-        return nil;
-    }
-    NSString *accountID = [coder decodeObjectOfClass:NSString.class
-                                              forKey:@"accountID"];
-    NSString *category = [coder decodeObjectOfClass:NSString.class
-                                             forKey:@"category"];
-    NSString *action = [coder decodeObjectOfClass:NSString.class
-                                           forKey:@"action"];
-    NSString *archiveMailbox = [coder decodeObjectOfClass:NSString.class
-                                                   forKey:@"archiveMailbox"];
-    if (!accountID || !category || !action || !archiveMailbox) {
-        return nil;
-    }
-    return [self
-        initWithSchemaVersion:[coder decodeIntegerForKey:@"schemaVersion"]
-        accountID:accountID
-        category:category
-        action:action
-        archiveMailbox:archiveMailbox];
-}
-
-- (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeInteger:_schemaVersion forKey:@"schemaVersion"];
-    [coder encodeObject:_accountID forKey:@"accountID"];
-    [coder encodeObject:_category forKey:@"category"];
-    [coder encodeObject:_action forKey:@"action"];
-    [coder encodeObject:_archiveMailbox forKey:@"archiveMailbox"];
-}
-
-@end
-
-@implementation PlainpostSmartInboxBatchResultDTO
-
-+ (BOOL)supportsSecureCoding {
-    return YES;
-}
-
-- (instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                             accountID:(NSString *)accountID
-                              category:(NSString *)category
-                                action:(NSString *)action
-                    affectedMessageIDs:(NSArray<NSString *> *)affectedMessageIDs
-                        archiveMailbox:(NSString *)archiveMailbox {
-    NSString *immutableAccountID = [accountID copy];
-    NSString *immutableCategory = [category copy];
-    NSString *immutableAction = [action copy];
-    NSString *immutableArchiveMailbox = [archiveMailbox copy];
-    NSArray *sourceMessageIDs = [affectedMessageIDs copy];
-    NSMutableArray<NSString *> *immutableMessageIDs = [NSMutableArray array];
-    NSUInteger payloadSize = 0;
-    if (!PlainpostValidSchemaVersion(schemaVersion) ||
-        !PlainpostValidStableIdentifier(immutableAccountID) ||
-        !PlainpostValidStableIdentifier(immutableCategory) ||
-        !PlainpostValidStableIdentifier(immutableAction) ||
-        !PlainpostValidStableIdentifier(immutableArchiveMailbox) ||
-        ![sourceMessageIDs isKindOfClass:NSArray.class] ||
-        sourceMessageIDs.count > PlainpostXPCCollectionLimit ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableAccountID,
-            YES
-        ) ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableCategory,
-            YES
-        ) ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableAction,
-            YES
-        ) ||
-        !PlainpostAddStringPayloadSize(
-            &payloadSize,
-            immutableArchiveMailbox,
-            YES
-        )) {
-        return nil;
-    }
-    for (id value in sourceMessageIDs) {
-        if (![value isKindOfClass:NSString.class]) {
-            return nil;
-        }
-        NSString *immutableValue = [value copy];
-        if (!PlainpostValidStableIdentifier(immutableValue) ||
-            !PlainpostAddStringPayloadSize(
-                &payloadSize,
-                immutableValue,
-                YES
-            )) {
-            return nil;
-        }
-        [immutableMessageIDs addObject:immutableValue];
-    }
-    self = [super init];
-    if (self) {
-        _schemaVersion = schemaVersion;
-        _accountID = immutableAccountID;
-        _category = immutableCategory;
-        _action = immutableAction;
-        _affectedMessageIDs = [immutableMessageIDs copy];
-        _archiveMailbox = immutableArchiveMailbox;
-    }
-    return self;
-}
-
-- (instancetype)initWithCoder:(NSCoder *)coder {
-    if (![coder containsValueForKey:@"schemaVersion"]) {
-        return nil;
-    }
-    NSString *accountID = [coder decodeObjectOfClass:NSString.class
-                                              forKey:@"accountID"];
-    NSString *category = [coder decodeObjectOfClass:NSString.class
-                                             forKey:@"category"];
-    NSString *action = [coder decodeObjectOfClass:NSString.class
-                                           forKey:@"action"];
-    NSString *archiveMailbox = [coder decodeObjectOfClass:NSString.class
-                                                   forKey:@"archiveMailbox"];
-    NSSet *classes = [NSSet setWithObjects:NSArray.class, NSString.class, nil];
-    NSArray<NSString *> *affectedMessageIDs =
-        [coder decodeObjectOfClasses:classes forKey:@"affectedMessageIDs"];
-    if (!accountID || !category || !action || !archiveMailbox ||
-        !affectedMessageIDs ||
-        ![affectedMessageIDs isKindOfClass:NSArray.class]) {
-        return nil;
-    }
-    return [self
-        initWithSchemaVersion:[coder decodeIntegerForKey:@"schemaVersion"]
-        accountID:accountID
-        category:category
-        action:action
-        affectedMessageIDs:affectedMessageIDs
-        archiveMailbox:archiveMailbox];
-}
-
-- (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeInteger:_schemaVersion forKey:@"schemaVersion"];
-    [coder encodeObject:_accountID forKey:@"accountID"];
-    [coder encodeObject:_category forKey:@"category"];
-    [coder encodeObject:_action forKey:@"action"];
-    [coder encodeObject:_affectedMessageIDs forKey:@"affectedMessageIDs"];
-    [coder encodeObject:_archiveMailbox forKey:@"archiveMailbox"];
-}
-
-@end
-
-@implementation PlainpostBrowserApprovedReplyRequestDTO
-
-+ (BOOL)supportsSecureCoding {
-    return YES;
-}
-
-- (instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                                 jobID:(NSString *)jobID {
-    NSString *immutableJobID = [jobID copy];
-    if (!PlainpostValidSchemaVersion(schemaVersion) ||
-        !PlainpostValidStableIdentifier(immutableJobID)) {
-        return nil;
-    }
-    self = [super init];
-    if (self) {
-        _schemaVersion = schemaVersion;
-        _jobID = immutableJobID;
-    }
-    return self;
-}
-
-- (instancetype)initWithCoder:(NSCoder *)coder {
-    if (![coder containsValueForKey:@"schemaVersion"]) {
-        return nil;
-    }
-    NSString *jobID = [coder decodeObjectOfClass:NSString.class
-                                           forKey:@"jobID"];
-    if (!jobID) {
-        return nil;
-    }
-    return [self
-        initWithSchemaVersion:[coder decodeIntegerForKey:@"schemaVersion"]
-        jobID:jobID];
-}
-
-- (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeInteger:_schemaVersion forKey:@"schemaVersion"];
-    [coder encodeObject:_jobID forKey:@"jobID"];
-}
-
-@end
-
-@implementation PlainpostBrowserApprovedReplyResultDTO
-
-+ (BOOL)supportsSecureCoding {
-    return YES;
-}
-
-- (instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                             requestID:(NSString *)requestID
-                                 jobID:(NSString *)jobID
-                                 state:(NSString *)state {
-    NSString *immutableRequestID = [requestID copy];
-    NSString *immutableJobID = [jobID copy];
-    NSString *immutableState = [state copy];
-    if (!PlainpostValidSchemaVersion(schemaVersion) ||
-        !PlainpostValidStableIdentifier(immutableRequestID) ||
-        !PlainpostValidStableIdentifier(immutableJobID) ||
-        !PlainpostValidStableIdentifier(immutableState)) {
-        return nil;
-    }
-    self = [super init];
-    if (self) {
-        _schemaVersion = schemaVersion;
-        _requestID = immutableRequestID;
-        _jobID = immutableJobID;
-        _state = immutableState;
-    }
-    return self;
-}
-
-- (instancetype)initWithCoder:(NSCoder *)coder {
-    if (![coder containsValueForKey:@"schemaVersion"]) {
-        return nil;
-    }
-    NSString *requestID = [coder decodeObjectOfClass:NSString.class
-                                               forKey:@"requestID"];
-    NSString *jobID = [coder decodeObjectOfClass:NSString.class
-                                           forKey:@"jobID"];
-    NSString *state = [coder decodeObjectOfClass:NSString.class
-                                           forKey:@"state"];
-    if (!requestID || !jobID || !state) {
-        return nil;
-    }
-    return [self
-        initWithSchemaVersion:[coder decodeIntegerForKey:@"schemaVersion"]
-        requestID:requestID
-        jobID:jobID
-        state:state];
-}
-
-- (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeInteger:_schemaVersion forKey:@"schemaVersion"];
-    [coder encodeObject:_requestID forKey:@"requestID"];
-    [coder encodeObject:_jobID forKey:@"jobID"];
-    [coder encodeObject:_state forKey:@"state"];
 }
 
 @end
@@ -991,82 +695,6 @@ static BOOL PlainpostValidNodeSessionHeaders(NSDictionary *headers) {
 
 @end
 
-@implementation PlainpostNodeMailModeStatusDTO
-
-static const NSInteger PlainpostNodeMailModeCountLimit = 1000000;
-
-static BOOL PlainpostValidNodeMailModeState(NSString *state) {
-    return [state isEqualToString:@"no_node"] ||
-        [state isEqualToString:@"connected"] ||
-        [state isEqualToString:@"connected_directly"] ||
-        [state isEqualToString:@"update_required"] ||
-        [state isEqualToString:@"reconnect_required"];
-}
-
-+ (BOOL)supportsSecureCoding {
-    return YES;
-}
-
-- (instancetype)initWithSchemaVersion:(NSInteger)schemaVersion
-                                state:(NSString *)state
-               nodeBackedAccountCount:(NSInteger)nodeBackedAccountCount
-                   waitingIntentCount:(NSInteger)waitingIntentCount {
-    NSString *immutableState = [state copy];
-    if (!PlainpostValidSchemaVersion(schemaVersion) ||
-        !immutableState ||
-        !PlainpostValidNodeMailModeState(immutableState) ||
-        nodeBackedAccountCount < 0 ||
-        nodeBackedAccountCount > PlainpostNodeMailModeCountLimit ||
-        waitingIntentCount < 0 ||
-        waitingIntentCount > PlainpostNodeMailModeCountLimit) {
-        return nil;
-    }
-    self = [super init];
-    if (self) {
-        _schemaVersion = schemaVersion;
-        _state = immutableState;
-        _nodeBackedAccountCount = nodeBackedAccountCount;
-        _waitingIntentCount = waitingIntentCount;
-    }
-    return self;
-}
-
-- (instancetype)initWithCoder:(NSCoder *)coder {
-    if (![coder containsValueForKey:@"schemaVersion"] ||
-        ![coder containsValueForKey:@"nodeBackedAccountCount"] ||
-        ![coder containsValueForKey:@"waitingIntentCount"]) {
-        return nil;
-    }
-    NSString *state = [coder decodeObjectOfClass:NSString.class forKey:@"state"];
-    if (!state) {
-        return nil;
-    }
-    return [self
-        initWithSchemaVersion:[coder decodeIntegerForKey:@"schemaVersion"]
-        state:state
-        nodeBackedAccountCount:[coder decodeIntegerForKey:@"nodeBackedAccountCount"]
-        waitingIntentCount:[coder decodeIntegerForKey:@"waitingIntentCount"]];
-}
-
-- (void)encodeWithCoder:(NSCoder *)coder {
-    [coder encodeInteger:_schemaVersion forKey:@"schemaVersion"];
-    [coder encodeObject:_state forKey:@"state"];
-    [coder encodeInteger:_nodeBackedAccountCount forKey:@"nodeBackedAccountCount"];
-    [coder encodeInteger:_waitingIntentCount forKey:@"waitingIntentCount"];
-}
-
-- (NSString *)description {
-    return [NSString stringWithFormat:
-        @"<PlainpostNodeMailModeStatusDTO state=%@ nodeBackedAccountCount=%ld waitingIntentCount=%ld>",
-        _state, (long)_nodeBackedAccountCount, (long)_waitingIntentCount];
-}
-
-- (NSString *)debugDescription {
-    return self.description;
-}
-
-@end
-
 @implementation PlainpostXPCConnectionAuditTokenBridge
 
 + (NSUInteger)auditTokenSize {
@@ -1110,30 +738,6 @@ static BOOL PlainpostValidNodeMailModeState(NSString *state) {
         argumentIndex:0
         ofReply:YES];
     [interface
-        setClasses:[NSSet setWithObject:PlainpostSmartInboxBatchRequestDTO.class]
-        forSelector:@selector(performSmartInboxBatch:reply:)
-        argumentIndex:0
-        ofReply:NO];
-    [interface
-        setClasses:[NSSet setWithObjects:
-            NSArray.class,
-            NSString.class,
-            PlainpostSmartInboxBatchResultDTO.class,
-            nil]
-        forSelector:@selector(performSmartInboxBatch:reply:)
-        argumentIndex:0
-        ofReply:YES];
-    [interface
-        setClasses:[NSSet setWithObject:PlainpostBrowserApprovedReplyRequestDTO.class]
-        forSelector:@selector(sendBrowserApprovedReply:reply:)
-        argumentIndex:0
-        ofReply:NO];
-    [interface
-        setClasses:[NSSet setWithObject:PlainpostBrowserApprovedReplyResultDTO.class]
-        forSelector:@selector(sendBrowserApprovedReply:reply:)
-        argumentIndex:0
-        ofReply:YES];
-    [interface
         setClasses:[NSSet setWithObject:PlainpostDraftSyncRequestDTO.class]
         forSelector:@selector(syncDraftToServer:reply:)
         argumentIndex:0
@@ -1173,16 +777,43 @@ static BOOL PlainpostValidNodeMailModeState(NSString *state) {
         argumentIndex:0
         ofReply:YES];
     [interface
-        setClasses:[NSSet setWithObject:NSString.class]
-        forSelector:@selector(nodeSessionIdentityReadinessWithReply:)
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performNodeAccountCommand:reply:)
+        argumentIndex:0
+        ofReply:NO];
+    [interface
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performNodeAccountCommand:reply:)
         argumentIndex:0
         ofReply:YES];
     [interface
-        setClasses:[NSSet setWithObjects:
-            NSString.class,
-            PlainpostNodeMailModeStatusDTO.class,
-            nil]
-        forSelector:@selector(nodeMailModeStatusWithReply:)
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performNodeTrustCommand:reply:)
+        argumentIndex:0
+        ofReply:NO];
+    [interface
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performCoreRequest:submit:reply:)
+        argumentIndex:0
+        ofReply:NO];
+    [interface
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performCoreRequest:submit:reply:)
+        argumentIndex:0
+        ofReply:YES];
+    [interface
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performCoreRequest:submit:operationID:reply:)
+        argumentIndex:0
+        ofReply:NO];
+    [interface
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performCoreRequest:submit:operationID:reply:)
+        argumentIndex:0
+        ofReply:YES];
+    [interface
+        setClasses:[NSSet setWithObject:NSData.class]
+        forSelector:@selector(performNodeTrustCommand:reply:)
         argumentIndex:0
         ofReply:YES];
     [interface

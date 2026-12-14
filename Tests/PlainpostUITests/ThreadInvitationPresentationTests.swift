@@ -12,6 +12,10 @@ import XCTest
 
 @MainActor
 final class ThreadInvitationPresentationTests: XCTestCase {
+    // Hosted weeks open on the app's default view, whatever an earlier run remembered (CalendarModeTestDefaults).
+    override func setUp() async throws { CalendarModeTestDefaults.isolate() }
+    override func tearDown() async throws { CalendarModeTestDefaults.restore() }
+
     func testPendingResponseDoesNotClaimAcceptance() {
         let receipt = NodeCalendarReceipt(operationID: "op-1", owner: .email,
             calendar: .confirmed, delivery: .pending, code: "", eventID: "e1", revision: "r2")
@@ -125,10 +129,121 @@ final class ThreadInvitationPresentationTests: XCTestCase {
         await model.start(selection: CalendarEventSelection(event: target))
         XCTAssertEqual(model.selectedEventID, target.id)
         XCTAssertEqual(model.selectedEvent?.recurrenceID, target.recurrenceID)
-        XCTAssertTrue(try XCTUnwrap(model.interval).contains(try XCTUnwrap(CalendarWeekLayout.date(target.start, calendar: model.calendar))))
+        XCTAssertTrue(try XCTUnwrap(model.interval).contains(try XCTUnwrap(CalendarTimes.instant(target.start, calendar: model.calendar))))
         XCTAssertTrue(model.visibleCalendarIDs.contains("team"))
         model.stop()
     }
+
+    /// "Show in calendar" while the calendar already shows (the iPhone's tab kept alive): the same occurrence.
+    func testRevealWhileShowingTargetsExactOccurrence() async throws {
+        let service = OccurrenceWeekService()
+        let now = ISO8601DateFormatter().date(from: "2026-09-16T10:00:00Z")!
+        let model = CalendarWeekViewModel(service: service, clock: { now })
+        model.timezoneID = "Europe/Zurich"
+        await model.start()
+        XCTAssertNil(model.selectedEventID)
+        let target = OccurrenceWeekService.occurrence(week: 2)
+        await model.reveal(CalendarEventSelection(event: target))
+        XCTAssertEqual(model.selectedEventID, target.id)
+        XCTAssertEqual(model.selectedEvent?.recurrenceID, target.recurrenceID)
+        XCTAssertTrue(try XCTUnwrap(model.interval).contains(try XCTUnwrap(CalendarTimes.instant(target.start, calendar: model.calendar))))
+        model.stop()
+    }
+
+    /// The readers' host keeps one model per calendar, so the reader keeps its identity when a calendar turns up after
+    /// the thread shows; a calendar that goes or changes lets its model go, stopped.
+    func testTheReaderHostKeepsOneModelPerCalendar() async throws {
+        let slot = ThreadInvitationModelSlot(intents: { _ in CalendarResponseIntentStore() })
+        let first = TestAccountCalendar(InvitationTestService(), accountID: "a1")
+        let account: @MainActor (String) -> String? = { _ in nil }
+        XCTAssertNil(slot.model(authority: nil, availability: .enabled, messageAccount: account))
+        XCTAssertNil(slot.model(authority: first, availability: .unknown, messageAccount: account), "no cards until it shows")
+        let model = try XCTUnwrap(slot.model(authority: first, availability: .enabled, messageAccount: account))
+        XCTAssertTrue(slot.model(authority: first, availability: .enabled, messageAccount: account) === model)
+        await model.prepare(messageIDs: ["m1"])
+        XCTAssertFalse(model.cards.isEmpty)
+
+        let second = TestAccountCalendar(InvitationTestService(), accountID: "a2")
+        let next = try XCTUnwrap(slot.model(authority: second, availability: .enabled, messageAccount: account))
+        XCTAssertFalse(next === model, "another calendar, another model")
+        let stopped = await eventually { model.cards.isEmpty }
+        XCTAssertTrue(stopped, "the calendar's old model stops")
+        await next.prepare(messageIDs: ["m1"])
+        XCTAssertNil(slot.model(authority: second, availability: .disabled, messageAccount: account))
+        let nextStopped = await eventually { next.cards.isEmpty }
+        XCTAssertTrue(nextStopped)
+    }
+
+    /// "Show in calendar" for an occurrence its week doesn't have: the week shows, nothing is selected, and a later
+    /// read that finds it doesn't select it out of nowhere.
+    func testRevealOfAMissingOccurrenceLeavesNoSelectionBehind() async throws {
+        let target = OccurrenceWeekService.occurrence(week: 2)
+        let service = OccurrenceWeekService(hidden: [target.id])
+        let now = ISO8601DateFormatter().date(from: "2026-09-16T10:00:00Z")!
+        let model = CalendarWeekViewModel(service: service, clock: { now })
+        model.timezoneID = "Europe/Zurich"
+        await model.start()
+        await model.reveal(CalendarEventSelection(event: target))
+        XCTAssertNil(model.selectedEventID)
+        XCTAssertTrue(try XCTUnwrap(model.interval).contains(try XCTUnwrap(CalendarTimes.instant(target.start, calendar: model.calendar))))
+        await service.reveal(target.id)
+        await model.load(refresh: true)
+        XCTAssertTrue(model.snapshot?.events.contains { $0.id == target.id } == true)
+        XCTAssertNil(model.selectedEventID, "a reveal that found nothing selects nothing later")
+        model.stop()
+    }
+
+    /// The same when the calendar opens on it (the iPhone's tab, the Mac's window).
+    func testStartOnAMissingOccurrenceLeavesNoSelectionBehind() async throws {
+        let target = OccurrenceWeekService.occurrence(week: 1)
+        let service = OccurrenceWeekService(hidden: [target.id])
+        let now = ISO8601DateFormatter().date(from: "2026-09-16T10:00:00Z")!
+        let model = CalendarWeekViewModel(service: service, clock: { now })
+        model.timezoneID = "Europe/Zurich"
+        await model.start(selection: CalendarEventSelection(event: target))
+        XCTAssertNil(model.selectedEventID)
+        await service.reveal(target.id)
+        await model.load(refresh: true)
+        XCTAssertTrue(model.snapshot?.events.contains { $0.id == target.id } == true)
+        XCTAssertNil(model.selectedEventID)
+        model.stop()
+    }
+
+    /// A reveal into another week after one in this week: the second occurrence, not the first, and it stays.
+    func testRevealIntoAnotherWeekSelectsThatOccurrence() async throws {
+        let service = OccurrenceWeekService()
+        let now = ISO8601DateFormatter().date(from: "2026-09-16T10:00:00Z")!
+        let model = CalendarWeekViewModel(service: service, clock: { now })
+        model.timezoneID = "Europe/Zurich"
+        await model.start()
+        let first = OccurrenceWeekService.occurrence(week: 0), second = OccurrenceWeekService.occurrence(week: 3)
+        await model.reveal(CalendarEventSelection(event: first))
+        XCTAssertEqual(model.selectedEventID, first.id)
+        await model.reveal(CalendarEventSelection(event: second))
+        XCTAssertEqual(model.selectedEventID, second.id)
+        XCTAssertTrue(try XCTUnwrap(model.interval).contains(try XCTUnwrap(CalendarTimes.instant(second.start, calendar: model.calendar))))
+        await model.load(refresh: true)
+        XCTAssertEqual(model.selectedEventID, second.id)
+        model.stop()
+    }
+
+    #if os(iOS)
+    /// The iPhone's "Show in calendar": the request waits for the Calendar tab, which takes it once.
+    func testIPhoneRevealRequestIsTakenOnce() throws {
+        let access = MobileCalendarAccess(deviceAccount: nil, stores: nil, appDataRoot: nil)
+        let target = CalendarEventSelection(event: OccurrenceWeekService.occurrence(week: 1))
+        XCTAssertNil(access.takeRevealRequest())
+        access.show(target)
+        XCTAssertEqual(access.revealRequest, target)
+        XCTAssertEqual(access.takeRevealRequest(), target)
+        XCTAssertNil(access.revealRequest)
+        XCTAssertNil(access.takeRevealRequest())
+        // The tab left without a calendar to show it in: it is gone, not shown later.
+        access.show(target)
+        access.dropRevealRequest()
+        XCTAssertNil(access.takeRevealRequest())
+    }
+    #endif
 }
 
 /// A recurring series whose occurrences share title and calendar but differ in
@@ -148,8 +263,12 @@ actor OccurrenceWeekService: CalendarServing {
         connection.calendars = [.init(id: "team", name: "Team", color: "#488A78", timezone: "Europe/Zurich", writable: true, scheduling: false)]
         return [connection]
     }
+    /// Occurrences the calendar doesn't have (yet): a "Show in calendar" for one finds nothing.
+    private var hidden: Set<String>
+    init(hidden: Set<String> = []) { self.hidden = hidden }
+    func reveal(_ id: String) { hidden.remove(id) }
     func window(_ request: NodeCalendarWindowRequest) async throws -> NodeCalendarWindowSnapshot {
-        .init(events: (0...3).map(Self.occurrence), window: request.window, coverage: "complete", refreshedAt: request.window.start, failures: [:], nextCursor: "")
+        .init(events: (0...3).map(Self.occurrence).filter { !hidden.contains($0.id) }, window: request.window, coverage: "complete", refreshedAt: request.window.start, failures: [:], nextCursor: "")
     }
     func configure(_ command: NodeCalendarConnectionCommand) async throws -> NodeCalendarConnectionResult { throw NodeCalendarError.unsupported }
     func disconnect(_ command: NodeCalendarDisconnectCommand) async throws -> NodeCalendarConnectionResult { throw NodeCalendarError.unsupported }
@@ -163,7 +282,7 @@ actor OccurrenceWeekService: CalendarServing {
     extension ThreadInvitationPresentationTests {
         func testHostedCardExposesControlsStatusAndSingleIntent() async throws {
             let service = InvitationTestService()
-            let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+            let model = ThreadInvitationViewModel(service: service, intents: .init())
             await model.prepare(messageIDs: ["m1"])
             var shown: CalendarEventSelection?
             let window = hostedWindow(ThreadInvitationCards(model: model, messageID: "m1", showInCalendar: { shown = $0 }), width: 620, height: 420)
@@ -213,9 +332,9 @@ actor OccurrenceWeekService: CalendarServing {
             XCTAssertTrue(selected)
             try await settle()
             let tree = HostedAX.elements(window)
-            let event = tree.first { HostedAX.identifier($0)?.hasPrefix("calendar.event.\(target.id).") == true }
+            let event = tree.first { HostedAX.identifier($0) == "calendar.event.\(target.id)" }
             XCTAssertNotNil(event, "target occurrence is rendered in its week")
-            XCTAssertNil(tree.first { HostedAX.identifier($0)?.hasPrefix("calendar.event.series-0.") == true }, "other weeks' occurrences are not selected")
+            XCTAssertNil(tree.first { HostedAX.identifier($0) == "calendar.event.series-0" }, "other weeks' occurrences are not selected")
             let back = try XCTUnwrap(tree.first { HostedAX.identifier($0) == "calendar.backToThread" })
             XCTAssertEqual(HostedAX.role(back), "AXButton")
             XCTAssertTrue(HostedAX.press(back))

@@ -11,33 +11,9 @@ final class InboxViewModelTests: XCTestCase {
         )
 
         XCTAssertTrue(viewModel.requiresAccountSetup)
-        XCTAssertFalse(viewModel.shouldPresentLegacyAccountSetup)
+        XCTAssertFalse(viewModel.needsFirstAccount)
         XCTAssertEqual(viewModel.setupSource, .syncNode)
         XCTAssertEqual(viewModel.setupState, .requiresAccount(source: .syncNode))
-    }
-
-    func testInboxDisplayModesExposeBundlesUnreadAndAllMail() {
-        let unreadNewsletter = displayModeRow(id: "unread-newsletter", category: .newsletter, isUnread: true)
-        let pinnedRead = displayModeRow(id: "pinned", category: .notification, isUnread: false, isPinned: true)
-        let focusedRead = displayModeRow(id: "focused-read", category: .personal, isUnread: false)
-        let rows = [unreadNewsletter, pinnedRead, focusedRead]
-
-        XCTAssertEqual(
-            InboxDisplayMode.focusedList.visibleRows(from: rows).map(\.id),
-            ["unread-newsletter", "pinned", "focused-read"]
-        )
-        XCTAssertEqual(InboxDisplayMode.unreadCards.visibleRows(from: rows).map(\.id), ["unread-newsletter"])
-        XCTAssertEqual(
-            InboxDisplayMode.simpleList.visibleRows(from: rows).map(\.id),
-            ["unread-newsletter", "pinned", "focused-read"]
-        )
-        XCTAssertEqual(
-            InboxDisplayMode.focusedList.visibleRows(from: rows, destination: .notifications).map(\.id),
-            ["unread-newsletter", "pinned", "focused-read"]
-        )
-        XCTAssertTrue(InboxDisplayMode.focusedList.usesSmartSections)
-        XCTAssertTrue(InboxDisplayMode.unreadCards.usesSmartSections)
-        XCTAssertFalse(InboxDisplayMode.simpleList.usesSmartSections)
     }
 
     func testTimestampFormatterUsesActualDateOrAnHonestFallback() {
@@ -54,26 +30,28 @@ final class InboxViewModelTests: XCTestCase {
         XCTAssertTrue(MailTimestampFormatter.readerLabel(for: yesterday, now: now, calendar: calendar, locale: locale).hasPrefix("Yesterday at "))
         XCTAssertEqual(MailTimestampFormatter.inboxLabel(for: nil, now: now, calendar: calendar, locale: locale), "")
         XCTAssertEqual(MailTimestampFormatter.readerLabel(for: nil, now: now, calendar: calendar, locale: locale), "")
+        let quoted = MailTimestampFormatter.quoteLabel(for: today, calendar: calendar, locale: locale)
+        XCTAssertFalse(quoted.contains("Today"), "a quote's date is the full date")
+        XCTAssertTrue(quoted.contains(" at "))
+        XCTAssertEqual(MailTimestampFormatter.quoteLabel(for: nil), "")
     }
 
-    private func displayModeRow(
-        id: String,
-        category: SmartCategory,
-        isUnread: Bool,
-        isPinned: Bool = false
-    ) -> MessageRowModel {
-        MessageRowModel(
-            id: id,
-            sender: "sender@example.com",
-            subject: id,
-            preview: id,
-            category: category,
-            categoryLabel: category.rawValue.capitalized,
-            isUnread: isUnread,
-            isPinned: isPinned,
-            dateLabel: "",
-            actions: []
-        )
+    /// Formatters are kept between labels: a label in another locale or time zone still gets its own.
+    func testTimestampFormatterKeepsLocaleAndTimeZoneApart() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        var tokyo = utc
+        tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let now = utc.date(from: DateComponents(year: 2026, month: 7, day: 20, hour: 12))!
+        let date = utc.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 22))!
+
+        let english = MailTimestampFormatter.inboxLabel(for: date, now: now, calendar: utc, locale: Locale(identifier: "en_US"))
+        let german = MailTimestampFormatter.inboxLabel(for: date, now: now, calendar: utc, locale: Locale(identifier: "de_DE"))
+        XCTAssertEqual(english, "Mar 9")
+        XCTAssertEqual(german, "9. März")
+        XCTAssertEqual(MailTimestampFormatter.inboxLabel(for: date, now: now, calendar: tokyo, locale: Locale(identifier: "en_US")), "Mar 10",
+                       "22:00 UTC is the next day in Tokyo")
+        XCTAssertEqual(MailTimestampFormatter.inboxLabel(for: date, now: now, calendar: utc, locale: Locale(identifier: "en_US")), english)
     }
 
     func testSidebarIncludesCoreDestinationsAndBadges() {
@@ -84,9 +62,6 @@ final class InboxViewModelTests: XCTestCase {
             [
                 "Smart Inbox",
                 "All Inboxes",
-                "Personal",
-                "Notifications",
-                "Newsletters",
                 "Drafts",
                 "Sent",
                 "Archive",
@@ -101,7 +76,7 @@ final class InboxViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.sidebarItems.first(where: { $0.title == "Agent approvals" })?.badge, 1)
     }
 
-    func testSidebarUnreadBadgesUseDestinationSpecificMessageCounts() {
+    func testSidebarUnreadBadgesCountTheUnreadInbox() {
         let messages = [
             MessageSummary(
                 id: MessageID("personal_unread"),
@@ -138,20 +113,6 @@ final class InboxViewModelTests: XCTestCase {
 
         XCTAssertEqual(items.first(where: { $0.title == "Smart Inbox" })?.badge, 2)
         XCTAssertEqual(items.first(where: { $0.title == "All Inboxes" })?.badge, 2)
-        XCTAssertEqual(items.first(where: { $0.title == "Personal" })?.badge, 1)
-        XCTAssertEqual(items.first(where: { $0.title == "Notifications" })?.badge, 1)
-        XCTAssertEqual(items.first(where: { $0.title == "Newsletters" })?.badge, 0)
-    }
-
-    func testSmartInboxGroupsFixtureMailIntoCards() {
-        let viewModel = InboxViewModel.preview()
-
-        XCTAssertEqual(viewModel.smartCards.map(\.title), ["People", "Notifications", "Newsletters", "Invitations", "Invitation responses", "Updates", "Pinned"])
-        XCTAssertEqual(viewModel.smartCards.first?.messages.map(\.subject), ["Availability"])
-        XCTAssertEqual(viewModel.smartCards.first?.quickActionTitle, "Archive read")
-        XCTAssertEqual(viewModel.smartCards.first?.systemImage, "person.crop.circle")
-        XCTAssertEqual(viewModel.smartCards.first?.quickActionSystemImage, "archivebox")
-        XCTAssertEqual(viewModel.smartCards.first?.summary, "Conversations and messages from people.")
     }
 
     func testInboxChromeExposesSparkLikeMacToolbarState() {
@@ -160,8 +121,6 @@ final class InboxViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.chrome.title, "Plainpost")
         XCTAssertEqual(viewModel.chrome.subtitle, "Unified local inbox")
         XCTAssertEqual(viewModel.chrome.searchPrompt, "Search mail, people, labels, or commands")
-        XCTAssertEqual(viewModel.chrome.modes.map(\.title), ["Smart Bundles", "Unread Cards", "Simple List"])
-        XCTAssertEqual(viewModel.chrome.selectedModeID, InboxDisplayMode.focusedList.rawValue)
         XCTAssertEqual(
             viewModel.chrome.toolbarActions.map(\.id),
             ["sync", "compose", "approvals", "command_center"]
@@ -172,7 +131,7 @@ final class InboxViewModelTests: XCTestCase {
         )
     }
 
-    func testSmartInboxSeparatesPinnedMessages() {
+    func testPinnedMessageRowIsMarkedPinned() {
         let pinned = MessageSummary(
             id: MessageID("msg_pinned_1"),
             threadID: nil,
@@ -186,8 +145,6 @@ final class InboxViewModelTests: XCTestCase {
 
         let viewModel = InboxViewModel.preview(store: store, pendingApprovalCount: 0)
 
-        XCTAssertEqual(viewModel.smartCards.first(where: { $0.title == "People" })?.messages.map(\.subject), [])
-        XCTAssertEqual(viewModel.smartCards.first(where: { $0.title == "Pinned" })?.messages.map(\.subject), ["Board packet"])
         XCTAssertEqual(viewModel.classicRows.first?.isPinned, true)
     }
 
@@ -198,7 +155,7 @@ final class InboxViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.classicRows[0].sender, "alice@example.com")
         XCTAssertEqual(viewModel.classicRows[0].subject, "Availability")
         XCTAssertEqual(viewModel.classicRows[0].preview, "Can you meet next Tuesday?")
-        XCTAssertEqual(viewModel.classicRows[0].categoryLabel, "Personal")
+        XCTAssertEqual(viewModel.classicRows[0].categoryLabel, "People")
         XCTAssertTrue(viewModel.classicRows[0].isUnread)
         XCTAssertFalse(viewModel.classicRows[0].isPinned)
         XCTAssertEqual(viewModel.classicRows[0].smartPriority, .normal)
@@ -282,38 +239,39 @@ final class InboxViewModelTests: XCTestCase {
         XCTAssertEqual(row?.isPinned, true)
     }
 
-    func testAlternativeCardsIncludeInvitationCategoriesAndKeepCategoryFirstBehavior() {
-        let rows = [
-            displayModeRow(id: "response", category: .invitationResponse, isUnread: true),
-            displayModeRow(id: "invitation", category: .invitation, isUnread: true),
-            displayModeRow(id: "newsletter", category: .newsletter, isUnread: false)
-        ]
-
-        let cards = SmartInboxCardModel.cards(from: rows, includeRead: false)
-
-        XCTAssertEqual(cards.first(where: { $0.title == "Invitations" })?.messages.map(\.id), ["invitation"])
-        XCTAssertEqual(cards.first(where: { $0.title == "Invitation responses" })?.messages.map(\.id), ["response"])
-        XCTAssertEqual(InboxDisplayMode.simpleList.visibleRows(from: rows).map(\.id), rows.map(\.id))
+    /// The row's star is its newest message's, the one the star button and S act on (`flagAction`).
+    func testAThreadedRowKeepsItsNewestMessagesStar() {
+        func listMessage(_ id: String, flagged: Bool, sent: TimeInterval) -> MailboxListMessage {
+            MailboxListMessage(
+                id: MessageID(id), threadID: ThreadID("thread"), from: EmailAddress("a@example.com"), subject: "Plans", preview: "",
+                smartCategory: .unknown, smartPriority: .normal, smartRequiresAction: false, smartConfidence: nil, labels: [],
+                isSeen: true, sentAt: Date(timeIntervalSince1970: sent), isFlagged: flagged
+            )
+        }
+        func summary(_ id: String, flagged: Bool, sent: TimeInterval) -> MessageSummary {
+            MessageSummary(
+                id: MessageID(id), threadID: ThreadID("thread"), from: EmailAddress("a@example.com"), subject: "Plans", preview: "",
+                smartCategory: .unknown, labels: [], isSeen: true, sentAt: Date(timeIntervalSince1970: sent)
+            ).flagged(flagged)
+        }
+        XCTAssertEqual(MessageRowModel.threadedRows(from: [
+            listMessage("older", flagged: false, sent: 1), listMessage("newest", flagged: true, sent: 2),
+        ]).map(\.isFlagged), [true])
+        XCTAssertEqual(MessageRowModel.threadedRows(from: [
+            summary("older", flagged: false, sent: 1), summary("newest", flagged: true, sent: 2),
+        ]).map(\.isFlagged), [true])
+        XCTAssertEqual(MessageRowModel.threadedRows(from: [
+            listMessage("older", flagged: true, sent: 1), listMessage("newest", flagged: false, sent: 2),
+        ]).map(\.isFlagged), [false])
     }
 
-    func testDestinationRowsFilterClassicMailboxTabs() {
+    func testDestinationRowsAreTheInboxUnfiltered() {
         let viewModel = InboxViewModel.designPreview()
 
         XCTAssertEqual(viewModel.rows(for: .allInboxes).count, 12)
-        XCTAssertEqual(
-            viewModel.rows(for: .personal).map(\.subject),
-            ["Intro Emily <> Max", "Q3 planning kickoff", "Coffee next week?", "Project update & next steps"]
-        )
-        XCTAssertEqual(
-            viewModel.rows(for: .notifications).map(\.subject),
-            ["Pull request #482 opened", "Issue MA-128 moved to In Review", "Slack digest: 5 new highlights"]
-        )
-        XCTAssertEqual(
-            viewModel.rows(for: .newsletters).map(\.subject),
-            ["Big Tech's infrastructure moment", "The psychology of good product decisions"]
-        )
+        XCTAssertEqual(viewModel.rows(for: .smartInbox), viewModel.rows(for: .allInboxes),
+                       "a split tab narrows the Inbox where it is read, not in memory")
         XCTAssertEqual(viewModel.rows(for: .sent), [])
-        XCTAssertEqual(viewModel.rows(for: .labels), [])
     }
 
     func testSentDestinationUsesItsOwnRowsWithoutAddingThemToInbox() {
@@ -325,7 +283,7 @@ final class InboxViewModelTests: XCTestCase {
         )
         let viewModel = InboxViewModel(
             chrome: preview.chrome, sidebarItems: preview.sidebarItems,
-            smartCards: preview.smartCards, classicRows: preview.classicRows,
+            classicRows: preview.classicRows,
             sentRows: [sent], selectedThread: preview.selectedThread,
             aiIndexStatus: preview.aiIndexStatus
         )
@@ -343,23 +301,6 @@ final class InboxViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.classicRows.first?.sender, "Jessica Sun")
     }
 
-    func testDestinationThreadMatchesFilteredMailboxTab() {
-        let viewModel = InboxViewModel.designPreview()
-
-        let notificationsThread = viewModel.thread(for: .notifications)
-        XCTAssertEqual(notificationsThread.subject, "Pull request #482 opened")
-        XCTAssertEqual(notificationsThread.categoryLabel, "Notifications")
-        XCTAssertEqual(notificationsThread.participants, ["GitHub"])
-        XCTAssertEqual(notificationsThread.messages.first?.safeBodyText, "harper/ux polish · 2 commits")
-
-        let newslettersThread = viewModel.thread(for: .newsletters)
-        XCTAssertEqual(newslettersThread.subject, "Big Tech's infrastructure moment")
-        XCTAssertEqual(newslettersThread.categoryLabel, "Newsletters")
-        XCTAssertEqual(newslettersThread.participants, ["Stratechery by Ben Thompson"])
-
-        XCTAssertEqual(viewModel.thread(for: .personal).subject, viewModel.selectedThread.subject)
-    }
-
     func testThreadDetailExposesSummaryAndActions() {
         let viewModel = InboxViewModel.preview()
 
@@ -374,10 +315,6 @@ final class InboxViewModelTests: XCTestCase {
 
         let results = viewModel.rows(for: .allInboxes, matching: "GITHUB")
         XCTAssertEqual(results.map(\.id), ["github-pr"])
-
-        let cards = viewModel.smartCards(matching: "github")
-        XCTAssertEqual(cards.map(\.title), ["Notifications"])
-        XCTAssertEqual(cards.first?.messages.map(\.id), ["github-pr"])
 
         XCTAssertEqual(viewModel.rows(for: .allInboxes, matching: "   ").count, viewModel.classicRows.count)
         XCTAssertTrue(viewModel.rows(for: .allInboxes, matching: "not-present").isEmpty)

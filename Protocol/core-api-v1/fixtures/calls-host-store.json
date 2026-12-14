@@ -1,0 +1,795 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The release hosts' store writes (phase 6, P6-f; decision 6): AccountStoreWrite, HostMirrorWrite and HostQueuedWrite, each a subset of a DEBUG-only parent's ops (JournalIntent, ApplyMirrorBatch, QueuedChange). They land on the writer, a reader answers forbidden, an op outside the kind's union is invalid_request; the parents answer debug_disabled without Config.debugHooks and write with it. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "account-store-write-lands",
+      "doc": "P6-f: AccountStoreWrite runs its journal ops on the writer through call and answers JournalIntentResult.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "SaveSyncPreferences",
+                "accountID": "acc_vector",
+                "downloadCompleteHistory": false,
+                "recentMessageLimit": 100,
+                "realTimeMonitoringEnabled": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "SaveSyncPreferencesResult"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "account-store-write-submit",
+      "doc": "P6-f: AccountStoreWrite is submit-able too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "SaveSyncPreferences",
+                "accountID": "acc_vector",
+                "downloadCompleteHistory": false,
+                "recentMessageLimit": 100,
+                "realTimeMonitoringEnabled": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "SaveSyncPreferencesResult"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "account-store-adopt-implicit-direct-sources",
+      "doc": "An account with no source row gets the Direct source at generation 1 (as CacheAccountSetup writes it), once: a listed ID that repeats counts once, and the change wakes the hosts' replay.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "AdoptImplicitDirectSources",
+                "accountIDs": [
+                  "acc_vector_a",
+                  "acc_vector_b",
+                  "acc_vector_a"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "AdoptImplicitDirectSourcesResult",
+              "adoptedAccountIDs": [
+                "acc_vector_a",
+                "acc_vector_b"
+              ]
+            }
+          ]
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "account-store-adopt-implicit-direct-sources-repeats",
+      "doc": "Adopting again changes nothing: the second op finds every listed account's source stored.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "AdoptImplicitDirectSources",
+                "accountIDs": [
+                  "acc_vector"
+                ]
+              },
+              {
+                "kind": "AdoptImplicitDirectSources",
+                "accountIDs": [
+                  "acc_vector"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "AdoptImplicitDirectSourcesResult",
+              "adoptedAccountIDs": [
+                "acc_vector"
+              ]
+            },
+            {
+              "kind": "AdoptImplicitDirectSourcesResult",
+              "adoptedAccountIDs": []
+            }
+          ]
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "account-store-adopt-keeps-a-stored-source",
+      "doc": "An account whose source is already stored (here by account setup) keeps it: only the account without one is adopted.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "CacheAccountSetup",
+                "accountID": "acc_vector",
+                "inbox": {
+                  "id": "mbx_vector_inbox",
+                  "name": "INBOX",
+                  "path": "INBOX"
+                },
+                "directSource": true
+              },
+              {
+                "kind": "AdoptImplicitDirectSources",
+                "accountIDs": [
+                  "acc_vector",
+                  "acc_vector_legacy"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "CacheAccountSetupResult",
+              "createdSource": true
+            },
+            {
+              "kind": "AdoptImplicitDirectSourcesResult",
+              "adoptedAccountIDs": [
+                "acc_vector_legacy"
+              ]
+            }
+          ]
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "account-store-adopt-needs-accounts",
+      "doc": "AdoptImplicitDirectSources lists 1…256 accounts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "AdoptImplicitDirectSources",
+                "accountIDs": []
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "account-store-adopt-empty-account-id",
+      "doc": "Every listed account ID is 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "AdoptImplicitDirectSources",
+                "accountIDs": [
+                  "acc_vector",
+                  ""
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "account-store-adopt-reader-is-forbidden",
+      "doc": "Only the writer stores a source.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "AdoptImplicitDirectSources",
+                "accountIDs": [
+                  "acc_vector"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "host-mirror-write-lands",
+      "doc": "P6-f: HostMirrorWrite runs its mirror ops on the writer and answers MirrorBatchResult, in order (a missing message writes nothing; an unknown job releases no rows).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostMirrorWrite",
+            "ops": [
+              {
+                "kind": "WithdrawSeenIntent",
+                "messageID": "msg_vector_missing",
+                "desiredSeen": true
+              },
+              {
+                "kind": "ReleaseNodeBulkJob",
+                "jobID": "job_vector_missing"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MirrorBatchResult",
+          "results": [
+            {
+              "kind": "WithdrawSeenIntentResult",
+              "value": false
+            },
+            {
+              "kind": "ReleaseNodeBulkJobResult",
+              "rows": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "host-queued-write-lands",
+      "doc": "P6-f: HostQueuedWrite runs ShowNodeMailRuleRun on the writer and answers QueuedChangeResult (an unknown run moves nothing).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostQueuedWrite",
+            "ops": [
+              {
+                "kind": "ShowNodeMailRuleRun",
+                "runID": "run_vector_missing",
+                "junkFolders": [
+                  {
+                    "accountID": "acc_vector",
+                    "path": "Junk"
+                  }
+                ],
+                "now": 1000
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "QueuedChangeResult",
+          "results": [
+            {
+              "kind": "ShowNodeMailRuleRunResult",
+              "shown": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "account-store-write-reader-is-forbidden",
+      "doc": "P6-f: only the writer writes the store.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "SaveSyncPreferences",
+                "accountID": "acc_vector",
+                "downloadCompleteHistory": false,
+                "recentMessageLimit": 100,
+                "realTimeMonitoringEnabled": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "host-mirror-write-reader-is-forbidden",
+      "doc": "P6-f: only the writer writes the store.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostMirrorWrite",
+            "ops": [
+              {
+                "kind": "WithdrawSeenIntent",
+                "messageID": "msg_vector_missing",
+                "desiredSeen": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "host-queued-write-reader-is-forbidden",
+      "doc": "P6-f: only the writer writes the store.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostQueuedWrite",
+            "ops": [
+              {
+                "kind": "ShowNodeMailRuleRun",
+                "runID": "run_vector_missing",
+                "junkFolders": [
+                  {
+                    "accountID": "acc_vector",
+                    "path": "Junk"
+                  }
+                ],
+                "now": 1000
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "account-store-write-foreign-op",
+      "doc": "P6-f: a journal op outside accountStoreOp is invalid_request, even with debugHooks.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": [
+              {
+                "kind": "MarkMailIntentReported",
+                "operationID": "op-1"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "host-mirror-write-foreign-op",
+      "doc": "P6-f: a mirror op outside hostMirrorOp is invalid_request, even with debugHooks.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostMirrorWrite",
+            "ops": [
+              {
+                "kind": "SaveNodeMirrorCursor",
+                "cursor": {
+                  "nodeID": "30000000-0000-4000-8000-000000000801",
+                  "deltaCursor": "c1",
+                  "revision": "1",
+                  "complete": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "host-queued-write-foreign-op",
+      "doc": "P6-f: a queued op outside hostQueuedOp is invalid_request, even with debugHooks.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostQueuedWrite",
+            "ops": [
+              {
+                "kind": "SettleQueuedMailChange",
+                "operationID": "op-1"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "account-store-write-no-ops",
+      "doc": "P6-f: a release store write carries 1…256 ops.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountStoreWrite",
+            "ops": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "host-queued-write-no-ops",
+      "doc": "P6-f: a release store write carries 1…256 ops.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "HostQueuedWrite",
+            "ops": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "journal-intent-needs-debug-hooks",
+      "doc": "P6-f: JournalIntent is DEBUG-only: without Config.debugHooks it answers debug_disabled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "JournalIntent",
+            "ops": [
+              {
+                "kind": "SaveSyncPreferences",
+                "accountID": "acc_vector",
+                "downloadCompleteHistory": false,
+                "recentMessageLimit": 100,
+                "realTimeMonitoringEnabled": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "apply-mirror-batch-needs-debug-hooks",
+      "doc": "P6-f: ApplyMirrorBatch is DEBUG-only: without Config.debugHooks it answers debug_disabled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApplyMirrorBatch",
+            "ops": [
+              {
+                "kind": "WithdrawSeenIntent",
+                "messageID": "msg_vector_missing",
+                "desiredSeen": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "queued-change-needs-debug-hooks",
+      "doc": "P6-f: QueuedChange is DEBUG-only: without Config.debugHooks it answers debug_disabled.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "QueuedChange",
+            "ops": [
+              {
+                "kind": "ShowNodeMailRuleRun",
+                "runID": "run_vector_missing",
+                "junkFolders": [
+                  {
+                    "accountID": "acc_vector",
+                    "path": "Junk"
+                  }
+                ],
+                "now": 1000
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "journal-intent-with-debug-hooks",
+      "doc": "P6-f: with Config.debugHooks JournalIntent still writes (DEBUG seeding, tests).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "JournalIntent",
+            "ops": [
+              {
+                "kind": "SaveSyncPreferences",
+                "accountID": "acc_vector",
+                "downloadCompleteHistory": false,
+                "recentMessageLimit": 100,
+                "realTimeMonitoringEnabled": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "JournalIntentResult",
+          "results": [
+            {
+              "kind": "SaveSyncPreferencesResult"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "apply-mirror-batch-with-debug-hooks",
+      "doc": "P6-f: with Config.debugHooks ApplyMirrorBatch still writes.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ApplyMirrorBatch",
+            "ops": [
+              {
+                "kind": "WithdrawSeenIntent",
+                "messageID": "msg_vector_missing",
+                "desiredSeen": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MirrorBatchResult",
+          "results": [
+            {
+              "kind": "WithdrawSeenIntentResult",
+              "value": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "queued-change-with-debug-hooks",
+      "doc": "P6-f: with Config.debugHooks QueuedChange still writes.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "QueuedChange",
+            "ops": [
+              {
+                "kind": "ShowNodeMailRuleRun",
+                "runID": "run_vector_missing",
+                "junkFolders": [
+                  {
+                    "accountID": "acc_vector",
+                    "path": "Junk"
+                  }
+                ],
+                "now": 1000
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "QueuedChangeResult",
+          "results": [
+            {
+              "kind": "ShowNodeMailRuleRunResult",
+              "shown": false
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

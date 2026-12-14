@@ -1,18 +1,32 @@
 import Foundation
+import PlainpostTestSupport
 import XCTest
+import PlainpostCoreBridge
 @testable import PlainpostCore
 
 final class TLSSMTPHarnessTests: XCTestCase {
-    func testSecureSMTPClientRejectsSelfSignedCertificateByDefault() throws {
+    override func setUp() {
+        super.setUp()
+        PlainpostCoreRuntime.startForTesting()
+    }
+
+    /// The client every test uses: the one SMTP client, through the real core, protected as
+    /// `security` says (a loopback host would otherwise be plaintext on this Mac).
+    private func client(port: Int, security: ProviderSMTPSecurity, trusting anchors: [Data] = []) -> CoreSMTPClient {
+        CoreSMTPClient(
+            host: "127.0.0.1", port: port, transport: ProviderTransportRuntime.installed,
+            security: security, trustAnchorsDER: anchors
+        )
+    }
+
+    func testImplicitTLSRejectsSelfSignedCertificateWithoutAnchor() throws {
         let server = try LocalImplicitTLSSMTPServer(username: "me@example.com", password: "secret")
         try server.start()
         defer { server.stop() }
 
-        let client = SecureSMTPClient(host: "127.0.0.1", port: server.port)
-
         do {
             try awaitSend(
-                client: client,
+                client: client(port: server.port, security: .implicitTLS),
                 password: "secret",
                 subject: "Should fail certificate validation"
             )
@@ -22,18 +36,15 @@ final class TLSSMTPHarnessTests: XCTestCase {
         }
     }
 
-    func testSecureSMTPClientSendsThroughImplicitTLSHarnessWithExplicitTestTrustOverride() throws {
+    func testImplicitTLSSendsThroughHarnessTrustingTheTestAnchor() throws {
         let server = try LocalImplicitTLSSMTPServer(username: "me@example.com", password: "secret")
         try server.start()
         defer { server.stop() }
 
-        let client = SecureSMTPClient(
-            host: "127.0.0.1",
-            port: server.port,
-            certificateValidation: .disabledForLocalTesting
+        try awaitSend(
+            client: client(port: server.port, security: .implicitTLS, trusting: [server.certificateDER]),
+            password: "secret", subject: "TLS delivery"
         )
-
-        try awaitSend(client: client, password: "secret", subject: "TLS delivery")
 
         let captured = try server.capturedMessage()
         XCTAssertTrue(captured.contains("Subject: TLS delivery"), captured)
@@ -41,7 +52,7 @@ final class TLSSMTPHarnessTests: XCTestCase {
         XCTAssertFalse(captured.contains("secret"))
     }
 
-    func testSecureSMTPClientRejectsTLS11OnlyServerEvenWithLocalTrustOverride() throws {
+    func testImplicitTLSRejectsTLS11OnlyServerEvenWithTheTestAnchor() throws {
         let server = try LocalImplicitTLSSMTPServer(
             username: "me@example.com",
             password: "secret",
@@ -50,33 +61,27 @@ final class TLSSMTPHarnessTests: XCTestCase {
         try server.start()
         defer { server.stop() }
 
-        let client = SecureSMTPClient(
-            host: "127.0.0.1",
-            port: server.port,
-            certificateValidation: .disabledForLocalTesting
-        )
-
         do {
-            try awaitSend(client: client, password: "secret", subject: "Legacy TLS should fail")
+            try awaitSend(
+                client: client(port: server.port, security: .implicitTLS, trusting: [server.certificateDER]),
+                password: "secret", subject: "Legacy TLS should fail"
+            )
             XCTFail("Expected TLS 1.0/1.1-only server rejection.")
         } catch {
-            XCTAssertTrue(error is SMTPClientError, "Expected SMTP transport failure, got \(error).")
+            XCTAssertEqual(error as? SMTPClientError, .tlsFailed, "Expected a TLS failure, got \(error).")
         }
         XCTAssertThrowsError(try server.capturedMessage())
     }
 
-    func testStartTLSClientUpgradesBeforeAuthenticationAndSendsThroughHarness() throws {
+    func testStartTLSUpgradesBeforeAuthenticationAndSendsThroughHarness() throws {
         let server = try LocalSTARTTLSSMTPServer(username: "me@example.com", password: "secret")
         try server.start()
         defer { server.stop() }
 
-        let client = StartTLSSMTPClient(
-            host: "127.0.0.1",
-            port: server.port,
-            certificateValidation: .disabledForLocalTesting
+        try awaitSend(
+            client: client(port: server.port, security: .startTLS, trusting: [server.certificateDER]),
+            password: "secret", subject: "STARTTLS delivery"
         )
-
-        try awaitSend(client: client, password: "secret", subject: "STARTTLS delivery")
 
         let captured = try server.capturedMessage()
         XCTAssertTrue(captured.contains("Subject: STARTTLS delivery"), captured)
@@ -141,6 +146,8 @@ private final class LocalImplicitTLSSMTPServer {
     private var process: Process?
 
     private(set) var port: Int = 0
+    /// The self-signed certificate (DER), the anchor a test trusts it with.
+    private(set) var certificateDER = Data()
 
     init(username: String, password: String, tlsMode: TLSMode = .modern) throws {
         self.username = username
@@ -158,7 +165,7 @@ private final class LocalImplicitTLSSMTPServer {
 
     func start() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/python3")
+        process.executableURL = URL(fileURLWithPath: LocalTestTools.python)
         process.arguments = [
             "-u",
             "-c",
@@ -193,7 +200,7 @@ private final class LocalImplicitTLSSMTPServer {
     func stop() {
         if let process, process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            try? process.waitForExit()
         }
         process = nil
         try? FileManager.default.removeItem(at: tempDirectory)
@@ -205,25 +212,17 @@ private final class LocalImplicitTLSSMTPServer {
 
     private func generateCertificate() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/openssl")
-        process.arguments = [
-            "req",
-            "-x509",
-            "-newkey", "rsa:2048",
-            "-nodes",
-            "-keyout", keyFile.path,
-            "-out", certificateFile.path,
-            "-days", "1",
-            "-subj", "/CN=localhost"
-        ]
+        process.executableURL = URL(fileURLWithPath: LocalTestTools.openssl)
+        process.arguments = TLSFixtureCertificate.opensslArguments(certificate: certificateFile, key: keyFile)
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        process.waitUntilExit()
+        try process.waitForExit()
         guard process.terminationStatus == 0 else {
             throw SMTPClientError.connectionFailed
         }
+        certificateDER = try TLSFixtureCertificate.der(fromPEM: certificateFile)
     }
 
     private static let pythonServerScript = #"""
@@ -238,7 +237,11 @@ context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 if tls_mode == "legacy_tls_11_only":
     context.minimum_version = ssl.TLSVersion.TLSv1
     context.maximum_version = ssl.TLSVersion.TLSv1_1
-    context.set_ciphers("ALL:@SECLEVEL=0")
+    try:
+        context.set_ciphers("ALL:@SECLEVEL=0")
+    except ssl.SSLError:
+        # Apple's LibreSSL has no security levels, and doesn't need them for TLS 1.1.
+        context.set_ciphers("ALL")
 context.load_cert_chain(certfile=cert_path, keyfile=key_path)
 server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -316,6 +319,8 @@ private final class LocalSTARTTLSSMTPServer {
     private var process: Process?
 
     private(set) var port: Int = 0
+    /// The self-signed certificate (DER), the anchor a test trusts it with.
+    private(set) var certificateDER = Data()
 
     init(username: String, password: String) throws {
         self.username = username
@@ -332,7 +337,7 @@ private final class LocalSTARTTLSSMTPServer {
 
     func start() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/python3")
+        process.executableURL = URL(fileURLWithPath: LocalTestTools.python)
         process.arguments = [
             "-u",
             "-c",
@@ -366,7 +371,7 @@ private final class LocalSTARTTLSSMTPServer {
     func stop() {
         if let process, process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            try? process.waitForExit()
         }
         process = nil
         try? FileManager.default.removeItem(at: tempDirectory)
@@ -378,25 +383,17 @@ private final class LocalSTARTTLSSMTPServer {
 
     private func generateCertificate() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/openssl")
-        process.arguments = [
-            "req",
-            "-x509",
-            "-newkey", "rsa:2048",
-            "-nodes",
-            "-keyout", keyFile.path,
-            "-out", certificateFile.path,
-            "-days", "1",
-            "-subj", "/CN=localhost"
-        ]
+        process.executableURL = URL(fileURLWithPath: LocalTestTools.openssl)
+        process.arguments = TLSFixtureCertificate.opensslArguments(certificate: certificateFile, key: keyFile)
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        process.waitUntilExit()
+        try process.waitForExit()
         guard process.terminationStatus == 0 else {
             throw SMTPClientError.connectionFailed
         }
+        certificateDER = try TLSFixtureCertificate.der(fromPEM: certificateFile)
     }
 
     private static let pythonServerScript = #"""

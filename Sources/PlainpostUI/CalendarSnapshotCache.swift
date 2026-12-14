@@ -10,25 +10,23 @@ struct CalendarAccountSettings: Codable, Equatable, Sendable {
     var knownCalendarIDs: Set<String>? = nil
 }
 
-/// Only transport projections and display preferences enter this store.
-/// The root is the runtime's existing application-data directory.
+/// One account's calendar directory from before the switch to the core (`<appData>/Calendar/<sha256(account)>/`).
+/// The core now keeps the calendar's cache and ledgers (phase 7 decision 12): what is read here is the user's view
+/// settings (merged into the device's `view-settings.json`, then deleted), the intents the switch hands
+/// to the core (`CalendarSwitchImport`), and the last known calendar availability. Window snapshots and
+/// `connections.json` are no longer written; the switch deletes them.
 struct CalendarSnapshotCache: Sendable {
     let directory: URL
     init(accountID: String, appDataRoot: URL) {
         directory = appDataRoot.appendingPathComponent("Calendar", isDirectory: true).appendingPathComponent(Self.digest(accountID), isDirectory: true)
     }
-    func load(_ window: NodeCalendarWindow) throws -> NodeCalendarWindowSnapshot? {
-        let snapshot: NodeCalendarWindowSnapshot? = try read(Self.key(window))
-        guard snapshot?.window == window else { return nil }
-        return snapshot
-    }
-    func save(_ snapshot: NodeCalendarWindowSnapshot) throws { try write(snapshot, name: Self.key(snapshot.window)) }
-    func loadConnections() throws -> [NodeCalendarConnection]? { try read("connections.json") }
-    func saveConnections(_ connections: [NodeCalendarConnection]) throws { try write(connections, name: "connections.json") }
+    init(directory: URL) { self.directory = directory }
     func loadSettings() throws -> CalendarAccountSettings? { try read("settings.json") }
     func saveSettings(_ settings: CalendarAccountSettings) throws { try write(settings, name: "settings.json") }
     func loadResponseIntents() throws -> [String: CalendarResponseIntent]? { try read("response-intents.json") }
     func saveResponseIntents(_ intents: [String: CalendarResponseIntent]) throws { try write(intents, name: "response-intents.json") }
+    func loadCreateIntents() throws -> [CalendarCreateIntent]? { try read("create-intents.json") }
+    func saveCreateIntents(_ intents: [CalendarCreateIntent]) throws { try write(intents, name: "create-intents.json") }
     func clear() throws { if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) } }
     static func clearAll(appDataRoot: URL) throws {
         let root = appDataRoot.appendingPathComponent("Calendar", isDirectory: true)
@@ -55,6 +53,5 @@ struct CalendarSnapshotCache: Sendable {
         let target = directory.appendingPathComponent(name)
         guard rename(temporary.path, target.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
-    private static func key(_ window: NodeCalendarWindow) -> String { digest(window.start + "|" + window.end + "|" + window.timezone) + ".json" }
     private static func digest(_ value: String) -> String { SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined() }
 }

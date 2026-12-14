@@ -1,0 +1,483 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The Direct↔Node switch (Spec A phase 6, P6-sw; phase 6 plan, decision 9): AttachNodeAccount, ReleaseAllNodeAccounts, NodeSwitchDiagnosis and ImportNodePendingSwitches (the cut-over of Swift's stored pending switches). These pin the entry points, roles and bounds; the switch itself (the catalog sync, the pending switch, the attach's checks, the release, the calendar half and the snooze hand-off) runs against a fake Node and is pinned by core/nodeclient/switcher's tests and core/ffi's TestNodeSwitchThroughTheCore. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "attach-node-account-call-unsupported",
+      "doc": "AttachNodeAccount waits on the host and the Node: pp_core_call answers it unsupported_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AttachNodeAccount",
+            "accountID": "pat",
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "attach-node-account-reader-forbidden",
+      "doc": "The switch is the writer core's: a reader refuses it.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AttachNodeAccount",
+            "accountID": "pat",
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "attach-node-account-without-node-client",
+      "doc": "That membership's Node client doesn't run (NodeClientStart starts it): the attach answers node_unavailable and changes nothing.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AttachNodeAccount",
+            "accountID": "pat",
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "node_unavailable"
+      }
+    },
+    {
+      "id": "attach-node-account-empty-account",
+      "doc": "accountID is 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AttachNodeAccount",
+            "accountID": "",
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "attach-node-account-account-too-long",
+      "doc": "accountID is 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AttachNodeAccount",
+            "accountID": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "release-node-call-unsupported",
+      "doc": "ReleaseNodeAccounts may wait on the host: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "release-node-reader-forbidden",
+      "doc": "The release is the writer core's.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "release-node-nothing-to-release",
+      "doc": "A device with no Node-backed account releases nothing (no host request is asked), with or without a Node client.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ReleaseNodeAccountsResult",
+          "released": [],
+          "failed": []
+        }
+      }
+    },
+    {
+      "id": "switch-diagnosis-empty",
+      "doc": "A fresh core has no pending switch and no unlisted account; the diagnosis is a call (it never waits on the host).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeSwitchDiagnosis"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSwitchDiagnosisResult",
+          "pending": [],
+          "unlisted": [],
+          "unavailable": []
+        }
+      }
+    },
+    {
+      "id": "switch-diagnosis-submit",
+      "doc": "The diagnosis is also a submit.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "NodeSwitchDiagnosis"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "NodeSwitchDiagnosisResult",
+          "pending": [],
+          "unlisted": [],
+          "unavailable": []
+        }
+      }
+    },
+    {
+      "id": "switch-diagnosis-reader-forbidden",
+      "doc": "The switch state lives in the writer.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "NodeSwitchDiagnosis"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "import-pending-switches-call-unsupported",
+      "doc": "ImportNodePendingSwitches writes the store: pp_core_call answers it unsupported_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportNodePendingSwitches",
+            "plainpostAccountID": "device",
+            "entries": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "import-pending-switches-reader-forbidden",
+      "doc": "The pending switches live in the writer.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ImportNodePendingSwitches",
+            "plainpostAccountID": "device",
+            "entries": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "import-pending-switches-empty",
+      "doc": "Nothing stored in Swift: nothing imported.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ImportNodePendingSwitches",
+            "plainpostAccountID": "device",
+            "entries": []
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ImportNodePendingSwitchesResult",
+          "imported": 0
+        }
+      }
+    },
+    {
+      "id": "import-pending-switches-empty-account",
+      "doc": "plainpostAccountID is 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ImportNodePendingSwitches",
+            "plainpostAccountID": "",
+            "entries": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "attach-node-account-missing-node-account",
+      "doc": "#76: an attach names the membership whose Node gets the account (nodeAccountID).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AttachNodeAccount",
+            "accountID": "pat"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "release-node-one-node-nothing-to-release",
+      "doc": "#76: releasing one Node's accounts on a device with none of them releases nothing (no host request is asked).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts",
+            "nodeID": "40000000-0000-4000-8000-000000000917"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ReleaseNodeAccountsResult",
+          "released": [],
+          "failed": []
+        }
+      }
+    },
+    {
+      "id": "release-node-empty-node-id",
+      "doc": "nodeID is 1…64 characters; absent means every former Node's.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts",
+            "nodeID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "release-node-erased-nothing-to-release",
+      "doc": "Personal release (owner decision 2026-11-21): erasedNodeIDs names the released Nodes whose records were erased (this device erased the Node): their unsent conversation-object writes are dropped. With none of the Node's accounts here nothing else is released.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts",
+            "nodeID": "40000000-0000-4000-8000-000000000917",
+            "erasedNodeIDs": [
+              "40000000-0000-4000-8000-000000000917"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ReleaseNodeAccountsResult",
+          "released": [],
+          "failed": []
+        }
+      }
+    },
+    {
+      "id": "release-node-erased-other-node",
+      "doc": "With nodeID, erasedNodeIDs may name only that Node (compared without case): the release never drops another Node's writes.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts",
+            "nodeID": "40000000-0000-4000-8000-000000000917",
+            "erasedNodeIDs": [
+              "40000000-0000-4000-8000-000000000918"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "release-node-erased-empty-id",
+      "doc": "Each erasedNodeIDs entry is 1…64 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseNodeAccounts",
+            "erasedNodeIDs": [
+              ""
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "release-all-is-gone",
+      "doc": "#76: ReleaseAllNodeAccounts is gone (cutover-bound, no single-client shape): ReleaseNodeAccounts without nodeID releases the former Nodes' accounts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ReleaseAllNodeAccounts"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

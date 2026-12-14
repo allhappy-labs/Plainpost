@@ -1,48 +1,35 @@
 import SwiftUI
 
-enum RulesLabelsTab: String, CaseIterable, Identifiable {
-    case rules = "Rules", labels = "Labels"
-    var id: Self { self }
-}
-
-/// The Rules & Labels settings page. Mac shows a segmented Rules/Labels switch above the
-/// shared `AccountScopedManagementPanel`; iOS lists both as sections of one page.
+/// The Rules & Labels settings page, one page on both apps: the account menu that picks whose
+/// rules and labels show, then a Rules group and a Labels group, each ending in its Add row. A
+/// rule or label opens its editor as a page pushed in the settings stack. The rules' paused
+/// status line sits at the top of the Rules group.
 struct RulesLabelsSettingsPage: View {
     @ObservedObject var rules: MailRulesViewModel
     @ObservedObject var labels: MailLabelsViewModel
-    @State private var tab: RulesLabelsTab = .rules
 
     var body: some View {
-        #if os(macOS)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                SettingsPageHeader(
-                    title: PlainpostSettingsSection.rulesLabels.title,
-                    detail: "",
-                    systemImage: PlainpostSettingsSection.rulesLabels.systemImage,
-                    tint: PlainpostSettingsSection.rulesLabels.settingsTint
-                )
-                Picker("", selection: $tab) {
-                    ForEach(RulesLabelsTab.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 240)
-                switch tab {
-                case .rules: MailRulesSettingsPanel(viewModel: rules)
-                case .labels: MailLabelsSettingsPanel(viewModel: labels)
-                }
-            }
-            .padding(28)
-            .frame(maxWidth: 820, alignment: .topLeading)
-            .frame(maxWidth: .infinity, alignment: .top)
+        SettingsPage(.rulesLabels) {
+            AccountScopedFilterSection(
+                selection: Binding(
+                    get: { rules.selection },
+                    set: { selection in
+                        rules.selectAccount(selection)
+                        labels.selectAccount(selection)
+                    }
+                ),
+                accounts: rules.accounts,
+                footer: "Rules and labels for this account and for all accounts.",
+                identifier: "rulesLabels.account"
+            )
+            MailRulesSettingsPanel(viewModel: rules)
+            MailLabelsSettingsPanel(viewModel: labels)
         }
-        #else
-        List {
-            Section("Rules") { MailRulesSettingsPanel(viewModel: rules) }
-            Section("Labels") { MailLabelsSettingsPanel(viewModel: labels) }
+        .mailRulesEditing(rules)
+        .mailLabelsEditing(labels)
+        // One menu for both lists: they start on the same account.
+        .onAppear {
+            if labels.selection != rules.selection { labels.selectAccount(rules.selection) }
         }
-        .listStyle(.insetGrouped)
-        #endif
     }
 }

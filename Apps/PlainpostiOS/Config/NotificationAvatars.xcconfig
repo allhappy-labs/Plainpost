@@ -1,0 +1,11 @@
+// Communication Notifications (new-mail alerts show the sender's photo) and the App Group the
+// notification extension reads those photos from (group.com.marynavdovenko.Plainpost). YES once
+// the Apple Developer portal has both capabilities on com.marynavdovenko.Plainpost.iOS and on an
+// explicit App ID for com.marynavdovenko.Plainpost.iOS.NotificationService (a wildcard profile
+// can't carry an App Group); a device build then signs with *Avatars.entitlements. NO keeps
+// device builds signing without them, and alerts show the app icon as before. Simulator builds
+// carry both either way (ad hoc signed, no profile). The app and the extension read this file.
+PLAINPOST_NOTIFICATION_AVATARS_ENTITLED = NO
+PLAINPOST_NSE_ENTITLEMENTS_NO = PlainpostNotificationService/PlainpostNotificationService.entitlements
+PLAINPOST_NSE_ENTITLEMENTS_YES = PlainpostNotificationService/PlainpostNotificationServiceAvatars.entitlements
+PLAINPOST_NSE_ENTITLEMENTS = $(PLAINPOST_NSE_ENTITLEMENTS_$(PLAINPOST_NOTIFICATION_AVATARS_ENTITLED))

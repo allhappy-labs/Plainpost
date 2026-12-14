@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// The one "mailbox content changed, refresh" signal. It replaces
 /// PlainpostRootView's `mailboxRevision` state. Writers: message actions,

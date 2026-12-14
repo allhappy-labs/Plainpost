@@ -44,7 +44,8 @@
             "state": "complete",
             "value": "<p>HTML alternative</p>"
           },
-          "parts": []
+          "parts": [],
+          "calendarParts": []
         }
       }
     },
@@ -91,7 +92,8 @@
             "state": "absent",
             "value": ""
           },
-          "parts": []
+          "parts": [],
+          "calendarParts": []
         }
       }
     },
@@ -128,7 +130,8 @@
             "state": "absent",
             "value": ""
           },
-          "parts": []
+          "parts": [],
+          "calendarParts": []
         }
       }
     },
@@ -192,7 +195,8 @@
                 "sha256": "7aeab8583c9df66ded6a9aa0eed6e6425371d5bcbfdaec8b1ea6a73bb563f37d"
               }
             }
-          ]
+          ],
+          "calendarParts": []
         }
       }
     },
@@ -243,7 +247,8 @@
                 "sha256": "a866b22fdae38a529fa531d76b55087848071943603583ce7ba12bc451d0014d"
               }
             }
-          ]
+          ],
+          "calendarParts": []
         }
       }
     },
@@ -294,7 +299,8 @@
                 "sha256": "86edbaa24831badfa0a8b04bb410141e2ee4182b6d0014493fe262a7a331c20b"
               }
             }
-          ]
+          ],
+          "calendarParts": []
         }
       }
     },
@@ -358,7 +364,8 @@
                 "sha256": "dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d986"
               }
             }
-          ]
+          ],
+          "calendarParts": []
         }
       }
     },
@@ -422,7 +429,8 @@
                 "sha256": "4252f8d56b4bb236d0b1bc95a1202e392ca84ce0644bf628398fbb9517287da8"
               }
             }
-          ]
+          ],
+          "calendarParts": []
         }
       }
     },
@@ -496,7 +504,8 @@
             "state": "absent",
             "value": ""
           },
-          "parts": []
+          "parts": [],
+          "calendarParts": []
         }
       }
     },
@@ -533,7 +542,8 @@
             "state": "absent",
             "value": ""
           },
-          "parts": []
+          "parts": [],
+          "calendarParts": []
         }
       }
     },
@@ -580,7 +590,8 @@
               "declaredSize": 0,
               "bytesError": "protocol"
             }
-          ]
+          ],
+          "calendarParts": []
         }
       }
     },
@@ -627,7 +638,8 @@
               "declaredSize": 0,
               "bytesError": "protocol"
             }
-          ]
+          ],
+          "calendarParts": []
         }
       }
     },
@@ -817,7 +829,914 @@
             "state": "absent",
             "value": ""
           },
-          "parts": []
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "iso-8859-1-quoted-printable-soft-breaks",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "TUlNRS1WZXJzaW9uOiAxLjANCkZyb206ID0/SVNPLTg4NTktMT9RP1Jlbj1FOV9GcmFuPUU3b2lzPz0gPHJlbmVAZXhhbXBsZS5pbnZhbGlkPg0KVG86IHJlYWRlckBleGFtcGxlLmludmFsaWQNClN1YmplY3Q6ID0/aXNvLTg4NTktMT9xP0NhZj1FOT89ID0/aXNvLTg4NTktMT9xP19jcj1FOG1lPz0NCkNvbnRlbnQtVHlwZTogbXVsdGlwYXJ0L2FsdGVybmF0aXZlOyBib3VuZGFyeT1xcA0KDQotLXFwDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9SVNPLTg4NTktMQ0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogcXVvdGVkLXByaW50YWJsZQ0KDQpVbiBjYWY9RTkgdHI9RThzIGxvbmcgcXVpIGNvbnRpPQ0KbnVlIGljaS4NCkRldXhpPUU4bWUgbGlnbmU9MjANCi0tcXANCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sOyBjaGFyc2V0PWlzby04ODU5LTENCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IHF1b3RlZC1wcmludGFibGUNCg0KPHA+VW4gY2FmPUU5ID0NCmNyPUU4bWU8L3A+DQotLXFwLS0NCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "Café crème",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [
+            {
+              "displayName": "René François",
+              "mailbox": "rene@example.invalid"
+            }
+          ],
+          "sender": null,
+          "replyTo": [],
+          "to": [
+            {
+              "displayName": "",
+              "mailbox": "reader@example.invalid"
+            }
+          ],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "Un café très long qui continue ici.\r\nDeuxième ligne"
+          },
+          "htmlBody": {
+            "state": "complete",
+            "value": "<p>Un café crème</p>"
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "windows-1252-encoded-words-and-base64-body",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "RnJvbTogIkRvZSwgSmFuZSIgPGphbmVAZXhhbXBsZS5pbnZhbGlkPg0KVG86ID0/d2luZG93cy0xMjUyP1E/PTkzU21hcnQ9OTRfUXVvdGVzPz0gPHFAZXhhbXBsZS5pbnZhbGlkPiwgPT9VVEYtOD9RP1pvPUMzPUFCPz0gPHpvZUBFWEFNUExFLmludmFsaWQ+DQpTdWJqZWN0OiA9P3dpbmRvd3MtMTI1Mj9CP1NXNTJiMmxqWlNDQU5EQT0/PQ0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PSJ3aW5kb3dzLTEyNTIiDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCg0KVkc5MFlXdzZJSUFnTlNDV0lKTmtiMjVsbEE9PQ0K",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "Invoice €40",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [
+            {
+              "displayName": "Doe, Jane",
+              "mailbox": "jane@example.invalid"
+            }
+          ],
+          "sender": null,
+          "replyTo": [],
+          "to": [
+            {
+              "displayName": "“Smart” Quotes",
+              "mailbox": "q@example.invalid"
+            },
+            {
+              "displayName": "Zoë",
+              "mailbox": "zoe@example.invalid"
+            }
+          ],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "Total: € 5 – “done”"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "raw-utf8-headers-without-encoded-words",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "RnJvbTogSm9zw6kgw4FsdmFyZXogPGpvc2VAZXhhbXBsZS5pbnZhbGlkPg0KVG86IHJlYWRlckBleGFtcGxlLmludmFsaWQNClN1YmplY3Q6IFLDqXN1bcOpIOKAkyByZWFkeQ0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiA4Yml0DQoNCkdyw7zDn2UNCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "Résumé – ready",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [
+            {
+              "displayName": "José Álvarez",
+              "mailbox": "jose@example.invalid"
+            }
+          ],
+          "sender": null,
+          "replyTo": [],
+          "to": [
+            {
+              "displayName": "",
+              "mailbox": "reader@example.invalid"
+            }
+          ],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "Grüße"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "undeclared-charset-8bit-body",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogbm8gY2hhcnNldA0KDQpk6WrgIHZ1DQo=",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "no charset",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "déjà vu"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "mislabeled-utf8-body-falls-back",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogbWlzbGFiZWxlZA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiA4Yml0DQoNCm5h73ZlIGNhZukNCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "mislabeled",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "naïve café"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "unknown-charset-falls-back",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogdW5rbm93biBjaGFyc2V0DQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9taXhlZDsgYm91bmRhcnk9dQ0KDQotLXUNCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD14LW1hZGUtdXANCg0KY2Fm6SBhdSBsYWl0DQotLXUtLQ0K",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "unknown charset",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "café au lait"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "unknown-charset-single-part",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogdW5rbm93biBjaGFyc2V0IHJvb3QNCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD14LW1hZGUtdXANCg0KcGxhaW4gYXNjaWkgdGV4dA0K",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "unknown charset root",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "plain ascii text"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "related-cid-images-in-mixed",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "TUlNRS1WZXJzaW9uOiAxLjANClN1YmplY3Q6IHJlbGF0ZWQgaW1hZ2VzDQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9taXhlZDsgYm91bmRhcnk9b3V0ZXINCg0KLS1vdXRlcg0KQ29udGVudC1UeXBlOiBtdWx0aXBhcnQvYWx0ZXJuYXRpdmU7IGJvdW5kYXJ5PWFsdA0KDQotLWFsdA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQoNClNlZSB0aGUgbG9nby4NCi0tYWx0DQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9yZWxhdGVkOyBib3VuZGFyeT1yZWw7IHR5cGU9InRleHQvaHRtbCINCg0KLS1yZWwNCkNvbnRlbnQtVHlwZTogdGV4dC9odG1sOyBjaGFyc2V0PXV0Zi04DQoNCjxwPlNlZSA8aW1nIHNyYz0iY2lkOmxvZ29AZXhhbXBsZS5pbnZhbGlkIj4gYW5kIDxpbWcgc3JjPSJjaWQ6cGhvdG9AZXhhbXBsZS5pbnZhbGlkIj48L3A+DQotLXJlbA0KQ29udGVudC1UeXBlOiBpbWFnZS9wbmcNCkNvbnRlbnQtSUQ6IDxsb2dvQGV4YW1wbGUuaW52YWxpZD4NCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KDQppVkJPUncwSw0KLS1yZWwNCkNvbnRlbnQtVHlwZTogaW1hZ2UvanBlZzsgbmFtZT0icGhvdG8uanBnIg0KQ29udGVudC1EaXNwb3NpdGlvbjogaW5saW5lOyBmaWxlbmFtZT0icGhvdG8uanBnIg0KQ29udGVudC1JRDogPHBob3RvQGV4YW1wbGUuaW52YWxpZD4NCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KDQovOWovNEE9PQ0KLS1yZWwtLQ0KLS1hbHQtLQ0KLS1vdXRlcg0KQ29udGVudC1UeXBlOiBhcHBsaWNhdGlvbi9wZGY7IG5hbWU9InJlcG9ydC5wZGYiDQpDb250ZW50LURpc3Bvc2l0aW9uOiBhdHRhY2htZW50OyBmaWxlbmFtZT0icmVwb3J0LnBkZiINCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KDQpKVkJFUmc9PQ0KLS1vdXRlci0tDQo=",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "related images",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "See the logo."
+          },
+          "htmlBody": {
+            "state": "complete",
+            "value": "<p>See <img src=\"cid:logo@example.invalid\"> and <img src=\"cid:photo@example.invalid\"></p>"
+          },
+          "parts": [
+            {
+              "path": "1.2.2",
+              "filename": "Attachment",
+              "mediaType": "image/png",
+              "disposition": "attachment",
+              "contentID": "<logo@example.invalid>",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "iVBORw0K",
+                "size": 6,
+                "sha256": "823ceb99fcef5252333ede1b2202341c3b287b6d47571963e6b0ddf393a24f82"
+              }
+            },
+            {
+              "path": "1.2.3",
+              "filename": "photo.jpg",
+              "mediaType": "image/jpeg",
+              "disposition": "inline",
+              "contentID": "<photo@example.invalid>",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "/9j/4A==",
+                "size": 4,
+                "sha256": "ba4f25bf16ba4be6bc7d3276fafeb67f9eb3c5df042bc3a405e1af15b921eed7"
+              }
+            },
+            {
+              "path": "2",
+              "filename": "report.pdf",
+              "mediaType": "application/pdf",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "JVBERg==",
+                "size": 4,
+                "sha256": "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027"
+              }
+            }
+          ],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "content-id-without-angle-brackets-or-at",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogbG9vc2UgY29udGVudCBpZHMNCkNvbnRlbnQtVHlwZTogbXVsdGlwYXJ0L3JlbGF0ZWQ7IGJvdW5kYXJ5PXJlbA0KDQotLXJlbA0KQ29udGVudC1UeXBlOiB0ZXh0L2h0bWw7IGNoYXJzZXQ9dXRmLTgNCg0KPHA+PGltZyBzcmM9ImNpZDpsb2dvIj48aW1nIHNyYz0iY2lkOmltYWdlMDAxLnBuZyI+PC9wPg0KLS1yZWwNCkNvbnRlbnQtVHlwZTogaW1hZ2UvcG5nDQpDb250ZW50LUlEOiBsb2dvDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCg0KQVFJRA0KLS1yZWwNCkNvbnRlbnQtVHlwZTogaW1hZ2UvcG5nDQpDb250ZW50LUlEOiA8aW1hZ2UwMDEucG5nPg0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogYmFzZTY0DQoNCkJBVUcNCi0tcmVsLS0NCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "loose content ids",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "htmlBody": {
+            "state": "complete",
+            "value": "<p><img src=\"cid:logo\"><img src=\"cid:image001.png\"></p>"
+          },
+          "parts": [
+            {
+              "path": "2",
+              "filename": "Attachment",
+              "mediaType": "image/png",
+              "disposition": "attachment",
+              "contentID": "logo",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "AQID",
+                "size": 3,
+                "sha256": "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"
+              }
+            },
+            {
+              "path": "3",
+              "filename": "Attachment",
+              "mediaType": "image/png",
+              "disposition": "attachment",
+              "contentID": "<image001.png>",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "BAUG",
+                "size": 3,
+                "sha256": "787c798e39a5bc1910355bae6d0cd87a36b2e10fd0202a83e3bb6b005da83472"
+              }
+            }
+          ],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "rfc2231-charset-language-and-encoded-word-filenames",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogZmlsZW5hbWVzDQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9taXhlZDsgYm91bmRhcnk9Zg0KDQotLWYNCkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD11dGYtOA0KDQpmaWxlcw0KLS1mDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IG5hbWUqPWlzby04ODU5LTEnZnInY2FmJUU5LnR4dA0KQ29udGVudC1EaXNwb3NpdGlvbjogYXR0YWNobWVudDsgZmlsZW5hbWUqPWlzby04ODU5LTEnZnInY2FmJUU5LnR4dA0KDQpvbmUNCi0tZg0KQ29udGVudC1UeXBlOiBhcHBsaWNhdGlvbi9wZGY7IG5hbWU9Ij0/VVRGLTg/Qj9Vc09wYzNWdHc2a3VjR1JtPz0iDQpDb250ZW50LURpc3Bvc2l0aW9uOiBhdHRhY2htZW50OyBmaWxlbmFtZT0iPT9VVEYtOD9CP1VzT3BjM1Z0dzZrdWNHUm0/PSINCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KDQpKVkJFUmc9PQ0KLS1mDQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL29jdGV0LXN0cmVhbQ0KQ29udGVudC1EaXNwb3NpdGlvbjogYXR0YWNobWVudDsgZmlsZW5hbWU9Im15IHJlcG9ydCAoZmluYWwpLmJpbiINCg0KdHdvDQotLWYtLQ0K",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "filenames",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "files"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [
+            {
+              "path": "2",
+              "filename": "café.txt",
+              "mediaType": "text/plain",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "b25l",
+                "size": 3,
+                "sha256": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+              }
+            },
+            {
+              "path": "3",
+              "filename": "Résumé.pdf",
+              "mediaType": "application/pdf",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "JVBERg==",
+                "size": 4,
+                "sha256": "315d429b7714cedb6ad04ac31240145257692630457f3c88253c5beceac76027"
+              }
+            },
+            {
+              "path": "4",
+              "filename": "my report (final).bin",
+              "mediaType": "application/octet-stream",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "dHdv",
+                "size": 3,
+                "sha256": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+              }
+            }
+          ],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "text-attachment-keeps-charset-bytes",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogbGF0aW4tMSB0ZXh0IGF0dGFjaG1lbnQNCkNvbnRlbnQtVHlwZTogbXVsdGlwYXJ0L21peGVkOyBib3VuZGFyeT10DQoNCi0tdA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQoNCnNlZSBhdHRhY2hlZA0KLS10DQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9aXNvLTg4NTktMTsgbmFtZT1ub3Rlcy50eHQNCkNvbnRlbnQtRGlzcG9zaXRpb246IGF0dGFjaG1lbnQ7IGZpbGVuYW1lPW5vdGVzLnR4dA0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogOGJpdA0KDQpjYWbpDQotLXQtLQ0K",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "latin-1 text attachment",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "see attached"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [
+            {
+              "path": "2",
+              "filename": "notes.txt",
+              "mediaType": "text/plain",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "Y2Fm6Q==",
+                "size": 4,
+                "sha256": "dafd66c0b98965e688be1fc12942c09f0350e6be0685017c3f234e97d0adc92e"
+              }
+            }
+          ],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "missing-closing-boundary-keeps-parts",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogdW50ZXJtaW5hdGVkIG11bHRpcGFydA0KQ29udGVudC1UeXBlOiBtdWx0aXBhcnQvbWl4ZWQ7IGJvdW5kYXJ5PW9wZW4NCg0KVGhpcyBpcyBhIHByZWFtYmxlLg0KLS1vcGVuDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCg0KdmlzaWJsZSB0ZXh0DQotLW9wZW4NCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtOyBuYW1lPXRhaWwuYmluDQpDb250ZW50LURpc3Bvc2l0aW9uOiBhdHRhY2htZW50OyBmaWxlbmFtZT10YWlsLmJpbg0KDQp0YWlsDQo=",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "unterminated multipart",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "visible text"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [
+            {
+              "path": "2",
+              "filename": "tail.bin",
+              "mediaType": "application/octet-stream",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "dGFpbA==",
+                "size": 4,
+                "sha256": "0c62f876ef1dea830de9f32c2f4b46dd6d74d50d15896e09ef5a2fcd4ac7e1d7"
+              }
+            }
+          ],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "boundary-whitespace-preamble-and-epilogue",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogYm91bmRhcnkgcGFkZGluZw0KQ29udGVudC1UeXBlOiBtdWx0aXBhcnQvbWl4ZWQ7DQogYm91bmRhcnk9Ij1fcGFkZGVkIHBhcnQiDQoNCnByZWFtYmxlIHRleHQNCi0tPV9wYWRkZWQgcGFydCAgIA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQoNCnBhZGRlZCBib2R5DQotLT1fcGFkZGVkIHBhcnQNCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vb2N0ZXQtc3RyZWFtOyBuYW1lPXguYmluDQpDb250ZW50LURpc3Bvc2l0aW9uOiBhdHRhY2htZW50OyBmaWxlbmFtZT14LmJpbg0KDQp4eXoNCi0tPV9wYWRkZWQgcGFydC0tICANCmVwaWxvZ3VlIHRleHQNCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "boundary padding",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "padded body"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [
+            {
+              "path": "2",
+              "filename": "x.bin",
+              "mediaType": "application/octet-stream",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "eHl6",
+                "size": 3,
+                "sha256": "3608bca1e44ea6c4d268eb6db02260269892c0b42b86bbf1e77a6fa16c3c9282"
+              }
+            }
+          ],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "bare-message-rfc822-shows-inline",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogYmFyZSByZmM4MjINCkNvbnRlbnQtVHlwZTogbXVsdGlwYXJ0L21peGVkOyBib3VuZGFyeT1iDQoNCi0tYg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQoNCm91dGVyIHRleHQNCi0tYg0KQ29udGVudC1UeXBlOiBtZXNzYWdlL3JmYzgyMg0KDQpGcm9tOiBpbm5lckBleGFtcGxlLmludmFsaWQNClN1YmplY3Q6IElubmVyDQpDb250ZW50LVR5cGU6IHRleHQvcGxhaW47IGNoYXJzZXQ9dXRmLTgNCg0KaW5uZXIgdGV4dA0KLS1iLS0NCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "bare rfc822",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "outer text\n\ninner text"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "calendar-invite-request-with-ics-attachment",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogSW52aXRhdGlvbjogU3luYw0KRnJvbTogb3JnYW5pemVyQGV4YW1wbGUuaW52YWxpZA0KQ29udGVudC1UeXBlOiBtdWx0aXBhcnQvbWl4ZWQ7IGJvdW5kYXJ5PWNhbA0KDQotLWNhbA0KQ29udGVudC1UeXBlOiBtdWx0aXBhcnQvYWx0ZXJuYXRpdmU7IGJvdW5kYXJ5PWNhbGFsdA0KDQotLWNhbGFsdA0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQoNCllvdSBhcmUgaW52aXRlZC4NCi0tY2FsYWx0DQpDb250ZW50LVR5cGU6IHRleHQvaHRtbDsgY2hhcnNldD11dGYtOA0KDQo8cD5Zb3UgYXJlIGludml0ZWQuPC9wPg0KLS1jYWxhbHQNCkNvbnRlbnQtVHlwZTogdGV4dC9jYWxlbmRhcjsgY2hhcnNldD11dGYtODsgbWV0aG9kPVJFUVVFU1QNCg0KQkVHSU46VkNBTEVOREFSDQpNRVRIT0Q6UkVRVUVTVA0KQkVHSU46VkVWRU5UDQpVSUQ6ZXZ0LTFAZXhhbXBsZS5pbnZhbGlkDQpTVU1NQVJZOlN5bmMNCkRUU1RBUlQ6MjAyNjExMTBUMDkwMDAwWg0KRU5EOlZFVkVOVA0KRU5EOlZDQUxFTkRBUg0KLS1jYWxhbHQtLQ0KLS1jYWwNCkNvbnRlbnQtVHlwZTogYXBwbGljYXRpb24vaWNzOyBuYW1lPSJpbnZpdGUuaWNzIg0KQ29udGVudC1EaXNwb3NpdGlvbjogYXR0YWNobWVudDsgZmlsZW5hbWU9Imludml0ZS5pY3MiDQpDb250ZW50LVRyYW5zZmVyLUVuY29kaW5nOiBiYXNlNjQNCg0KUWtWSFNVNDZWa05CVEVWT1JFRlNEUXBOUlZSSVQwUTZVa1ZSVlVWVFZBMEtRa1ZIU1U0NlZrVldSVTVVRFFwVlNVUTZaWFowTFRGQVpYaGhiWEJzWlM1cGJuWmhiR2xrRFFwVFZVMU5RVkpaT2xONWJtTU5Da1JVVTFSQlVsUTZNakF5TmpFeE1UQlVNRGt3TURBd1dnMEtSVTVFT2xaRlZrVk9WQTBLUlU1RU9sWkRRVXhGVGtSQlVnMEsNCi0tY2FsLS0NCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "Invitation: Sync",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [
+            {
+              "displayName": "",
+              "mailbox": "organizer@example.invalid"
+            }
+          ],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "You are invited."
+          },
+          "htmlBody": {
+            "state": "complete",
+            "value": "<p>You are invited.</p>"
+          },
+          "parts": [
+            {
+              "path": "2",
+              "filename": "invite.ics",
+              "mediaType": "application/ics",
+              "disposition": "attachment",
+              "contentID": "",
+              "declaredSize": 0,
+              "bytes": {
+                "base64": "QkVHSU46VkNBTEVOREFSDQpNRVRIT0Q6UkVRVUVTVA0KQkVHSU46VkVWRU5UDQpVSUQ6ZXZ0LTFAZXhhbXBsZS5pbnZhbGlkDQpTVU1NQVJZOlN5bmMNCkRUU1RBUlQ6MjAyNjExMTBUMDkwMDAwWg0KRU5EOlZFVkVOVA0KRU5EOlZDQUxFTkRBUg0K",
+                "size": 141,
+                "sha256": "57784dc9e3afb636c21e5a50f6eb682b2d830258d256a7b6f0c2112dd0c382eb"
+              }
+            }
+          ],
+          "calendarParts": [
+            {
+              "method": "REQUEST",
+              "path": "1.3"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "calendar-reply-single-part",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogQWNjZXB0ZWQ6IFN5bmMNCkNvbnRlbnQtVHlwZTogdGV4dC9jYWxlbmRhcjsgbWV0aG9kPXJlcGx5OyBjaGFyc2V0PXV0Zi04DQoNCkJFR0lOOlZDQUxFTkRBUg0KTUVUSE9EOlJFUExZDQpCRUdJTjpWRVZFTlQNClVJRDpldnQtMUBleGFtcGxlLmludmFsaWQNClNVTU1BUlk6U3luYw0KRFRTVEFSVDoyMDI2MTExMFQwOTAwMDBaDQpFTkQ6VkVWRU5UDQpFTkQ6VkNBTEVOREFSDQo=",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "Accepted: Sync",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": [
+            {
+              "method": "REPLY",
+              "path": "1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "folded-dkim-h-date-is-not-the-date",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "REtJTS1TaWduYXR1cmU6IHY9MTsgYT1yc2Etc2hhMjU2OyBjPXJlbGF4ZWQvcmVsYXhlZDsgZD1leGFtcGxlLmludmFsaWQ7IHM9czE7DQoJaD1EYXRlOkZyb206VG86U3ViamVjdDpNZXNzYWdlLUlEOw0KCWJoPTQ3REVRcGo4SEJTYSsvVEltVys1SkNldVFlUmttNU5NcEpXWkczaFN1RlU9OyBiPWMybG5ibUYwZFhKbA0KRnJvbTogU2VuZGVyIDxzZW5kZXJAZXhhbXBsZS5pbnZhbGlkPg0KVG86IHJlYWRlckBleGFtcGxlLmludmFsaWQNClN1YmplY3Q6IGZvbGRlZCBka2ltIGRhdGUNCkRhdGU6IEZyaSwgMDYgTm92IDIwMjYgMDk6MTU6MDAgKzAxMDANCk1lc3NhZ2UtSUQ6IDxka2ltLWRhdGVAZXhhbXBsZS5pbnZhbGlkPg0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQoNCmJvZHkNCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "folded dkim date",
+          "rfcMessageID": "<dkim-date@example.invalid>",
+          "date": "2026-11-06T08:15:00Z",
+          "from": [
+            {
+              "displayName": "Sender",
+              "mailbox": "sender@example.invalid"
+            }
+          ],
+          "sender": null,
+          "replyTo": [],
+          "to": [
+            {
+              "displayName": "",
+              "mailbox": "reader@example.invalid"
+            }
+          ],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "body"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
+        }
+      }
+    },
+    {
+      "id": "digest-child-without-content-type-is-rfc822",
+      "provider": "generic",
+      "transport": "starttls",
+      "authentication": "password",
+      "script": [
+        {
+          "kind": "message"
+        }
+      ],
+      "inputBase64": "U3ViamVjdDogZGlnZXN0DQpDb250ZW50LVR5cGU6IG11bHRpcGFydC9kaWdlc3Q7IGJvdW5kYXJ5PWQNCg0KLS1kDQoNCkZyb206IG9uZUBleGFtcGxlLmludmFsaWQNClN1YmplY3Q6IE9uZQ0KQ29udGVudC1UeXBlOiB0ZXh0L3BsYWluOyBjaGFyc2V0PXV0Zi04DQoNCmZpcnN0DQotLWQNCg0KRnJvbTogdHdvQGV4YW1wbGUuaW52YWxpZA0KU3ViamVjdDogVHdvDQoNCnNlY29uZA0KLS1kLS0NCg==",
+      "expected": {
+        "result": "normalized",
+        "normalized": {
+          "subject": "digest",
+          "rfcMessageID": "",
+          "date": "",
+          "from": [],
+          "sender": null,
+          "replyTo": [],
+          "to": [],
+          "cc": [],
+          "bcc": [],
+          "inReplyTo": [],
+          "references": [],
+          "textBody": {
+            "state": "complete",
+            "value": "first\n\nsecond"
+          },
+          "htmlBody": {
+            "state": "absent",
+            "value": ""
+          },
+          "parts": [],
+          "calendarParts": []
         }
       }
     }

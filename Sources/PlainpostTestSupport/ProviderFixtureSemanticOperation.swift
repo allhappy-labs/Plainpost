@@ -33,8 +33,10 @@ struct ProviderFixtureSemanticOperation: Equatable {
         case wait(Common, mailbox: String, maximumWaitMilliseconds: Int)
         case setFlags(Common, mailbox: String, rawID: String, addFlags: [String], removeFlags: [String], expectedModSequence: Int?)
         case setLabels(Common, mailbox: String, rawID: String, addLabels: [Label], removeLabels: [Label])
-        case move(Common, mailbox: String, rawID: String, destination: String)
-        case delete(Common, mailbox: String, rawID: String)
+        /// `duplicateRawIDs`: the message's other UIDs in `mailbox` (one Message-ID delivered more than once, as
+        /// Purelymail does); they move or go with `rawID`. Empty when the fixture names none.
+        case move(Common, mailbox: String, rawID: String, destination: String, duplicateRawIDs: [String] = [])
+        case delete(Common, mailbox: String, rawID: String, duplicateRawIDs: [String] = [])
         case append(Common, mailbox: String, destination: String?, flags: [String], messageID: String, appendPurpose: String, appendAttempts: Int)
         case fetchPart(Common, mailbox: String, rawID: String, path: String, pageSize: Int)
 
@@ -61,8 +63,8 @@ struct ProviderFixtureSemanticOperation: Equatable {
             case let .wait(common, mailbox: _, maximumWaitMilliseconds: _): return common
             case let .setFlags(common, mailbox: _, rawID: _, addFlags: _, removeFlags: _, expectedModSequence: _): return common
             case let .setLabels(common, mailbox: _, rawID: _, addLabels: _, removeLabels: _): return common
-            case let .move(common, mailbox: _, rawID: _, destination: _): return common
-            case let .delete(common, mailbox: _, rawID: _): return common
+            case let .move(common, mailbox: _, rawID: _, destination: _, duplicateRawIDs: _): return common
+            case let .delete(common, mailbox: _, rawID: _, duplicateRawIDs: _): return common
             case let .append(common, mailbox: _, destination: _, flags: _, messageID: _, appendPurpose: _, appendAttempts: _): return common
             case let .fetchPart(common, mailbox: _, rawID: _, path: _, pageSize: _): return common
             }

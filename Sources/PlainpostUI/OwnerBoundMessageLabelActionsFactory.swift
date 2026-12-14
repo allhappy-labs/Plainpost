@@ -11,10 +11,20 @@ enum OwnerBoundMessageLabelActionsFactory {
         store: SQLiteMailStore,
         readGeneration: @escaping @Sendable (MessageID, AccountID) -> Int64?
     ) -> MessageLabelActions {
-        let snapshots = OwnerBoundLabelSnapshots(store: store, readGeneration: readGeneration)
+        MessageLabelActions(
+            snapshots: OwnerBoundLabelSnapshots(store: store, readGeneration: readGeneration),
+            mutate: mutation(store: store, readGeneration: readGeneration)
+        )
+    }
+
+    /// The label write alone, for callers without a label menu (the agent).
+    static func mutation(
+        store: SQLiteMailStore,
+        readGeneration: @escaping @Sendable (MessageID, AccountID) -> Int64?
+    ) -> MessageLabelActions.Mutation {
         let actor = Actor(id: "local-user", kind: .user,
                           displayName: "Local User", permissions: .guiUser)
-        return MessageLabelActions(snapshots: snapshots) { labelID, messageID, selected in
+        return { labelID, messageID, selected in
             guard let owner = store.accountID(forMessageID: messageID) else {
                 throw PlainpostError.notFound("The message's account was not found.")
             }

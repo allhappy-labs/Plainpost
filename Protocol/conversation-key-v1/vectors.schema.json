@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/conversation-key-v1/vectors.schema.json",
+  "title": "conversation-key-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. Header values are raw (as the store keeps them); the reader applies the canonical form.",
+  "$defs": {
+    "msgIDList": { "type": "array", "maxItems": 256, "items": { "type": "string" } },
+    "rfc3339": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$" },
+    "gmailThreadID": { "type": "string", "pattern": "^[1-9][0-9]{0,19}$" },
+    "key": { "type": "string", "pattern": "^(cv1_|cv1s_|cvl_|gmt1_)[0-9a-f]{40}$" },
+    "headers": {
+      "$comment": "One message's headers. messageID: the Message-ID value; inReplyTo and references: the msg-id lists in header order; date, from (addr-spec) and subject feed the synthetic key; accountID and providerStableID the local key.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "messageID": { "type": "string" },
+        "inReplyTo": { "$ref": "#/$defs/msgIDList" },
+        "references": { "$ref": "#/$defs/msgIDList" },
+        "date": { "$ref": "#/$defs/rfc3339" },
+        "from": { "type": "string", "minLength": 1 },
+        "subject": { "type": "string" },
+        "accountID": { "type": "string", "minLength": 1 },
+        "providerStableID": { "type": "string", "minLength": 1 }
+      }
+    },
+    "message-key-v1.input": {
+      "$comment": "op key: one message's key. op gmailAlias: the alias of a Gmail thread (X-GM-THRID) in the account with that address. op minimalFetch: a minimal message's header lines, which a fixture server returns filtered to the fields the minimal fetch names (read by core/provider).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "message"],
+          "properties": { "op": { "const": "key" }, "message": { "$ref": "#/$defs/headers" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "accountAddress", "gmailThreadID"],
+          "properties": {
+            "op": { "const": "gmailAlias" },
+            "accountAddress": { "type": "string", "minLength": 1 },
+            "gmailThreadID": { "$ref": "#/$defs/gmailThreadID" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["op", "headers"],
+          "properties": {
+            "op": { "const": "minimalFetch" },
+            "headers": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+          }
+        }
+      ]
+    },
+    "message-key-v1.expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["key"],
+          "properties": { "key": { "$ref": "#/$defs/key" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["error"],
+          "properties": { "error": { "enum": ["local-key-needs-identity", "gmail-alias-needs-identity"] } }
+        }
+      ]
+    },
+    "key-set-v1.input": {
+      "$comment": "One mailbox's stored messages. accountID is the thread rule's account and every message's local-key account; accountAddress names the Gmail aliases. key is the caller's unique row key; gmailThreadID the message's X-GM-THRID.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accountID", "messages"],
+      "properties": {
+        "accountID": { "type": "string", "minLength": 1 },
+        "accountAddress": { "type": "string", "minLength": 1 },
+        "messages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key"],
+            "properties": {
+              "key": { "type": "string", "minLength": 1 },
+              "messageID": { "type": "string" },
+              "inReplyTo": { "$ref": "#/$defs/msgIDList" },
+              "references": { "$ref": "#/$defs/msgIDList" },
+              "date": { "$ref": "#/$defs/rfc3339" },
+              "from": { "type": "string", "minLength": 1 },
+              "subject": { "type": "string" },
+              "providerStableID": { "type": "string", "minLength": 1 },
+              "gmailThreadID": { "$ref": "#/$defs/gmailThreadID" }
+            }
+          }
+        }
+      }
+    },
+    "key-set-v1.expect": {
+      "$comment": "The conversations in ascending order of their first member key: members ascending, the anchor, and the key set (anchor first, then ascending, at most 32).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conversations"],
+      "properties": {
+        "conversations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["messages", "anchor", "keys"],
+            "properties": {
+              "messages": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "anchor": { "$ref": "#/$defs/key" },
+              "keys": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/key" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

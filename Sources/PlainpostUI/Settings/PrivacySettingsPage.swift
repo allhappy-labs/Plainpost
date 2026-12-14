@@ -12,6 +12,31 @@ enum ContactsAccessAction: Equatable {
         case .unavailable: nil
         }
     }
+
+    /// How the Contacts row states the authorization: a check when Plainpost reads them, a
+    /// warning when the system holds them back, a note otherwise.
+    static func statusKind(for authorization: ContactDirectoryAuthorization) -> FormStatusKind {
+        switch authorization {
+        case .authorized: .ok
+        case .limited, .denied, .restricted: .attention
+        case .notDetermined, .unavailable: .note
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .allow: "Allow Access"
+        case .refresh: "Refresh"
+        case .openSettings: OnboardingCopy.Devices.openSystemSettings
+        }
+    }
+}
+
+enum PrivacySettingsCopy {
+    static let siteIconCache = "Site icon cache"
+    static let clearSiteIcons = "Clear Site Icons"
+    static let mailFooter = "Site icons are fetched from the sender's domain."
+    static let contactsFooter = "Contact details stay on this device."
 }
 
 /// The Privacy settings page: mail privacy (remote images, site icons) and the Apple
@@ -24,47 +49,58 @@ struct PrivacySettingsPage: View {
     @Environment(\.mailContactDirectorySnapshot) private var contacts
     @Environment(\.mailContactDirectoryModel) private var contactModel
     @Environment(\.openURL) private var openURL
+    @Environment(\.plainpostSettingsHost) private var host
     @State private var isClearing = false
 
     var body: some View {
         SettingsPage(.privacy) {
-            Section {
-                Toggle("Block remote images", isOn: $blockRemoteImages)
-                Toggle("Load site icons", isOn: $fetchSiteIcons)
-                Button("Clear Site Icon Cache") {
-                    isClearing = true
-                    Task {
-                        await siteIconDirectory?.clear()
-                        isClearing = false
+            FormSection("Mail", footer: PrivacySettingsCopy.mailFooter) {
+                FormToggle("Block remote images", isOn: $blockRemoteImages)
+                FormToggle("Load site icons", isOn: $fetchSiteIcons)
+                    .onChange(of: fetchSiteIcons) { _, enabled in
+                        // New-mail notifications follow it too (off removes their site icons).
+                        siteIconDirectory?.siteIconPreferenceChanged(enabled: enabled)
+                    }
+                FormActionRow(PrivacySettingsCopy.siteIconCache) {
+                    FormButton(PrivacySettingsCopy.clearSiteIcons, isWorking: isClearing, identifier: "settings.privacy.clearSiteIcons") {
+                        isClearing = true
+                        Task {
+                            await siteIconDirectory?.clear()
+                            isClearing = false
+                        }
                     }
                 }
-                .disabled(isClearing)
-            } header: {
-                Text("Mail")
-            } footer: {
-                Text("Site icons are fetched from the sender's domain.")
             }
-            Section {
-                LabeledContent("Apple Contacts", value: contacts.authorization.settingsLabel)
+            FormSection("Contacts", footer: PrivacySettingsCopy.contactsFooter) {
+                let action = ContactsAccessAction.action(for: contacts.authorization)
+                FormActionRow {
+                    FormRow("Apple Contacts") {
+                        FormStatus(ContactsAccessAction.statusKind(for: contacts.authorization), contacts.authorization.settingsLabel)
+                    }
                     // One element: the name as its label, the state as its value.
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Apple Contacts")
                     .accessibilityValue(contacts.authorization.settingsLabel)
-                switch ContactsAccessAction.action(for: contacts.authorization) {
-                case .allow?:
-                    Button("Allow Access") { Task { await contactModel?.requestAccessAndRefresh() } }
-                case .refresh?:
-                    Button("Refresh") { Task { await contactModel?.refresh() } }
-                case .openSettings?:
-                    Button("Open Settings") { openURL(Self.contactsSettingsURL) }
-                case nil:
+                } secondary: {
                     EmptyView()
+                } primary: {
+                    if let action {
+                        FormButton(action.title, role: action == .allow ? .primary : .secondary,
+                                   identifier: "settings.privacy.contacts.action") { perform(action) }
+                    }
                 }
-            } header: {
-                Text("Contacts")
-            } footer: {
-                Text("Contact details stay on this device.")
             }
+            if let mcpClients = host.mcpClients {
+                MCPClientsSection(model: mcpClients)
+            }
+        }
+    }
+
+    private func perform(_ action: ContactsAccessAction) {
+        switch action {
+        case .allow: Task { await contactModel?.requestAccessAndRefresh() }
+        case .refresh: Task { await contactModel?.refresh() }
+        case .openSettings: openURL(Self.contactsSettingsURL)
         }
     }
 

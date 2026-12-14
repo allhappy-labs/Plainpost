@@ -1,0 +1,1746 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Change entries with their accounts and threads, and the grouped read (client-runtime design 3.2 items 1 and 2; slice B1; issue 35). ChangesSince shows what each entry records (accountIDs, threadIDs, overflow over 500 ids); ChangeSetSince reduces the entries after a seq to the accounts, conversations, messages, drafts, labels and intents they changed, as the store holds them when it is read, with the scopes to reload in full, paging (more), and reset after a trim or past the log's end. The log is seeded through input.before with DebugSeedChanges (debugHooks; its changes go through the writers' own append, at the times the case gives). A real writer's entries (a journaled intent's intentChanged beside its mailbox entry) and a reader core's answer need wall-clock times or a writer's file, and are core/ffi's changes_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "changes-since-entry-carries-its-accounts-and-threads",
+      "doc": "A mail kind's entry records the accounts and threads of the messages it names, as the transaction saw them, sorted and once each; a message with no thread or no row adds none.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "m2",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "m3",
+                  "accountID": "acc-b",
+                  "threadID": "t2"
+                },
+                {
+                  "id": "m4",
+                  "accountID": "acc-a"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "mailboxChanged",
+                  "ids": [
+                    "m3",
+                    "m1",
+                    "m4",
+                    "gone"
+                  ],
+                  "created": 1795000001
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangesSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangesSinceResult",
+          "changes": [
+            {
+              "seq": 1,
+              "change": "mailboxChanged",
+              "ids": [
+                "m3",
+                "m1",
+                "m4",
+                "gone"
+              ],
+              "created": 1795000001,
+              "accountIDs": [
+                "acc-a",
+                "acc-b"
+              ],
+              "threadIDs": [
+                "t1",
+                "t2"
+              ]
+            }
+          ],
+          "epoch": "any"
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "changes-since-rethread-records-the-old-and-the-new-thread",
+      "doc": "A rethread names its message's new thread (from the row) and its old one (the move's from).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "m0",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t2"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "rethreaded",
+                  "ids": [
+                    "m1"
+                  ],
+                  "detail": {
+                    "message": "m1",
+                    "from": "t1",
+                    "to": "t2"
+                  },
+                  "created": 1795000002
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangesSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangesSinceResult",
+          "changes": [
+            {
+              "seq": 1,
+              "change": "rethreaded",
+              "ids": [
+                "m1"
+              ],
+              "created": 1795000002,
+              "detail": {
+                "message": "m1",
+                "from": "t1",
+                "to": "t2"
+              },
+              "accountIDs": [
+                "acc-a"
+              ],
+              "threadIDs": [
+                "t1",
+                "t2"
+              ]
+            }
+          ],
+          "epoch": "any"
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "changes-since-other-kinds-record-their-accounts",
+      "doc": "An accounts entry records its ids as its accounts; a kind that names neither accounts nor messages (labelDeleted) records none.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "accounts",
+                  "ids": [
+                    "acc-x"
+                  ],
+                  "created": 1795000001
+                },
+                {
+                  "change": "labelDeleted",
+                  "ids": [
+                    "l1"
+                  ],
+                  "created": 1795000002
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangesSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangesSinceResult",
+          "changes": [
+            {
+              "seq": 1,
+              "change": "accounts",
+              "ids": [
+                "acc-x"
+              ],
+              "created": 1795000001,
+              "accountIDs": [
+                "acc-x"
+              ]
+            },
+            {
+              "seq": 2,
+              "change": "labelDeleted",
+              "ids": [
+                "l1"
+              ],
+              "created": 1795000002
+            }
+          ],
+          "epoch": "any"
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "changes-since-overflow-logs-no-ids",
+      "doc": "An entry over the bound (500 ids) logs ids [] and overflow true, and no accounts or threads: the store isn't read for it.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "bulk-1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "bulk-2",
+                  "accountID": "acc-b",
+                  "threadID": "t9"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "mailboxChanged",
+                  "idPrefix": "bulk-",
+                  "idCount": 501,
+                  "created": 1795000003
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangesSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangesSinceResult",
+          "changes": [
+            {
+              "seq": 1,
+              "change": "mailboxChanged",
+              "ids": [],
+              "created": 1795000003,
+              "overflow": true
+            }
+          ],
+          "epoch": "any"
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-empty-log",
+      "doc": "A fresh store's log has no entries: nothing changed, through seq 0.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 0,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [],
+          "messages": [],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": []
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-names-messages-and-conversations",
+      "doc": "Mail kinds name their messages (upsert while stored and live) and the conversations of those messages (upsert while the thread holds a live message), each once, sorted, with the account and thread of its row.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "m2",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "m3",
+                  "accountID": "acc-b",
+                  "threadID": "t2"
+                },
+                {
+                  "id": "m4",
+                  "accountID": "acc-a"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "mailboxChanged",
+                  "ids": [
+                    "m3",
+                    "m1",
+                    "m4"
+                  ],
+                  "created": 1795000010
+                },
+                {
+                  "change": "newMail",
+                  "ids": [
+                    "m3"
+                  ],
+                  "created": 1795000011
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 2,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [
+            {
+              "threadID": "t1",
+              "accountID": "acc-a",
+              "change": "upsert"
+            },
+            {
+              "threadID": "t2",
+              "accountID": "acc-b",
+              "change": "upsert"
+            }
+          ],
+          "messages": [
+            {
+              "messageID": "m1",
+              "accountID": "acc-a",
+              "threadID": "t1",
+              "change": "upsert"
+            },
+            {
+              "messageID": "m3",
+              "accountID": "acc-b",
+              "threadID": "t2",
+              "change": "upsert"
+            },
+            {
+              "messageID": "m4",
+              "accountID": "acc-a",
+              "change": "upsert"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "mailboxChanged",
+            "newMail"
+          ],
+          "oldestCreated": 1795000010,
+          "newestCreated": 1795000011
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-removed-messages-and-emptied-conversations",
+      "doc": "A message gone or soft-deleted is remove (its row's account and thread while the row is there); a conversation with no live message left is remove, one with a live message upsert.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "m2",
+                  "accountID": "acc-a",
+                  "threadID": "t1",
+                  "isDeleted": true
+                },
+                {
+                  "id": "m4",
+                  "accountID": "acc-a",
+                  "threadID": "t3",
+                  "isDeleted": true
+                }
+              ],
+              "changes": [
+                {
+                  "change": "softDeleted",
+                  "ids": [
+                    "m2",
+                    "m4"
+                  ],
+                  "created": 1795000020
+                },
+                {
+                  "change": "removed",
+                  "ids": [
+                    "gone"
+                  ],
+                  "created": 1795000021
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 2,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [
+            {
+              "threadID": "t1",
+              "accountID": "acc-a",
+              "change": "upsert"
+            },
+            {
+              "threadID": "t3",
+              "accountID": "acc-a",
+              "change": "remove"
+            }
+          ],
+          "messages": [
+            {
+              "messageID": "gone",
+              "change": "remove"
+            },
+            {
+              "messageID": "m2",
+              "accountID": "acc-a",
+              "threadID": "t1",
+              "change": "remove"
+            },
+            {
+              "messageID": "m4",
+              "accountID": "acc-a",
+              "threadID": "t3",
+              "change": "remove"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "removed",
+            "softDeleted"
+          ],
+          "oldestCreated": 1795000020,
+          "newestCreated": 1795000021
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-reads-the-store-as-it-is-now",
+      "doc": "The set is the store's state when it is read, not when the entry was logged: a message soft-deleted after its change is remove, and its conversation with it.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "mailboxChanged",
+                  "ids": [
+                    "m1"
+                  ],
+                  "created": 1795000030
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1",
+                  "isDeleted": true
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 1,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [
+            {
+              "threadID": "t1",
+              "accountID": "acc-a",
+              "change": "remove"
+            }
+          ],
+          "messages": [
+            {
+              "messageID": "m1",
+              "accountID": "acc-a",
+              "threadID": "t1",
+              "change": "remove"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "mailboxChanged"
+          ],
+          "oldestCreated": 1795000030,
+          "newestCreated": 1795000030
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-rethread-before-and-after",
+      "doc": "A message that left the only conversation it was in: its old conversation is remove (still the account's), its new one upsert.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t2"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "rethreaded",
+                  "ids": [
+                    "m1"
+                  ],
+                  "detail": {
+                    "message": "m1",
+                    "from": "t1",
+                    "to": "t2"
+                  },
+                  "created": 1795000040
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 1,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [
+            {
+              "threadID": "t1",
+              "accountID": "acc-a",
+              "change": "remove"
+            },
+            {
+              "threadID": "t2",
+              "accountID": "acc-a",
+              "change": "upsert"
+            }
+          ],
+          "messages": [
+            {
+              "messageID": "m1",
+              "accountID": "acc-a",
+              "threadID": "t2",
+              "change": "upsert"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "rethreaded"
+          ],
+          "oldestCreated": 1795000040,
+          "newestCreated": 1795000040
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-rethread-keeps-a-conversation-that-stays",
+      "doc": "A message that left a conversation that still holds another: both conversations are upsert.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                },
+                {
+                  "id": "m0",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "m1",
+                  "accountID": "acc-a",
+                  "threadID": "t2"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "rethreaded",
+                  "ids": [
+                    "m1"
+                  ],
+                  "detail": {
+                    "message": "m1",
+                    "from": "t1",
+                    "to": "t2"
+                  },
+                  "created": 1795000041
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 1,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [
+            {
+              "threadID": "t1",
+              "accountID": "acc-a",
+              "change": "upsert"
+            },
+            {
+              "threadID": "t2",
+              "accountID": "acc-a",
+              "change": "upsert"
+            }
+          ],
+          "messages": [
+            {
+              "messageID": "m1",
+              "accountID": "acc-a",
+              "threadID": "t2",
+              "change": "upsert"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "rethreaded"
+          ],
+          "oldestCreated": 1795000041,
+          "newestCreated": 1795000041
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-overflow-unnames-the-scope",
+      "doc": "An overflowed entry names nothing: its scope (mailbox for the mail kinds) is reloaded in full.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "messages": [
+                {
+                  "id": "bulk-1",
+                  "accountID": "acc-a",
+                  "threadID": "t1"
+                }
+              ],
+              "changes": [
+                {
+                  "change": "mailboxChanged",
+                  "idPrefix": "bulk-",
+                  "idCount": 501,
+                  "created": 1795000050
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 1,
+          "more": false,
+          "reset": false,
+          "unnamed": [
+            "mailbox"
+          ],
+          "accounts": [],
+          "conversations": [],
+          "messages": [],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "mailboxChanged"
+          ],
+          "oldestCreated": 1795000050,
+          "newestCreated": 1795000050
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-accounts-drafts-labels-intents",
+      "doc": "Account entries name accounts; drafts, labels and intents (intentChanged and operations: operation IDs) have their own lists.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "accounts",
+                  "ids": [
+                    "acc-x"
+                  ],
+                  "created": 1795000060
+                },
+                {
+                  "change": "draftSaved",
+                  "ids": [
+                    "d1"
+                  ],
+                  "created": 1795000061
+                },
+                {
+                  "change": "draftDeleted",
+                  "ids": [
+                    "d0"
+                  ],
+                  "created": 1795000062
+                },
+                {
+                  "change": "labelDeleted",
+                  "ids": [
+                    "l1"
+                  ],
+                  "created": 1795000063
+                },
+                {
+                  "change": "intentChanged",
+                  "ids": [
+                    "op-1"
+                  ],
+                  "created": 1795000064
+                },
+                {
+                  "change": "operations",
+                  "ids": [
+                    "op-2"
+                  ],
+                  "created": 1795000065
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 6,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [
+            "acc-x"
+          ],
+          "conversations": [],
+          "messages": [],
+          "drafts": [
+            "d0",
+            "d1"
+          ],
+          "labels": [
+            "l1"
+          ],
+          "intents": [
+            "op-1",
+            "op-2"
+          ],
+          "kinds": [
+            "accounts",
+            "draftDeleted",
+            "draftSaved",
+            "intentChanged",
+            "labelDeleted",
+            "operations"
+          ],
+          "oldestCreated": 1795000060,
+          "newestCreated": 1795000065
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-unnamed-scopes",
+      "doc": "An entry with no ids unnames its scope; a kind the reduction doesn't name (definitionsChanged) unnames all, as Swift's replay does; userRecordsChanged reloads nothing.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "mailbox",
+                  "created": 1795000070
+                },
+                {
+                  "change": "accounts",
+                  "created": 1795000071
+                },
+                {
+                  "change": "operations",
+                  "created": 1795000072
+                },
+                {
+                  "change": "userRecordsChanged",
+                  "ids": [
+                    "smartInbox"
+                  ],
+                  "created": 1795000073
+                },
+                {
+                  "change": "definitionsChanged",
+                  "ids": [
+                    "rules"
+                  ],
+                  "created": 1795000074
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 5,
+          "more": false,
+          "reset": false,
+          "unnamed": [
+            "accounts",
+            "all",
+            "mailbox",
+            "operations"
+          ],
+          "accounts": [],
+          "conversations": [],
+          "messages": [],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "accounts",
+            "definitionsChanged",
+            "mailbox",
+            "operations",
+            "userRecordsChanged"
+          ],
+          "oldestCreated": 1795000070,
+          "newestCreated": 1795000074
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-approval-changed-names-nothing",
+      "doc": "An approval queue write (approvalChanged, agent-actions #71; ids are approval IDs) names nothing and unnames nothing: a reader follows it by kind and reloads its approval queue.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "approvalChanged",
+                  "ids": [
+                    "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04"
+                  ],
+                  "created": 1795000080
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 100
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 1,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [],
+          "messages": [],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "approvalChanged"
+          ],
+          "oldestCreated": 1795000080,
+          "newestCreated": 1795000080
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-pages-with-more",
+      "doc": "At most limit entries: more says entries after throughSeq are left.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m1"
+                  ],
+                  "created": 1795000080
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m2"
+                  ],
+                  "created": 1795000081
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m3"
+                  ],
+                  "created": 1795000082
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 2
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 2,
+          "more": true,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [],
+          "messages": [
+            {
+              "messageID": "m1",
+              "change": "remove"
+            },
+            {
+              "messageID": "m2",
+              "change": "remove"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "mailbox"
+          ],
+          "oldestCreated": 1795000080,
+          "newestCreated": 1795000081
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-reads-on-from-seq",
+      "doc": "From throughSeq the next call reads the rest.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m1"
+                  ],
+                  "created": 1795000080
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m2"
+                  ],
+                  "created": 1795000081
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m3"
+                  ],
+                  "created": 1795000082
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 2,
+            "limit": 2
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 3,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [],
+          "messages": [
+            {
+              "messageID": "m3",
+              "change": "remove"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "mailbox"
+          ],
+          "oldestCreated": 1795000082,
+          "newestCreated": 1795000082
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-reset-after-a-trim",
+      "doc": "Entries after seq that were trimmed away: reset (reload everything), and what is left is still reduced.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m1"
+                  ],
+                  "created": 1795000080
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m2"
+                  ],
+                  "created": 1795000081
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m3"
+                  ],
+                  "created": 1795000082
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "TrimChanges",
+              "belowSeq": 3
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 10
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 3,
+          "more": false,
+          "reset": true,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [],
+          "messages": [
+            {
+              "messageID": "m3",
+              "change": "remove"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "mailbox"
+          ],
+          "oldestCreated": 1795000082,
+          "newestCreated": 1795000082
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-no-reset-just-after-a-trim",
+      "doc": "A seq the trim kept the next entry of goes on without a reset.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedChanges",
+              "changes": [
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m1"
+                  ],
+                  "created": 1795000080
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m2"
+                  ],
+                  "created": 1795000081
+                },
+                {
+                  "change": "mailbox",
+                  "ids": [
+                    "m3"
+                  ],
+                  "created": 1795000082
+                }
+              ]
+            }
+          },
+          {
+            "request": {
+              "kind": "TrimChanges",
+              "belowSeq": 3
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 2,
+            "limit": 10
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 3,
+          "more": false,
+          "reset": false,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [],
+          "messages": [
+            {
+              "messageID": "m3",
+              "change": "remove"
+            }
+          ],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": [
+            "mailbox"
+          ],
+          "oldestCreated": 1795000082,
+          "newestCreated": 1795000082
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-reset-past-the-end",
+      "doc": "A seq past the log's end (another file's): reset, through the log's last seq.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 5,
+            "limit": 10
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ChangeSetSinceResult",
+          "epoch": "any",
+          "throughSeq": 0,
+          "more": false,
+          "reset": true,
+          "unnamed": [],
+          "accounts": [],
+          "conversations": [],
+          "messages": [],
+          "drafts": [],
+          "labels": [],
+          "intents": [],
+          "kinds": []
+        },
+        "anyStrings": [
+          "epoch"
+        ]
+      }
+    },
+    {
+      "id": "change-set-limit-bounds-low",
+      "doc": "ChangeSetSince reads 1…1000 entries.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "change-set-limit-bounds-high",
+      "doc": "ChangeSetSince reads 1…1000 entries.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ChangeSetSince",
+            "seq": 0,
+            "limit": 1001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "debug-seed-changes-needs-debug-hooks",
+      "doc": "DebugSeedChanges is DEBUG-only (Config.debugHooks).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugSeedChanges",
+            "changes": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "debug-seed-changes-reader-forbidden",
+      "doc": "DebugSeedChanges writes: a reader core is forbidden.",
+      "input": {
+        "config": {
+          "role": "reader",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugSeedChanges",
+            "changes": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "debug-seed-changes-ids-or-a-count",
+      "doc": "A seeded change names ids or a generated count, not both.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugSeedChanges",
+            "changes": [
+              {
+                "change": "mailbox",
+                "ids": [
+                  "m1"
+                ],
+                "idPrefix": "x",
+                "idCount": 2
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "debug-seed-changes-answers-the-last-seq",
+      "doc": "DebugSeedChanges answers the last seq it wrote.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugSeedChanges",
+            "messages": [
+              {
+                "id": "m1",
+                "accountID": "acc-a",
+                "threadID": "t1"
+              }
+            ],
+            "changes": [
+              {
+                "change": "mailbox",
+                "ids": [
+                  "m1"
+                ],
+                "created": 1795000000
+              },
+              {
+                "change": "mailbox",
+                "ids": [
+                  "m1"
+                ],
+                "created": 1795000000
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DebugSeedChangesResult",
+          "lastSeq": 2
+        }
+      }
+    }
+  ]
+}

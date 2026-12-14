@@ -1,0 +1,128 @@
+{
+  "kind": "calendar-time-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The zone a Node calendar producer labels an event time with (P7-v3 follow-up): the first canonical candidate (core/calendar.CanonicalTimeZone, as calendar-time-v1's strict reader takes), else UTC. icalendar: a timed VEVENT whose DTSTART/DTEND name TZID `timezone`, projected in view zone `fallbackTimeZone` (ical.Project); google: a recurring timed Google event whose start/end name timeZone `timezone`, in a calendar whose zone is `fallbackTimeZone` (google.Client.ProjectWindow). Only the zone is pinned (instants are calendar-time-v1's and the producers' unit tests; TZID=Local's instant is the host's). Hand-written; read by Go (core/calendar, TestVectorCalendarTimeProducer). Swift has no Node producer: Swift's reader reads time-v1.json only.",
+  "source": "go",
+  "cases": [
+    {
+      "id": "icalendar-canonical-tzid",
+      "doc": "A canonical TZID is kept.",
+      "input": {
+        "producer": "icalendar",
+        "timezone": "Europe/Berlin",
+        "fallbackTimeZone": "America/New_York"
+      },
+      "expect": {
+        "timezone": "Europe/Berlin"
+      }
+    },
+    {
+      "id": "icalendar-local-tzid",
+      "doc": "TZID=Local loads (the host's zone) but isn't canonical: the view zone is emitted (zone-local).",
+      "input": {
+        "producer": "icalendar",
+        "timezone": "Local",
+        "fallbackTimeZone": "America/New_York"
+      },
+      "expect": {
+        "timezone": "America/New_York"
+      }
+    },
+    {
+      "id": "icalendar-legacy-link",
+      "doc": "A backward-link name in the zone database's exact case is canonical and kept (node-calendar-v1's legacyLink).",
+      "input": {
+        "producer": "icalendar",
+        "timezone": "EST",
+        "fallbackTimeZone": "America/New_York"
+      },
+      "expect": {
+        "timezone": "EST"
+      }
+    },
+    {
+      "id": "google-canonical-zone",
+      "doc": "A canonical event zone is kept.",
+      "input": {
+        "producer": "google",
+        "timezone": "America/New_York",
+        "fallbackTimeZone": "Europe/Zurich"
+      },
+      "expect": {
+        "timezone": "America/New_York"
+      }
+    },
+    {
+      "id": "google-local-zone",
+      "doc": "An event zone of Local falls back to the calendar's zone (zone-local).",
+      "input": {
+        "producer": "google",
+        "timezone": "Local",
+        "fallbackTimeZone": "Europe/Zurich"
+      },
+      "expect": {
+        "timezone": "Europe/Zurich"
+      }
+    },
+    {
+      "id": "google-lowercase-zone",
+      "doc": "A miscased event zone (loadable on a case-insensitive filesystem) falls back to the calendar's zone (zone-lowercase).",
+      "input": {
+        "producer": "google",
+        "timezone": "europe/berlin",
+        "fallbackTimeZone": "Europe/Zurich"
+      },
+      "expect": {
+        "timezone": "Europe/Zurich"
+      }
+    },
+    {
+      "id": "google-utc-plus-one-zone",
+      "doc": "UTC+1 falls back to the calendar's zone (zone-utc-plus-one-with-offset: the instant keeps an offset, the zone must still be canonical).",
+      "input": {
+        "producer": "google",
+        "timezone": "UTC+1",
+        "fallbackTimeZone": "Europe/Zurich"
+      },
+      "expect": {
+        "timezone": "Europe/Zurich"
+      }
+    },
+    {
+      "id": "google-no-event-zone",
+      "doc": "No event zone: the calendar's zone.",
+      "input": {
+        "producer": "google",
+        "timezone": "",
+        "fallbackTimeZone": "Europe/Zurich"
+      },
+      "expect": {
+        "timezone": "Europe/Zurich"
+      }
+    },
+    {
+      "id": "google-no-canonical-zone",
+      "doc": "Neither zone is canonical: UTC.",
+      "input": {
+        "producer": "google",
+        "timezone": "Local",
+        "fallbackTimeZone": "europe/zurich"
+      },
+      "expect": {
+        "timezone": "UTC"
+      }
+    },
+    {
+      "id": "google-legacy-link",
+      "doc": "A backward-link name in exact case is kept.",
+      "input": {
+        "producer": "google",
+        "timezone": "EST",
+        "fallbackTimeZone": "Europe/Zurich"
+      },
+      "expect": {
+        "timezone": "EST"
+      }
+    }
+  ]
+}

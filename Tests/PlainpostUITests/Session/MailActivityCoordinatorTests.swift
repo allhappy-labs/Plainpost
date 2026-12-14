@@ -3,7 +3,9 @@ import PlainpostCore
 import PlainpostDB
 import PlainpostOperations
 import PlainpostServiceIPC
+import PlainpostTestSupport
 @testable import PlainpostUI
+import Combine
 
 extension SmartInboxActivityPresentation {
     static func preview(title: String, processed: Int, total: Int?, remaining: Int?) -> SmartInboxActivityPresentation {
@@ -53,10 +55,10 @@ final class MailActivityCoordinatorTests: XCTestCase {
     }
 
     func testSmartInboxWithoutRemainingUsesCompactDetailAndPassesFraction() {
-        let presentation = SmartInboxActivityPresentation.preview(title: "Preparing Smart Inbox...", processed: 3, total: nil, remaining: nil)
+        let presentation = SmartInboxActivityPresentation.preview(title: "Preparing Smart Inbox…", processed: 3, total: nil, remaining: nil)
         let result = MailActivityCoordinator.activities(smartInbox: presentation, syncState: .idle, isSyncing: false)
         XCTAssertEqual(result, [MailActivity(
-            id: "smart-inbox-preview", kind: .smartInbox, title: "Preparing Smart Inbox...",
+            id: "smart-inbox-preview", kind: .smartInbox, title: "Preparing Smart Inbox…",
             detail: nil, fraction: nil, retry: false
         )])
         let counted = SmartInboxActivityPresentation.preview(title: "Sorting", processed: 1, total: 4, remaining: 3)
@@ -107,6 +109,89 @@ final class MailActivityCoordinatorTests: XCTestCase {
         )
     }
 
+    /// The service's own syncs (the Mac's first sync runs there) reach the activity list from
+    /// what they record in the store: a Direct account's IMAP progress, counted, and its first
+    /// sync; a progress write (an operations change) reads it again.
+    func testServiceSyncProgressReachesTheActivities() async throws {
+        let url = SQLiteTestFiles.databaseURL("service-sync")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let account = Account(id: AccountID("acc-direct"), displayName: "D", email: EmailAddress("d@example.test"),
+                              imapHost: "imap.example.test", smtpHost: "smtp.example.test")
+        try store.cacheAccounts([account])
+        try store.recordMailboxSyncProgress(accountID: account.id, mailboxPath: "INBOX", phase: "recent-import",
+                                            downloaded: 1_000, estimatedTotal: 8_000, complete: false, error: nil)
+        let harness = Harness()
+        harness.coordinator.serviceSyncProgress = { (try? store.accountSyncProgress()) ?? [] }
+        let attached = harness.attach()
+        defer { attached.cancel() }
+
+        await waitUntil { harness.coordinator.activities.contains { $0.kind == .sync } }
+        let us = Locale(identifier: "en_US")
+        XCTAssertEqual(InboxStatusLine.text(activities: harness.coordinator.activities, locale: us), "Downloading Inbox · 1,000 of 8,000")
+        XCTAssertEqual(harness.coordinator.activities.first { $0.kind == .sync }?.isFirstSync, true)
+        XCTAssertEqual(harness.coordinator.activities.first { $0.kind == .sync }?.accountID, account.id)
+
+        try store.recordMailboxSyncProgress(accountID: account.id, mailboxPath: "INBOX", phase: "recent-import",
+                                            downloaded: 1_240, estimatedTotal: 8_300, complete: false, error: nil)
+        harness.post(.operations)
+        await waitUntil { InboxStatusLine.text(activities: harness.coordinator.activities, locale: us) == "Downloading Inbox · 1,240 of 8,300" }
+
+        try store.recordMailboxSyncProgress(accountID: account.id, mailboxPath: "INBOX", phase: "recent-import",
+                                            downloaded: 8_300, estimatedTotal: 8_300, complete: true, error: nil)
+        harness.post(.operations)
+        await waitUntil { !harness.coordinator.activities.contains { $0.kind == .sync } }
+    }
+
+    /// Client-runtime B4b: a sync's move reaches the activity list on the core's `SyncState`
+    /// (`CoreChangeSignal.syncStateChanged`), with no timer reading the syncs again.
+    func testASyncStateSignalNotATimerMovesTheServiceSync() async throws {
+        let progress = SyncProgressBox()
+        let harness = Harness()
+        let coreChanges = NotificationCenter()
+        harness.coordinator.coreChanges = coreChanges
+        harness.coordinator.serviceSyncProgress = { progress.value }
+        let attached = harness.attach()
+        defer { attached.cancel() }
+        await waitUntil { harness.log.entries.contains("smart-inbox") }
+        await settle()
+        XCTAssertFalse(harness.coordinator.activities.contains { $0.kind == .sync })
+
+        progress.value = [AccountSyncProgress(accountID: AccountID("acc"), completed: 10, total: 40, isFirstSync: true)]
+        await settle()
+        XCTAssertFalse(harness.coordinator.activities.contains { $0.kind == .sync }, "nothing reads the syncs without a signal")
+        CoreChangeSignal.post(.syncStateChanged(accountID: "acc"), to: coreChanges)
+        await waitUntil(timeout: .seconds(2)) { harness.coordinator.activities.contains { $0.kind == .sync } }
+
+        progress.value = []
+        CoreChangeSignal.post(.syncStateChanged(accountID: "acc"), to: coreChanges)
+        await waitUntil(timeout: .seconds(2)) { !harness.coordinator.activities.contains { $0.kind == .sync } }
+    }
+
+    /// A service sync that reports no change for 10 minutes stops showing "Updating…".
+    func testServiceSyncWithoutProgressForTenMinutesDrops() async throws {
+        let harness = Harness()
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        harness.coordinator.now = { clock }
+        harness.coordinator.serviceSyncProgress = {
+            [AccountSyncProgress(accountID: AccountID("acc"), completed: nil, total: nil, isFirstSync: true)]
+        }
+        let attached = harness.attach()
+        defer { attached.cancel() }
+        await waitUntil { harness.coordinator.activities.contains { $0.kind == .sync } }
+
+        clock = clock.addingTimeInterval(9 * 60)
+        harness.post(.operations)
+        await settle()
+        XCTAssertTrue(harness.coordinator.activities.contains { $0.kind == .sync }, "still within 10 minutes")
+
+        clock = clock.addingTimeInterval(2 * 60)
+        harness.post(.operations)
+        await waitUntil { !harness.coordinator.activities.contains { $0.kind == .sync } }
+        XCTAssertNil(InboxStatusLine.text(activities: harness.coordinator.activities))
+    }
+
     func testRevisionBumpRefreshesOnceWithTheCurrentSelection() async {
         let harness = Harness()
         let attached = harness.attach()
@@ -120,6 +205,26 @@ final class MailActivityCoordinatorTests: XCTestCase {
         await settle()
 
         XCTAssertEqual(harness.log.entries, ["invalidate", "search:true", "snapshot:m2"])
+    }
+
+    /// One Done changes the mail several times within a moment (commit, store write, the Sync
+    /// Node's echo): the mailbox is read once after they settle, not once for each.
+    func testMailChangesInQuickSuccessionReadTheMailboxOnce() async throws {
+        let harness = Harness()
+        let attached = harness.attach()
+        defer { attached.cancel() }
+        await waitUntil { harness.log.entries.contains("smart-inbox") }
+        await settle()
+        harness.log.entries.removeAll()
+
+        for _ in 0..<4 {
+            harness.refreshBus.bump()
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        await waitUntil { harness.log.entries.contains { $0.hasPrefix("snapshot") } }
+        try await Task.sleep(for: .milliseconds(400))
+
+        XCTAssertEqual(harness.log.entries.filter { $0.hasPrefix("snapshot") }, ["snapshot:m1"])
     }
 
     func testPendingApprovalChangeRefreshesTheSnapshotWithoutSearch() async throws {
@@ -249,7 +354,8 @@ final class MailActivityCoordinatorTests: XCTestCase {
         harness.post(.operations)
         await waitUntil { harness.log.entries.contains("approvals") }
         await settle()
-        XCTAssertEqual(harness.log.entries, ["activity", "approvals"])
+        // Activity runs on the directory worker, approvals on the main worker: no fixed order between them.
+        XCTAssertEqual(harness.log.entries.sorted(), ["activity", "approvals"])
     }
 
     func testMaintenanceSuccessBumpsTheRefreshBusOnceAndRefreshesActivity() async {
@@ -456,7 +562,37 @@ final class MailActivityCoordinatorTests: XCTestCase {
         attached.cancel()
         await attached.value
         subscription.cancel()
-        XCTAssertEqual(lines, ["Update your Sync Node"])
+        XCTAssertEqual(lines, ["Update your server"])
+    }
+
+    /// Client-runtime B4a: the status line is read again when the core says the Node client's status changed
+    /// (`CoreChangeSignal.nodeStatusChanged`), and only then: no timer reads it.
+    func testTheNodeStatusSignalNotATimerReadsTheStatusLineAgain() async {
+        let reads = MailRefreshTestCounter()
+        let state = NodeStatusBox()
+        let status = NodeMailModeStatusModel(fetchStatus: {
+            await MainActor.run { reads.record() }
+            return PlainpostNodeMailModeStatus(state: await state.state, nodeBackedAccountCount: 1, waitingIntentCount: 0)
+        }, store: nil)
+        let harness = Harness(nodeStatus: status)
+        let coreChanges = NotificationCenter()
+        harness.coordinator.coreChanges = coreChanges
+        let attached = harness.attach()
+        defer { attached.cancel() }
+        await reads.wait(for: 1)
+        await waitUntil { harness.log.entries.contains("smart-inbox") }
+        await settle()
+        XCTAssertEqual(reads.count, 1, "nothing reads the status again without a signal")
+        XCTAssertNil(status.statusLine)
+
+        await state.set(.reconnectRequired)
+        CoreChangeSignal.post(.nodeStatusChanged, to: coreChanges)
+        await waitUntil(timeout: .seconds(2)) { status.statusLine?.hasPrefix("Reconnect") == true }
+        XCTAssertEqual(reads.count, 2)
+        // Other core events aren't the status line's.
+        CoreChangeSignal.post(.jobsChanged, to: coreChanges)
+        await settle()
+        XCTAssertEqual(reads.count, 2)
     }
 
     func testReattachWaitsForCancelledOwnerAndWaitingAttachCanCancel() async {
@@ -673,6 +809,20 @@ private final class RecordingApprovalQueue: ApprovalQueueHandling, @unchecked Se
 
     func approve(requestID: String, username: String, password: String) async throws {}
     func deny(requestID: String, reason: String?) async throws {}
+}
+
+private final class SyncProgressBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [AccountSyncProgress] = []
+    var value: [AccountSyncProgress] {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+private actor NodeStatusBox {
+    private(set) var state: PlainpostNodeMailModeStatus.State = .connected
+    func set(_ state: PlainpostNodeMailModeStatus.State) { self.state = state }
 }
 
 @MainActor

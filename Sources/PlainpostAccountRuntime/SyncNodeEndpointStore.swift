@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import PlainpostAccountProtocol
 import PlainpostNodeTransport
+import Synchronization
 
 /// The reference intentionally contains endpoint ciphertext only. Endpoint
 /// plaintext is held just long enough to build a direct TLS request.
@@ -17,17 +18,51 @@ public struct SyncNodeEndpointReference: Codable, Equatable, Sendable {
     }
 }
 
-/// Durable documents needed to restart an already-activated private session.
-/// Mutable activation signatures and the setup code are deliberately absent.
+/// The durable state of a Node-account device's session: no Central documents
+/// (the Node's record in the verified trust chain is the binding), only the
+/// request stream's next sequence.
 public struct SyncNodeStoredSession: Codable, Equatable, Sendable {
-    public let resultWire, refreshWire, leaseWire, trustCommitWire, admissionEvidenceWire, cleanupCapabilityWire: Data
-    public let nextSequence: UInt64
+    /// How this device came to hold the session: it joined a Node account. Records of a
+    /// Central-activated session (no origin) no longer decode: they fail closed.
+    public enum Origin: String, Codable, Equatable, Sendable { case joined }
 
-    public init(resultWire: Data, refreshWire: Data, leaseWire: Data, trustCommitWire: Data, admissionEvidenceWire: Data, cleanupCapabilityWire: Data, nextSequence: UInt64) throws {
-        let fields = [resultWire, refreshWire, leaseWire, trustCommitWire, admissionEvidenceWire, cleanupCapabilityWire]
-        guard nextSequence > 0, fields.allSatisfy({ !$0.isEmpty && $0.count <= 64 * 1024 }), fields.reduce(0, { $0 + $1.count }) <= 128 * 1024 else { throw AccountRuntimeError.corruptSecret }
-        self.resultWire = resultWire; self.refreshWire = refreshWire; self.leaseWire = leaseWire; self.trustCommitWire = trustCommitWire
-        self.admissionEvidenceWire = admissionEvidenceWire; self.cleanupCapabilityWire = cleanupCapabilityWire; self.nextSequence = nextSequence
+    public let nextSequence: UInt64
+    public let origin: Origin
+
+    private init(nextSequence: UInt64) throws {
+        guard nextSequence > 0 else { throw AccountRuntimeError.corruptSecret }
+        self.nextSequence = nextSequence
+        origin = .joined
+    }
+
+    /// A new session: its own request stream from sequence 1.
+    public static func joined() throws -> SyncNodeStoredSession {
+        try SyncNodeStoredSession(nextSequence: 1)
+    }
+
+    /// The same session with another next sequence.
+    public func withNextSequence(_ nextSequence: UInt64) throws -> SyncNodeStoredSession {
+        try SyncNodeStoredSession(nextSequence: nextSequence)
+    }
+
+    /// The six document fields stay in the record, always empty, so a stored
+    /// record keeps its bytes.
+    private enum CodingKeys: String, CodingKey { case resultWire, refreshWire, leaseWire, trustCommitWire, admissionEvidenceWire, cleanupCapabilityWire, nextSequence, origin }
+    private static let documentKeys: [CodingKeys] = [.resultWire, .refreshWire, .leaseWire, .trustCommitWire, .admissionEvidenceWire, .cleanupCapabilityWire]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard try container.decodeIfPresent(Origin.self, forKey: .origin) == .joined,
+              try Self.documentKeys.allSatisfy({ try container.decode(Data.self, forKey: $0).isEmpty })
+        else { throw AccountRuntimeError.corruptSecret }
+        try self.init(nextSequence: container.decode(UInt64.self, forKey: .nextSequence))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        for key in Self.documentKeys { try container.encode(Data(), forKey: key) }
+        try container.encode(nextSequence, forKey: .nextSequence)
+        try container.encode(origin, forKey: .origin)
     }
 }
 
@@ -35,6 +70,7 @@ public struct SyncNodeStoredSession: Codable, Equatable, Sendable {
 /// metadata is durable. Request bodies are deliberately process-local: a
 /// restart must fail closed for a generic request rather than persist provider
 /// credentials, OAuth codes, PKCE verifiers, or arbitrary mail content.
+/// The one exception is a mail-delta read (`keepsBodyAcrossRestart`).
 public struct SyncNodePendingRequest: Codable, Equatable, Sendable {
     public let sequence: UInt64
     /// Canonical public request metadata needed to reconstruct the exact
@@ -58,16 +94,35 @@ public struct SyncNodePendingRequest: Codable, Equatable, Sendable {
         self.method = method; self.path = path; self.body = body
     }
 
-    private enum CodingKeys: String, CodingKey { case sequence, issuedAt, requestTranscriptDigest, method, path }
+    private enum CodingKeys: String, CodingKey { case sequence, issuedAt, requestTranscriptDigest, method, path, replayBody }
+
+    /// The one generic body kept across a restart: a mail-delta read
+    /// (`POST /v1/mail/deltas`), which holds only a cursor, a page size and a
+    /// wait. The mirror's long-poll of it is in flight almost all the time and
+    /// is cancelled after dispatch whenever it gives way to another request, so
+    /// a restart routinely finds it pending; without its exact bytes the replay
+    /// can't be rebuilt and every later request fails closed. Any other body,
+    /// which may carry credentials or mail, stays process-local.
+    static func keepsBodyAcrossRestart(method: String?, path: String?, body: Data?) -> Bool {
+        guard method == "POST", path == "/v1/mail/deltas", let body else { return false }
+        return (try? NodeSyncMailModeCodec.decodeMailDeltaRequest(body)) != nil
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let method = try container.decodeIfPresent(String.self, forKey: .method)
+        let path = try container.decodeIfPresent(String.self, forKey: .path)
+        let replayBody = try container.decodeIfPresent(Data.self, forKey: .replayBody)
+        if let replayBody, !Self.keepsBodyAcrossRestart(method: method, path: path, body: replayBody) {
+            throw AccountRuntimeError.corruptSecret
+        }
         try self.init(
             sequence: container.decode(UInt64.self, forKey: .sequence),
             issuedAt: container.decode(String.self, forKey: .issuedAt),
             requestTranscriptDigest: container.decode(Data.self, forKey: .requestTranscriptDigest),
-            method: container.decodeIfPresent(String.self, forKey: .method),
-            path: container.decodeIfPresent(String.self, forKey: .path),
-            body: nil
+            method: method,
+            path: path,
+            body: replayBody
         )
     }
 
@@ -78,8 +133,11 @@ public struct SyncNodePendingRequest: Codable, Equatable, Sendable {
         try container.encode(requestTranscriptDigest, forKey: .requestTranscriptDigest)
         try container.encodeIfPresent(method, forKey: .method)
         try container.encodeIfPresent(path, forKey: .path)
-        // Never encode body. The in-memory value exists only to finish an
-        // already-running request and is intentionally lost on restart.
+        // Never encode any other body. Its in-memory value exists only to finish
+        // an already-running request and is intentionally lost on restart.
+        if Self.keepsBodyAcrossRestart(method: method, path: path, body: body) {
+            try container.encode(body, forKey: .replayBody)
+        }
     }
 
     fileprivate func withBody(_ body: Data?) throws -> SyncNodePendingRequest {
@@ -112,67 +170,37 @@ private struct SyncNodeEndpointState: Codable, Equatable {
     let session: SyncNodeStoredSession
     let pending: SyncNodePendingRequest?
     let retainedMutation: SyncNodeRetainedMutation?
+    /// The account device whose Node request stream `session.nextSequence`
+    /// counts. The Node keeps one stream per device ID, so the count is only
+    /// meaningful for this ID.
+    var clientID: AccountDeviceID?
 }
 
-private struct SyncNodeEndpointStateV2: Codable, Equatable {
-    let version: Int
-    let reference: SyncNodeEndpointReference
-    let session: SyncNodeStoredSession
-    let pending: SyncNodePendingRequest?
-}
-
-// Before version 4.1 retainedMutation had the generic pending-request shape.
-// Decode its legacy body in this private migration type only, so the one
-// allowlisted canonical mutation can survive; all other bodies are discarded.
-private struct LegacyPendingRequest: Codable {
-    let sequence: UInt64
-    let issuedAt: String
-    let requestTranscriptDigest: Data
-    let method: String?
-    let path: String?
-    let body: Data?
-}
-
-private struct SyncNodeEndpointStateLegacyV4: Codable {
-    let version: Int
-    let reference: SyncNodeEndpointReference
-    let session: SyncNodeStoredSession
-    let pending: SyncNodePendingRequest?
-    let retainedMutation: LegacyPendingRequest?
-}
-
-/// ThisDeviceOnly Keychain owner for endpoint ciphertext and the signed
-/// Central session documents. Consumption uses the Keychain CAS primitive, so
-/// two processes cannot reuse or reorder a client sequence.
+/// ThisDeviceOnly Keychain owner for a Node session's endpoint ciphertext and
+/// request stream. Consumption uses the Keychain CAS primitive, so two
+/// processes cannot reuse or reorder a client sequence.
 public final class SyncNodeEndpointStore: @unchecked Sendable {
     private let secretStore: any AccountSecretStoring
     private let service: String
     /// The Keychain access group every record of this store uses; nil uses
     /// the platform default group (macOS).
     public let accessGroup: String?
-    /// The group earlier builds wrote to. Its records move to `accessGroup`
-    /// on first use and are then deleted there.
-    public let legacyAccessGroup: String?
     private let transientLock = NSLock()
     private var transientBodies: [String: Data] = [:]
 
-    /// iOS passes `PlainpostIOSAppKeychain.accessGroup` with the notifications
-    /// group as `legacyAccessGroup`: the Notification Service extension shares
-    /// that group and never needs the Node credential.
-    public init(secretStore: any AccountSecretStoring = KeychainAccountSecretStore(), service: String = "com.marynavdovenko.Plainpost.SyncNode", accessGroup: String? = nil, legacyAccessGroup: String? = nil) throws {
+    /// iOS passes `PlainpostIOSAppKeychain.accessGroup`: the Notification
+    /// Service extension never needs the Node credential.
+    public init(secretStore: any AccountSecretStoring = KeychainAccountSecretStore(), service: String = "com.marynavdovenko.Plainpost.SyncNode", accessGroup: String? = nil) throws {
         guard !service.isEmpty, service.utf8.count <= 128,
-              accessGroup.map({ !$0.isEmpty }) ?? true,
-              legacyAccessGroup.map({ !$0.isEmpty && accessGroup != nil && $0 != accessGroup }) ?? true
+              accessGroup.map({ !$0.isEmpty }) ?? true
         else { throw AccountRuntimeError.corruptSecret }
-        if let accessGroup, let legacyAccessGroup {
-            self.secretStore = SyncNodeKeychainGroupMigration(backing: secretStore, accessGroup: accessGroup, legacyAccessGroup: legacyAccessGroup)
-        } else {
-            self.secretStore = secretStore
-        }
-        self.service = service; self.accessGroup = accessGroup; self.legacyAccessGroup = legacyAccessGroup
+        self.secretStore = secretStore
+        self.service = service; self.accessGroup = accessGroup
     }
 
-    public func save(reference: SyncNodeEndpointReference, session: SyncNodeStoredSession) throws {
+    /// `clientID` is the device whose request stream the session counts. A
+    /// record that already exists keeps the device it was bound to.
+    public func save(reference: SyncNodeEndpointReference, session: SyncNodeStoredSession, clientID: AccountDeviceID) throws {
         let key = key(for: reference)
         for _ in 0..<16 {
             let record = try secretStore.load(key)
@@ -180,18 +208,15 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
                 guard record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
                 let previous = try decodeStored(record.value)
                 guard previous.reference == reference else { throw AccountRuntimeError.corruptSecret }
-                // V3 documents are bound to the already accepted activation.
-                // A repeated completion may advance only its sequence, never
-                // exchange a signed document under the same reference.
-                guard documentsEqual(previous.session, session) else { throw AccountRuntimeError.corruptSecret }
+                // A repeated save may only advance the sequence.
                 let next = max(session.nextSequence, previous.session.nextSequence)
-                let merged = try SyncNodeStoredSession(resultWire: session.resultWire, refreshWire: session.refreshWire, leaseWire: session.leaseWire, trustCommitWire: session.trustCommitWire, admissionEvidenceWire: session.admissionEvidenceWire, cleanupCapabilityWire: session.cleanupCapabilityWire, nextSequence: next)
+                let merged = try session.withNextSequence(next)
                 let replacement: Data
                 if previous.terminal { replacement = try encode(TerminalState(reference: reference, session: merged)) }
-                else { replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: merged, pending: previous.pending, retainedMutation: previous.retainedMutation)) }
+                else { replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: merged, pending: previous.pending, retainedMutation: previous.retainedMutation, clientID: previous.clientID ?? clientID)) }
                 if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) { return }
             } else {
-                let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: session, pending: nil, retainedMutation: nil))
+                let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: session, pending: nil, retainedMutation: nil, clientID: clientID))
                 if try secretStore.compareAndSwap(expected: nil, replacement: replacement, key: key, attributes: .deviceOnly) { return }
             }
         }
@@ -216,9 +241,18 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
         let state = try decode(record.value)
         guard state.reference == reference else { throw AccountRuntimeError.corruptSecret }
         guard let pending = state.pending else { return nil }
-        let body = transientBody(for: reference, sequence: pending.sequence)
-            ?? (state.retainedMutation?.canonicalOperation)
-        return try pending.withBody(body)
+        return try pending.withBody(heldBody(of: pending, in: state, for: reference))
+    }
+
+    /// The body of the pending request as far as this process can know it: its process-local copy, the
+    /// record's kept delta body, the retained mutation reserved with it, or, for a GET (which has none),
+    /// the empty body; nil for a generic body lost with the process that sent it.
+    private func heldBody(of pending: SyncNodePendingRequest, in state: SyncNodeEndpointState, for reference: SyncNodeEndpointReference) -> Data? {
+        if let body = transientBody(for: reference, sequence: pending.sequence) ?? pending.body { return body }
+        if pending.path == "/v1/mutations", let retained = state.retainedMutation, retained.sequence == pending.sequence {
+            return retained.canonicalOperation
+        }
+        return pending.method == "GET" ? Data() : nil
     }
 
     /// Returns the exact canonical mutation retained after a committed
@@ -233,9 +267,8 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
         return try SyncNodePendingRequest(sequence: retained.sequence, issuedAt: retained.issuedAt, requestTranscriptDigest: retained.requestTranscriptDigest, method: "POST", path: "/v1/mutations", body: retained.canonicalOperation)
     }
 
-    /// Restores the opaque reference after account metadata authenticates the
-    /// Node ID and epoch. The endpoint ciphertext itself stays device-only;
-    /// callers cannot fabricate it from Central's record.
+    /// Restores the opaque reference for the membership's Node ID and epoch.
+    /// The endpoint ciphertext itself stays device-only.
     public func loadReference(accountID: PlainpostAccountID, nodeID: AccountDeviceID, trustEpoch: AccountTrustEpoch) throws -> (reference: SyncNodeEndpointReference, session: SyncNodeStoredSession) {
         let key = key(accountID: accountID, nodeID: nodeID, trustEpoch: trustEpoch)
         guard let record = try secretStore.load(key), record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
@@ -246,8 +279,8 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
 
     /// Stores the already-authenticated endpoint in a separate ThisDeviceOnly
     /// record. The endpoint is encrypted with the device agreement key, so a
-    /// cached read-only restart never needs to ask Central for endpoint
-    /// metadata and never stores endpoint plaintext in Keychain.
+    /// restart reads it from this device alone and Keychain never holds
+    /// endpoint plaintext.
     public func saveEndpoint(_ endpoint: URL, for reference: SyncNodeEndpointReference, identity: AccountDeviceIdentity) throws {
         let canonical = try NodeEndpointURL(endpoint.absoluteString).url
         let aad = endpointAAD(reference)
@@ -273,8 +306,8 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
         throw AccountRuntimeError.secretUnavailable
     }
 
-    /// Loads only the endpoint sealed by `saveEndpoint`. This method is
-    /// intentionally independent of Central metadata for offline reads.
+    /// Loads only the endpoint sealed by `saveEndpoint`, with no Node or
+    /// network request, so offline reads work.
     public func loadEndpoint(for reference: SyncNodeEndpointReference, identity: AccountDeviceIdentity) throws -> URL {
         let key = endpointKey(for: reference)
         guard let record = try secretStore.load(key), record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
@@ -298,15 +331,15 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
             let sequence = state.session.nextSequence
             let replacementSession: SyncNodeStoredSession
             if sequence == UInt64.max {
-                replacementSession = try SyncNodeStoredSession(resultWire: state.session.resultWire, refreshWire: state.session.refreshWire, leaseWire: state.session.leaseWire, trustCommitWire: state.session.trustCommitWire, admissionEvidenceWire: state.session.admissionEvidenceWire, cleanupCapabilityWire: state.session.cleanupCapabilityWire, nextSequence: UInt64.max)
+                replacementSession = try state.session.withNextSequence(UInt64.max)
                 // Store a terminal sentinel after returning max. The following
                 // caller detects it through the explicit terminal bit below.
                 let terminal = try encode(TerminalState(reference: reference, session: replacementSession))
                 guard try secretStore.compareAndSwap(expected: record.value, replacement: terminal, key: key, attributes: .deviceOnly) else { continue }
                 return sequence
             }
-            replacementSession = try SyncNodeStoredSession(resultWire: state.session.resultWire, refreshWire: state.session.refreshWire, leaseWire: state.session.leaseWire, trustCommitWire: state.session.trustCommitWire, admissionEvidenceWire: state.session.admissionEvidenceWire, cleanupCapabilityWire: state.session.cleanupCapabilityWire, nextSequence: sequence + 1)
-            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: replacementSession, pending: nil, retainedMutation: state.retainedMutation))
+            replacementSession = try state.session.withNextSequence(sequence + 1)
+            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: replacementSession, pending: nil, retainedMutation: state.retainedMutation, clientID: state.clientID))
             if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) { return sequence }
         }
         throw AccountRuntimeError.secretUnavailable
@@ -328,8 +361,7 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
             let state = try decode(record.value)
             guard state.reference == reference else { throw AccountRuntimeError.corruptSecret }
             if let pending = state.pending {
-                let existingBody = transientBody(for: reference, sequence: pending.sequence)
-                    ?? state.retainedMutation?.canonicalOperation
+                let existingBody = heldBody(of: pending, in: state, for: reference)
                 if let method, let path, let body,
                    let pendingMethod = pending.method, let pendingPath = pending.path,
                    (method != pendingMethod || path != pendingPath || body != existingBody) {
@@ -339,14 +371,15 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
             }
             guard sequence == state.session.nextSequence else { throw AccountRuntimeError.secretUnavailable }
             let pending = try SyncNodePendingRequest(sequence: sequence, issuedAt: issuedAt, requestTranscriptDigest: requestTranscriptDigest, method: method, path: path, body: body)
-            let durablePending = try pending.withBody(nil)
+            let durablePending = try pending.withBody(
+                SyncNodePendingRequest.keepsBodyAcrossRestart(method: method, path: path, body: body) ? body : nil)
             let retainedMutation: SyncNodeRetainedMutation?
             if path == "/v1/mutations", let body {
                 retainedMutation = try SyncNodeRetainedMutation(sequence: sequence, issuedAt: issuedAt, requestTranscriptDigest: requestTranscriptDigest, canonicalOperation: body)
             } else {
                 retainedMutation = state.retainedMutation
             }
-            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: state.session, pending: durablePending, retainedMutation: retainedMutation))
+            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: state.session, pending: durablePending, retainedMutation: retainedMutation, clientID: state.clientID))
             if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) {
                 if let body { setTransientBody(body, for: reference, sequence: sequence) }
                 return (pending, true)
@@ -355,7 +388,9 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
         throw AccountRuntimeError.secretUnavailable
     }
 
-    public func commitPending(for reference: SyncNodeEndpointReference, sequence: UInt64, retainMutation: Bool = true) throws {
+    /// `clientID` is the device that sent the accepted request: an accepted
+    /// sequence proves the stream belongs to it, so an unbound record is bound.
+    public func commitPending(for reference: SyncNodeEndpointReference, sequence: UInt64, retainMutation: Bool = true, clientID: AccountDeviceID? = nil) throws {
         let key = key(for: reference)
         for _ in 0..<16 {
             guard let record = try secretStore.load(key), record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
@@ -371,7 +406,7 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
                 } else if retainMutation, pending.path == "/v1/mutations" { retainedMutation = state.retainedMutation }
                 else if pending.path == "/v1/mutations" { retainedMutation = nil }
                 else { retainedMutation = state.retainedMutation }
-                replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: session, pending: nil, retainedMutation: retainedMutation))
+                replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: session, pending: nil, retainedMutation: retainedMutation, clientID: state.clientID ?? clientID))
             }
             if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) {
                 clearTransientBody(for: reference, sequence: pending.sequence)
@@ -396,10 +431,100 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
                   pending.requestTranscriptDigest == requestTranscriptDigest
             else { throw AccountRuntimeError.corruptSecret }
             let retainedMutation = state.pending?.path == "/v1/mutations" ? nil : state.retainedMutation
-            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: state.session, pending: nil, retainedMutation: retainedMutation))
+            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: state.session, pending: nil, retainedMutation: retainedMutation, clientID: state.clientID))
             if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) {
                 clearTransientBody(for: reference, sequence: sequence)
                 return
+            }
+        }
+        throw AccountRuntimeError.secretUnavailable
+    }
+
+    /// Moves the next sequence past `nodeLastSequence`, the last sequence the
+    /// Node reports accepting from this client, when the client fell behind
+    /// its own stream (a restored record, a device ID that came back). It only
+    /// ever moves forward and never while a request is pending, whose
+    /// reservation must settle at its own sequence first. Returns whether the
+    /// sequence moved.
+    @discardableResult
+    public func fastForward(for reference: SyncNodeEndpointReference, pastNodeSequence nodeLastSequence: UInt64) throws -> Bool {
+        guard nodeLastSequence < UInt64.max else { return false }
+        let key = key(for: reference)
+        for _ in 0..<16 {
+            guard let record = try secretStore.load(key), record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
+            // A terminal record has used its last sequence; it never moves.
+            guard let state = try? decode(record.value) else { _ = try decodeStored(record.value); return false }
+            guard state.reference == reference else { throw AccountRuntimeError.corruptSecret }
+            guard state.pending == nil, nodeLastSequence >= state.session.nextSequence else { return false }
+            let session = try state.session.withNextSequence(nodeLastSequence + 1)
+            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: session, pending: nil, retainedMutation: state.retainedMutation, clientID: state.clientID))
+            if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) { return true }
+        }
+        throw AccountRuntimeError.secretUnavailable
+    }
+
+    /// The Node refused the pending request without consuming it and named its last accepted sequence:
+    /// one Keychain write releases the digest-fenced reservation (as `rollbackPending`) and moves the next
+    /// sequence past `nodeLastSequence` when that is at or past the refused one (as `fastForward`). A
+    /// failure changes nothing, so a retried settle finds the same reservation. Returns whether the
+    /// sequence moved.
+    @discardableResult
+    public func rollbackAndFastForward(for reference: SyncNodeEndpointReference, sequence: UInt64, requestTranscriptDigest: Data, pastNodeSequence nodeLastSequence: UInt64) throws -> Bool {
+        guard requestTranscriptDigest.count == 32 else { throw AccountRuntimeError.corruptSecret }
+        let key = key(for: reference)
+        for _ in 0..<16 {
+            guard let record = try secretStore.load(key), record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
+            let state = try decode(record.value)
+            guard state.reference == reference,
+                  let pending = state.pending,
+                  pending.sequence == sequence,
+                  pending.requestTranscriptDigest == requestTranscriptDigest
+            else { throw AccountRuntimeError.corruptSecret }
+            let retainedMutation = pending.path == "/v1/mutations" ? nil : state.retainedMutation
+            let next = state.session.nextSequence
+            let moves = nodeLastSequence >= sequence && nodeLastSequence < UInt64.max && nodeLastSequence + 1 > next
+            let session = moves ? try state.session.withNextSequence(nodeLastSequence + 1) : state.session
+            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: session, pending: nil, retainedMutation: retainedMutation, clientID: state.clientID))
+            if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) {
+                clearTransientBody(for: reference, sequence: sequence)
+                return moves
+            }
+        }
+        throw AccountRuntimeError.secretUnavailable
+    }
+
+    /// Starts `clientID`'s own request stream when the record counts another
+    /// device's: the same keys signed in again under a new device ID, and the
+    /// Node expects that ID's first request to be sequence 1. A pending
+    /// request or retained mutation was signed as the other ID and can only
+    /// be settled by it, so it is dropped with the old count.
+    /// Returns whether the stream restarted.
+    @discardableResult
+    public func bindClient(_ clientID: AccountDeviceID, for reference: SyncNodeEndpointReference) throws -> Bool {
+        try restartStream(for: reference, clientID: clientID) { state in
+            guard let owner = Self.streamOwner(state) else { return false }
+            return owner != clientID
+        }
+    }
+
+    /// The device whose request stream `state` counts.
+    private static func streamOwner(_ state: SyncNodeEndpointState) -> AccountDeviceID? {
+        state.clientID
+    }
+
+    private func restartStream(for reference: SyncNodeEndpointReference, clientID: AccountDeviceID, when shouldRestart: (SyncNodeEndpointState) -> Bool) throws -> Bool {
+        let key = key(for: reference)
+        for _ in 0..<16 {
+            guard let record = try secretStore.load(key), record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
+            // A terminal record has used its last sequence; it never restarts.
+            guard let state = try? decode(record.value) else { _ = try decodeStored(record.value); return false }
+            guard state.reference == reference else { throw AccountRuntimeError.corruptSecret }
+            guard shouldRestart(state) else { return false }
+            let session = try state.session.withNextSequence(1)
+            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: session, pending: nil, retainedMutation: nil, clientID: clientID))
+            if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) {
+                clearAllTransientBodies(for: reference)
+                return true
             }
         }
         throw AccountRuntimeError.secretUnavailable
@@ -412,46 +537,112 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
             let state = try decode(record.value)
             guard state.reference == reference else { throw AccountRuntimeError.corruptSecret }
             guard state.retainedMutation != nil else { return }
-            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: state.session, pending: state.pending, retainedMutation: nil))
+            let replacement = try encode(SyncNodeEndpointState(version: 4, reference: reference, session: state.session, pending: state.pending, retainedMutation: nil, clientID: state.clientID))
             if try secretStore.compareAndSwap(expected: record.value, replacement: replacement, key: key, attributes: .deviceOnly) { return }
         }
         throw AccountRuntimeError.secretUnavailable
+    }
+
+    /// Whether the record used its last sequence (`UInt64.max`): it takes no request again.
+    public func isTerminal(for reference: SyncNodeEndpointReference) throws -> Bool {
+        guard let record = try secretStore.load(key(for: reference)), record.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
+        let stored = try decodeStored(record.value)
+        guard stored.reference == reference else { throw AccountRuntimeError.corruptSecret }
+        return stored.terminal
+    }
+
+    // MARK: The custody lease (P6-a; phase 6 plan, decision 3)
+
+    /// Takes the exclusive custody lease of the endpoint record of `accountID`, `nodeID` and `trustEpoch`
+    /// (the record need not exist yet: a join takes it before it saves one). The core's Node lane is the
+    /// sequence owner while it runs; join and recovery, which build their own `NodeSessionTransport` to
+    /// create or replace the session, take the lease first, and while anyone but the lane holds it the
+    /// lane's `NodeSessionPrepare` is refused `laneSuspended` (`CoreNodeSessionHost`), so the lane parks
+    /// that Node until the release. The lease lives in this process (the one that runs the lane) and in
+    /// memory only: a crash ends it with the process.
+    public func acquireLease(accountID: PlainpostAccountID, nodeID: AccountDeviceID, trustEpoch: AccountTrustEpoch, holder: SyncNodeCustodyLease.Holder) -> SyncNodeCustodyLease.Attempt {
+        let leaseKey = leaseKey(accountID: accountID, nodeID: nodeID, trustEpoch: trustEpoch)
+        return Self.leases.withLock { leases in
+            if let held = leases[leaseKey] { return .held(by: held.holder) }
+            let lease = SyncNodeCustodyLease(id: UUID().uuidString, holder: holder)
+            leases[leaseKey] = lease
+            return .granted(lease)
+        }
+    }
+
+    public func acquireLease(for reference: SyncNodeEndpointReference, holder: SyncNodeCustodyLease.Holder) -> SyncNodeCustodyLease.Attempt {
+        acquireLease(accountID: reference.accountID, nodeID: reference.nodeID, trustEpoch: reference.trustEpoch, holder: holder)
+    }
+
+    /// Releases a lease by its ID; false when that lease isn't held (any more).
+    @discardableResult
+    public func releaseLease(id: String, accountID: PlainpostAccountID, nodeID: AccountDeviceID, trustEpoch: AccountTrustEpoch) -> Bool {
+        let leaseKey = leaseKey(accountID: accountID, nodeID: nodeID, trustEpoch: trustEpoch)
+        return Self.leases.withLock { leases in
+            guard leases[leaseKey]?.id == id else { return false }
+            leases.removeValue(forKey: leaseKey)
+            return true
+        }
+    }
+
+    /// Releases a lease by its ID alone (IDs are unique in the process), whatever record it covers: the
+    /// release still works once the record or the session that named it is gone. False when no such
+    /// lease is held.
+    @discardableResult
+    public static func releaseLease(id: String) -> Bool {
+        leases.withLock { leases in
+            guard let key = leases.first(where: { $0.value.id == id })?.key else { return false }
+            leases.removeValue(forKey: key)
+            return true
+        }
+    }
+
+    /// Releases every lease `holder` holds in the process; how many. The core's Node lane holds its
+    /// leases only while its core runs, so a closed or reset core's are released (`CoreNodeSessionHost`).
+    @discardableResult
+    public static func releaseLeases(heldBy holder: SyncNodeCustodyLease.Holder) -> Int {
+        leases.withLock { leases in
+            let held = leases.filter { $0.value.holder == holder }.map(\.key)
+            for key in held { leases.removeValue(forKey: key) }
+            return held.count
+        }
+    }
+
+    /// Runs `body` holding the custody lease of `reference`'s record as `holder` (join or recovery, which
+    /// build their own session), and releases it however `body` ends. Throws
+    /// `SyncNodeCustodyLease.Held` without running `body` while someone else holds it.
+    public func withLease<T>(_ reference: SyncNodeEndpointReference, holder: SyncNodeCustodyLease.Holder, body: () async throws -> T) async throws -> T {
+        guard case .granted(let lease) = acquireLease(for: reference, holder: holder) else {
+            throw SyncNodeCustodyLease.Held(holder: leaseHolder(for: reference))
+        }
+        defer { releaseLease(lease, for: reference) }
+        return try await body()
+    }
+
+    @discardableResult
+    public func releaseLease(_ lease: SyncNodeCustodyLease, for reference: SyncNodeEndpointReference) -> Bool {
+        releaseLease(id: lease.id, accountID: reference.accountID, nodeID: reference.nodeID, trustEpoch: reference.trustEpoch)
+    }
+
+    /// Who holds the record's custody lease, if anyone.
+    public func leaseHolder(for reference: SyncNodeEndpointReference) -> SyncNodeCustodyLease.Holder? {
+        let leaseKey = leaseKey(accountID: reference.accountID, nodeID: reference.nodeID, trustEpoch: reference.trustEpoch)
+        return Self.leases.withLock { $0[leaseKey]?.holder }
+    }
+
+    /// Process-wide: two store instances over the same Keychain service and group share a record, so
+    /// they share its lease.
+    private static let leases = Mutex<[String: SyncNodeCustodyLease]>([:])
+
+    private func leaseKey(accountID: PlainpostAccountID, nodeID: AccountDeviceID, trustEpoch: AccountTrustEpoch) -> String {
+        let record = key(accountID: accountID, nodeID: nodeID, trustEpoch: trustEpoch)
+        return [record.service, record.accessGroup ?? "", record.account].joined(separator: "\u{0}")
     }
 
     public func remove(for reference: SyncNodeEndpointReference) throws {
         clearAllTransientBodies(for: reference)
         try secretStore.delete(key(for: reference))
         try secretStore.delete(endpointKey(for: reference))
-    }
-
-    /// Temporary, purpose-separated recovery slot for a V3 accepted-or-
-    /// uncertain activation. It is deliberately separate from the durable
-    /// session record and is removed only after publication and session save.
-    public func saveActivationCompletionJournal(accountID: PlainpostAccountID, wire: Data) throws {
-        guard (1 ... 512 * 1024).contains(wire.count) else { throw AccountRuntimeError.corruptSecret }
-        let journalKey = activationJournalKey(accountID: accountID)
-        for _ in 0..<16 {
-            let existing = try secretStore.load(journalKey)
-            if let existing {
-                guard existing.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
-                guard existing.value == wire else { throw AccountRuntimeError.corruptSecret }
-                return
-            }
-            if try secretStore.compareAndSwap(expected: nil, replacement: wire, key: journalKey, attributes: .deviceOnly) { return }
-        }
-        throw AccountRuntimeError.secretUnavailable
-    }
-
-    public func loadActivationCompletionJournal(accountID: PlainpostAccountID) throws -> Data? {
-        let record = try secretStore.load(activationJournalKey(accountID: accountID))
-        guard record == nil || record?.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
-        return record?.value
-    }
-
-    public func clearActivationCompletionJournal(accountID: PlainpostAccountID) throws { try secretStore.delete(activationJournalKey(accountID: accountID)) }
-
-    private func documentsEqual(_ lhs: SyncNodeStoredSession, _ rhs: SyncNodeStoredSession) -> Bool {
-        lhs.resultWire == rhs.resultWire && lhs.refreshWire == rhs.refreshWire && lhs.leaseWire == rhs.leaseWire && lhs.trustCommitWire == rhs.trustCommitWire && lhs.admissionEvidenceWire == rhs.admissionEvidenceWire && lhs.cleanupCapabilityWire == rhs.cleanupCapabilityWire
     }
 
     private func transientKey(for reference: SyncNodeEndpointReference, sequence: UInt64) -> String {
@@ -475,7 +666,7 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
         transientLock.lock(); transientBodies = transientBodies.filter { !$0.key.hasPrefix("\(reference.accountID.rawValue)/\(reference.nodeID.rawValue)/\(reference.trustEpoch.wireValue)/") }; transientLock.unlock()
     }
     private func advanced(_ session: SyncNodeStoredSession, after sequence: UInt64) throws -> SyncNodeStoredSession {
-        try SyncNodeStoredSession(resultWire: session.resultWire, refreshWire: session.refreshWire, leaseWire: session.leaseWire, trustCommitWire: session.trustCommitWire, admissionEvidenceWire: session.admissionEvidenceWire, cleanupCapabilityWire: session.cleanupCapabilityWire, nextSequence: sequence == UInt64.max ? UInt64.max : sequence + 1)
+        try session.withNextSequence(sequence == UInt64.max ? UInt64.max : sequence + 1)
     }
     private struct TerminalState: Codable {
         let version: Int
@@ -486,7 +677,6 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
     private func key(for reference: SyncNodeEndpointReference) -> AccountSecretKey { key(accountID: reference.accountID, nodeID: reference.nodeID, trustEpoch: reference.trustEpoch) }
     private func endpointKey(for reference: SyncNodeEndpointReference) -> AccountSecretKey { AccountSecretKey(service: service, account: "endpoint.v1.\(reference.accountID.rawValue).\(reference.nodeID.rawValue).\(reference.trustEpoch.wireValue)", accessGroup: accessGroup) }
     private func key(accountID: PlainpostAccountID, nodeID: AccountDeviceID, trustEpoch: AccountTrustEpoch) -> AccountSecretKey { AccountSecretKey(service: service, account: "v1.\(accountID.rawValue).\(nodeID.rawValue).\(trustEpoch.wireValue)", accessGroup: accessGroup) }
-    private func activationJournalKey(accountID: PlainpostAccountID) -> AccountSecretKey { AccountSecretKey(service: service, account: "activation-completion.v1.\(accountID.rawValue)", accessGroup: accessGroup) }
     private func endpointKey(reference: SyncNodeEndpointReference, identity: AccountDeviceIdentity) throws -> SymmetricKey {
         let shared = try identity.sharedSecret(with: identity.publicBundle.agreementKey)
         return shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(SHA256.hash(data: endpointAAD(reference))), sharedInfo: Data("Plainpost.SyncNodeCachedEndpoint.v1".utf8), outputByteCount: 32)
@@ -496,24 +686,10 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
     }
     private func encode<T: Encodable>(_ value: T) throws -> Data { let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]; return try encoder.encode(value) }
     private func decode(_ wire: Data) throws -> SyncNodeEndpointState {
-        if let state = try? JSONDecoder().decode(SyncNodeEndpointState.self, from: wire),
-           state.version == 4, (try? encode(state)) == wire {
-            return state
-        }
-        if let legacy = try? JSONDecoder().decode(SyncNodeEndpointStateLegacyV4.self, from: wire),
-           legacy.version == 4, (try? encode(legacy)) == wire {
-            let retained: SyncNodeRetainedMutation?
-            if let old = legacy.retainedMutation, old.method == "POST", old.path == "/v1/mutations", let body = old.body,
-               (try? validateCanonicalMutationPayload(body)) == body {
-                retained = try SyncNodeRetainedMutation(sequence: old.sequence, issuedAt: old.issuedAt, requestTranscriptDigest: old.requestTranscriptDigest, canonicalOperation: body)
-            } else { retained = nil }
-            return SyncNodeEndpointState(version: 4, reference: legacy.reference, session: legacy.session, pending: legacy.pending, retainedMutation: retained)
-        }
-        guard let legacy = try? JSONDecoder().decode(SyncNodeEndpointStateV2.self, from: wire),
-              legacy.version == 2, (try? encode(legacy)) == wire else {
-            throw AccountRuntimeError.corruptSecret
-        }
-        return SyncNodeEndpointState(version: legacy.version, reference: legacy.reference, session: legacy.session, pending: legacy.pending, retainedMutation: nil)
+        guard let state = try? JSONDecoder().decode(SyncNodeEndpointState.self, from: wire),
+              state.version == 4, (try? encode(state)) == wire
+        else { throw AccountRuntimeError.corruptSecret }
+        return state
     }
     private func validateCanonicalMutationPayload(_ body: Data) throws -> Data {
         do {
@@ -525,82 +701,28 @@ public final class SyncNodeEndpointStore: @unchecked Sendable {
         } catch let error as AccountRuntimeError { throw error }
         catch { throw AccountRuntimeError.corruptSecret }
     }
-    private func decodeStored(_ wire: Data) throws -> (reference: SyncNodeEndpointReference, session: SyncNodeStoredSession, pending: SyncNodePendingRequest?, retainedMutation: SyncNodeRetainedMutation?, terminal: Bool) {
-        if let state = try? decode(wire) { return (state.reference, state.session, state.pending, state.retainedMutation, false) }
+    private func decodeStored(_ wire: Data) throws -> (reference: SyncNodeEndpointReference, session: SyncNodeStoredSession, pending: SyncNodePendingRequest?, retainedMutation: SyncNodeRetainedMutation?, clientID: AccountDeviceID?, terminal: Bool) {
+        if let state = try? decode(wire) { return (state.reference, state.session, state.pending, state.retainedMutation, state.clientID, false) }
         guard let terminal = try? JSONDecoder().decode(TerminalState.self, from: wire), terminal.version == 3, (try? encode(terminal)) == wire else { throw AccountRuntimeError.corruptSecret }
-        return (terminal.reference, terminal.session, nil, nil, true)
+        return (terminal.reference, terminal.session, nil, nil, nil, true)
     }
 }
 
-/// Moves each record from a legacy Keychain access group into the store's
-/// group the first time it is read. The legacy item is deleted only after the
-/// copy is present in the new group, so a failed write keeps the credential.
-/// A record already present in the new group always wins: the legacy copy is
-/// then stale, and reviving it could reuse a consumed client sequence.
-private final class SyncNodeKeychainGroupMigration: AccountSecretStoring, @unchecked Sendable {
-    /// Serializes migration with deletion across store instances, so an
-    /// in-flight copy cannot revive a record another instance just removed.
-    private static let migrationLock = NSLock()
-    private let backing: any AccountSecretStoring
-    private let accessGroup: String
-    private let legacyAccessGroup: String
-    private var clearedLegacyKeys: Set<AccountSecretKey> = []
+/// An exclusive custody lease of one endpoint record (`SyncNodeEndpointStore.acquireLease`).
+public struct SyncNodeCustodyLease: Equatable, Sendable {
+    /// Who holds it: the core's Node lane, or the join or recovery flow that builds its own session.
+    public enum Holder: String, Equatable, Sendable { case lane, join, recovery }
 
-    init(backing: any AccountSecretStoring, accessGroup: String, legacyAccessGroup: String) {
-        self.backing = backing; self.accessGroup = accessGroup; self.legacyAccessGroup = legacyAccessGroup
+    public enum Attempt: Equatable, Sendable {
+        case granted(SyncNodeCustodyLease)
+        case held(by: Holder)
     }
 
-    func load(_ key: AccountSecretKey) throws -> AccountSecretRecord? {
-        guard let legacyKey = legacyKey(for: key) else { return try backing.load(key) }
-        Self.migrationLock.lock()
-        guard !clearedLegacyKeys.contains(legacyKey) else {
-            Self.migrationLock.unlock()
-            return try backing.load(key)
-        }
-        defer { Self.migrationLock.unlock() }
-        if let current = try backing.load(key) {
-            clearLegacy(legacyKey)
-            return current
-        }
-        guard let legacy = try backing.load(legacyKey) else {
-            clearedLegacyKeys.insert(legacyKey)
-            return nil
-        }
-        guard legacy.attributes == .deviceOnly else { throw AccountRuntimeError.corruptSecret }
-        // A false result means a copy appeared meanwhile; it wins either way.
-        _ = try backing.compareAndSwap(expected: nil, replacement: legacy.value, key: key, attributes: legacy.attributes)
-        guard let migrated = try backing.load(key) else { throw AccountRuntimeError.secretUnavailable }
-        clearLegacy(legacyKey)
-        return migrated
+    /// `withLease` found the lease held (by `holder`, when it was still held a moment later).
+    public struct Held: Error, Equatable, Sendable {
+        public let holder: Holder?
     }
 
-    func replace(_ value: Data, key: AccountSecretKey, attributes: AccountSecretAttributes) throws {
-        try backing.replace(value, key: key, attributes: attributes)
-    }
-
-    func compareAndSwap(expected: Data?, replacement: Data, key: AccountSecretKey, attributes: AccountSecretAttributes) throws -> Bool {
-        try backing.compareAndSwap(expected: expected, replacement: replacement, key: key, attributes: attributes)
-    }
-
-    /// Deletes the legacy copy first, so a removed record cannot come back
-    /// from the legacy group on the next read.
-    func delete(_ key: AccountSecretKey) throws {
-        guard let legacyKey = legacyKey(for: key) else { return try backing.delete(key) }
-        Self.migrationLock.lock(); defer { Self.migrationLock.unlock() }
-        try backing.delete(legacyKey)
-        clearedLegacyKeys.insert(legacyKey)
-        try backing.delete(key)
-    }
-
-    private func legacyKey(for key: AccountSecretKey) -> AccountSecretKey? {
-        guard key.accessGroup == accessGroup else { return nil }
-        return AccountSecretKey(service: key.service, account: key.account, accessGroup: legacyAccessGroup)
-    }
-
-    /// The copy is already durable in the new group; a failed delete is
-    /// retried on the next read.
-    private func clearLegacy(_ legacyKey: AccountSecretKey) {
-        guard (try? backing.delete(legacyKey)) != nil else { return }
-        clearedLegacyKeys.insert(legacyKey)
-    }
+    public let id: String
+    public let holder: Holder
 }

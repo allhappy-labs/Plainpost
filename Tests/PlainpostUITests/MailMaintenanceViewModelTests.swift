@@ -39,8 +39,85 @@ final class MailMaintenanceViewModelTests: XCTestCase {
         await sync.value
 
         XCTAssertEqual(maintenance.syncState, .success(message: "Inbox sync finished."))
-        XCTAssertEqual(maintenance.syncButtonTitle, "Sync now")
+        XCTAssertEqual(maintenance.syncButtonTitle, "Sync Now")
         XCTAssertFalse(maintenance.isSyncing)
+    }
+
+    /// A device whose accounts all sync through the Sync Node has no Direct account: Sync now
+    /// runs a mirror pass, and Last sync is that pass's time.
+    @MainActor
+    func testSyncWithoutADirectAccountRunsTheNodeMirror() async {
+        let noAccount = AccountSetupViewModel(setup: SuspendedMaintenanceAccountSetupService())
+        let unbound = makeMaintenance(accountSetup: noAccount)
+        await unbound.syncNow()
+        XCTAssertEqual(unbound.syncState, .failure(message: "Connect an account before syncing."))
+
+        let passed = Date(timeIntervalSince1970: 1_800_000_000)
+        var reached = true
+        var lastPass: Date?
+        var runs = 0
+        let maintenance = makeMaintenance(
+            accountSetup: AccountSetupViewModel(setup: SuspendedMaintenanceAccountSetupService()),
+            nodeSync: MailMaintenanceNodeSync(
+                run: { runs += 1; if reached { lastPass = passed }; return reached },
+                lastSucceededAt: { lastPass }
+            )
+        )
+        await maintenance.syncNow()
+        XCTAssertEqual(runs, 1)
+        XCTAssertEqual(maintenance.syncState, .success(message: "Inbox sync finished."))
+        for _ in 0..<50 where maintenance.lastSuccessfulSyncAt == nil { await Task.yield() }
+        XCTAssertEqual(maintenance.lastSuccessfulSyncAt, passed)
+
+        reached = false
+        await maintenance.syncNow()
+        guard case let .failure(message) = maintenance.syncState else { return XCTFail("\(maintenance.syncState)") }
+        XCTAssertTrue(message.hasPrefix("Couldn't reach"), message)
+    }
+
+    /// The Mac: Settings' account is a Sync Node account. Sync now is the service mirror's
+    /// pass, never a Direct sync of that account (which would end at once with nothing).
+    @MainActor
+    func testSyncOfASyncNodeAccountRunsTheMirrorNotADirectSync() async {
+        let service = SuspendedMaintenanceAccountSetupService()
+        var runs = 0
+        var reached = true
+        let maintenance = makeMaintenance(
+            accountSetup: connectedAccountSetup(service: service),
+            nodeSync: MailMaintenanceNodeSync(
+                run: { runs += 1; return reached }, lastSucceededAt: { nil },
+                syncsThroughNode: { $0 == AccountID("acc_maintenance") }
+            )
+        )
+        await maintenance.syncNow()
+        let directCalls = await service.syncCallCount
+        XCTAssertEqual(directCalls, 0)
+        XCTAssertEqual(runs, 1)
+        XCTAssertEqual(maintenance.syncState, .success(message: "Inbox sync finished."))
+
+        reached = false
+        await maintenance.syncNow()
+        guard case let .failure(message) = maintenance.syncState else { return XCTFail("\(maintenance.syncState)") }
+        XCTAssertTrue(message.hasPrefix("Couldn't reach"), message)
+    }
+
+    /// A Direct account with Sync Node accounts beside it: both sync, and a Node that doesn't
+    /// answer fails the Sync now even though the Direct sync finished.
+    @MainActor
+    func testSyncOfADirectAccountAlsoRunsTheNodeMirror() async {
+        let service = SuspendedMaintenanceAccountSetupService()
+        var runs = 0
+        let maintenance = makeMaintenance(
+            accountSetup: connectedAccountSetup(service: service),
+            nodeSync: MailMaintenanceNodeSync(run: { runs += 1; return false }, lastSucceededAt: { nil })
+        )
+        let sync = Task { await maintenance.syncNow() }
+        await service.waitUntilSyncStarts()
+        await service.finishSync()
+        await sync.value
+        XCTAssertEqual(runs, 1)
+        guard case let .failure(message) = maintenance.syncState else { return XCTFail("\(maintenance.syncState)") }
+        XCTAssertTrue(message.hasPrefix("Couldn't reach"), message)
     }
 
     @MainActor
@@ -443,7 +520,8 @@ final class MailMaintenanceViewModelTests: XCTestCase {
         didCompleteSuccessfully: @escaping () async -> Void = {},
         lowPowerModeActive: @escaping () -> Bool = { false },
         lowPowerModeChanges: AnyPublisher<Bool, Never>? = nil,
-        lastSuccessfulSync: @escaping () -> Date? = { nil }
+        lastSuccessfulSync: @escaping () -> Date? = { nil },
+        nodeSync: MailMaintenanceNodeSync? = nil
     ) -> MailMaintenanceViewModel {
         let activity = smartInboxActivity ?? SmartInboxActivityCoordinator(
             jobProvider: { nil },
@@ -465,7 +543,8 @@ final class MailMaintenanceViewModelTests: XCTestCase {
             didCompleteSuccessfully: didCompleteSuccessfully,
             lowPowerModeActive: lowPowerModeActive,
             lowPowerModeChanges: lowPowerModeChanges,
-            lastSuccessfulSync: lastSuccessfulSync
+            lastSuccessfulSync: lastSuccessfulSync,
+            nodeSync: nodeSync
         )
     }
 

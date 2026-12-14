@@ -1,0 +1,667 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/mail-actions-v1/vectors.schema.json",
+  "title": "mail-actions-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. Actions are plain objects here (validate.json's inputs include invalid ones); the Go reader decodes every one with the generated mailactionsv1 types.",
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "actionID": {
+      "type": "string",
+      "pattern": "^[a-z][a-z_]*(\\.[a-z][a-z_]*)+$"
+    },
+    "catalogEntry": {
+      "$comment": "An x-plainpost-action annotation as codegen's catalogue encodes it (Protocol/README.md, Generated code).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "toolName",
+        "capability",
+        "effect",
+        "targets",
+        "confirm",
+        "undo",
+        "readsUntrusted"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/actionID"
+        },
+        "toolName": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,64}$"
+        },
+        "capability": {
+          "enum": [
+            "read",
+            "draft",
+            "change",
+            "send",
+            "erase"
+          ]
+        },
+        "qualifiers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "body",
+              "attachments"
+            ]
+          }
+        },
+        "effect": {
+          "enum": [
+            "core",
+            "shell"
+          ]
+        },
+        "targets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "messages",
+                "draft",
+                "account",
+                "none"
+              ]
+            },
+            "max": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "confirm": {
+          "enum": [
+            "policy",
+            "always"
+          ]
+        },
+        "undo": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "inverse",
+                "cancel",
+                "none"
+              ]
+            },
+            "windowSeconds": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "readsUntrusted": {
+          "type": "boolean"
+        }
+      }
+    },
+    "entry": {
+      "$comment": "A catalogue ID of mail-actions-v1 (the reader looks it up in the generated catalogue), or an entry of a later slice written out (the reader refuses one whose id the catalogue already has).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/actionID"
+        },
+        {
+          "$ref": "#/$defs/catalogEntry"
+        }
+      ]
+    },
+    "actor": {
+      "$comment": "team-foundations design, section 2.7. origin and surface are any string here, so unknown values can be pinned.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin"
+      ],
+      "properties": {
+        "origin": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "surface": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "grant": {
+      "$comment": "agent-grant.v1 as the policy reads it (team-foundations design, section 2.5).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "grantID",
+        "capabilities",
+        "notBefore",
+        "expiresAt"
+      ],
+      "properties": {
+        "grantID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "read",
+              "draft",
+              "change",
+              "send",
+              "erase"
+            ]
+          }
+        },
+        "logicalMailboxIDs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "notBefore": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "revoked": {
+          "type": "boolean"
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attended",
+        "tainted"
+      ],
+      "properties": {
+        "attended": {
+          "type": "boolean"
+        },
+        "tainted": {
+          "type": "boolean"
+        },
+        "scopeMessageIDs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "facts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "targetIDs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1
+        },
+        "destinationIsTrash": {
+          "type": "boolean"
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "address",
+              "inConversation"
+            ],
+            "properties": {
+              "address": {
+                "type": "string",
+                "minLength": 1
+              },
+              "inConversation": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "logicalMailboxIDs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "action": {
+      "$comment": "An action as mail-actions.schema.json's action; the Go reader decodes it with the generated types.",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/actionID"
+        }
+      }
+    },
+    "validate.input": {
+      "$comment": "json: any JSON value, decoded as one action.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "json"
+      ],
+      "properties": {
+        "json": {}
+      }
+    },
+    "validate.expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accepted"
+          ],
+          "properties": {
+            "accepted": {
+              "$ref": "#/$defs/action"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "refused"
+          ],
+          "properties": {
+            "refused": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "reason"
+              ],
+              "properties": {
+                "reason": {
+                  "enum": [
+                    "malformed",
+                    "unknown_action",
+                    "too_few",
+                    "too_many",
+                    "too_short",
+                    "too_long",
+                    "duplicate"
+                  ]
+                },
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "policy.input": {
+      "$comment": "now is needed only with a grant.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry",
+        "actor",
+        "context",
+        "facts"
+      ],
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/entry"
+        },
+        "actor": {
+          "$ref": "#/$defs/actor"
+        },
+        "grant": {
+          "$ref": "#/$defs/grant"
+        },
+        "context": {
+          "$ref": "#/$defs/context"
+        },
+        "facts": {
+          "$ref": "#/$defs/facts"
+        },
+        "now": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        }
+      }
+    },
+    "policy.expect": {
+      "$comment": "allow has no reason and no card; deny has a reason and no card; confirm and queue have both.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verdict"
+          ],
+          "properties": {
+            "verdict": {
+              "const": "allow"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verdict",
+            "reason"
+          ],
+          "properties": {
+            "verdict": {
+              "const": "deny"
+            },
+            "reason": {
+              "enum": [
+                "shell_effect",
+                "unknown_origin",
+                "grant_required",
+                "grant_revoked",
+                "grant_expired",
+                "grant_not_yet_valid",
+                "grant_mailbox",
+                "capability_not_granted",
+                "not_permitted"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verdict",
+            "reason",
+            "card"
+          ],
+          "properties": {
+            "verdict": {
+              "enum": [
+                "confirm",
+                "queue"
+              ]
+            },
+            "reason": {
+              "enum": [
+                "confirm_always",
+                "trash",
+                "bulk_change",
+                "tainted_bulk",
+                "tainted_unscoped",
+                "tainted_change",
+                "new_recipients",
+                "send",
+                "erase",
+                "unattended"
+              ]
+            },
+            "card": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "targetCount"
+              ],
+              "properties": {
+                "targetCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "destination": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "trash": {
+                  "const": true
+                },
+                "newRecipients": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "showBody": {
+                  "const": true
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "undo.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "before",
+        "now"
+      ],
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/action"
+        },
+        "before": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "roles",
+            "messages"
+          ],
+          "properties": {
+            "roles": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "inbox": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "archive": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "trash": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "junk": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "mailbox",
+                  "seen",
+                  "flagged"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "mailbox": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "seen": {
+                    "type": "boolean"
+                  },
+                  "flagged": {
+                    "type": "boolean"
+                  },
+                  "labelIDs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "now": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        }
+      }
+    },
+    "undo.expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "inverse",
+            "expiresAt"
+          ],
+          "properties": {
+            "inverse": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/action"
+              }
+            },
+            "expiresAt": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "error"
+          ],
+          "properties": {
+            "error": {
+              "const": "missing_role"
+            }
+          }
+        }
+      ]
+    },
+    "taint.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actor",
+        "steps"
+      ],
+      "properties": {
+        "actor": {
+          "$ref": "#/$defs/actor"
+        },
+        "tainted": {
+          "type": "boolean"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "entry",
+              "status"
+            ],
+            "properties": {
+              "entry": {
+                "$ref": "#/$defs/entry"
+              },
+              "status": {
+                "enum": [
+                  "done",
+                  "queued",
+                  "partial",
+                  "needsConfirmation",
+                  "denied"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "taint.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "untrusted",
+              "tainted"
+            ],
+            "properties": {
+              "untrusted": {
+                "type": "boolean"
+              },
+              "tainted": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

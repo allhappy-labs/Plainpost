@@ -511,6 +511,7 @@ private class LegacySearchDatabaseFixture {
                 subject TEXT NOT NULL,
                 preview TEXT NOT NULL,
                 body_text TEXT NOT NULL DEFAULT '',
+                body_html TEXT,
                 labels_json TEXT NOT NULL DEFAULT '[]',
                 is_seen INTEGER NOT NULL DEFAULT 0,
                 mailbox_path TEXT NOT NULL DEFAULT 'INBOX',

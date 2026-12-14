@@ -2,24 +2,35 @@ import XCTest
 @testable import PlainpostUI
 @testable import PlainpostDB
 import PlainpostRuntimeTestSupport
+import PlainpostTestSupport
+import SwiftUI
 
 final class PlainpostDesignModelTests: XCTestCase {
-    func testSettingsGroupsListSectionsInDisplayOrder() {
+    #if os(macOS)
+    /// Settings on the Mac (spec §6.2): Accounts, General, Inbox, AI, Rules & Labels, Templates,
+    /// Privacy, Plainpost Sync, Calendars, Advanced. Notifications and Troubleshooting are gone.
+    func testMacSidebarOrder() {
         XCTAssertEqual(PlainpostSettingsGroup.allCases.map(\.title), ["Accounts", "Mail", "Plainpost", nil])
-        XCTAssertEqual(PlainpostSettingsGroup.mail.sections, [.smartInbox, .rulesLabels, .notifications, .privacy])
-        #if os(macOS)
-        XCTAssertEqual(PlainpostSettingsGroup.plainpost.sections, [.plainpostAccount, .syncNode, .calendars])
-        #else
-        XCTAssertEqual(PlainpostSettingsGroup.plainpost.sections, [.plainpostAccount, .syncNode])
-        #endif
-        XCTAssertEqual(PlainpostSettingsGroup.troubleshooting.sections, [.troubleshooting])
+        let sections = PlainpostSettingsGroup.allCases.flatMap(\.sections)
+        XCTAssertEqual(sections, [.general, .inbox, .ai, .signatures, .snippets, .rulesLabels, .privacy, .syncNode, .calendars, .advanced])
+        // `.syncNode`'s title goes through P1's NodeWording (it reads "Plainpost Sync" once P1
+        // and Task 12's selfHost wording land), so it isn't pinned here.
+        XCTAssertEqual(
+            sections.filter { $0 != .syncNode }.map(\.title),
+            ["General", "Inbox", "AI", "Signatures", "Snippets", "Rules & Labels", "Privacy", "Calendars", "Advanced"]
+        )
+        XCTAssertFalse(PlainpostSettingsSection.allCases.map(\.rawValue).contains("notifications"))
+        XCTAssertEqual(PlainpostSettingsGroup.advanced.sections, [.advanced])
     }
+    #endif
 
     func testSettingsSectionTitlesAndSymbols() {
-        XCTAssertEqual(PlainpostSettingsSection.smartInbox.title, "Smart Inbox & AI")
+        XCTAssertEqual(PlainpostSettingsSection.ai.title, "AI")
+        XCTAssertEqual(PlainpostSettingsSection.ai.systemImage, "sparkles")
         XCTAssertEqual(PlainpostSettingsSection.rulesLabels.title, "Rules & Labels")
-        XCTAssertEqual(PlainpostSettingsSection.plainpostAccount.systemImage, "person.badge.shield.checkmark")
-        XCTAssertEqual(PlainpostSettingsSection.troubleshooting.systemImage, "wrench.and.screwdriver")
+        XCTAssertEqual(PlainpostSettingsSection.syncNode.systemImage, "arrow.triangle.2.circlepath")
+        XCTAssertEqual(PlainpostSettingsSection.advanced.title, "Advanced")
+        XCTAssertEqual(PlainpostSettingsSection.advanced.systemImage, "slider.horizontal.3")
         XCTAssertEqual(PlainpostSettingsSection.accounts.title, "Add Account")
     }
 
@@ -34,11 +45,14 @@ final class PlainpostDesignModelTests: XCTestCase {
         ).configuration
     }
 
+    #if os(macOS)
     func testInspectorStateDoesNotExpandMailboxRootMinimumWidth() {
         XCTAssertEqual(PlainpostRootView.minimumWindowWidth(showsAIInspector: false), 900)
         XCTAssertEqual(PlainpostRootView.minimumWindowWidth(showsAIInspector: true), 900)
     }
+    #endif
 
+    #if os(macOS)
     /// The iOS keyboard and landscape fixes size these per platform. The Mac
     /// window and its floating composer keep their sizes.
     func testMacMailboxRootAndComposerKeepTheirWindowSizes() {
@@ -46,19 +60,29 @@ final class PlainpostDesignModelTests: XCTestCase {
         XCTAssertEqual(PlainpostRootView.composerBottomPadding, 96)
         XCTAssertEqual(ComposerBodyEditor.minimumEditorHeight, 260)
     }
+    #endif
 
+    #if os(macOS)
     @MainActor
-    func testAskMailInspectorKeepsMailboxToolbarAvailable() {
-        XCTAssertTrue(PlainpostRootView.showsMailboxToolbar(showsAIInspector: false))
-        XCTAssertTrue(PlainpostRootView.showsMailboxToolbar(showsAIInspector: true))
+    /// The Mac mailbox window has no toolbar (its actions sit in the list header), with or
+    /// without Ask Mail open.
+    func testMacMailboxWindowHasNoToolbar() {
+        XCTAssertFalse(PlainpostRootView.showsMailboxToolbar(showsAIInspector: false))
+        XCTAssertFalse(PlainpostRootView.showsMailboxToolbar(showsAIInspector: true))
     }
+    #endif
 
     @MainActor
     func testMailboxToolbarKeepsContextualAndGlobalActionsSeparate() {
-        XCTAssertEqual(
-            PlainpostRootView.mailboxToolbarMessageActionIdentifiers,
-            ["reply", "reply_all", "forward", "archive", "read_state", "delete"]
-        )
+        // On macOS the message actions moved into the conversation header.
+        #if os(macOS)
+        let messageActions: [String] = []
+        let expectedGroups = [["compose", "ask_mail", "command_center"]]
+        #else
+        let messageActions = ["reply", "reply_all", "forward", "archive", "read_state", "delete"]
+        let expectedGroups = [messageActions, ["compose", "ask_mail", "command_center"]]
+        #endif
+        XCTAssertEqual(PlainpostRootView.mailboxToolbarMessageActionIdentifiers, messageActions)
         XCTAssertEqual(
             PlainpostRootView.mailboxToolbarGlobalActionIdentifiers,
             ["compose", "ask_mail", "command_center"]
@@ -67,10 +91,7 @@ final class PlainpostDesignModelTests: XCTestCase {
             PlainpostRootView.mailboxToolbarGroupedItemIdentifiers(
                 hasActionableMessage: true
             ),
-            [
-                ["reply", "reply_all", "forward", "archive", "read_state", "delete"],
-                ["compose", "ask_mail", "command_center"],
-            ]
+            expectedGroups
         )
         XCTAssertEqual(
             PlainpostRootView.mailboxToolbarGroupedItemIdentifiers(
@@ -84,6 +105,14 @@ final class PlainpostDesignModelTests: XCTestCase {
 
     @MainActor
     func testMailboxToolbarPlacesActionGroupsAtTheNativeTrailingEdge() {
+        #if os(macOS)
+        let expectedTrailing = ["compose", "ask_mail", "command_center"]
+        #else
+        let expectedTrailing = [
+            "reply", "reply_all", "forward", "archive", "read_state", "delete",
+            "compose", "ask_mail", "command_center",
+        ]
+        #endif
         XCTAssertEqual(
             PlainpostRootView.mailboxToolbarActionPlacement,
             .automatic
@@ -92,17 +121,7 @@ final class PlainpostDesignModelTests: XCTestCase {
             PlainpostRootView.mailboxToolbarTrailingItemIdentifiers(
                 hasActionableMessage: true
             ),
-            [
-                "reply",
-                "reply_all",
-                "forward",
-                "archive",
-                "read_state",
-                "delete",
-                "compose",
-                "ask_mail",
-                "command_center",
-            ]
+            expectedTrailing
         )
         XCTAssertEqual(
             PlainpostRootView.mailboxToolbarTrailingItemIdentifiers(
@@ -113,11 +132,18 @@ final class PlainpostDesignModelTests: XCTestCase {
     }
 
     @MainActor
-    func testMailboxToolbarLeadsWithIdentityThenLayoutModes() {
+    func testMailboxToolbarLeadingItemsAreIOSOnly() {
+        // On macOS the list header names the mailbox and holds the display modes.
+        #if os(macOS)
+        XCTAssertEqual(PlainpostRootView.mailboxToolbarLeadingItemIdentifiers(isReader: false), [])
+        XCTAssertEqual(PlainpostRootView.mailboxToolbarLeadingItemIdentifiers(isReader: true), [])
+        #else
         XCTAssertEqual(
-            PlainpostRootView.mailboxToolbarLeadingItemIdentifiers,
-            ["mailbox_identity", "inbox_layout"]
+            PlainpostRootView.mailboxToolbarLeadingItemIdentifiers(isReader: false),
+            ["mailbox_identity"]
         )
+        XCTAssertEqual(PlainpostRootView.mailboxToolbarLeadingItemIdentifiers(isReader: true), [])
+        #endif
     }
 
     @MainActor
@@ -138,22 +164,25 @@ final class PlainpostDesignModelTests: XCTestCase {
         )
         XCTAssertEqual(
             listPlan.identifiers,
-            ["identity_to_layout", "leading_to_actions"]
+            ["leading_to_actions"]
         )
         let readerPlan = PlainpostRootView.mailboxToolbarSpacingPlan(
             isReader: true,
             hasActionableMessage: true,
             hasMailboxCluster: true
         )
+        // On macOS the message actions live in the conversation header, so no gap separates groups.
+        #if os(macOS)
+        XCTAssertEqual(readerPlan.identifiers, ["leading_to_actions"])
+        #else
         XCTAssertEqual(
             readerPlan.identifiers,
             [
-                "back_to_identity",
-                "identity_to_layout",
                 "leading_to_actions",
                 "message_actions_to_global",
             ]
         )
+        #endif
     }
 
     @MainActor
@@ -164,17 +193,19 @@ final class PlainpostDesignModelTests: XCTestCase {
             hasMailboxCluster: false
         )
 
+        #if os(macOS)
+        // The compose, Ask and ⌘K capsule keeps its trailing place over Settings and Calendar
+        // too; without the spacer it jumped to the leading edge, over Settings' sidebar.
+        XCTAssertEqual(plan.identifiers, ["leading_to_actions"])
+        #else
         XCTAssertEqual(plan.identifiers, [])
+        #endif
     }
 
     @MainActor
     func testMailboxRootFillsTheOfferedWindowArea() {
         XCTAssertTrue(PlainpostRootView.mailboxRootMaximumWidth.isInfinite)
         XCTAssertTrue(PlainpostRootView.mailboxRootMaximumHeight.isInfinite)
-    }
-
-    func testAskMailEmptyStateUsesFixedTopInset() {
-        XCTAssertEqual(AskMailEmptyStateLayout.introductionTopPadding, 24)
     }
 
     func testVisibleDestinationsKeepModelCategoriesInsideSmartInbox() {
@@ -185,15 +216,14 @@ final class PlainpostDesignModelTests: XCTestCase {
                 "All Inboxes",
                 "Drafts",
                 "Sent",
-                "Archive",
+                doneDestinationTitle,
                 "Trash"
             ]
         )
         XCTAssertEqual(
             PlainpostDestination.utilityDestinations.map(\.title),
             [
-                "Agent approvals",
-                "Labels",
+                "Agent Approvals",
                 "AI Index Status",
                 "Settings"
             ]
@@ -207,12 +237,9 @@ final class PlainpostDesignModelTests: XCTestCase {
         XCTAssertFalse(PlainpostDestination.approvalQueue.usesMailboxList)
         XCTAssertEqual(PlainpostDestination.approvalQueue.workAreaKind, .approvalQueue)
         XCTAssertEqual(PlainpostDestination.settings.workAreaKind, .settings)
-        XCTAssertTrue(PlainpostDestination.smartInbox.usesSmartGrouping)
-        XCTAssertFalse(PlainpostDestination.drafts.usesSmartGrouping)
-        XCTAssertTrue(PlainpostDestination.personal.showsThreadReader)
+        XCTAssertTrue(PlainpostDestination.allInboxes.showsThreadReader)
         XCTAssertFalse(PlainpostDestination.drafts.showsThreadReader)
         XCTAssertTrue(PlainpostDestination.sent.showsThreadReader)
-        XCTAssertFalse(PlainpostDestination.labels.showsThreadReader)
     }
 
     func testApprovalQueueFiltersCoverPRDReviewStates() {
@@ -282,8 +309,7 @@ final class PlainpostDesignModelTests: XCTestCase {
     func testRuntimeInboxModelFlagsFirstRunWhenNoAccountsExist() throws {
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
-                databaseURL: FileManager.default.temporaryDirectory
-                    .appendingPathComponent("plainpost-design-\(UUID().uuidString).sqlite"),
+                databaseURL: SQLiteTestFiles.databaseURL("plainpost-design"),
                 keychainService: "PlainpostDesignModelTests.\(UUID().uuidString)"
             ),
             notificationScheduler: NoopLocalNotificationScheduler()
@@ -300,53 +326,9 @@ final class PlainpostDesignModelTests: XCTestCase {
         let viewModel = InboxViewModel.designPreview()
 
         XCTAssertGreaterThanOrEqual(viewModel.classicRows.count, 8)
-        XCTAssertEqual(viewModel.smartCards.first?.title, "People")
-        XCTAssertEqual(viewModel.smartCards.first?.messages.first?.subject, "Intro Emily <> Max")
         XCTAssertEqual(viewModel.selectedThread.subject, "Intro Emily <> Max")
         XCTAssertFalse(viewModel.selectedThread.messages.isEmpty)
         XCTAssertEqual(viewModel.aiIndexStatus.title, "AI index ready")
-    }
-
-    func testDesignPreviewCoversDeterministicSmartInboxDailyTriage() throws {
-        let viewModel = InboxViewModel.designPreview()
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Zurich"))
-        let locale = Locale(identifier: "en_US_POSIX")
-        let now = try XCTUnwrap(
-            ISO8601DateFormatter().date(from: "2026-07-22T10:00:00Z")
-        )
-        let model = SmartInboxTriageModel.build(
-            rows: viewModel.classicRows,
-            now: now,
-            calendar: calendar,
-            locale: locale
-        )
-
-        XCTAssertTrue(model.todayPromotedRows.contains { $0.smartPriority == .high && $0.requiresAction })
-        XCTAssertTrue(model.todayPromotedRows.contains { $0.smartPriority == .normal && $0.requiresAction })
-        XCTAssertTrue(model.todayPromotedRows.contains { $0.smartPriority == .high && !$0.requiresAction })
-
-        let bundleIDs = Set(model.todayBundles.map(\.id))
-        XCTAssertGreaterThanOrEqual(bundleIDs.count, 4)
-        XCTAssertTrue(bundleIDs.contains(.invitations))
-        XCTAssertTrue(bundleIDs.contains(.invitationResponses))
-
-        XCTAssertEqual(
-            model.historicalSections.prefix(4).map(\.id),
-            [.yesterday, .thisWeek, .lastWeek, .month(year: 2026, month: 6)]
-        )
-
-        let lowConfidenceHighPriority = try XCTUnwrap(
-            viewModel.classicRows.first { $0.smartPriority == .high && ($0.smartConfidence ?? 1) < 0.5 }
-        )
-        XCTAssertEqual(lowConfidenceHighPriority.category, .newsletter)
-        XCTAssertTrue(model.drillInRows(for: .newsletters).contains { $0.id == lowConfidenceHighPriority.id })
-
-        let triageStorageLabels = viewModel.classicRows.flatMap { row in
-            Mirror(reflecting: row).children.compactMap(\.label)
-        }
-        XCTAssertFalse(triageStorageLabels.contains("reason"))
-        XCTAssertFalse(triageStorageLabels.contains("summary"))
     }
 
     @MainActor
@@ -375,17 +357,11 @@ final class PlainpostDesignModelTests: XCTestCase {
             designNow: now,
             current: alternateHostLocale
         )
-        let model = SmartInboxTriageModel.build(
-            rows: InboxViewModel.designPreview().classicRows,
-            now: now,
-            calendar: calendar,
-            locale: locale
-        )
-
         XCTAssertEqual(calendar.identifier, .gregorian)
         XCTAssertEqual(calendar.timeZone.identifier, "Europe/Zurich")
         XCTAssertEqual(locale.identifier, "en_US_POSIX")
-        XCTAssertTrue(model.todayBundles.contains { $0.id == .invitationResponses })
-        XCTAssertTrue(model.drillInRows(for: .invitationResponses).contains { $0.id == "calendar-response" })
     }
 }
+
+/// The archive destination reads Done on every platform.
+private let doneDestinationTitle = "Done"

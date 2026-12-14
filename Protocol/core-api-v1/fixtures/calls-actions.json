@@ -1,0 +1,2325 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The action contract's requests (agent-actions slice 5; README, \"The action contract\"): ActionCatalog, ReadAction, PerformAction and DebugMailActionVector through pp_core_call / pp_core_submit. The refusals a fresh core gives, and over messages seeded with DebugSeedMailbox the store-first archive under one undo entry, the policy's answers (a card and its token, a queue verdict held in the approval queue, an outside agent without a grant, an unknown origin, a forged approval). Readers: core/ffi TestVectorCoreAPICalls and CoreAPICallVectorTests. The confirmation round trip, Undo of the entry, labels and a Node account's route are core/ffi's submit_actions_test.go.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "action-catalog-entries",
+      "doc": "The catalogue is mail-actions-v1's x-plainpost-action table, entry for entry and in its order; no account asked, none answered.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActionCatalog"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionCatalogResult",
+          "entries": [
+            {
+              "id": "mail.mark_read",
+              "toolName": "mark_read",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.mark_unread",
+              "toolName": "mark_unread",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.flag",
+              "toolName": "flag",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.unflag",
+              "toolName": "unflag",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.archive",
+              "toolName": "archive",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.unarchive",
+              "toolName": "unarchive",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.move",
+              "toolName": "move",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.trash",
+              "toolName": "delete",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.spam",
+              "toolName": "mark_spam",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.not_spam",
+              "toolName": "mark_not_spam",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.label_add",
+              "toolName": "add_label",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.label_remove",
+              "toolName": "remove_label",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            }
+          ],
+          "accounts": []
+        }
+      }
+    },
+    {
+      "id": "action-catalog-unsynced-account",
+      "doc": "An account with no source row is Direct; with no folders synced it lists nothing unavailable (the provider decides at dispatch).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ActionCatalog",
+            "accountIDs": [
+              "acct"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionCatalogResult",
+          "entries": [
+            {
+              "id": "mail.mark_read",
+              "toolName": "mark_read",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.mark_unread",
+              "toolName": "mark_unread",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.flag",
+              "toolName": "flag",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.unflag",
+              "toolName": "unflag",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.archive",
+              "toolName": "archive",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.unarchive",
+              "toolName": "unarchive",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.move",
+              "toolName": "move",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.trash",
+              "toolName": "delete",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.spam",
+              "toolName": "mark_spam",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.not_spam",
+              "toolName": "mark_not_spam",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.label_add",
+              "toolName": "add_label",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            },
+            {
+              "id": "mail.label_remove",
+              "toolName": "remove_label",
+              "capability": "change",
+              "effect": "core",
+              "targets": {
+                "kind": "messages",
+                "max": 500
+              },
+              "confirm": "policy",
+              "undo": {
+                "kind": "inverse",
+                "windowSeconds": 600
+              },
+              "readsUntrusted": false
+            }
+          ],
+          "accounts": [
+            {
+              "accountID": "acct",
+              "route": "direct",
+              "unavailable": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "action-catalog-reader-without-a-store",
+      "doc": "A read: a reader core answers it once its writer made the file, and store_unavailable before.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActionCatalog"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "action-catalog-too-many-accounts",
+      "doc": "At most 64 accounts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ActionCatalog",
+            "accountIDs": [
+              "a0",
+              "a1",
+              "a2",
+              "a3",
+              "a4",
+              "a5",
+              "a6",
+              "a7",
+              "a8",
+              "a9",
+              "a10",
+              "a11",
+              "a12",
+              "a13",
+              "a14",
+              "a15",
+              "a16",
+              "a17",
+              "a18",
+              "a19",
+              "a20",
+              "a21",
+              "a22",
+              "a23",
+              "a24",
+              "a25",
+              "a26",
+              "a27",
+              "a28",
+              "a29",
+              "a30",
+              "a31",
+              "a32",
+              "a33",
+              "a34",
+              "a35",
+              "a36",
+              "a37",
+              "a38",
+              "a39",
+              "a40",
+              "a41",
+              "a42",
+              "a43",
+              "a44",
+              "a45",
+              "a46",
+              "a47",
+              "a48",
+              "a49",
+              "a50",
+              "a51",
+              "a52",
+              "a53",
+              "a54",
+              "a55",
+              "a56",
+              "a57",
+              "a58",
+              "a59",
+              "a60",
+              "a61",
+              "a62",
+              "a63",
+              "a64"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "read-action-refuses-a-change",
+      "doc": "This build has no read action: a change is invalid_request (PerformAction performs it), on any role, before a store is used.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ReadAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-call-unsupported",
+      "doc": "PerformAction may reach the network: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "perform-action-reader-forbidden",
+      "doc": "Only the writer performs actions.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "perform-action-unknown-kind",
+      "doc": "An action kind this build doesn't list is refused at decode.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.erase",
+              "messageIDs": [
+                "m1"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-duplicate-target",
+      "doc": "mail-actions-v1's bounds hold (Validate): a message named twice.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.flag",
+              "messageIDs": [
+                "m1",
+                "m1"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-key-not-canonical",
+      "doc": "The idempotency key is a canonical lowercase UUID.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5F0C2A6E-8B1D-4C3E-9A7F-1E2D3C4B5A69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-needs-a-context",
+      "doc": "context is required: the caller says whether a person is there and whether the run is tainted.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-undo-window-too-long",
+      "doc": "undoWindowMs is at most 600000, as MailboxAction's.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "undoWindowMs": 600001
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-no-stored-target",
+      "doc": "No target is a stored message: not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "perform-action-archive-queued-under-one-entry",
+      "doc": "A person's archive of two seeded messages is journaled store first inside its undo window: both queued under operation IDs derived from the key, one undo entry, the inverse moving them back to INBOX.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "undoWindowMs": 600000,
+            "undoTitle": "Archived 2 conversations"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "anyNumbers": [
+          "leavesAt",
+          "undo.expiresAt"
+        ],
+        "events": [
+          "MailboxChanged"
+        ],
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.archive",
+          "status": "queued",
+          "verdict": "allow",
+          "targets": [
+            {
+              "id": "m1",
+              "outcome": "queued",
+              "accountID": "acct",
+              "operationID": "83bbfc39-6004-5aec-a440-545137128800"
+            },
+            {
+              "id": "m2",
+              "outcome": "queued",
+              "accountID": "acct",
+              "operationID": "8922eda5-c94e-585b-a422-a094eff201ae"
+            }
+          ],
+          "undo": {
+            "kind": "inverse",
+            "actions": [
+              {
+                "kind": "mail.move",
+                "messageIDs": [
+                  "m1",
+                  "m2"
+                ],
+                "destination": "INBOX",
+                "shownIn": "Archive"
+              }
+            ],
+            "expiresAt": 0,
+            "undoEntryID": "8eedfbf2-9beb-5351-bc2f-4c783ec59e28"
+          },
+          "leavesAt": 0,
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-stale-source-refused",
+      "doc": "An expectedSources generation the account moved past (#75): an account with no source row is at 0, so a caller that read it at 3 is refused store_refused (generationConflict) and nothing is journaled.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "undoWindowMs": 600000,
+            "undoTitle": "Archived 2 conversations",
+            "expectedSources": [
+              {
+                "accountID": "acct",
+                "generation": 3
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_refused"
+      }
+    },
+    {
+      "id": "perform-action-current-source-runs",
+      "doc": "The generation the caller read is the account's (0: no source row), so the archive runs as without one; an account no stored target is on is not checked (#75).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "undoWindowMs": 600000,
+            "undoTitle": "Archived 2 conversations",
+            "expectedSources": [
+              {
+                "accountID": "acct",
+                "generation": 0
+              },
+              {
+                "accountID": "elsewhere",
+                "generation": 9
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "anyNumbers": [
+          "leavesAt",
+          "undo.expiresAt"
+        ],
+        "events": [
+          "MailboxChanged"
+        ],
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.archive",
+          "status": "queued",
+          "verdict": "allow",
+          "targets": [
+            {
+              "id": "m1",
+              "outcome": "queued",
+              "accountID": "acct",
+              "operationID": "83bbfc39-6004-5aec-a440-545137128800"
+            },
+            {
+              "id": "m2",
+              "outcome": "queued",
+              "accountID": "acct",
+              "operationID": "8922eda5-c94e-585b-a422-a094eff201ae"
+            }
+          ],
+          "undo": {
+            "kind": "inverse",
+            "actions": [
+              {
+                "kind": "mail.move",
+                "messageIDs": [
+                  "m1",
+                  "m2"
+                ],
+                "destination": "INBOX",
+                "shownIn": "Archive"
+              }
+            ],
+            "expiresAt": 0,
+            "undoEntryID": "8eedfbf2-9beb-5351-bc2f-4c783ec59e28"
+          },
+          "leavesAt": 0,
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-expected-sources-name-an-account-once",
+      "doc": "expectedSources names each account once (#75).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "undoWindowMs": 600000,
+            "undoTitle": "Archived 2 conversations",
+            "expectedSources": [
+              {
+                "accountID": "acct",
+                "generation": 0
+              },
+              {
+                "accountID": "acct",
+                "generation": 1
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-target-refusal-has-a-code",
+      "doc": "A target the account's folders refuse fails alone with its text and failureCode mail_refused (#75): the message is as it was, so the caller patches its row back rather than reading the list again.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.spam",
+              "messageIDs": [
+                "m1"
+              ]
+            },
+            "actor": {
+              "origin": "human",
+              "surface": "ui"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "undoWindowMs": 600000,
+            "undoTitle": "Spam"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.spam",
+          "status": "failed",
+          "verdict": "allow",
+          "targets": [
+            {
+              "id": "m1",
+              "outcome": "failed",
+              "accountID": "acct",
+              "failure": "This account has no Junk folder",
+              "failureCode": "mail_refused"
+            }
+          ],
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-agent-trash-asks",
+      "doc": "Ask Mail's trash asks first (owner decision O1 B): the card and a token, valid 10 minutes, and nothing changes.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.trash",
+              "messageIDs": [
+                "m1"
+              ]
+            },
+            "actor": {
+              "origin": "agent",
+              "surface": "agent_chat",
+              "runID": "run-1"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "anyStrings": [
+          "confirmationToken"
+        ],
+        "anyNumbers": [
+          "confirmationExpiresAt"
+        ],
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.trash",
+          "status": "needsConfirmation",
+          "verdict": "confirm",
+          "reason": "trash",
+          "card": {
+            "targetCount": 1,
+            "trash": true
+          },
+          "confirmationToken": "",
+          "confirmationExpiresAt": 0,
+          "targets": [],
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-agent-counts-stored-targets",
+      "doc": "Ask Mail's change counts the stored targets: 26 named, 2 stored, so it runs without a card (at most 25 stored); the 24 others are notFound beside it (partial).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.flag",
+              "messageIDs": [
+                "m1",
+                "m2",
+                "x0",
+                "x1",
+                "x2",
+                "x3",
+                "x4",
+                "x5",
+                "x6",
+                "x7",
+                "x8",
+                "x9",
+                "x10",
+                "x11",
+                "x12",
+                "x13",
+                "x14",
+                "x15",
+                "x16",
+                "x17",
+                "x18",
+                "x19",
+                "x20",
+                "x21",
+                "x22",
+                "x23"
+              ]
+            },
+            "actor": {
+              "origin": "agent",
+              "surface": "agent_chat",
+              "runID": "run-1"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "undoWindowMs": 4000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "anyNumbers": [
+          "leavesAt",
+          "undo.expiresAt"
+        ],
+        "events": [
+          "MailboxChanged"
+        ],
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.flag",
+          "status": "partial",
+          "verdict": "allow",
+          "targets": [
+            {
+              "id": "m1",
+              "outcome": "queued",
+              "accountID": "acct",
+              "operationID": "83bbfc39-6004-5aec-a440-545137128800"
+            },
+            {
+              "id": "m2",
+              "outcome": "queued",
+              "accountID": "acct",
+              "operationID": "8922eda5-c94e-585b-a422-a094eff201ae"
+            },
+            {
+              "id": "x0",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x1",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x2",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x3",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x4",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x5",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x6",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x7",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x8",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x9",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x10",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x11",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x12",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x13",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x14",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x15",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x16",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x17",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x18",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x19",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x20",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x21",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x22",
+              "outcome": "notFound"
+            },
+            {
+              "id": "x23",
+              "outcome": "notFound"
+            }
+          ],
+          "undo": {
+            "kind": "inverse",
+            "actions": [
+              {
+                "kind": "mail.unflag",
+                "messageIDs": [
+                  "m1",
+                  "m2"
+                ]
+              }
+            ],
+            "expiresAt": 0
+          },
+          "leavesAt": 0,
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-unattended-tainted-waits",
+      "doc": "An unattended run that read mail can't change it on its own: verdict queue, held in the approval queue (#71) under an approval ID derived from the key, nothing changed; the hold is announced.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "agent",
+              "runID": "run-1"
+            },
+            "context": {
+              "attended": false,
+              "tainted": true
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "anyNumbers": [
+          "approvalExpiresAt"
+        ],
+        "events": [
+          "MailboxChanged"
+        ],
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.archive",
+          "status": "waitingForApproval",
+          "verdict": "queue",
+          "reason": "tainted_change",
+          "card": {
+            "targetCount": 2
+          },
+          "targets": [],
+          "untrusted": false,
+          "approvalID": "ea3addeb-4a68-59e2-8c85-3e8ad44bdd04",
+          "approvalExpiresAt": 0
+        }
+      }
+    },
+    {
+      "id": "perform-action-agent-without-run-rejected",
+      "doc": "TF-14: an agent names its run, so the log (activity.v1) can say which: without a runID the action is invalid_request before the policy decides, and nothing changes.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "agent"
+            },
+            "context": {
+              "attended": false,
+              "tainted": true
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "perform-action-external-without-a-grant",
+      "doc": "An outside agent (MCP) needs a grant: denied, nothing changed.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "agent",
+              "surface": "mcp",
+              "runID": "run-1"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.archive",
+          "status": "denied",
+          "verdict": "deny",
+          "reason": "grant_required",
+          "targets": [],
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-unknown-origin",
+      "doc": "An origin this build doesn't know decodes (forward-compatible) and is denied.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.archive",
+              "messageIDs": [
+                "m1",
+                "m2"
+              ]
+            },
+            "actor": {
+              "origin": "robot"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.archive",
+          "status": "denied",
+          "verdict": "deny",
+          "reason": "unknown_origin",
+          "targets": [],
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-forged-approval",
+      "doc": "A token this core didn't issue for this action and actor approves nothing.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.trash",
+              "messageIDs": [
+                "m1"
+              ]
+            },
+            "actor": {
+              "origin": "agent",
+              "surface": "agent_chat",
+              "runID": "run-1"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69",
+            "approval": {
+              "confirmationToken": "bm90LWEtdG9rZW4"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.trash",
+          "status": "denied",
+          "verdict": "confirm",
+          "reason": "confirmation_invalid",
+          "card": {
+            "targetCount": 1,
+            "trash": true
+          },
+          "targets": [],
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "perform-action-agent-move-on-unlisted-account-asks",
+      "doc": "An account with no cached mailboxes can't say whether a destination is its Trash: Ask Mail's move there asks, as a trash (security review finding 3).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "DebugSeedMailbox",
+              "messages": [
+                {
+                  "id": "m1",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                },
+                {
+                  "id": "m2",
+                  "from": "a@example.test",
+                  "subject": "Hi",
+                  "preview": "Hi",
+                  "smartCategory": "personal",
+                  "smartPriority": "normal",
+                  "smartRequiresAction": false,
+                  "labels": [],
+                  "isSeen": false,
+                  "isFlagged": false,
+                  "mailboxPath": "INBOX",
+                  "isDeleted": false,
+                  "sentAt": 1763600000,
+                  "accountID": "acct"
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PerformAction",
+            "action": {
+              "kind": "mail.move",
+              "messageIDs": [
+                "m1"
+              ],
+              "destination": "Deleted Items"
+            },
+            "actor": {
+              "origin": "agent",
+              "surface": "agent_chat",
+              "runID": "run-1"
+            },
+            "context": {
+              "attended": true,
+              "tainted": false
+            },
+            "idempotencyKey": "5f0c2a6e-8b1d-4c3e-9a7f-1e2d3c4b5a69"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "anyStrings": [
+          "confirmationToken"
+        ],
+        "anyNumbers": [
+          "confirmationExpiresAt"
+        ],
+        "result": {
+          "kind": "ActionResult",
+          "actionID": "mail.move",
+          "status": "needsConfirmation",
+          "verdict": "confirm",
+          "reason": "trash",
+          "card": {
+            "targetCount": 1,
+            "destination": "Deleted Items",
+            "trash": true
+          },
+          "confirmationToken": "",
+          "confirmationExpiresAt": 0,
+          "targets": [],
+          "untrusted": false
+        }
+      }
+    },
+    {
+      "id": "debug-mail-action-vector-disabled",
+      "doc": "The mail-actions-v1 reader's request needs debugHooks.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugMailActionVector",
+            "file": "taint",
+            "input": "{}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "debug-mail-action-vector-policy",
+      "doc": "One policy case through the core's own rules, answered as JSON text.",
+      "input": {
+        "config": {
+          "role": "reader",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugMailActionVector",
+            "file": "policy",
+            "input": "{\"entry\":\"mail.trash\",\"actor\":{\"origin\":\"agent\",\"surface\":\"agent_chat\"},\"context\":{\"attended\":true,\"tainted\":false},\"facts\":{\"targetIDs\":[\"m1\"]}}"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DebugMailActionVectorResult",
+          "expect": "{\"verdict\":\"confirm\",\"reason\":\"trash\",\"card\":{\"targetCount\":1,\"trash\":true}}"
+        }
+      }
+    },
+    {
+      "id": "debug-mail-action-vector-bad-input",
+      "doc": "An input the readers would refuse (an entry this build doesn't catalogue) is invalid_request.",
+      "input": {
+        "config": {
+          "role": "reader",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugMailActionVector",
+            "file": "taint",
+            "input": "{\"actor\": {\"origin\": \"human\"}, \"tainted\": false, \"steps\": [{\"entry\": \"mail.nope\", \"status\": \"done\"}]}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

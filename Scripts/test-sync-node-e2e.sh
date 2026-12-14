@@ -9,7 +9,6 @@ IFS=$'\n\t'
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 compose="$root/Deploy/sync-node/compose.unraid.yml"
 native_tls_owner="$root/Deploy/sync-node/scripts/exercise-unraid-native-tls.sh"
-release_image_owner="$root/Scripts/test-sync-node-release-images.sh"
 release_verifier="$root/Deploy/sync-node/scripts/verify-release.sh"
 project="plainpost-sync-node-e2e-${PPID:-0}-$$"
 temporary=$(mktemp -d "${TMPDIR:-/private/tmp}/plainpost-sync-node-e2e.XXXXXX")
@@ -126,7 +125,7 @@ load_release_environment() {
     key=${line%%=*}
     value=${line#*=}
     case "$key" in
-      PLAINPOST_BUNDLE_ROOT|PLAINPOST_SECRET_ROOT|PLAINPOST_PUBLIC_ROOT|PLAINPOST_POSTGRES_DATA_ROOT|PLAINPOST_NODE_DATA_ROOT|PLAINPOST_NODE_ATTACHMENTS_ROOT|PLAINPOST_BACKUP_ROOT|PLAINPOST_RECEIPTS_ROOT|PLAINPOST_TAILSCALE_IPV4|PLAINPOST_TAILSCALE_HOSTNAME|PLAINPOST_CENTRAL_IMAGE|PLAINPOST_NODE_IMAGE|PLAINPOST_NODE_MASTER_KEY_VERSION|PLAINPOST_NODE_ATTACHMENT_QUOTA_BYTES|PLAINPOST_ACCOUNT_OFFLINE_ROOT_KEY_ID|PLAINPOST_SESSION_OFFLINE_ROOT_KEY_ID|PLAINPOST_NODE_ENROLLMENT_CENTRAL_AUDIENCE|PLAINPOST_ACCOUNT_APPLE_MACOS_AUDIENCE|PLAINPOST_ACCOUNT_APPLE_IOS_AUDIENCE|PLAINPOST_ACCOUNT_APPLE_IPADOS_AUDIENCE)
+      PLAINPOST_BUNDLE_ROOT|PLAINPOST_SECRET_ROOT|PLAINPOST_PUBLIC_ROOT|PLAINPOST_POSTGRES_DATA_ROOT|PLAINPOST_NODE_DATA_ROOT|PLAINPOST_NODE_ATTACHMENTS_ROOT|PLAINPOST_BACKUP_ROOT|PLAINPOST_RECEIPTS_ROOT|PLAINPOST_TAILSCALE_IPV4|PLAINPOST_TAILSCALE_HOSTNAME|PLAINPOST_CENTRAL_IMAGE|PLAINPOST_NODE_IMAGE|PLAINPOST_NODE_MASTER_KEY_VERSION|PLAINPOST_NODE_ATTACHMENT_QUOTA_BYTES|PLAINPOST_ACCOUNT_OFFLINE_ROOT_KEY_ID|PLAINPOST_ACCOUNT_APPLE_MACOS_AUDIENCE|PLAINPOST_ACCOUNT_APPLE_IOS_AUDIENCE|PLAINPOST_ACCOUNT_APPLE_IPADOS_AUDIENCE)
         export "$key=$value"
         ;;
       *) return 1 ;;
@@ -156,7 +155,7 @@ fi
 if [ -z "$release_dir" ] || [ "$release_dir" != /* ] || [ "$release_dir" = *'/../'* ] || [ "$release_dir" = */.. ] || [ "$release_dir" = *'/./'* ] || [ ! -d "$release_dir" ] || [ -L "$release_dir" ]; then
   incomplete release-artifacts-missing
 fi
-if [ ! -f "$compose" ] || [ -L "$compose" ] || [ ! -f "$native_tls_owner" ] || [ -L "$native_tls_owner" ] || [ ! -f "$release_image_owner" ] || [ -L "$release_image_owner" ] || [ ! -f "$release_verifier" ] || [ -L "$release_verifier" ]; then
+if [ ! -f "$compose" ] || [ -L "$compose" ] || [ ! -f "$native_tls_owner" ] || [ -L "$native_tls_owner" ] || [ ! -f "$release_verifier" ] || [ -L "$release_verifier" ]; then
   incomplete release-owner-assets-missing
 fi
 database_init="$root/Deploy/sync-node/postgres/init/010-plainpost-databases.sh"
@@ -194,17 +193,6 @@ if ! jq -e '
   .networks."postgres-internal".internal == true
 ' "$temporary/compose.json" >/dev/null; then
   incomplete release-compose-shape-invalid
-fi
-
-# Task 11 is opt-in because it is the slower exact-OCI path. It receives only
-# the prepared fixture tree as data; the release owner verifies artifacts and
-# binds both OCI archives to their manifest digests before Compose startup.
-if [ "${PLAINPOST_RUN_RELEASE_IMAGE_ACCEPTANCE:-0}" = 1 ]; then
-  if ! PLAINPOST_RELEASE_DIR="$release_dir" \
-    PLAINPOST_RELEASE_FIXTURE_TEMPLATE="$temporary" \
-    bash "$release_image_owner" "$release_dir" >"$temporary/release-images.log" 2>&1; then
-    incomplete release-image-owner-blocked
-  fi
 fi
 
 # This is a real repository-owned release/TLS exercise. Its own trap removes

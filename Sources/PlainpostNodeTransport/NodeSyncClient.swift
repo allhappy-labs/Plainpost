@@ -1,5 +1,8 @@
 import Foundation
+import os
 import PlainpostAccountProtocol
+
+private let nodeSyncClientLogger = Logger(subsystem: "com.marynavdovenko.Plainpost", category: "node-session")
 
 public protocol NodeSessionRequestSending: Sendable {
     func send(method: String, path: String, body: Data, maximumResponseBytes: Int) async throws -> NodeHTTPResponse
@@ -7,6 +10,15 @@ public protocol NodeSessionRequestSending: Sendable {
 
 public protocol NodeSessionRequestScopedSending: NodeSessionRequestSending {
     func send(method: String, path: String, body: Data, maximumResponseBytes: Int, cancellation: NodeHTTPTransportRequestCancellation) async throws -> NodeHTTPResponse
+}
+
+/// A session sender that can run a request which gives way to every other
+/// request of the session: a long-poll. Once another request waits for the
+/// session, the sender cancels the yielding one through `cancellation`, so a
+/// held request never keeps a mutation, a status probe or an app read waiting
+/// for the Node's whole wait.
+public protocol NodeSessionYieldingRequestSending: NodeSessionRequestSending {
+    func sendYielding(method: String, path: String, body: Data, maximumResponseBytes: Int, cancellation: NodeHTTPTransportRequestCancellation) async throws -> NodeHTTPResponse
 }
 
 public protocol NodeSessionStreamingRequestSending: NodeSessionRequestSending {
@@ -54,10 +66,26 @@ public enum NodeSyncClientError: Error, Equatable, Sendable {
     case conflict
     case invalidResponse
     case notFound
-    case problem(NodeSyncProblem)
+    /// A problem the Node answered. `reason` says why the provider (or the Node's own
+    /// configuration) failed when the Node names one; it never changes what the category
+    /// means for retrying.
+    case problem(NodeSyncProblem, reason: NodeSyncProblemReason? = nil)
     case transport
     case transportAfterDispatch
     case cancelledAfterDispatch
+    /// An answer from a Node above this app's protocol level failed to decode (`NodeHandshake.judgeDecodeFailure`):
+    /// Update Plainpost, never unavailable or a fall back to Direct.
+    case updateRequired
+}
+
+public extension NodeSyncClientError {
+    /// This app is older than its Node serves: the Node's `client_update_required`, or `.updateRequired`.
+    var isUpdateRequired: Bool {
+        switch self {
+        case .updateRequired, .problem(_, reason: .clientUpdateRequired?): true
+        default: false
+        }
+    }
 }
 
 public struct NodeSyncAttachmentDownload: Sendable {
@@ -74,10 +102,9 @@ public struct NodeSyncAttachmentDownload: Sendable {
 /// Authentication, endpoint validation, and sequence handling remain owned by
 /// the session sender; this type owns only canonical DTOs and retry policy.
 public final class NodeSyncClient: @unchecked Sendable {
-    /// Calendar requests retain the authenticated session boundary without exposing it.
-    public func calendarClient() -> NodeCalendarClient { NodeCalendarClient(sender: sender) }
     private let sender: any NodeSessionRequestSending
     private let maximumAttempts: Int
+    var senderYields: Bool { sender is any NodeSessionYieldingRequestSending }
 
     public init(sender: any NodeSessionRequestSending, maximumAttempts: Int = 2) {
         self.sender = sender
@@ -87,12 +114,12 @@ public final class NodeSyncClient: @unchecked Sendable {
     public func snapshot(after cursor: String? = nil, limit: Int = 50) async throws -> NodeSyncSnapshotPage {
         let request = try NodeSyncSnapshotRequest(after: cursor ?? "", limit: try pageSize(limit))
         let response = try await execute(method: "POST", path: "/v1/snapshot", body: NodeSyncCodec.encodeSnapshotRequest(request), retryable: true)
-        return try NodeSyncCodec.decodeSnapshotPage(response.body)
+        return try decoded(response, NodeSyncCodec.decodeSnapshotPage)
     }
 
     public func snapshot(_ request: NodeSyncSnapshotRequest) async throws -> NodeSyncSnapshotPage {
         let response = try await execute(method: "POST", path: "/v1/snapshot", body: NodeSyncCodec.encodeSnapshotRequest(request), retryable: true)
-        return try NodeSyncCodec.decodeSnapshotPage(response.body)
+        return try decoded(response, NodeSyncCodec.decodeSnapshotPage)
     }
 
     public func delta(after cursor: String = "", limit: Int = 50) async throws -> NodeSyncDeltaPage {
@@ -102,23 +129,29 @@ public final class NodeSyncClient: @unchecked Sendable {
 
     public func delta(_ request: NodeSyncDeltaRequest) async throws -> NodeSyncDeltaPage {
         let response = try await execute(method: "POST", path: "/v1/deltas", body: NodeSyncCodec.encodeDeltaRequest(request), retryable: true)
-        return try NodeSyncCodec.decodeDeltaPage(response.body)
+        return try decoded(response, NodeSyncCodec.decodeDeltaPage)
     }
 
-    public func search(after cursor: String, limit: Int, logicalMailboxIDs: [LogicalMailboxID], query: String) async throws -> NodeSyncSearchPage {
-        let request = try NodeSyncSearchRequest(after: cursor, limit: try pageSize(limit), logicalMailboxIDs: logicalMailboxIDs, query: query)
-        return try await search(request)
-    }
-
-    public func search(_ request: NodeSyncSearchRequest) async throws -> NodeSyncSearchPage {
-        let response = try await execute(method: "POST", path: "/v1/search", body: NodeSyncCodec.encodeSearchRequest(request), retryable: true)
-        return try NodeSyncCodec.decodeSearchPage(response.body)
+    /// Search (v2, the only one the apps send): also searches the text inside messages at the
+    /// provider of every mail account whose server body index is off, and the page says whether
+    /// bodies were searched (`bodySearched`) and names each hit's account (`owners`). A v2 cursor
+    /// continues only a v2 search.
+    ///
+    /// AND `bodySearched` over every page of a chain. A cursor pages through one provider
+    /// answer: if a provider answers differently on a later page, that page is a 409
+    /// `stale_cursor` problem, and the search starts again from the first page. A last page
+    /// (empty `nextCursor`) with `bodySearched == false` ends the results for that answer, but
+    /// some mail account didn't answer, so searching again later may find more. Resending the
+    /// previous cursor retries the page.
+    public func searchV2(_ request: NodeSyncSearchRequest) async throws -> NodeSyncSearchPage {
+        let response = try await execute(method: "POST", path: "/v1/search", body: NodeSyncCodec.encodeSearchRequestV2(request), retryable: true)
+        return try decoded(response, NodeSyncCodec.decodeSearchPageV2)
     }
 
     public func message(id: String) async throws -> NodeSyncMessage {
         let request = try NodeSyncMessageRequest(messageID: id)
         let response = try await execute(method: "GET", path: try encodedMessagePath(request.messageID), body: Data(), retryable: true)
-        return try NodeSyncCodec.decodeMessageResult(response.body).message
+        return try decoded(response, NodeSyncCodec.decodeMessageResult).message
     }
 
     public func attachment(id: String, metadata: NodeSyncAttachment? = nil) async throws -> NodeSyncAttachmentDownload {
@@ -177,13 +210,13 @@ public final class NodeSyncClient: @unchecked Sendable {
             return recovered
         }
         let response = try await execute(method: "POST", path: "/v1/mutations", body: body, retryable: true)
-        return try NodeSyncCodec.decodeMutationResult(response.body)
+        return try decoded(response, NodeSyncCodec.decodeMutationResult)
     }
 
     public func draftState(id: String) async throws -> NodeSyncDraftState {
         let request = try NodeSyncMessageRequest(messageID: id)
         let response = try await execute(method: "GET", path: try pathSegment("/v1/drafts/", request.messageID), body: Data(), retryable: true)
-        return try NodeSyncCodec.decodeDraftState(response.body)
+        return try decoded(response, NodeSyncCodec.decodeDraftState)
     }
 
     /// Settles a device-retained mutation before a new operation is admitted.
@@ -234,7 +267,7 @@ public final class NodeSyncClient: @unchecked Sendable {
             method: "GET", path: "/v1/status",
             body: Data(), retryable: true, cancellation: cancellation
         )
-        return try NodeSyncCodec.decodeStatusResult(response.body)
+        return try decoded(response, NodeSyncCodec.decodeStatusResult)
     }
 
     /// Requests a bounded wake of the Node-owned provider workers. The
@@ -245,25 +278,10 @@ public final class NodeSyncClient: @unchecked Sendable {
         _ = try await execute(method: "POST", path: "/v1/provider-sync", body: try NodeSyncCodec.encodeProviderSyncRequest(request), retryable: true)
     }
 
-    /// Transfers the current device's dedicated notification recipient
-    /// authority through the already-authenticated Node session.
-    public func applyNotificationRecipient(_ request: NodeSyncNotificationRecipientRequest) async throws -> NodeSyncNotificationRecipientResult {
-        let response = try await execute(method: "PUT", path: "/v1/notifications/recipient", body: try NodeSyncCodec.encodeNotificationRecipientRequest(request), retryable: true)
-        return try NodeSyncCodec.decodeNotificationRecipientResult(response.body)
-    }
-
-    /// Removes the authenticated device's Node recipient. The route derives
-    /// account/device identity from the session principal, so no stale route
-    /// coordinate can be supplied by the caller.
-    public func removeNotificationRecipient() async throws {
-        let request = NodeSyncNotificationRecipientRemovalRequest()
-        _ = try await execute(method: "DELETE", path: "/v1/notifications/recipient", body: try NodeSyncCodec.encodeNotificationRecipientRemovalRequest(request), retryable: true)
-    }
-
     public func notificationPolicy(for logicalMailboxID: LogicalMailboxID? = nil) async throws -> NodeSyncNotificationPolicy {
         let request = try NodeSyncNotificationPolicyReadRequest(logicalMailboxID: logicalMailboxID)
         let response = try await execute(method: "POST", path: "/v1/notifications/policy/read", body: try NodeSyncCodec.encodeNotificationPolicyReadRequest(request), retryable: true)
-        return try NodeSyncCodec.decodeNotificationPolicy(response.body)
+        return try decoded(response, NodeSyncCodec.decodeNotificationPolicy)
     }
 
     public func updateNotificationPolicy(_ request: NodeSyncNotificationPolicyUpdateRequest) async throws -> NodeSyncNotificationPolicy {
@@ -273,7 +291,7 @@ public final class NodeSyncClient: @unchecked Sendable {
             throw NodeSyncClientError.invalidResponse
         }
         let response = try await execute(method: "PUT", path: "/v1/notifications/policy", body: try NodeSyncCodec.encodeNotificationPolicyUpdateRequest(request), retryable: true)
-        return try NodeSyncCodec.decodeNotificationPolicy(response.body)
+        return try decoded(response, NodeSyncCodec.decodeNotificationPolicy)
     }
 
     public func clearNotificationMailboxPolicy(_ logicalMailboxID: LogicalMailboxID, expectedVersion: String, idempotencyKey: String = UUID().uuidString.lowercased()) async throws -> NodeSyncNotificationPolicy {
@@ -286,27 +304,12 @@ public final class NodeSyncClient: @unchecked Sendable {
         return try NodeSyncCodec.decodeOperationResult(response.body, expectedKind: "node-sync.backup-result.v1")
     }
 
-    public func erase(confirmation: String) async throws -> NodeSyncOperationResult {
-        let response = try await execute(method: "POST", path: "/v1/operations/erase", body: try NodeSyncCodec.encodeEraseRequest(confirmation: confirmation), retryable: false)
-        return try NodeSyncCodec.decodeOperationResult(response.body, expectedKind: "node-sync.erase-result.v1")
-    }
-
     public func mailboxAssignments() async throws -> NodeSyncMailboxAssignmentsResult {
         let response = try await execute(
             method: "GET", path: "/v1/mailboxes/assignments",
             body: Data(), retryable: true
         )
-        let result = try NodeSyncCodec.decodeMailboxAssignmentsResult(response.body)
-        try installAuthorityEpochs(from: result)
-        return result
-    }
-
-    public func assignMailbox(_ request: NodeSyncMailboxAssignmentsRequest) async throws -> NodeSyncMailboxAssignmentsResult {
-        let response = try await execute(
-            method: "PUT", path: "/v1/mailboxes/assignments",
-            body: NodeSyncCodec.encodeMailboxAssignmentsRequest(request), retryable: true
-        )
-        let result = try NodeSyncCodec.decodeMailboxAssignmentsResult(response.body)
+        let result = try decoded(response, NodeSyncCodec.decodeMailboxAssignmentsResult)
         try installAuthorityEpochs(from: result)
         return result
     }
@@ -327,31 +330,8 @@ public final class NodeSyncClient: @unchecked Sendable {
         }
     }
 
-    /// Sends the single-use provider authorization exchange without retrying
-    /// the OAuth code. The Node owns all provider credentials and token
-    /// persistence; this client receives only the bounded discovery result.
-    public func configureGoogle(
-        authorizationCode: String,
-        clientID: String,
-        codeVerifier: String,
-        redirectURI: String
-    ) async throws -> NodeSyncGoogleProvisionResult {
-        let request = try NodeSyncGoogleProvisionRequest(
-            authorizationCode: authorizationCode,
-            clientID: clientID,
-            codeVerifier: codeVerifier,
-            redirectURI: redirectURI
-        )
-        let response = try await providerRequest(
-            path: "/v1/providers/google",
-            body: NodeSyncCodec.encodeGoogleProvisionRequest(request)
-        )
-        return try NodeSyncCodec.decodeGoogleProvisionResult(response.body)
-    }
-
-    /// A provider authorization code is single-use. This narrow hook lets the
-    /// account-runtime provider controller send it exactly once without
-    /// exposing the authenticated session sender or retrying the code.
+    /// A provider authorization code is single-use: this sends a provider
+    /// request exactly once, never retrying it.
     func providerRequest(path: String, body: Data) async throws -> NodeHTTPResponse {
         try Task.checkCancellation()
         do {
@@ -413,6 +393,9 @@ public final class NodeSyncClient: @unchecked Sendable {
                 throw NodeSyncClientError.cancelledAfterDispatch
             } catch let error as NodeSessionError where error == .authenticationRejected {
                 throw NodeSyncClientError.problem(.unauthorized)
+            } catch let error as NodeSessionError where error == .nodeUnreachable {
+                // Asking again at once can't reach it either; the caller's own backoff retries.
+                throw NodeSyncClientError.transport
             } catch let error as NodeSyncClientError {
                 guard attempt + 1 < maximumAttempts, error.isRetryable else { throw error }
                 attempt += 1
@@ -482,6 +465,20 @@ public final class NodeSyncClient: @unchecked Sendable {
         )
     }
 
+    /// `decode` over a 2xx answer's body. A failure from a Node above this app's level is `.updateRequired`
+    /// (the version handshake); any other keeps the codec's error.
+    func decoded<Value>(_ response: NodeHTTPResponse, _ decode: (Data) throws -> Value) throws -> Value {
+        do {
+            return try decode(response.body)
+        } catch {
+            let node = response.headers.first { $0.key.caseInsensitiveCompare(NodeHandshake.nodeHeader) == .orderedSame }?.value
+            if NodeHandshake.judgeDecodeFailure(clientLevel: NodeHandshake.level, nodeLevel: NodeHandshake.parseNode(node)) == .updateClient {
+                throw NodeSyncClientError.updateRequired
+            }
+            throw error
+        }
+    }
+
     private func map(statusCode: Int) -> NodeSyncClientError {
         if statusCode == 404 { return .notFound }
         if statusCode == 401 || statusCode == 403 { return .problem(.unauthorized) }
@@ -515,7 +512,7 @@ public final class NodeSyncClient: @unchecked Sendable {
         return token
     }
 
-    func execute(method: String, path: String, body: Data, retryable: Bool, cancellation: NodeHTTPTransportRequestCancellation? = nil) async throws -> NodeHTTPResponse {
+    func execute(method: String, path: String, body: Data, retryable: Bool, cancellation: NodeHTTPTransportRequestCancellation? = nil, yielding: Bool = false) async throws -> NodeHTTPResponse {
         defer { cancellation?.markCompleted() }
         _ = try await admitPendingRequest()
         var attempt = 0
@@ -524,7 +521,10 @@ public final class NodeSyncClient: @unchecked Sendable {
             if let cancellation { try cancellation.throwIfCancelled() }
             do {
                 let response: NodeHTTPResponse
-                if let cancellation, let scoped = sender as? any NodeSessionRequestScopedSending {
+                if yielding, let cancellation, let yieldingSender = sender as? any NodeSessionYieldingRequestSending {
+                    guard let attemptCancellation = cancellation.makeChild() else { throw CancellationError() }
+                    response = try await yieldingSender.sendYielding(method: method, path: path, body: body, maximumResponseBytes: NodeTLSClient.maximumResponseBytes, cancellation: attemptCancellation)
+                } else if let cancellation, let scoped = sender as? any NodeSessionRequestScopedSending {
                     guard let attemptCancellation = cancellation.makeChild() else { throw CancellationError() }
                     response = try await scoped.send(method: method, path: path, body: body, maximumResponseBytes: NodeTLSClient.maximumResponseBytes, cancellation: attemptCancellation)
                 } else {
@@ -535,16 +535,28 @@ public final class NodeSyncClient: @unchecked Sendable {
             } catch is CancellationError {
                 throw CancellationError()
             } catch let error as NodeSessionError where error == .transportFailureAfterDispatch {
-                throw NodeSyncClientError.transportAfterDispatch
+                // A read whose connection dropped after it was sent is asked once more: the
+                // transport replays its sequence, so the Node answers it or reports it
+                // consumed and the read goes again. Anything else may have applied.
+                guard retryable, attempt + 1 < maximumAttempts, NodeSessionError.isRead(method: method, path: path) else {
+                    throw NodeSyncClientError.transportAfterDispatch
+                }
+                attempt += 1
             } catch let error as NodeSessionError where error == .transportCancellationAfterDispatch {
                 throw NodeSyncClientError.cancelledAfterDispatch
             } catch let error as NodeSessionError where error == .authenticationRejected {
                 throw NodeSyncClientError.problem(.unauthorized)
+            } catch let error as NodeSessionError where error == .nodeUnreachable {
+                // Asking again at once can't reach it either; the caller's own backoff retries.
+                throw NodeSyncClientError.transport
             } catch let error as NodeSyncClientError {
                 guard retryable, attempt + 1 < maximumAttempts, error.isRetryable else { throw error }
                 attempt += 1
             } catch {
-                guard retryable, attempt + 1 < maximumAttempts else { throw NodeSyncClientError.transport }
+                guard retryable, attempt + 1 < maximumAttempts else {
+                    nodeSyncClientLogger.error("node_request_transport path=\(path, privacy: .public) error=\(String(reflecting: error), privacy: .public)")
+                    throw NodeSyncClientError.transport
+                }
                 attempt += 1
             }
         }
@@ -565,6 +577,7 @@ public final class NodeSyncClient: @unchecked Sendable {
         } catch let error as NodeSessionError where error == .authenticationRejected {
             throw NodeSyncClientError.problem(.unauthorized)
         } catch {
+            nodeSyncClientLogger.error("node_pending_reconcile_transport error=\(String(reflecting: error), privacy: .public)")
             throw NodeSyncClientError.transport
         }
     }
@@ -572,12 +585,22 @@ public final class NodeSyncClient: @unchecked Sendable {
     private func map(_ response: NodeHTTPResponse) -> NodeSyncClientError {
         if response.statusCode == 404 { return .notFound }
         if let problem = try? NodeSyncCodec.decodeProblem(response.body) {
+            let reason = problem.reason
             switch problem.category {
-            case .conflict: return .conflict
-            case .staleCursor: return .problem(.staleCursor)
-            case .unauthorized: return .problem(.unauthorized)
-            case .invalidRequest: return .problem(.invalidRequest)
-            case .unavailable: return .problem(.unavailable)
+            // A conflict that names why (a draft upload's) keeps its reason.
+            case .conflict: return reason.map { .problem(.conflict, reason: $0) } ?? .conflict
+            case .staleCursor: return .problem(.staleCursor, reason: reason)
+            case .unauthorized: return .problem(.unauthorized, reason: reason)
+            case .invalidRequest: return .problem(.invalidRequest, reason: reason)
+            case .unavailable: return .problem(.unavailable, reason: reason)
+            case .unknown:
+                // A category a newer Node added: its status code still says what kind of
+                // failure it is; failing that, it stays an unknown problem, never retried.
+                switch map(statusCode: response.statusCode) {
+                case .invalidResponse: return .problem(.unknown, reason: reason)
+                case let .problem(category, _): return .problem(category, reason: reason)
+                case let byStatus: return byStatus
+                }
             }
         }
         if response.statusCode >= 500 { return .problem(.unavailable) }
@@ -594,10 +617,10 @@ private extension Dictionary where Key == String, Value == String {
 private extension NodeSyncClientError {
     var isRetryable: Bool {
         switch self {
-        case .transport, .problem(.unavailable): return true
+        case .transport, .problem(.unavailable, _): return true
         case .transportAfterDispatch: return false
         case .cancelledAfterDispatch: return false
-        case .cancelled, .conflict, .invalidResponse, .notFound, .problem: return false
+        case .cancelled, .conflict, .invalidResponse, .notFound, .problem, .updateRequired: return false
         }
     }
 }

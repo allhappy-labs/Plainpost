@@ -1,103 +1,61 @@
 import XCTest
 import GRDB
 import PlainpostCore
-import PlainpostDB
+import PlainpostCoreBridge
+@testable import PlainpostDB
 @testable import PlainpostSearchBenchmark
+import PlainpostTestSupport
+import PlainpostProtocolTypes
 
 final class MailSearchBenchmarkSupportTests: XCTestCase {
-    func testProductionCopyProofBuildsProductionShapedV21AndExecutesV22AndV23() async throws {
+    /// A production copy is a core file (an installed app's `Core/core-mail.sqlite`): backed up read-only into the
+    /// working directory, searched there by a reader core, the source unchanged (P5-S2b).
+    func testProductionCopySearchesABackupOfACoreFileAndLeavesTheSourceAlone() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "plainpost-v23-production-proof-\(UUID().uuidString)",
-            isDirectory: true
+            "plainpost-search-production-copy-\(UUID().uuidString)", isDirectory: true
         )
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let databaseURL = directory.appendingPathComponent("production-copy.sqlite")
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let account = Account(
-            id: AccountID("production-shaped-account"),
-            displayName: "Production Shaped",
-            email: EmailAddress("owner@example.com"),
-            imapHost: "imap.example.com",
-            smtpHost: "smtp.example.com"
+        let source = try MailSearchBenchmarkRunner.prepareSynthetic(
+            messageCount: 10_000, workingDirectory: directory.appendingPathComponent("source", isDirectory: true)
         )
-        let messageID = MessageID("production-shaped-message")
-        try store.cacheAccounts([account])
-        _ = try store.commitIncomingMessage(
-            MessageSummary(
-                id: messageID,
-                threadID: ThreadID("production-shaped-thread"),
-                from: EmailAddress("sender@example.com"),
-                subject: "Production migration forecast",
-                preview: "Quarterly forecast",
-                body: "The production-shaped project body remains searchable.",
-                smartCategory: .personal
-            ),
-            metadata: .init(
-                to: [account.email],
-                cc: [EmailAddress("finance@example.com")],
-                bcc: [EmailAddress("legal@example.com")],
-                attachments: [.init(filename: "forecast.pdf", mimeType: "application/pdf")],
-                messageIdentifiers: ["<production-shaped@example.com>"]
-            ),
-            accountID: account.id,
-            mailboxPath: "INBOX",
-            uidValidity: 1,
-            uid: 1,
-            notificationEligible: false
-        )
+        let configuration = try MailSearchBenchmarkConfiguration.parse(arguments: [
+            "--messages", "10000", "--iterations", "1", "--warmups", "0",
+            "--source-db", source.file.path,
+            "--output-json", directory.appendingPathComponent("result.json").path,
+            "--working-directory", directory.appendingPathComponent("work", isDirectory: true).path,
+        ])
+        let result = try await MailSearchBenchmarkRunner.run(configuration: configuration)
+        let copy = try XCTUnwrap(result.productionCopy)
+        XCTAssertTrue(copy.sourceUnchanged)
+        XCTAssertTrue(copy.ftsIntegrityValidationPassed)
+        XCTAssertEqual(result.dataset.actualMessages, 10_000)
+        XCTAssertEqual(result.dataset.source, "disposable-production-copy")
+        XCTAssertEqual(result.engine, "core")
+        XCTAssertEqual(result.correctnessViolations, [])
+    }
 
-        let preparation = try await store.databasePool.write {
-            try MailSearchBenchmarkMigrationProof.prepareV21ProductionShapedCandidate($0)
-        }
-        let before = try await store.databasePool.read { database in
-            (
-                try Int.fetchOne(database, sql: "PRAGMA user_version") ?? 0,
-                try database.tableExists("message_search_metadata"),
-                try database.tableExists("message_fts"),
-                try database.tableExists("mail_search_documents"),
-                try MailSearchBenchmarkMigrationProof.v22MigrationIsRegistered(database),
-                try MailSearchBenchmarkMigrationProof.v23MigrationIsRegistered(database)
-            )
-        }
-
-        XCTAssertEqual(
-            preparation.method,
-            "transactional-current-backup-to-production-shaped-v21-legacy-reconstruction"
+    /// The synthetic file is the core's: a writer core made it, the dataset's SQL filled it, and the core's search
+    /// finds the dataset's mail (P5-S2b).
+    func testSyntheticCoreFileHoldsTheDatasetAndTheCoreSearchesIt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "plainpost-search-synthetic-\(UUID().uuidString)", isDirectory: true
         )
-        XCTAssertEqual(preparation.sourceSchemaVersion, 23)
-        XCTAssertEqual(preparation.preparedSchemaVersion, 21)
-        XCTAssertEqual(preparation.canonicalMessageCount, 1)
-        XCTAssertEqual(preparation.legacyMetadataCount, 1)
-        XCTAssertEqual(preparation.legacyFTSCount, 1)
-        XCTAssertEqual(before.0, 21)
-        XCTAssertTrue(before.1)
-        XCTAssertTrue(before.2)
-        XCTAssertFalse(before.3)
-        XCTAssertFalse(before.4)
-        XCTAssertFalse(before.5)
-
-        try store.migrate()
-        let after = try await store.databasePool.read { database in
-            (
-                try Int.fetchOne(database, sql: "PRAGMA user_version") ?? 0,
-                try MailSearchBenchmarkMigrationProof.v22MigrationIsRegistered(database),
-                try MailSearchBenchmarkMigrationProof.v23MigrationIsRegistered(database)
-            )
-        }
-        XCTAssertEqual(after.0, 23)
-        XCTAssertTrue(after.1)
-        XCTAssertTrue(after.2)
-        try await store.databasePool.read(SQLiteMailSearchSchema.validate)
-        let response = try await SQLiteMailSearchService(store: store).search(
-            .init(query: "bcc:legal filename:forecast", mode: .messages)
-        )
-        let migratedMessageIDs = response.hits.compactMap { hit -> MessageID? in
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let prepared = try MailSearchBenchmarkRunner.prepareSynthetic(messageCount: 10_000, workingDirectory: directory)
+        XCTAssertEqual(prepared.file.lastPathComponent, "core-mail.sqlite")
+        let core = try PlainpostCore(configuration: .init(dataDirectory: prepared.directory, role: .reader))
+        defer { core.close() }
+        let reader = MailSearchBenchmarkReader(core: core, submits: false)
+        let service = CoreMailSearchService(reader: { reader })
+        // Message 0 is in Trash, which search leaves out; 997 is the next rare one, in the inbox.
+        let response = try await service.search(.init(query: "rare00000997", mode: .messages))
+        let ids = response.hits.compactMap { hit -> MessageID? in
             guard case .message(let message) = hit else { return nil }
             return message.messageID
         }
-        XCTAssertEqual(migratedMessageIDs, [messageID])
+        XCTAssertEqual(ids, [MessageID(MailSearchBenchmarkDataset.messageID(at: 997))])
     }
 
     func testSyntheticWorkloadsCompleteWithAndWithoutWarmups() async throws {
@@ -525,7 +483,11 @@ final class MailSearchBenchmarkSupportTests: XCTestCase {
             workingDirectory: safeWorkingDirectory
         ))
 
-        let collidingSource = directory.appendingPathComponent("production-copy.sqlite")
+        let collidingSource = directory.appendingPathComponent("production-copy", isDirectory: true)
+            .appendingPathComponent("core-mail.sqlite")
+        try FileManager.default.createDirectory(
+            at: collidingSource.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
         try original.write(to: collidingSource)
         XCTAssertThrowsError(try MailSearchBenchmarkPathSafety.validate(
             sourceDatabase: collidingSource,
@@ -569,7 +531,7 @@ final class MailSearchBenchmarkSupportTests: XCTestCase {
         process.standardOutput = Pipe()
         process.standardError = Pipe()
         try process.run()
-        process.waitUntilExit()
+        try process.waitForExit()
 
         XCTAssertEqual(process.terminationReason, .exit)
         XCTAssertEqual(process.terminationStatus, MailSearchBenchmarkExitCode.runtimeFailure.rawValue)
@@ -588,34 +550,6 @@ final class MailSearchBenchmarkSupportTests: XCTestCase {
         XCTAssertTrue(script.contains("trap cleanup EXIT"))
         XCTAssertTrue(script.contains("trap 'exit 130' INT"))
         XCTAssertTrue(script.contains("trap 'exit 143' TERM"))
-    }
-
-    func testSyntheticPopulationUsesDatabasePoolTransactionBoundary() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-            "plainpost-search-benchmark-support-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = try SQLiteMailStore(path: directory.appendingPathComponent("fixture.sqlite").path)
-        try store.migrate()
-
-        let dataset = MailSearchBenchmarkDataset(messageCount: 10_000)
-        let counts = try MailSearchBenchmarkSyntheticDatabase.populate(
-            store: store,
-            dataset: dataset,
-            limit: 25
-        )
-
-        XCTAssertEqual(counts.messages, 25)
-        XCTAssertEqual(counts.threads, 5)
-        XCTAssertEqual(counts.accounts, 2)
-        XCTAssertEqual(counts.mailboxes, 8)
-        XCTAssertEqual(counts.projections, 25)
-        XCTAssertEqual(counts.ftsRows, 25)
-        XCTAssertEqual(counts.coverage, Set(MailSearchBenchmarkDatasetCoverage.allCases))
-        XCTAssertTrue(counts.generatorMatchesModel)
-        try store.databasePool.writeWithoutTransaction(SQLiteMailSearchSchema.validateFTSIntegrity)
     }
 }
 

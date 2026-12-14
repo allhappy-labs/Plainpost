@@ -1,3 +1,4 @@
+import PlainpostCoreBridge
 import XCTest
 import SwiftUI
 import Combine
@@ -14,12 +15,20 @@ import PlainpostLocalAPI
 import PlainpostSecrets
 import PlainpostServiceIPC
 import PlainpostTestSupport
+import PlainpostCoreTestSupport
 import PlainpostRuntimeTestSupport
 import PlainpostAccountProtocol
 import PlainpostAccountRuntime
 @testable import PlainpostUI
+import PlainpostNodeSeeding
 
 final class PlainpostAppRuntimeTests: XCTestCase {
+    /// SMTP sends to the loopback fixtures go through the Go core, as in the apps.
+    override func setUp() async throws {
+        try await super.setUp()
+        PlainpostCoreRuntime.startForTesting()
+    }
+
     @MainActor
     func testSmartInboxReenableRequestsPendingMailOnceAndShutdownJoinsOwnedRequest() async throws {
         let directory = URL(fileURLWithPath: "/tmp").appendingPathComponent("pp-se-\(UUID().uuidString.prefix(8))")
@@ -31,7 +40,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         let preferences = UserDefaultsAIProviderPreferenceStore(defaults: defaults)
         preferences.saveSmartInboxMode(.off)
         let client = SuspendedMaintenanceOperationClient()
-        let runtime = try PlainpostAppRuntime(configuration: selectedDirectRuntimeConfiguration(
+        let runtime = try PlainpostAppRuntime(configuration: deviceWideDirectRuntimeConfiguration(
             databaseURL: directory.appendingPathComponent("mail.sqlite"),
             keychainService: "SmartInboxReenable.\(UUID().uuidString)", account: PlainpostFixtures.personalAccount),
             notificationScheduler: NoopLocalNotificationScheduler(),
@@ -45,8 +54,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         let input = await client.lastAIInput
         XCTAssertEqual(callCount, 1)
         XCTAssertEqual(input?.operation, .recategorizeInbox)
-        XCTAssertEqual(input?.accountID, PlainpostFixtures.personalAccount.id)
-        XCTAssertNotNil(input?.expectedDirectSourceGeneration)
+        XCTAssertNil(input?.accountID)
+        XCTAssertNil(input?.expectedDirectSourceGeneration)
         XCTAssertEqual(input?.smartInboxRunMode, .incremental)
         XCTAssertEqual(input?.enqueueOnly, false)
         let completion = SmartInboxRuntimeShutdownCompletion()
@@ -133,768 +142,6 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         )?.id, first.id)
     }
 
-    @MainActor func testAccountRootOwnsPendingFlowFromWaitingThroughMatchingCodeAndAdmission() async throws {
-        let subject = PassthroughSubject<AccountAdmissionController.State, Never>()
-        let lifecycle = AccountFlowLifecycleRecorder()
-        let activation = AccountActivation(
-            accountID: try PlainpostAccountID("00112233-4455-6677-8899-aabbccddeeff"),
-            deviceID: try AccountDeviceID("aaaaaaaa-bbbb-cccc-dddd-00000000000c"),
-            mode: .pending
-        )
-        let flow = AccountPendingAdmissionFlow(
-            states: subject.eraseToAnyPublisher(),
-            start: { _ in lifecycle.start() },
-            cancel: { lifecycle.cancel() }
-        )
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .provisional(activation) },
-            admissionFactory: { _ in flow }
-        )
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where lifecycle.starts == 0 { await Task.yield() }
-        XCTAssertEqual(lifecycle.starts, 1)
-        XCTAssertEqual(model.presentation, .pendingApproval(matchingCode: nil))
-
-        subject.send(.matchingCode("123456"))
-        XCTAssertEqual(model.presentation.matchingCodeDisplay, "123 456")
-        subject.send(.admitted)
-        XCTAssertEqual(model.presentation, .active)
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_001))
-        for _ in 0 ..< 100 where lifecycle.cancels == 0 { await Task.yield() }
-        XCTAssertEqual(lifecycle.cancels, 1)
-    }
-
-    @MainActor func testAccountRootOwnsActiveDiscoveryConfirmationAndSingleUseLocalApproval() async throws {
-        let subject = PassthroughSubject<AccountActiveAdmissionController.State, Never>()
-        let lifecycle = AccountFlowLifecycleRecorder()
-        let approvals = AccountApprovalRecorder()
-        let context = try AccountDeviceApprovalContext(
-            pendingID: "pending-app-flow",
-            offerDigest: Data(repeating: 0x31, count: 32),
-            responseDigest: Data(repeating: 0x32, count: 32),
-            generation: 1,
-            matchingCode: "654321",
-            expiresAt: Date(timeIntervalSince1970: 1_900_000_060)
-        )
-        let capability = AccountDeviceApprovalCapability(
-            context: context,
-            approve: { await approvals.record(context) },
-            cancel: {}
-        )
-        let flow = AccountActiveAdmissionFlow(
-            states: subject.eraseToAnyPublisher(),
-            refresh: { lifecycle.refresh() },
-            begin: { _ in lifecycle.begin() },
-            currentApprovalCapability: { capability },
-            cancel: { lifecycle.cancel() }
-        )
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .active },
-            activeAdmissionFactory: { flow },
-            localApprovalAuthenticator: AllowingAccountAuthenticator()
-        )
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where lifecycle.refreshes == 0 { await Task.yield() }
-        XCTAssertEqual(lifecycle.refreshes, 1)
-
-        let pending = AccountActiveAdmissionController.PendingPrompt(selection: 0, platform: .ios, requestID: "request-app-flow")
-        subject.send(.idle([pending]))
-        XCTAssertEqual(model.pendingApprovalPrompt, pending)
-        model.beginApproval()
-        XCTAssertEqual(lifecycle.begins, 1)
-        subject.send(.awaitingResponse)
-
-        let prompt = AccountActiveAdmissionController.ConfirmationPrompt(
-            matchingCode: context.matchingCode,
-            expiresAt: context.expiresAt
-        )
-        subject.send(.awaitingConfirmation(prompt))
-        XCTAssertEqual(model.deviceApprovalPrompt, prompt)
-        model.confirmApproval()
-        await model.waitForDeviceApprovalToSettle()
-        let approvalCount = await approvals.count
-        XCTAssertEqual(approvalCount, 1)
-    }
-
-    @MainActor private func makeActiveApprovalModel() async -> (
-        model: AccountSessionViewModel,
-        subject: PassthroughSubject<AccountActiveAdmissionController.State, Never>,
-        lifecycle: AccountFlowLifecycleRecorder
-    ) {
-        let subject = PassthroughSubject<AccountActiveAdmissionController.State, Never>()
-        let lifecycle = AccountFlowLifecycleRecorder()
-        let flow = AccountActiveAdmissionFlow(
-            states: subject.eraseToAnyPublisher(),
-            refresh: { lifecycle.refresh() },
-            begin: { _ in lifecycle.begin() },
-            currentApprovalCapability: { nil },
-            cancel: { lifecycle.cancel() }
-        )
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .active },
-            activeAdmissionFactory: { flow },
-            localApprovalAuthenticator: AllowingAccountAuthenticator()
-        )
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where lifecycle.refreshes == 0 { await Task.yield() }
-        return (model, subject, lifecycle)
-    }
-
-    @MainActor func testPendingDeviceReviewShowsProgressBlocksReentryAndSurfacesRetryableFailure() async throws {
-        let (model, subject, lifecycle) = await makeActiveApprovalModel()
-        let pending = AccountActiveAdmissionController.PendingPrompt(selection: 0, platform: .macos, requestID: "request-a")
-        subject.send(.idle([pending]))
-        XCTAssertEqual(model.pendingDeviceApproval, .review(pending))
-
-        model.beginApproval()
-        XCTAssertEqual(lifecycle.begins, 1)
-        XCTAssertEqual(model.pendingDeviceApproval, .contacting(pending))
-        subject.send(.awaitingResponse)
-        XCTAssertEqual(model.pendingDeviceApproval, .contacting(pending))
-        model.beginApproval()
-        model.dismissPendingDeviceApproval()
-        XCTAssertEqual(lifecycle.begins, 1, "A review in flight must not be re-entered.")
-        XCTAssertEqual(model.pendingDeviceApproval, .contacting(pending))
-
-        subject.send(.failed(.unreachable))
-        XCTAssertEqual(model.pendingDeviceApproval, .failed(.unreachable, retry: pending))
-        XCTAssertEqual(model.pendingApprovalPrompt, pending)
-
-        model.beginApproval()
-        XCTAssertEqual(lifecycle.begins, 2)
-        XCTAssertEqual(model.pendingDeviceApproval, .contacting(pending))
-        subject.send(.failed(.other))
-        XCTAssertEqual(model.pendingDeviceApproval, .failed(.other, retry: pending))
-    }
-
-    @MainActor func testExpiredPendingDeviceReviewClearsTheDeadRequestAndDismissRefreshesTheList() async throws {
-        let (model, subject, lifecycle) = await makeActiveApprovalModel()
-        let expired = AccountActiveAdmissionController.PendingPrompt(selection: 0, platform: .ios, requestID: "request-expired")
-        subject.send(.idle([expired]))
-        model.beginApproval()
-        subject.send(.awaitingResponse)
-        subject.send(.failed(.expired))
-
-        XCTAssertNil(model.pendingApprovalPrompt)
-        XCTAssertEqual(model.pendingDeviceApproval, .failed(.expired, retry: nil))
-        model.beginApproval()
-        XCTAssertEqual(lifecycle.begins, 1)
-
-        model.dismissPendingDeviceApproval()
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden)
-        XCTAssertEqual(lifecycle.refreshes, 2)
-
-        subject.send(.idle([expired]))
-        XCTAssertNil(model.pendingApprovalPrompt, "A dead request must not reappear from a stale list.")
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden)
-
-        let fresh = AccountActiveAdmissionController.PendingPrompt(selection: 1, platform: .ios, requestID: "request-fresh")
-        subject.send(.idle([expired, fresh]))
-        XCTAssertEqual(model.pendingDeviceApproval, .review(fresh))
-    }
-
-    @MainActor func testDismissingPendingDeviceReviewHidesOnlyThatRequestForTheSession() async throws {
-        let (model, subject, lifecycle) = await makeActiveApprovalModel()
-        let first = AccountActiveAdmissionController.PendingPrompt(selection: 0, platform: .macos, requestID: "request-first")
-        let second = AccountActiveAdmissionController.PendingPrompt(selection: 1, platform: .ios, requestID: "request-second")
-        subject.send(.idle([first, second]))
-        XCTAssertEqual(model.pendingDeviceApproval, .review(first))
-
-        model.dismissPendingDeviceApproval()
-        XCTAssertEqual(model.pendingDeviceApproval, .review(second))
-        XCTAssertEqual(model.pendingApprovalPrompt, second)
-        model.dismissPendingDeviceApproval()
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden)
-        XCTAssertNil(model.pendingApprovalPrompt)
-        model.beginApproval()
-        XCTAssertEqual(lifecycle.begins, 0)
-
-        subject.send(.idle([first, second]))
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden)
-
-        // A background list refresh failure is not a review attempt and must
-        // not surface an error over the mailbox.
-        subject.send(.failed(.unreachable))
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden)
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_010))
-        for _ in 0 ..< 100 where lifecycle.refreshes < 2 { await Task.yield() }
-        subject.send(.idle([first, second]))
-        XCTAssertEqual(model.pendingDeviceApproval, .hidden, "Dismissal lasts for the app session.")
-
-        let third = AccountActiveAdmissionController.PendingPrompt(selection: 2, platform: .macos, requestID: "request-third")
-        subject.send(.idle([first, second, third]))
-        XCTAssertEqual(model.pendingDeviceApproval, .review(third))
-    }
-
-    func testPendingDeviceReviewCopyUsesHumanPlatformNamesAndBoundedFailureMessages() {
-        XCTAssertEqual(AccountPlatform.macos.deviceDisplayName, "Mac")
-        XCTAssertEqual(AccountPlatform.ios.deviceDisplayName, "iPhone or iPad")
-        XCTAssertEqual(AccountPlatform.syncNode.deviceDisplayName, "Sync Node")
-        XCTAssertEqual(
-            PendingDeviceApprovalPresentation.reviewTitle(for: .init(selection: 0, platform: .macos, requestID: "a")),
-            "Review new Mac"
-        )
-        XCTAssertEqual(
-            PendingDeviceApprovalPresentation.reviewTitle(for: .init(selection: 0, platform: .syncNode, requestID: "b")),
-            "Review new Sync Node"
-        )
-        XCTAssertEqual(PendingDeviceApprovalPresentation.contactingMessage, "Contacting the new device…")
-        let messages: [AccountActiveAdmissionController.FailureReason: String] = [
-            .expired: AccountActiveAdmissionController.FailureReason.expired.userMessage,
-            .unreachable: AccountActiveAdmissionController.FailureReason.unreachable.userMessage,
-            .other: AccountActiveAdmissionController.FailureReason.other.userMessage,
-        ]
-        XCTAssertEqual(Set(messages.values).count, 3)
-        for message in messages.values {
-            XCTAssertFalse(message.isEmpty)
-            XCTAssertLessThanOrEqual(message.count, 90)
-            XCTAssertFalse(message.contains("macos") || message.contains("sync_node") || message.contains("Error"))
-        }
-    }
-
-    @MainActor func testActiveRootRegistersCleanupCapabilityButOfflineRootStartsNoRegistrationTraffic() async throws {
-        let recorder = CleanupRegistrationRecorder()
-        let active = AccountSessionViewModel(
-            prepareSession: { _ in .active },
-            activeCleanupRegistration: { await recorder.record() }
-        )
-        active.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        await recorder.waitForCount(1)
-        let activeCount = await recorder.currentCount()
-        XCTAssertEqual(activeCount, 1)
-
-        let offline = AccountSessionViewModel(
-            prepareSession: { _ in .offlineLease(expiresAt: Date(timeIntervalSince1970: 1_900_000_100)) },
-            activeCleanupRegistration: { await recorder.record() }
-        )
-        offline.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 50 { await Task.yield() }
-        let offlineCount = await recorder.currentCount()
-        XCTAssertEqual(offlineCount, 1)
-    }
-
-    func testAccountRootPresentationBlocksMailboxUntilSessionAuthorizesReading() {
-        XCTAssertFalse(AccountSessionViewModel.Presentation.signInRequired.allowsMailbox)
-        XCTAssertFalse(AccountSessionViewModel.Presentation.pendingApproval(matchingCode: nil).allowsMailbox)
-        XCTAssertTrue(AccountSessionViewModel.Presentation.active.allowsMailbox)
-        XCTAssertTrue(AccountSessionViewModel.Presentation.offlineLease(expiresAt: Date(timeIntervalSince1970: 1_900_000_000)).allowsMailbox)
-        XCTAssertFalse(AccountSessionViewModel.Presentation.suspended.allowsMailbox)
-        XCTAssertFalse(AccountSessionViewModel.Presentation.cleanupRequired.allowsMailbox)
-        XCTAssertFalse(AccountSessionViewModel.Presentation.deleted.allowsMailbox)
-        XCTAssertFalse(AccountSessionViewModel.Presentation.recoveryRequired.allowsMailbox)
-    }
-
-    @MainActor func testIncompleteGenesisNeverUsesPendingApprovalPresentation() throws {
-        let activation = AccountActivation(
-            accountID: try PlainpostAccountID("00112233-4455-6677-8899-aabbccddeeff"),
-            deviceID: try AccountDeviceID("aaaaaaaa-bbbb-cccc-dddd-00000000000c"),
-            mode: .genesis
-        )
-        XCTAssertEqual(
-            AccountSessionViewModel.presentation(
-                for: .provisional(activation),
-                now: Date(timeIntervalSince1970: 1_900_000_000)
-            ),
-            .recoveryRequired
-        )
-    }
-
-    func testPendingAccountRootFormatsOnlyTheSixDigitMatchingCode() {
-        XCTAssertEqual(
-            AccountSessionViewModel.Presentation.pendingApproval(matchingCode: "123456").matchingCodeDisplay,
-            "123 456"
-        )
-        XCTAssertNil(AccountSessionViewModel.Presentation.pendingApproval(matchingCode: nil).matchingCodeDisplay)
-        XCTAssertNil(AccountSessionViewModel.Presentation.pendingApproval(matchingCode: "raw-identity-token").matchingCodeDisplay)
-    }
-
-    func testOfflineAccountRootExposesLeaseExpiryWithoutUnlockingExpiredState() {
-        let expiry = Date(timeIntervalSince1970: 1_900_000_000)
-        XCTAssertEqual(AccountSessionViewModel.Presentation.offlineLease(expiresAt: expiry).offlineLeaseExpiry, expiry)
-        XCTAssertNil(AccountSessionViewModel.Presentation.recoveryRequired.offlineLeaseExpiry)
-    }
-
-    @MainActor
-    func testOfflineAccountRootClosesAtExactLeaseExpiryWithoutAnotherPrepare() async throws {
-        let expiry = Date().addingTimeInterval(1)
-        let model = AccountSessionViewModel(prepareSession: { _ in
-            .offlineLease(expiresAt: expiry)
-        })
-
-        model.prepare(now: Date())
-        for _ in 0..<50 where model.presentation != .offlineLease(expiresAt: expiry) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(model.presentation, .offlineLease(expiresAt: expiry))
-        try await Task.sleep(for: .milliseconds(1100))
-        XCTAssertEqual(model.presentation, .recoveryRequired)
-    }
-
-    @MainActor func testAppleSignInNonceIsFreshCanonicalAndExactlyThirtyTwoBytes() throws {
-        var values = [Data(repeating: 1, count: 32), Data(repeating: 2, count: 32)]
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { values.removeFirst() },
-            bootstrapAppleCredential: { _, _ in .active }
-        )
-
-        let first = try model.beginAppleSignIn()
-        let second = try model.beginAppleSignIn()
-
-        XCTAssertNotEqual(first.id, second.id)
-        XCTAssertNotEqual(first.nonce, second.nonce)
-        XCTAssertFalse(first.nonce.contains("="))
-        XCTAssertEqual(try AccountWireCodec.decodeBase64URL(first.nonce).count, 32)
-        XCTAssertEqual(try AccountWireCodec.decodeBase64URL(second.nonce).count, 32)
-    }
-
-    /// A device another device's recovery suspended can sign in again like a new one.
-    @MainActor func testASuspendedDeviceCanSignInAgain() async throws {
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .suspended },
-            discardSuspendedSession: { _ in .signInRequired }
-        )
-        model.prepare(now: Date())
-        for _ in 0..<200 where model.presentation != .suspended { await Task.yield() }
-        XCTAssertEqual(model.presentation, .suspended)
-        XCTAssertTrue(model.canSignInAgainAfterSuspension)
-
-        model.signInAgainAfterSuspension()
-        for _ in 0..<200 where model.presentation != .signInRequired { await Task.yield() }
-
-        XCTAssertEqual(model.presentation, .signInRequired)
-    }
-
-    @MainActor func testAppleSignInRejectsStaleCallbackAndNeverPublishesIdentityToken() async throws {
-        let recorder = AppleBootstrapRecorder()
-        var values = [Data(repeating: 1, count: 32), Data(repeating: 2, count: 32)]
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { values.removeFirst() },
-            bootstrapAppleCredential: { token, nonce in
-                await recorder.record(token: token, nonce: nonce)
-                return .active
-            }
-        )
-        let stale = try model.beginAppleSignIn()
-        let current = try model.beginAppleSignIn()
-
-        model.submitAppleIdentityToken(Data("stale.token".utf8), for: stale.id)
-        model.submitAppleIdentityToken(Data("current.token".utf8), for: current.id)
-        await recorder.waitForCount(1)
-
-        let calls = await recorder.calls
-        XCTAssertEqual(calls.map(\.token), ["current.token"])
-        XCTAssertFalse(String(describing: model.presentation).contains("current.token"))
-    }
-
-    /// The completed sign-in stays available (in memory) so a recovery that follows doesn't
-    /// ask Apple again; it's never part of the presentation.
-    @MainActor func testCompletedAppleSignInIsKeptForRecoveryOnly() async throws {
-        let nonce = Data(repeating: 3, count: 32)
-        let recorder = AppleBootstrapRecorder()
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { nonce },
-            bootstrapAppleCredential: { token, nonce in
-                await recorder.record(token: token, nonce: nonce)
-                return .active
-            }
-        )
-        XCTAssertNil(model.appleSignInForRecovery())
-        let request = try model.beginAppleSignIn()
-
-        model.submitAppleIdentityToken(Data("first.sign.in".utf8), for: request.id)
-        await recorder.waitForCount(1)
-        for _ in 0..<200 where model.appleSignInForRecovery() == nil { await Task.yield() }
-
-        let signIn = try XCTUnwrap(model.appleSignInForRecovery())
-        XCTAssertEqual(signIn.identityToken, "first.sign.in")
-        XCTAssertEqual(signIn.rawNonce, nonce)
-        XCTAssertNil(model.appleSignInForRecovery(now: Date().addingTimeInterval(10 * 60)))
-        XCTAssertFalse(String(describing: model.presentation).contains("first.sign.in"))
-    }
-
-    @MainActor func testAppleSignInRemainsBusyThroughBootstrapAndDuplicateSubmissionDispatchesOnce() async throws {
-        let gate = ControlledAppleBootstrapGate()
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { Data(repeating: 0x31, count: 32) },
-            bootstrapAppleCredential: { _, _ in try await gate.run() }
-        )
-        let request = try model.beginAppleSignIn()
-
-        model.submitAppleIdentityToken(Data("identity.token".utf8), for: request.id)
-        model.submitAppleIdentityToken(Data("identity.token".utf8), for: request.id)
-        await gate.waitForCount(1)
-
-        XCTAssertTrue(model.isAppleSignInInFlight)
-        XCTAssertNil(model.appleSignInErrorMessage)
-        let callCount = await gate.callCount
-        XCTAssertEqual(callCount, 1)
-        var presentationWhenBusyFirstCleared: [AccountSessionViewModel.Presentation] = []
-        let busyObservation = model.$isAppleSignInInFlight
-            .dropFirst()
-            .sink { isInFlight in
-                if !isInFlight { presentationWhenBusyFirstCleared.append(model.presentation) }
-            }
-
-        await gate.resolve(0, with: .success(.active))
-        for _ in 0 ..< 100 where model.presentation != .active { await Task.yield() }
-        XCTAssertEqual(model.presentation, .active)
-        XCTAssertFalse(model.isAppleSignInInFlight)
-        XCTAssertEqual(presentationWhenBusyFirstCleared, [.active])
-        withExtendedLifetime(busyObservation) {}
-    }
-
-    @MainActor func testAppleSignInBeginCannotReplaceBootstrapInFlight() async throws {
-        let gate = ControlledAppleBootstrapGate()
-        var nonceCalls = 0
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: {
-                nonceCalls += 1
-                return Data(repeating: UInt8(nonceCalls), count: 32)
-            },
-            bootstrapAppleCredential: { _, _ in try await gate.run() }
-        )
-        let request = try model.beginAppleSignIn()
-        model.submitAppleIdentityToken(Data("identity.token".utf8), for: request.id)
-        await gate.waitForCount(1)
-
-        XCTAssertThrowsError(try model.beginAppleSignIn())
-        XCTAssertEqual(nonceCalls, 1)
-        XCTAssertTrue(model.isAppleSignInInFlight)
-        XCTAssertNil(model.appleSignInErrorMessage)
-
-        await gate.resolve(0, with: .success(.active))
-        for _ in 0 ..< 100 where model.presentation != .active { await Task.yield() }
-        XCTAssertEqual(model.presentation, .active)
-    }
-
-    @MainActor func testStaleAppleBootstrapSuccessCannotClearCurrentAttempt() async throws {
-        let gate = ControlledAppleBootstrapGate()
-        var nonces = [Data(repeating: 0x41, count: 32), Data(repeating: 0x42, count: 32)]
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { nonces.removeFirst() },
-            bootstrapAppleCredential: { _, _ in try await gate.run() }
-        )
-        let stale = try model.beginAppleSignIn()
-        model.submitAppleIdentityToken(Data("stale.token".utf8), for: stale.id)
-        await gate.waitForCount(1)
-        model.cancelAppleSignIn()
-        let current = try model.beginAppleSignIn()
-        model.submitAppleIdentityToken(Data("current.token".utf8), for: current.id)
-        await gate.waitForCount(2)
-
-        await gate.resolve(0, with: .success(.active))
-        for _ in 0 ..< 20 { await Task.yield() }
-        XCTAssertEqual(model.presentation, .signInRequired)
-        XCTAssertTrue(model.isAppleSignInInFlight)
-        XCTAssertNil(model.appleSignInErrorMessage)
-
-        await gate.resolve(1, with: .success(.active))
-        for _ in 0 ..< 100 where model.presentation != .active { await Task.yield() }
-        XCTAssertEqual(model.presentation, .active)
-        XCTAssertFalse(model.isAppleSignInInFlight)
-    }
-
-    @MainActor func testStaleAppleBootstrapFailureCannotPublishErrorOrClearCurrentAttempt() async throws {
-        let gate = ControlledAppleBootstrapGate()
-        var nonces = [Data(repeating: 0x51, count: 32), Data(repeating: 0x52, count: 32)]
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { nonces.removeFirst() },
-            bootstrapAppleCredential: { _, _ in try await gate.run() }
-        )
-        let stale = try model.beginAppleSignIn()
-        model.submitAppleIdentityToken(Data("stale.token".utf8), for: stale.id)
-        await gate.waitForCount(1)
-        model.cancelAppleSignIn()
-        let current = try model.beginAppleSignIn()
-        model.submitAppleIdentityToken(Data("current.token".utf8), for: current.id)
-        await gate.waitForCount(2)
-
-        await gate.resolve(0, with: .failure(AppleBootstrapTestError.failed))
-        for _ in 0 ..< 20 { await Task.yield() }
-        XCTAssertTrue(model.isAppleSignInInFlight)
-        XCTAssertNil(model.appleSignInErrorMessage)
-
-        await gate.resolve(1, with: .success(.active))
-        for _ in 0 ..< 100 where model.presentation != .active { await Task.yield() }
-        XCTAssertEqual(model.presentation, .active)
-        XCTAssertFalse(model.isAppleSignInInFlight)
-    }
-
-    @MainActor func testAppleAuthorizationCancellationReturnsToQuietRetryableIdle() throws {
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { Data(repeating: 0x61, count: 32) },
-            bootstrapAppleCredential: { _, _ in .active }
-        )
-        let request = try model.beginAppleSignIn()
-        let cancellation = NSError(
-            domain: ASAuthorizationError.errorDomain,
-            code: ASAuthorizationError.Code.canceled.rawValue
-        )
-
-        model.completeAppleAuthorization(.failure(cancellation), for: request.id)
-
-        XCTAssertEqual(model.presentation, .signInRequired)
-        XCTAssertFalse(model.isAppleSignInInFlight)
-        XCTAssertNil(model.appleSignInErrorMessage)
-        _ = try model.beginAppleSignIn()
-    }
-
-    @MainActor func testAppleAuthorizationFailurePublishesSafeRetryableError() throws {
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { Data(repeating: 0x62, count: 32) },
-            bootstrapAppleCredential: { _, _ in .active }
-        )
-        let request = try model.beginAppleSignIn()
-        let failure = NSError(
-            domain: ASAuthorizationError.errorDomain,
-            code: ASAuthorizationError.Code.failed.rawValue,
-            userInfo: [NSLocalizedDescriptionKey: "sensitive provider detail"]
-        )
-
-        model.completeAppleAuthorization(.failure(failure), for: request.id)
-
-        XCTAssertEqual(model.appleSignInErrorMessage, "Sign in couldn’t be completed. Try again.")
-        XCTAssertFalse(model.appleSignInErrorMessage?.contains("sensitive") ?? true)
-        XCTAssertFalse(model.isAppleSignInInFlight)
-        _ = try model.beginAppleSignIn()
-        XCTAssertNil(model.appleSignInErrorMessage)
-    }
-
-    @MainActor func testAppleNonceFailurePublishesSafeErrorWithoutLeavingBusyAttempt() throws {
-        var shouldFail = true
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: {
-                if shouldFail { throw AppleBootstrapTestError.failed }
-                return Data(repeating: 0x63, count: 32)
-            },
-            bootstrapAppleCredential: { _, _ in .active }
-        )
-
-        XCTAssertThrowsError(try model.beginAppleSignIn())
-        XCTAssertFalse(model.isAppleSignInInFlight)
-        XCTAssertEqual(model.appleSignInErrorMessage, "Sign in couldn’t be completed. Try again.")
-
-        shouldFail = false
-        _ = try model.beginAppleSignIn()
-        XCTAssertTrue(model.isAppleSignInInFlight)
-        XCTAssertNil(model.appleSignInErrorMessage)
-    }
-
-    @MainActor func testAppleBootstrapFailureShowsErrorAndFreshRetryCanBecomeActive() async throws {
-        let gate = ControlledAppleBootstrapGate()
-        var nonces = [Data(repeating: 0x71, count: 32), Data(repeating: 0x72, count: 32)]
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .signInRequired },
-            nonceGenerator: { nonces.removeFirst() },
-            bootstrapAppleCredential: { _, _ in try await gate.run() }
-        )
-        let first = try model.beginAppleSignIn()
-        model.submitAppleIdentityToken(Data("first.token".utf8), for: first.id)
-        await gate.waitForCount(1)
-        await gate.resolve(0, with: .failure(AppleBootstrapTestError.failed))
-        for _ in 0 ..< 100 where model.isAppleSignInInFlight { await Task.yield() }
-
-        XCTAssertEqual(model.presentation, .signInRequired)
-        XCTAssertEqual(model.appleSignInErrorMessage, "Sign in couldn’t be completed. Try again.")
-
-        let retry = try model.beginAppleSignIn()
-        XCTAssertNil(model.appleSignInErrorMessage)
-        model.submitAppleIdentityToken(Data("retry.token".utf8), for: retry.id)
-        await gate.waitForCount(2)
-        await gate.resolve(1, with: .success(.active))
-        for _ in 0 ..< 100 where model.presentation != .active { await Task.yield() }
-
-        XCTAssertEqual(model.presentation, .active)
-        XCTAssertFalse(model.isAppleSignInInFlight)
-        XCTAssertNil(model.appleSignInErrorMessage)
-    }
-
-    @MainActor func testPrepareCancelsAppleBootstrapAndStaleCompletionCannotPublishOrReuseNonce() async throws {
-        let gate = NonCooperativeAppleBootstrapGate()
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .suspended },
-            nonceGenerator: { Data(repeating: 0x55, count: 32) },
-            bootstrapAppleCredential: { _, _ in await gate.run(); return .active }
-        )
-        let request = try model.beginAppleSignIn()
-        model.submitAppleIdentityToken(Data("identity.token".utf8), for: request.id)
-        await gate.waitUntilStarted()
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where model.presentation != .suspended { await Task.yield() }
-        XCTAssertEqual(model.presentation, .suspended)
-        XCTAssertFalse(model.isAppleSignInInFlight)
-
-        await gate.finish()
-        for _ in 0 ..< 20 { await Task.yield() }
-        XCTAssertEqual(model.presentation, .suspended)
-        model.submitAppleIdentityToken(Data("identity.token".utf8), for: request.id)
-        let callCount = await gate.callCount
-        XCTAssertEqual(callCount, 1)
-    }
-
-    @MainActor func testSecurityAppleAttemptRejectsStaleCallbackAndClearsNonceOnEveryTerminalPath() throws {
-        let model = AccountSecurityViewModel(
-            controllerFactory: { throw AccountRuntimeError.untrustedResponse },
-            stateChanged: {},
-            nonceGenerator: { Data(repeating: 0xA1, count: 32) }
-        )
-        let target = try AccountDeviceID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
-        let stale = try model.begin(.revoke(target))
-        let current = try model.begin(.revoke(target))
-        XCTAssertEqual(try AccountWireCodec.decodeBase64URL(current.nonce), Data(repeating: 0xA1, count: 32))
-
-        model.submitAppleIdentityToken(Data("stale-token".utf8), for: stale.id)
-        XCTAssertTrue(model.hasPendingAppleAuthorization)
-        XCTAssertNil(model.errorMessage)
-
-        model.submitAppleIdentityToken(Data([0xFF]), for: current.id)
-        XCTAssertFalse(model.hasPendingAppleAuthorization)
-        XCTAssertEqual(model.errorMessage, "Apple authorization was cancelled.")
-
-        _ = try model.begin(.deleteAccount)
-        XCTAssertTrue(model.hasPendingAppleAuthorization)
-        model.cancel()
-        XCTAssertFalse(model.hasPendingAppleAuthorization)
-    }
-
-    @MainActor func testAccountGateConstructsMailboxOnlyForActiveOrUnexpiredOfflineAndTearsDownOnExit() async throws {
-        var constructions: [AccountMailboxRuntimeGate<String>.Access] = []
-        var teardowns: [String] = []
-        let gate = AccountMailboxRuntimeGate<String>(
-            makeRuntime: { access in
-                constructions.append(access)
-                return "runtime-\(constructions.count)"
-            },
-            tearDown: { teardowns.append($0) }
-        )
-        let now = Date(timeIntervalSince1970: 1_900_000_000)
-
-        try await gate.transition(to: .signInRequired, now: now)
-        try await gate.transition(to: .pendingApproval(matchingCode: "123456"), now: now)
-        try await gate.transition(to: .suspended, now: now)
-        try await gate.transition(to: .recoveryRequired, now: now)
-        XCTAssertTrue(constructions.isEmpty)
-        XCTAssertNil(gate.runtime)
-
-        try await gate.transition(to: .active, now: now)
-        XCTAssertEqual(constructions, [.readWrite])
-        XCTAssertEqual(gate.runtime, "runtime-1")
-
-        try await gate.transition(to: .suspended, now: now)
-        XCTAssertEqual(teardowns, ["runtime-1"])
-        XCTAssertNil(gate.runtime)
-
-        let expiry = now.addingTimeInterval(60)
-        try await gate.transition(to: .offlineLease(expiresAt: expiry), now: now)
-        XCTAssertEqual(constructions, [.readWrite, .readOnly(expiresAt: expiry)])
-        XCTAssertThrowsError(try gate.requireReadWrite())
-        try await gate.transition(to: .offlineLease(expiresAt: expiry), now: expiry)
-        XCTAssertEqual(teardowns, ["runtime-1", "runtime-2"])
-        XCTAssertNil(gate.runtime)
-    }
-
-    @MainActor func testPendingApprovalAuthenticatesExactContextAndDenialEmitsNoApproval() async throws {
-        let recorder = AccountApprovalRecorder()
-        let lifecycle = AccountApprovalLifecycleRecorder()
-        let denied = AccountDeviceApprovalCoordinator(authenticator: DenyingAccountAuthenticator())
-        let context = try AccountDeviceApprovalContext(
-            pendingID: "pending-1",
-            offerDigest: Data(repeating: 1, count: 32),
-            responseDigest: Data(repeating: 2, count: 32),
-            generation: 7,
-            matchingCode: "123456",
-            expiresAt: Date(timeIntervalSince1970: 1_900_000_060)
-        )
-        denied.present(AccountDeviceApprovalCapability(
-            context: context,
-            approve: { await recorder.record(context) },
-            cancel: { await lifecycle.cancel() }
-        ))
-        denied.approve(now: Date(timeIntervalSince1970: 1_900_000_000))
-        await denied.waitUntilIdle()
-        let deniedCount = await recorder.count
-        XCTAssertEqual(deniedCount, 0)
-        let deniedCancellationCount = await lifecycle.cancelCount
-        XCTAssertEqual(deniedCancellationCount, 1)
-
-        let allowed = AccountDeviceApprovalCoordinator(authenticator: AllowingAccountAuthenticator())
-        allowed.present(AccountDeviceApprovalCapability(
-            context: context,
-            approve: { await recorder.record(context) },
-            cancel: {}
-        ))
-        allowed.approve(now: Date(timeIntervalSince1970: 1_900_000_000))
-        allowed.approve(now: Date(timeIntervalSince1970: 1_900_000_000))
-        await allowed.waitUntilIdle()
-        let allowedCount = await recorder.count
-        XCTAssertEqual(allowedCount, 1)
-
-        let expired = AccountDeviceApprovalCoordinator(authenticator: AllowingAccountAuthenticator())
-        expired.present(AccountDeviceApprovalCapability(
-            context: context,
-            approve: { await recorder.record(context) },
-            cancel: { await lifecycle.cancel() }
-        ))
-        expired.approve(now: context.expiresAt)
-        while await lifecycle.cancelCount < 2 { await Task.yield() }
-        let finalApprovalCount = await recorder.count
-        XCTAssertEqual(finalApprovalCount, 1)
-    }
-
-    @MainActor func testSessionReplacementCancelsDelayedNonCooperativeDeviceApproval() async throws {
-        let authenticator = NonCooperativeDelayedAccountAuthenticator()
-        let prepareGate = DelayedAccountStateGate(state: .suspended)
-        let approvals = AccountApprovalRecorder()
-        let lifecycle = AccountApprovalLifecycleRecorder()
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in await prepareGate.run() },
-            localApprovalAuthenticator: authenticator
-        )
-        let context = try AccountDeviceApprovalContext(
-            pendingID: "pending-stale",
-            offerDigest: Data(repeating: 3, count: 32),
-            responseDigest: Data(repeating: 4, count: 32),
-            generation: 9,
-            matchingCode: "654321",
-            expiresAt: Date(timeIntervalSince1970: 1_900_000_060)
-        )
-        model.installApprovalCapability(AccountDeviceApprovalCapability(
-            context: context,
-            approve: { await approvals.record(context) },
-            cancel: { await lifecycle.cancel() }
-        ))
-        model.confirmApproval()
-        await authenticator.waitUntilStarted()
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        await prepareGate.waitUntilStarted()
-        await authenticator.succeed()
-        await model.waitForDeviceApprovalToSettle()
-
-        let approvalCount = await approvals.count
-        let cancellationCount = await lifecycle.cancelCount
-        XCTAssertEqual(approvalCount, 0)
-        XCTAssertEqual(cancellationCount, 1)
-        await prepareGate.release()
-        for _ in 0 ..< 100 where model.presentation != .suspended { await Task.yield() }
-        XCTAssertEqual(model.presentation, .suspended)
-    }
-
     @MainActor func testInjectedServiceClientMakesProductionRuntimeConstructible() throws {
         let directoryURL = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent(
             "pp-r4-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -911,6 +158,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertEqual(runtime.configuration.databaseURL, databaseURL)
     }
 
+    #if os(macOS)
     @MainActor
     func testSecondRuntimeStartsPassivelyWhileFirstOwnsLocalAPI() async throws {
         let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -935,7 +183,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         await second.shutdown()
         await first.shutdown()
     }
+    #endif
 
+    #if os(macOS)
     @MainActor
     func testPassiveRuntimeTakesOwnershipAfterFirstRuntimeShutsDown() async throws {
         let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -947,10 +197,12 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             withIntermediateDirectories: true
         )
         defer { try? FileManager.default.removeItem(at: directoryURL) }
-        let configuration = PlainpostAppRuntimeConfiguration(
+        var configuration = PlainpostAppRuntimeConfiguration(
             databaseURL: directoryURL.appendingPathComponent("Plainpost.sqlite"),
             serviceClient: RuntimeServiceClientFake()
         )
+        // The test process is the Local API client here, not the signed native host (issue #18).
+        configuration.localAPIPeerPolicy = .anySameUserPeerForTesting
         let first = try makeRuntimeWithoutPackagedSideEffects(configuration)
         let second = try makeRuntimeWithoutPackagedSideEffects(configuration)
         XCTAssertEqual(second.localAPIOwnershipState, .passive)
@@ -985,7 +237,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         )
         await second.shutdown()
     }
+    #endif
 
+    #if os(macOS)
     @MainActor
     func testShutdownReleasesLocalAPIBeforeUnrelatedBackgroundWorkDrains() async throws {
         let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -997,10 +251,12 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             withIntermediateDirectories: true
         )
         defer { try? FileManager.default.removeItem(at: directoryURL) }
-        let configuration = PlainpostAppRuntimeConfiguration(
+        var configuration = PlainpostAppRuntimeConfiguration(
             databaseURL: directoryURL.appendingPathComponent("Plainpost.sqlite"),
             serviceClient: RuntimeServiceClientFake()
         )
+        // The test process is the Local API client here, not the signed native host (issue #18).
+        configuration.localAPIPeerPolicy = .anySameUserPeerForTesting
         let first = try makeRuntimeWithoutPackagedSideEffects(configuration)
         let second = try makeRuntimeWithoutPackagedSideEffects(configuration)
         let unrelatedWork = NonCooperativeRuntimeWorkGate()
@@ -1049,7 +305,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         await shutdown.value
         await second.shutdown()
     }
+    #endif
 
+    #if os(macOS)
     @MainActor
     func testRuntimeStillThrowsForNonContentionLocalAPIStartFailure() throws {
         let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -1081,7 +339,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             XCTAssertFalse(serverError?.isLifecycleLockContention ?? true)
         }
     }
+    #endif
 
+    #if os(macOS)
     @MainActor
     func testShutdownCancelsPassiveTakeoverWithoutTouchingOwnerSocket() async throws {
         let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -1111,6 +371,46 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             )
         )
         await first.shutdown()
+    }
+    #endif
+
+    @MainActor
+    /// The Mac's Settings: a saved sync preference asks the service for the sync it wants
+    /// (P4-f2), recent or complete history; a change that wants none asks for nothing.
+    func testMacSyncPreferenceSavesAskTheServiceForTheirSync() async throws {
+        let directoryURL = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "pp-pref-sync-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directoryURL) }
+        let serviceClient = RuntimeServiceClientFake()
+        // Split first, as the Mac service does before the app opens it (the app's runtime never splits): seeded
+        // sources are then the core's, where the store reads them (P5-r5).
+        try SQLiteMailStore(path: directoryURL.appendingPathComponent("Plainpost.sqlite").path).migrate()
+        let runtime = try makeRuntimeWithoutPackagedSideEffects(PlainpostAppRuntimeConfiguration(
+            databaseURL: directoryURL.appendingPathComponent("Plainpost.sqlite"), serviceClient: serviceClient))
+        let account = Account(id: AccountID("acc-pref-sync"), displayName: "Pref", email: EmailAddress("pref@example.com"),
+                              imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+        try runtime.store.cacheAccountSetup(
+            account: account,
+            inbox: Mailbox(id: MailboxID("mbx_acc-pref-sync_inbox"), accountID: account.id, name: "INBOX", path: "INBOX", specialUse: "\\Inbox"),
+            source: try AccountMailSource(accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
+                                          logicalMailboxID: nil, providerIdentity: nil, generation: 1))
+        let settings = runtime.makeAccountSetupViewModel()
+        XCTAssertEqual(settings.account?.id, account.id)
+
+        settings.updateSyncPreferences(downloadCompleteHistory: false, recentMessageLimit: 100, realTimeMonitoringEnabled: false)
+        await settings.preferenceSyncTask?.value
+        var kinds = await serviceClient.snapshot().foregroundOperationKinds
+        XCTAssertFalse(kinds.contains(.inboxSync) || kinds.contains(.historicalSync), "the real-time switch syncs nothing")
+
+        settings.updateSyncPreferences(downloadCompleteHistory: false, recentMessageLimit: 500, realTimeMonitoringEnabled: false)
+        await settings.preferenceSyncTask?.value
+        settings.updateSyncPreferences(downloadCompleteHistory: true, recentMessageLimit: 500, realTimeMonitoringEnabled: false)
+        await settings.preferenceSyncTask?.value
+        kinds = await serviceClient.snapshot().foregroundOperationKinds
+        XCTAssertEqual(kinds.filter { $0 == .inboxSync || $0 == .historicalSync }, [.inboxSync, .historicalSync])
+        XCTAssertTrue(try runtime.store.syncPreferences(accountID: account.id).downloadCompleteHistory)
+        await runtime.shutdown()
     }
 
     @MainActor
@@ -1163,69 +463,10 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         await runtime.shutdown()
     }
 
-    func testMaintenanceFailureIsRecordedWithPrivacySafeDiagnostics() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-search-maintenance-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let coordinator = MailSearchMaintenanceCoordinator(
-            service: FailingMaintenanceSearchService(),
-            reportFailure: store.recordSearchMaintenanceFailure
-        )
-
-        await coordinator.perform(now: Date(timeIntervalSince1970: 1_720_000_000))
-
-        let failure = try XCTUnwrap(
-            try store.recentAuditEntries(limit: 10).first {
-                $0.action == "search.maintenance.failed"
-            }
-        )
-        XCTAssertEqual(failure.actorID, "plainpost-runtime")
-        XCTAssertEqual(failure.targetType, "mail_search")
-        XCTAssertEqual(failure.targetID, "maintenance")
-        XCTAssertEqual(failure.result, "failed")
-        let description = String(describing: failure)
-        XCTAssertFalse(description.contains("private@example.com"))
-        XCTAssertFalse(description.contains("/Users/private"))
-    }
-
-    @MainActor
-    func testMaintenanceCancellationIsNotRecordedAsFailure() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-search-maintenance-cancel-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let service = CancellableMaintenanceSearchService()
-        addTeardownBlock { await service.release() }
-        let coordinator = MailSearchMaintenanceCoordinator(
-            service: service,
-            reportFailure: store.recordSearchMaintenanceFailure
-        )
-        let backgroundWork = RuntimeBackgroundWork()
-        backgroundWork.start {
-            await coordinator.perform(now: Date(timeIntervalSince1970: 1_720_000_000))
-        }
-        await service.waitUntilStarted()
-
-        let drain = backgroundWork.beginShutdown()
-        await service.waitUntilCancellationObserved()
-        await service.release()
-        await drain.value
-
-        XCTAssertFalse(
-            try store.recentAuditEntries(limit: 10).contains {
-                $0.action == "search.maintenance.failed"
-            }
-        )
-    }
-
     @MainActor
     func testNormalRuntimeStartsPackagedSideEffects() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-packaged-effects-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-packaged-effects")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         var workerFactoryCalls = 0
         var browserStartupCalls = 0
         let signal = RecordingStartupWorkerSignal()
@@ -1245,7 +486,11 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         defer { Task { await runtime.shutdown() } }
 
         XCTAssertEqual(workerFactoryCalls, 1)
+        #if os(macOS)
         XCTAssertEqual(browserStartupCalls, 1)
+        #else
+        XCTAssertEqual(browserStartupCalls, 0, "the browser extension host is the Mac's")
+        #endif
         await signal.waitUntilSignalCount(1)
         let signalCount = await signal.signalCount
         XCTAssertEqual(signalCount, 1)
@@ -1253,9 +498,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeShutdownJoinsGatedPackagedWorkerSignal() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-worker-shutdown-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-worker-shutdown")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let cancellationObserved = expectation(description: "worker signal observes cancellation")
         let cancellationBox = RuntimeCancellationExpectationBox(cancellationObserved)
         let signal = GatedStartupWorkerSignal(onCancellation: cancellationBox.fulfill)
@@ -1389,7 +633,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             messageID: message.id.rawValue
         )
 
-        guard case .failed(let failure) = outcome else {
+        guard case .failed(let failure, _) = outcome else {
             return XCTFail("Offline cached mail mutation unexpectedly succeeded")
         }
         XCTAssertEqual(failure, "This cached mailbox is read-only while the account is offline.")
@@ -1439,11 +683,15 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         let runtime: PlainpostAppRuntime
         let directory: URL
 
-        /// Every file under the data directory (database, WAL, SHM, audit log), by path.
+        /// Every file under the data directory (database, WAL, SHM, audit log), by path. The core's empty crash
+        /// file (`core-crash-reader.txt`, made when a reader core opens: Ask Mail's retrieval reads through one since
+        /// P5-S2a) isn't data.
         func databaseFiles() throws -> [String: Data] {
             let urls = (FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?
                 .allObjects as? [URL]) ?? []
-            return try Dictionary(uniqueKeysWithValues: urls.filter { !$0.hasDirectoryPath }.map {
+            return try Dictionary(uniqueKeysWithValues: urls.filter {
+                !$0.hasDirectoryPath && !$0.lastPathComponent.hasPrefix("core-crash-")
+            }.map {
                 ($0.path, try Data(contentsOf: $0))
             })
         }
@@ -1504,7 +752,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         }
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: account.id,
+                databaseURL: databaseURL,
                 runtimeDependencies: isolation.runtimeDependencies
             ),
             notificationScheduler: NoopLocalNotificationScheduler(),
@@ -1524,7 +772,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         ).configuration
     }
 
-    private func selectedDirectRuntimeConfiguration(
+    private func deviceWideDirectRuntimeConfiguration(
         databaseURL: URL,
         keychainService: String,
         account: Account
@@ -1551,15 +799,13 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         )
         return PlainpostAppRuntimeConfiguration(
             databaseURL: databaseURL,
-            selectedAccountID: account.id,
             runtimeDependencies: isolation.runtimeDependencies
         )
     }
 
     func testRuntimeIsolationKeepsVaultFixturesBehindDistinctServiceFakes() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-isolation-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-isolation")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let first = RuntimeKeychainIsolation(
             testCase: self,
             databaseURL: databaseURL,
@@ -1622,141 +868,6 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         ).smartInboxRunMode
     }
 
-    @MainActor
-    func testSelectedDirectAccountScopesManualSmartInboxOrganization() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-scoped-smart-inbox-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let first = PlainpostFixtures.personalAccount
-        let second = Account(
-            id: AccountID("smart-inbox-second"), displayName: "Second",
-            email: EmailAddress("second@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        let seed = try SQLiteMailStore(path: databaseURL.path)
-        try seed.migrate()
-        try seed.cacheAccounts([first, second])
-        for account in [first, second] {
-            _ = try seed.replaceMailSource(
-                AccountMailSource(
-                    accountID: account.id, kind: .direct, mode: nil,
-                    nodeID: nil, logicalMailboxID: nil,
-                    providerIdentity: nil, generation: 1
-                ),
-                expectedGeneration: 0
-            )
-        }
-        let operationClient = RejectingMaintenanceOperationClient()
-        let runtime = try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: second.id,
-                runtimeDependencies: InMemoryAppRuntimeDependencies(
-                    credentials: InMemoryCredentialVault()
-                )
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler(),
-            aiOperationClientFactory: { _ in operationClient }
-        )
-        defer { Task { await runtime.shutdown() } }
-
-        do {
-            _ = try await runtime.organizeSmartInbox(using: "deterministic", mode: .incremental)
-            XCTFail("The recording operation client should stop this test before classification")
-        } catch MaintenanceRuntimeClientError.stopped {
-            let recordedScope = await operationClient.lastAIInput?.smartInboxRunRequest.scope
-            XCTAssertEqual(
-                recordedScope,
-                .account(second.id)
-            )
-            let recordedInput = await operationClient.lastAIInput
-            XCTAssertEqual(recordedInput?.accountID, second.id)
-            XCTAssertEqual(recordedInput?.expectedDirectSourceGeneration, 1)
-        }
-    }
-
-    @MainActor
-    func testSelectedDirectRuntimeCannotShowOrPauseOtherAccountsSmartInboxJob() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-scoped-smart-inbox-actions-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let first = PlainpostFixtures.personalAccount
-        let second = Account(
-            id: AccountID("smart-inbox-actions-second"), displayName: "Second",
-            email: EmailAddress("second@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        let seed = try SQLiteMailStore(path: databaseURL.path)
-        try seed.migrate()
-        try seed.cacheAccounts([first, second])
-        for account in [first, second] {
-            _ = try seed.replaceMailSource(
-                AccountMailSource(
-                    accountID: account.id, kind: .direct, mode: nil,
-                    nodeID: nil, logicalMailboxID: nil,
-                    providerIdentity: nil, generation: 1
-                ), expectedGeneration: 0
-            )
-        }
-        let runtime = try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: second.id,
-                runtimeDependencies: InMemoryAppRuntimeDependencies(
-                    credentials: InMemoryCredentialVault()
-                )
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler()
-        )
-        defer { Task { await runtime.shutdown() } }
-
-        func enqueue(_ accountID: AccountID, mode: PlainpostSmartInboxRunMode) throws -> PlainpostDurableJob {
-            let input = PlainpostAIOperationInput(
-                operation: .recategorizeInbox, recordID: "",
-                accountID: accountID, expectedDirectSourceGeneration: 1,
-                providerID: "deterministic",
-                smartInboxRunRequest: .init(mode: mode, scope: .account(accountID), requestedLabelID: nil),
-                smartInboxRequestID: UUID().uuidString
-            )
-            return try seed.enqueueJob(.init(
-                kind: .aiOperation,
-                payloadJSON: String(decoding: try JSONEncoder().encode(input), as: UTF8.self),
-                idempotencyKey: UUID().uuidString
-            ))
-        }
-        let foreign = try enqueue(first.id, mode: .rerunAll)
-        let selected = try enqueue(second.id, mode: .incremental)
-
-        XCTAssertEqual(try runtime.smartInboxActivityJob()?.id, selected.id)
-        XCTAssertNil(try runtime.activeSmartInboxRerunJob())
-        XCTAssertThrowsError(try runtime.pauseSmartInboxJob(id: foreign.id))
-        XCTAssertEqual(try seed.job(id: foreign.id).state, .queued)
-        try runtime.pauseSmartInboxJob(id: selected.id)
-        XCTAssertEqual(try seed.job(id: selected.id).state, .paused)
-
-        let source = try seed.mailSource(accountID: second.id)
-        XCTAssertThrowsError(try seed.replaceMailSource(
-            source.nodeBacked(
-                nodeID: "00112233-4455-6677-8899-aabbccddeeff",
-                logicalMailboxID: String(repeating: "A", count: 43),
-                providerIdentity: second.email.rawValue
-            ), expectedGeneration: source.generation
-        )) { error in
-            XCTAssertEqual(error as? NodeMailModeStoreError, .operationUnresolved)
-        }
-        XCTAssertEqual(try seed.mailSource(accountID: second.id), source)
-        try seed.requestJobCancellation(id: selected.id)
-        XCTAssertEqual(try seed.job(id: selected.id).state, .cancelled)
-        _ = try seed.replaceMailSource(
-            source.nodeBacked(
-                nodeID: "00112233-4455-6677-8899-aabbccddeeff",
-                logicalMailboxID: String(repeating: "A", count: 43),
-                providerIdentity: second.email.rawValue
-            ), expectedGeneration: source.generation
-        )
-        XCTAssertThrowsError(try runtime.smartInboxActivityJob())
-        XCTAssertThrowsError(try runtime.pauseSmartInboxJob(id: selected.id))
-        XCTAssertEqual(try seed.job(id: selected.id).state, .cancelled)
-    }
-
     /// The device-wide iOS runtime organizes every account's inbox in one run.
     @MainActor
     func testDeviceWideDirectRuntimeOrganizesEveryAccount() async throws {
@@ -1786,10 +897,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testSelectedDirectAccountScopesSmartInboxAfterSync() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-scoped-post-sync-smart-inbox-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+    func testDeviceWideDirectRuntimeOrganizesEveryAccountAfterSync() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-scoped-post-sync-smart-inbox")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let account = PlainpostFixtures.personalAccount
         let seed = try SQLiteMailStore(path: databaseURL.path)
         try seed.migrate()
@@ -1805,7 +915,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         let operationClient = RejectingMaintenanceOperationClient()
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: account.id,
+                databaseURL: databaseURL,
                 runtimeDependencies: InMemoryAppRuntimeDependencies(
                     credentials: InMemoryCredentialVault()
                 )
@@ -1817,7 +927,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
         await runtime.didCompleteSync()
         let scope = await operationClient.lastEnqueuedAIInput?.smartInboxRunRequest.scope
-        XCTAssertEqual(scope, .account(account.id))
+        XCTAssertEqual(scope, .allAccounts)
     }
 
     func testRuntimeCredentialsUseInMemoryVaultWithoutSecurityFramework() async throws {
@@ -1835,11 +945,10 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeExposesSmartInboxMaintenanceAdapter() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-maintenance-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-maintenance")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: databaseURL,
                 keychainService: "RuntimeMaintenance.\(UUID().uuidString)",
                 account: PlainpostFixtures.personalAccount
@@ -1858,12 +967,11 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeRejectsConcurrentFreshRequestIDRerunsAcrossWindows() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-maintenance-gate-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-maintenance-gate")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let operationClient = SuspendedMaintenanceOperationClient()
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: databaseURL,
                 keychainService: "RuntimeMaintenanceGate.\(UUID().uuidString)",
                 account: PlainpostFixtures.personalAccount
@@ -1904,13 +1012,12 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeFactorySuccessfulRerunInvalidatesInboxProjectionExactlyOnce() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-maintenance-success-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-maintenance-success")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let keychainService = "RuntimeMaintenanceSuccess.\(UUID().uuidString)"
         let operationClientBox = SuccessfulMaintenanceOperationClientBox()
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: databaseURL,
                 keychainService: keychainService,
                 account: PlainpostFixtures.personalAccount
@@ -1997,11 +1104,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     @MainActor
     func testRuntimeRejectsActiveRerunHiddenByRunningIncrementalActivity() async throws {
         for rerunState in [PlainpostOperationState.queued, .paused] {
-            let databaseURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent(
-                    "runtime-maintenance-masked-\(rerunState.rawValue)-\(UUID().uuidString).sqlite"
-                )
-            defer { try? FileManager.default.removeItem(at: databaseURL) }
+            let databaseURL = SQLiteTestFiles.databaseURL("runtime-maintenance-masked-\(rerunState.rawValue)")
+            defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
             let operationClient = RejectingMaintenanceOperationClient()
             let runtime = try PlainpostAppRuntime(
                 configuration: runtimeConfiguration(
@@ -2056,9 +1160,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     // follow the runtime's Low Power gate just like the Mac Settings window does.
     @MainActor
     func testMailSessionMaintenanceFollowsTheLowPowerGate() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-session-low-power-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-session-low-power")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let center = NotificationCenter()
         let lowPower = RuntimeLowPowerFlag(true)
         let gate = SmartInboxPowerGate(
@@ -2076,8 +1179,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         let session = runtime.makeMailSession(
             composerPresentationPolicy: .embedded,
             commitDelay: .zero,
-            providerOnboarding: nil,
-            accountSessionModel: nil,
+            deviceAccount: nil,
             initialDestination: .settings,
             initialSelectedMessageID: nil,
             onAccountSetupConnected: { _ in },
@@ -2101,15 +1203,25 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     // Low Power Mode lifts that pause even though the pausing runtime is gone.
     @MainActor
     func testLowPowerPauseOfReSortSurvivesARelaunchAndLiftsOutsideLowPower() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-low-power-relaunch-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-low-power-relaunch")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let configuration = runtimeConfiguration(
             databaseURL: databaseURL,
             keychainService: "RuntimeLowPowerRelaunch.\(UUID().uuidString)"
         )
+        // The device's own Smart Inbox mode (the iPhone's default is New Mail Only), stored both
+        // in its preferences and in the database it was in when the Re-sort started, as on a real
+        // device. Leaving the database at its `.allMail` default would make launch's mode sync
+        // read an All Mail → New Mail Only change on iOS and cancel the Re-sort as pre-cutoff work.
+        let suite = "RuntimeLowPowerRelaunch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = UserDefaultsAIProviderPreferenceStore(defaults: defaults)
+        let mode = SmartInboxMode.platformDefault(now: Date())
+        preferences.saveSmartInboxMode(mode)
         let seed = try SQLiteMailStore(path: databaseURL.path)
         try seed.migrate()
+        try seed.setSmartInboxMode(mode)
         let rerun = try enqueueSmartInboxActivityJob(store: seed, mode: .rerunAll, suffix: "low-power-relaunch")
         XCTAssertEqual(try seed.claimNextJob(allowedKinds: [.aiOperation])?.id, rerun.id)
 
@@ -2118,6 +1230,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
                 configuration: configuration,
                 notificationScheduler: NoopLocalNotificationScheduler(),
                 aiOperationClientFactory: { _ in RejectingMaintenanceOperationClient() },
+                aiProviderPreferences: preferences,
                 smartInboxPowerGate: SmartInboxPowerGate(
                     isLowPowerModeEnabled: { lowPower }, notificationCenter: NotificationCenter(),
                     appliesLowPowerMode: true
@@ -2128,6 +1241,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         let inLowPower = try runtime(lowPower: true)
         await inLowPower.settleSmartInboxLowPowerPolicy()
         let paused = try inLowPower.store.job(id: rerun.id)
+        XCTAssertFalse(paused.cancellationRequested, "launch must not cancel a Re-sort started in the device's own mode")
         XCTAssertTrue(paused.pauseRequested)
         XCTAssertEqual(paused.pauseReason, "low-power")
         await inLowPower.shutdown()
@@ -2143,9 +1257,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRecreatedRuntimeRejectsPersistedActiveRerunBeforeEnqueue() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-maintenance-recreated-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-maintenance-recreated")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let keychainService = "RuntimeMaintenanceRecreated.\(UUID().uuidString)"
         var persistedRerunID = ""
 
@@ -2269,9 +1382,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeSignalsPackagedOperationWorkerAtStartup() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-worker-startup-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-worker-startup")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let signal = RecordingStartupWorkerSignal()
 
         _ = try PlainpostAppRuntime(
@@ -2290,9 +1402,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRootActivityProviderReturnsIncrementalAndRerunSmartInboxJobs() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-smart-inbox-activity-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-smart-inbox-activity")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let signal = ScriptedRuntimeWorkerSignal()
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -2335,9 +1446,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRootPauseAndResumeMutateSameJobBeforeSignalingOnce() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-smart-inbox-actions-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-smart-inbox-actions")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let signal = ScriptedRuntimeWorkerSignal()
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -2371,11 +1481,53 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         await runtime.shutdown()
     }
 
+    /// AI Off stops AI work already queued or paused: switching to Off cancels it, and Resume
+    /// and the Low Power lift refuse while AI is off.
+    @MainActor
+    func testTurningAIOffCancelsQueuedAIJobsAndResumeRefuses() async throws {
+        let key = UserDefaultsAIProviderPreferenceStore.selectedProviderDefaultsKey
+        let previous = UserDefaults.standard.string(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.set("foundation", forKey: key)
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-ai-off-jobs")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
+        let signal = ScriptedRuntimeWorkerSignal()
+        let runtime = try PlainpostAppRuntime(
+            configuration: runtimeConfiguration(
+                databaseURL: databaseURL,
+                keychainService: "RuntimeAIOffJobs.\(UUID().uuidString)"
+            ),
+            notificationScheduler: NoopLocalNotificationScheduler(),
+            operationWorkerSignal: signal
+        )
+        await signal.waitUntilSignalCount(1)
+        let queued = try enqueueSmartInboxActivityJob(store: runtime.store, mode: .rerunAll, suffix: "ai-off-queued")
+        let paused = try enqueueSmartInboxActivityJob(store: runtime.store, mode: .incremental, suffix: "ai-off-paused")
+        try runtime.pauseSmartInboxJob(id: paused.id)
+
+        runtime.makeAIProviderSettingsViewModel().selectProvider(AIProviderSelection.offProviderID)
+
+        XCTAssertEqual(try runtime.store.job(id: queued.id).state, .cancelled)
+        XCTAssertEqual(try runtime.store.job(id: paused.id).state, .cancelled)
+
+        let another = try enqueueSmartInboxActivityJob(store: runtime.store, mode: .incremental, suffix: "ai-off-another")
+        try runtime.pauseSmartInboxJob(id: another.id)
+        do {
+            try await runtime.resumeSmartInboxJob(id: another.id)
+            XCTFail("Resume ran with AI off")
+        } catch {
+            XCTAssertEqual(error as? AIUnavailableError, .off)
+        }
+        XCTAssertEqual(try runtime.store.job(id: another.id).state, .paused)
+        try await runtime.liftLowPowerSmartInboxPauses()
+        XCTAssertEqual(try runtime.store.job(id: another.id).state, .paused)
+        await runtime.shutdown()
+    }
+
     @MainActor
     func testRootSmartInboxStoreFailuresDoNotSignalWorker() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-smart-inbox-store-failure-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-smart-inbox-store-failure")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let signal = ScriptedRuntimeWorkerSignal()
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -2404,9 +1556,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testResumeSignalFailureKeepsQueuedJobAndRetriesSignalOnlyOnce() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-smart-inbox-signal-retry-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-smart-inbox-signal-retry")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let signal = ScriptedRuntimeWorkerSignal()
         let retryGate = RuntimeSignalRetryGate()
         let runtime = try PlainpostAppRuntime(
@@ -2466,87 +1617,15 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testRuntimeQueuesInboxSyncForPackagedWorker() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-worker-sync-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let signal = RecordingStartupWorkerSignal()
-        let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
-                databaseURL: databaseURL,
-                keychainService: "RuntimeWorkerSync.\(UUID().uuidString)",
-                account: PlainpostFixtures.personalAccount
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler(),
-            operationWorkerSignal: signal
-        )
-
-        let accountSetup = runtime.makeAccountSetupViewModel()
-        let sync = Task { await accountSetup.syncInbox() }
-        try await Task.sleep(for: .milliseconds(150))
-        sync.cancel()
-        _ = await sync.result
-
-        let signalCount = await signal.signalCount
-        XCTAssertGreaterThanOrEqual(signalCount, 2)
-        XCTAssertTrue(
-            try runtime.store.jobs(limit: 10).contains {
-                $0.kind == .inboxSync && ($0.state == .queued || $0.state == .running)
-            }
-        )
-    }
-
-    @MainActor
-    func testRuntimeContrarySeenActionPersistsLocallyBeforeRemoteAvailability() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-contrary-seen-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
-                databaseURL: databaseURL,
-                keychainService: "RuntimeContrarySeen.\(UUID().uuidString)",
-                account: PlainpostFixtures.personalAccount
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler()
-        )
-        _ = try runtime.store.commitIncomingMessage(
-            PlainpostFixtures.aliceMessage.withSeen(false),
-            metadata: IncomingMessageSearchMetadata(
-                to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
-            ),
-            accountID: PlainpostFixtures.personalAccount.id,
-            mailboxPath: "INBOX",
-            uidValidity: 1,
-            uid: 1,
-            notificationEligible: false
-        )
-        _ = try runtime.store.openMessageForHuman(
-            PlainpostFixtures.aliceMessage.id,
-            actor: PlainpostFixtures.guiUser
-        )
-
-        let actions = runtime.makeInboxMailActionViewModel()
-        _ = await actions.perform(.markUnread, messageID: PlainpostFixtures.aliceMessage.id.rawValue)
-
-        XCTAssertEqual(
-            try runtime.store.desiredSeenState(messageID: PlainpostFixtures.aliceMessage.id),
-            false
-        )
-        XCTAssertFalse(try XCTUnwrap(runtime.store.messageSummary(id: PlainpostFixtures.aliceMessage.id)).isSeen)
-        XCTAssertEqual(actions.statusMessage, "Marked unread")
-    }
-
-    @MainActor
     func testOverlappingIncrementalOrganizationDoesNotEnqueueAfterFirstRequestCompletes() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-smart-inbox-overlap-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-smart-inbox-overlap")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let keychainService = "PlainpostRuntimeSmartInboxOverlap.\(UUID().uuidString)"
         let gate = IncrementalOrganizationOverlapGate()
         let provider = ClassificationCountingProvider()
         let resolver = ProviderResolutionCounter(provider: provider)
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: databaseURL,
                 keychainService: keychainService,
                 account: PlainpostFixtures.personalAccount
@@ -2556,7 +1635,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
                 let operationRuntime = LocalOperationRuntime(
                     store: store,
                     credentials: InMemoryCredentialVault(),
-                    allowedJobKinds: [.aiOperation, .searchRebuild],
+                    allowedJobKinds: [.aiOperation],
                     aiProviderResolver: { input in resolver.resolve(input) }
                 )
                 return CoordinatedIncrementalOperationClient(
@@ -2622,13 +1701,12 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testIncrementalOrganizationIsUpToDateUntilClassifierIdentityChanges() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-smart-inbox-cache-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-smart-inbox-cache")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let keychainService = "PlainpostRuntimeSmartInboxCache.\(UUID().uuidString)"
         let provider = ClassificationCountingProvider()
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: databaseURL,
                 keychainService: keychainService,
                 account: PlainpostFixtures.personalAccount
@@ -2639,7 +1717,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
                     runtime: LocalOperationRuntime(
                         store: store,
                         credentials: InMemoryCredentialVault(),
-                        allowedJobKinds: [.aiOperation, .searchRebuild],
+                        allowedJobKinds: [.aiOperation],
                         aiProviderResolver: { _ in provider }
                     )
                 )
@@ -2680,14 +1758,13 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testOrganizeSmartInboxDelegatesEligibilityToOperationClientWhenCacheIsCurrent() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-smart-inbox-delegation-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-smart-inbox-delegation")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let keychainService = "PlainpostRuntimeSmartInboxDelegation.\(UUID().uuidString)"
         let counter = AIOperationCallCounter()
         let provider = DeterministicAIProvider()
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: databaseURL,
                 keychainService: keychainService,
                 account: PlainpostFixtures.personalAccount
@@ -2699,7 +1776,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
                         runtime: LocalOperationRuntime(
                             store: store,
                             credentials: InMemoryCredentialVault(),
-                            allowedJobKinds: [.aiOperation, .searchRebuild],
+                            allowedJobKinds: [.aiOperation],
                             aiProviderResolver: { _ in provider }
                         )
                     ),
@@ -2733,11 +1810,10 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeSearchUsesSQLiteMetadata() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-search-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-search")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let runtime = try PlainpostAppRuntime(
-            configuration: selectedDirectRuntimeConfiguration(
+            configuration: deviceWideDirectRuntimeConfiguration(
                 databaseURL: dbURL,
                 keychainService: "PlainpostRuntimeSearchTests.\(UUID().uuidString)",
                 account: PlainpostFixtures.personalAccount
@@ -2773,140 +1849,10 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testSelectedAccountRuntimeScopesSearchAndFilterChoices() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-scoped-search-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let first = PlainpostFixtures.personalAccount
-        let second = Account(
-            id: AccountID("acc_search_second"), displayName: "Second",
-            email: EmailAddress("second@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
-        )
-        let seed = try SQLiteMailStore(path: dbURL.path)
-        try seed.migrate()
-        try seed.cacheAccounts([first, second])
-        for account in [first, second] {
-            _ = try seed.replaceMailSource(
-                AccountMailSource(
-                    accountID: account.id, kind: .direct, mode: nil, nodeID: nil,
-                    logicalMailboxID: nil, providerIdentity: nil, generation: 1
-                ),
-                expectedGeneration: 0
-            )
-        }
-        try seed.cacheMailboxes([
-            Mailbox(id: MailboxID("mb_search_first"), accountID: first.id,
-                    name: "Private Archive", path: "Archive", specialUse: nil),
-            Mailbox(id: MailboxID("mb_search_second"), accountID: second.id,
-                    name: "Second Archive", path: "Archive", specialUse: nil),
-        ])
-        let firstMessage = MessageSummary(
-            id: MessageID("msg_search_first"), threadID: ThreadID("thr_search_first"),
-            from: EmailAddress("alice@example.com"), subject: "Private orchid",
-            preview: "Private orchid", smartCategory: .personal,
-            sentAt: Date(timeIntervalSince1970: 1)
-        )
-        let secondMessage = MessageSummary(
-            id: MessageID("msg_search_second"), threadID: ThreadID("thr_search_second"),
-            from: EmailAddress("bob@example.com"), subject: "Blue receipt",
-            preview: "Blue receipt", smartCategory: .personal,
-            sentAt: Date(timeIntervalSince1970: 2)
-        )
-        for (account, message, uid) in [(first, firstMessage, 1), (second, secondMessage, 2)] {
-            _ = try seed.commitIncomingMessage(
-                message,
-                metadata: .init(to: [account.email], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
-                accountID: account.id, mailboxPath: "INBOX", uidValidity: 1, uid: uid,
-                notificationEligible: false
-            )
-        }
-        let runtime = try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: dbURL, selectedAccountID: second.id,
-                runtimeDependencies: InMemoryAppRuntimeDependencies(credentials: InMemoryCredentialVault())
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler()
-        )
-        defer { Task { await runtime.shutdown() } }
-        let model = runtime.makeMailSearchViewModel()
-        XCTAssertEqual(model.accounts.map(\.id), [second.id])
-        await runtime.refreshMailSearchMailboxes(in: model, forceReload: false)
-        XCTAssertEqual(model.mailboxes.map(\.id), [MailboxID("mb_search_second")])
-
-        model.query = "orchid"
-        model.submit()
-        await waitForTerminalSearchState(model)
-        XCTAssertTrue(model.rows.isEmpty)
-
-        model.query = "receipt"
-        model.submit()
-        await waitForTerminalSearchState(model)
-        XCTAssertEqual(model.rows.map { model.messageToOpen(for: $0) }, [secondMessage.id])
-
-        let inbox = runtime.makeInboxViewModel(selectedMessageID: firstMessage.id.rawValue)
-        XCTAssertEqual(inbox.classicRows.map(\.id), [secondMessage.id.rawValue])
-        XCTAssertTrue(inbox.selectedThread.messages.isEmpty)
-        let defaultInbox = runtime.makeInboxViewModel()
-        XCTAssertEqual(defaultInbox.selectedThread.messages.map(\.id), [secondMessage.id.rawValue])
-        let selectedSource = try seed.mailSource(accountID: second.id)
-        let foreignMessageDestination = await runtime.resolveNotificationOpen(
-            NotificationOpaqueIdentities.messageToken(
-                for: firstMessage.id.rawValue, accountID: first.id.rawValue,
-                sourceKind: selectedSource.kind.rawValue, sourceGeneration: selectedSource.generation
-            )
-        )
-        let ownMessageDestination = await runtime.resolveNotificationOpen(
-            NotificationOpaqueIdentities.messageToken(
-                for: secondMessage.id.rawValue, accountID: second.id.rawValue,
-                sourceKind: selectedSource.kind.rawValue, sourceGeneration: selectedSource.generation
-            )
-        )
-        let legacyMessageDestination = await runtime.resolveNotificationOpen(
-            NotificationOpaqueIdentities.messageToken(for: secondMessage.id.rawValue)
-        )
-        let staleSourceDestination = await runtime.resolveNotificationOpen(
-            NotificationOpaqueIdentities.messageToken(
-                for: secondMessage.id.rawValue, accountID: second.id.rawValue,
-                sourceKind: selectedSource.kind.rawValue, sourceGeneration: selectedSource.generation + 1
-            )
-        )
-        let foreignAccountDestination = await runtime.resolveNotificationOpen(
-            NotificationOpaqueIdentities.accountInboxToken(for: first.id.rawValue)
-        )
-        XCTAssertEqual(foreignMessageDestination, .allInboxes)
-        XCTAssertEqual(ownMessageDestination, .message(secondMessage.id.rawValue))
-        XCTAssertEqual(legacyMessageDestination, .allInboxes)
-        XCTAssertEqual(staleSourceDestination, .allInboxes)
-        XCTAssertEqual(foreignAccountDestination, .allInboxes)
-
-        let foreignAction = await runtime.makeInboxMailActionViewModel().perform(
-            .markRead, messageID: firstMessage.id.rawValue
-        )
-        guard case .failed = foreignAction else {
-            return XCTFail("A selected Direct account accepted a foreign message action")
-        }
-        XCTAssertFalse(try XCTUnwrap(seed.messageSummary(id: firstMessage.id)).isSeen)
-        XCTAssertNil(runtime.makeComposerReplyContext(sourceMessageID: firstMessage.id.rawValue))
-        XCTAssertNotNil(runtime.makeComposerReplyContext(sourceMessageID: secondMessage.id.rawValue))
-
-        let composer = runtime.makeComposerViewModel(sourceMessageID: firstMessage.id.rawValue)
-        composer.to = "recipient@example.com"
-        composer.subject = "Selected account draft"
-        composer.bodyPlain = "Created while the other account is selected."
-        try await composer.saveDraft()
-        let draftID = try XCTUnwrap(composer.lastDraftID)
-        let draft = try runtime.store.draft(id: DraftID(draftID))
-        XCTAssertEqual(draft.accountID, second.id)
-        XCTAssertEqual(draft.from, second.email)
-    }
-
-    @MainActor
     func testRuntimeRefreshesSearchMailboxMetadataThroughAsyncProjection() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-search-mailboxes-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let configuration = try selectedDirectRuntimeConfiguration(
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-search-mailboxes")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
+        let configuration = try deviceWideDirectRuntimeConfiguration(
             databaseURL: dbURL,
             keychainService: "PlainpostRuntimeSearchMailboxTests.\(UUID().uuidString)",
             account: PlainpostFixtures.personalAccount
@@ -2945,10 +1891,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testCancelledSearchMailboxRefreshKeepsCachedMetadataAfterAdmittedRead() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-cancelled-search-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let configuration = try selectedDirectRuntimeConfiguration(
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-cancelled-search")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
+        let configuration = try deviceWideDirectRuntimeConfiguration(
             databaseURL: dbURL,
             keychainService: "PlainpostRuntimeCancelledSearch.\(UUID().uuidString)",
             account: PlainpostFixtures.personalAccount
@@ -3009,11 +1954,10 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testApprovalSidebarBadgeCountsOnlyPendingRequests() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-approval-badge-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-approval-badge")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: dbURL,
                 keychainService: "PlainpostRuntimeApprovalBadgeTests.\(UUID().uuidString)",
                 account: PlainpostFixtures.personalAccount
@@ -3049,209 +1993,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testSelectedDirectAccountCannotReviewAnotherAccountsApproval() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-scoped-approvals-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-        let first = PlainpostFixtures.personalAccount
-        let second = Account(
-            id: AccountID("acc_approval_second"), displayName: "Second",
-            email: EmailAddress("second@example.com"),
-            imapHost: "imap.example.com", smtpHost: "smtp.example.com")
-        let seed = try SQLiteMailStore(path: dbURL.path)
-        try seed.migrate()
-        try seed.cacheAccounts([first, second])
-        for account in [first, second] {
-            _ = try seed.replaceMailSource(
-                AccountMailSource(accountID: account.id, kind: .direct, mode: nil,
-                                  nodeID: nil, logicalMailboxID: nil,
-                                  providerIdentity: nil, generation: 1),
-                expectedGeneration: 0)
-        }
-        let firstDraft = try seed.createDraft(
-            Draft(id: DraftID("draft_approval_first"), accountID: first.id, from: first.email,
-                  to: [EmailAddress("recipient@example.com")], cc: [], bcc: [],
-                  subject: "First account private approval", bodyPlain: "Private first body",
-                  createdBy: PlainpostFixtures.codexActor.id, aiGenerated: false,
-                  sourceThreadID: nil),
-            actor: PlainpostFixtures.codexActor)
-        let secondDraft = try seed.createDraft(
-            Draft(id: DraftID("draft_approval_second"), accountID: second.id, from: second.email,
-                  to: [EmailAddress("recipient@example.com")], cc: [], bcc: [],
-                  subject: "Second account approval", bodyPlain: "Second body",
-                  createdBy: PlainpostFixtures.codexActor.id, aiGenerated: false,
-                  sourceThreadID: nil),
-            actor: PlainpostFixtures.codexActor)
-        let firstRequest = try seed.requestSend(
-            draftID: firstDraft.id, actor: PlainpostFixtures.codexActor, reason: "Review first")
-        let secondRequest = try seed.requestSend(
-            draftID: secondDraft.id, actor: PlainpostFixtures.codexActor, reason: "Review second")
-        let runtime = try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: dbURL, selectedAccountID: second.id,
-                runtimeDependencies: InMemoryAppRuntimeDependencies(credentials: InMemoryCredentialVault())),
-            notificationScheduler: NoopLocalNotificationScheduler())
-        defer { Task { await runtime.shutdown() } }
-
-        let queue = runtime.makeApprovalQueueViewModel()
-        try await queue.refresh()
-        XCTAssertEqual(queue.items.map(\.id), [secondRequest.id.rawValue])
-        XCTAssertEqual(
-            runtime.makeInboxViewModel().sidebarItems.first { $0.title == "Agent approvals" }?.badge,
-            1
-        )
-        do {
-            try await queue.deny(requestID: firstRequest.id.rawValue, reason: "wrong account")
-            XCTFail("A selected Direct account denied another account's approval")
-        } catch {
-            guard case PlainpostError.permissionDenied = error else {
-                return XCTFail("Expected an account-scoping denial, received: \(error)")
-            }
-            XCTAssertEqual(try seed.sendRequest(id: firstRequest.id).status, .pending)
-        }
-        do {
-            try await queue.approve(requestID: firstRequest.id.rawValue, username: "", password: "")
-            XCTFail("A selected Direct account approved another account's send")
-        } catch {
-            guard case PlainpostError.permissionDenied = error else {
-                return XCTFail("Expected an account-scoping denial, received: \(error)")
-            }
-            XCTAssertEqual(try seed.sendRequest(id: firstRequest.id).status, .pending)
-        }
-    }
-
-    @MainActor
-    func testRuntimeAccountSetupUsesSQLiteAndVaultWithLocalHarnesses() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "runtime-imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: "runtime-smtp-secret")
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostRuntimeTests.\(UUID().uuidString)"
-        let isolation = RuntimeKeychainIsolation(
-            testCase: self,
-            databaseURL: dbURL,
-            keychainService: keychainService
-        )
-        let credentials = isolation.credentials
-
-        let runtime = try makeRuntimeWithoutPackagedSideEffects(isolation.configuration)
-        let accountSetup = runtime.makeAccountSetupViewModel()
-        accountSetup.displayName = "Personal"
-        accountSetup.email = "me@example.com"
-        accountSetup.imapHost = "127.0.0.1"
-        accountSetup.imapPort = "\(imap.port)"
-        accountSetup.smtpHost = "127.0.0.1"
-        accountSetup.smtpPort = "\(smtp.port)"
-        accountSetup.username = "me@example.com"
-        accountSetup.imapPassword = "runtime-imap-secret"
-        accountSetup.smtpPassword = "runtime-smtp-secret"
-
-        try await accountSetup.submit()
-
-        XCTAssertEqual(accountSetup.status, AccountSetupStatus.connected(accountID: "acc_me_example_com"))
-        let selectedRuntime = try makeRuntimeWithoutPackagedSideEffects(
-            PlainpostAppRuntimeConfiguration(
-                databaseURL: dbURL, selectedAccountID: AccountID("acc_me_example_com"),
-                runtimeDependencies: isolation.runtimeDependencies
-            )
-        )
-        defer { Task { await selectedRuntime.shutdown() } }
-        XCTAssertFalse(selectedRuntime.makeInboxViewModel().requiresAccountSetup)
-        let connectedSetup = selectedRuntime.makeAccountSetupViewModel()
-        XCTAssertEqual(connectedSetup.status, AccountSetupStatus.connected(accountID: "acc_me_example_com"))
-        XCTAssertEqual(connectedSetup.lastConnectedEmail, "me@example.com")
-        let reloaded = try SQLiteMailStore(path: dbURL.path)
-        try reloaded.migrate()
-        XCTAssertEqual(reloaded.accounts.map(\.email.rawValue), ["me@example.com"])
-        let storedIMAP = try await credentials.load(
-            CredentialRecordKey(rawValue: "account:acc_me_example_com:imap-password")
-        )
-        let storedSMTP = try await credentials.load(
-            CredentialRecordKey(rawValue: "account:acc_me_example_com:smtp-password")
-        )
-        XCTAssertEqual(storedIMAP, Data("runtime-imap-secret".utf8))
-        XCTAssertEqual(storedSMTP, Data("runtime-smtp-secret".utf8))
-    }
-
-    @MainActor
-    func testRuntimeAccountSetupSyncsInitialInboxHistory() async throws {
-        let imapPassword = "runtime-history-imap-secret"
-        let smtpPassword = "runtime-history-smtp-secret"
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: imapPassword,
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: smtpPassword)
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-history-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostRuntimeHistoryTests.\(UUID().uuidString)"
-
-        let isolation = RuntimeKeychainIsolation(
-            testCase: self, databaseURL: dbURL, keychainService: keychainService
-        )
-        let runtime = try makeRuntimeWithoutPackagedSideEffects(isolation.configuration)
-        let accountSetup = runtime.makeAccountSetupViewModel()
-        accountSetup.displayName = "Personal"
-        accountSetup.email = "me@example.com"
-        accountSetup.imapHost = "127.0.0.1"
-        accountSetup.imapPort = "\(imap.port)"
-        accountSetup.smtpHost = "127.0.0.1"
-        accountSetup.smtpPort = "\(smtp.port)"
-        accountSetup.username = "me@example.com"
-        accountSetup.imapPassword = imapPassword
-        accountSetup.smtpPassword = smtpPassword
-
-        try await accountSetup.submit()
-
-        let selectedRuntime = try makeRuntimeWithoutPackagedSideEffects(
-            PlainpostAppRuntimeConfiguration(
-                databaseURL: dbURL, selectedAccountID: AccountID("acc_me_example_com"),
-                runtimeDependencies: isolation.runtimeDependencies
-            )
-        )
-        defer { Task { await selectedRuntime.shutdown() } }
-        let inbox = selectedRuntime.makeInboxViewModel()
-        XCTAssertEqual(inbox.classicRows.map(\.subject), ["Availability"])
-        XCTAssertEqual(inbox.selectedThread.messages.map(\.sender), ["alice@example.com"])
-
-        let connectedAccount = selectedRuntime.makeAccountSetupViewModel()
-        await connectedAccount.syncInbox()
-        XCTAssertEqual(connectedAccount.lastSyncedMessageCount, 1)
-        XCTAssertEqual(
-            try selectedRuntime.store.mailboxSyncStatuses(accountID: AccountID("acc_me_example_com")).first?.downloaded,
-            1
-        )
-        XCTAssertNil(connectedAccount.lastSyncError)
-    }
-
-    @MainActor
     func testRuntimeDeletesAccountThroughForegroundService() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-delete-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-delete")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let account = Account(
             id: AccountID("acc_runtime_delete"),
             displayName: "Delete Me",
@@ -3292,10 +2036,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testSelectedDirectAuditViewDoesNotShowOtherAccountOrRawCombinedFile() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-audit-scope-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+    func testDeviceWideAuditViewShowsDirectAccountsOnlyAndHidesTheRawCombinedFile() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-audit-scope")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let first = PlainpostFixtures.personalAccount
         let second = Account(
             id: AccountID("audit-runtime-second"), displayName: "Second",
@@ -3349,7 +2092,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         )
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: second.id,
+                databaseURL: databaseURL,
                 runtimeDependencies: InMemoryAppRuntimeDependencies(
                     credentials: InMemoryCredentialVault()
                 )
@@ -3369,30 +2112,29 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
         // This runtime's one on-device database and rotating audit log hold every Direct
         // and Sync Node account on the device (commit 077feb952), so the raw combined file
-        // must stay hidden; only an export of the selected account's own entries is safe to
+        // must stay hidden; only an export of the Direct accounts' own entries is safe to
         // hand out (e.g. to iOS's "Share Audit Log").
         XCTAssertNil(audit.auditLogURL)
         XCTAssertTrue(audit.rows.contains { $0.targetSummary.contains("audit-draft-\(second.id.rawValue)") })
-        XCTAssertFalse(audit.rows.contains { $0.targetSummary.contains("audit-draft-\(first.id.rawValue)") })
+        XCTAssertTrue(audit.rows.contains { $0.targetSummary.contains("audit-draft-\(first.id.rawValue)") })
         XCTAssertFalse(audit.rows.contains { $0.targetSummary.contains("audit-draft-\(node.id.rawValue)") })
 
         let exportedURL = try XCTUnwrap(audit.exportAuditLog?())
         defer { try? FileManager.default.removeItem(at: exportedURL) }
         let exportedContents = try String(contentsOf: exportedURL, encoding: .utf8)
         XCTAssertTrue(exportedContents.contains("audit-draft-\(second.id.rawValue)"))
-        XCTAssertFalse(exportedContents.contains("audit-draft-\(first.id.rawValue)"))
+        XCTAssertTrue(exportedContents.contains("audit-draft-\(first.id.rawValue)"))
         XCTAssertFalse(exportedContents.contains("audit-draft-\(node.id.rawValue)"))
     }
 
     @MainActor
     func testRuntimeViewModelsShareStoreForDraftAuditAndInboxActions() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-shared-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-shared")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let account = PlainpostFixtures.personalAccount
 
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: dbURL,
                 keychainService: "PlainpostRuntimeSharedTests.\(UUID().uuidString)",
                 account: account
@@ -3420,6 +2162,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             notificationEligible: false
         )
         let inbox = runtime.makeInboxViewModel(selectedMessageID: "msg_uid_1")
+        // The device-wide runtime acts on a message only after a list has read it.
+        _ = await runtime.makeInboxSelectionViewModelAsync(selectedMessageID: nil)
         XCTAssertEqual(
             inbox.selectedThread.messages.first?.dateLabel,
             MailTimestampFormatter.readerLabel(for: sentAt)
@@ -3449,9 +2193,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRetainedNodeComposerResolvesSenderAfterAuthorityStatusRefresh() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-node-composer-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-composer")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let authority = RuntimeComposerAuthority()
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
@@ -3477,16 +2220,12 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertEqual(draft.from, EmailAddress("refreshed@example.com"))
     }
 
-    /// `PlainpostNodeMailAuthority.onStatusRefresh` is a single-slot callback (see
-    /// `PlainpostNodeMailAuthority.swift`): a second `SyncNodeSettingsViewModel` built by a
-    /// second caller (the ⌘, Settings window, alongside the main window's session) would
-    /// silently steal live status pushes from whichever model was built first. The runtime
-    /// must hand every caller the same instance.
+    /// Every caller (the ⌘, Settings window, alongside the main window's session) gets the same
+    /// `SyncNodeSettingsViewModel`, so both windows observe the same status.
     @MainActor
     func testMakeNodeSettingsViewModelReturnsSameInstanceToEveryCaller() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-node-settings-shared-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-settings-shared")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let authority = RuntimeComposerAuthority()
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
@@ -3497,7 +2236,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         )
         defer { Task { await runtime.shutdown() } }
 
-        let fromMainWindowSession = try XCTUnwrap(runtime.makeNodeSettingsViewModel(onConnectProvider: {}))
+        let fromMainWindowSession = try XCTUnwrap(runtime.makeNodeSettingsViewModel())
         let fromSettingsWindow = try XCTUnwrap(runtime.makeNodeSettingsViewModel())
         XCTAssertTrue(fromMainWindowSession === fromSettingsWindow)
     }
@@ -3506,9 +2245,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     /// messages, so a Sync Node thread message must carry the original To and Cc.
     @MainActor
     func testNodeThreadMessageCarriesToAndCcIntoReplyAll() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-node-reply-all-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-reply-all")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let message = MessageSummary(
             id: MessageID("msg_node_reply_all"),
             threadID: ThreadID("thr_node_reply_all"),
@@ -3540,11 +2278,15 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertEqual(threadMessage.to, ["me@example.com", "tom@northwind.example"])
         XCTAssertEqual(threadMessage.cc, ["ann@northwind.example"])
 
+        // A composer window reads the same context off the main actor.
+        let windowContext = await runtime.composerSceneContext(for: .replyAll(sourceMessageID: "msg_node_reply_all"))
+        guard case let .replyAll(context?) = windowContext else { return XCTFail("expected a reply-all context") }
+        XCTAssertEqual(context, runtime.makeComposerReplyAllContext(sourceMessageID: "msg_node_reply_all"))
+
         let compose = ComposeCoordinator(
             composer: ComposerViewModel(composer: UnavailableComposerDraftHandler()),
             undoSend: .preview(state: .sent),
             policy: .embedded,
-            aiAssistant: .preview(),
             thread: { inbox.selectedThread },
             ownAddresses: { ["me@example.com"] }
         )
@@ -3554,11 +2296,164 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertEqual(compose.composer.cc, "tom@northwind.example, ann@northwind.example")
     }
 
+    /// The several-people check needs more than the inbox's one snapshot page: a group that
+    /// mailed together 300 messages ago is still known, so it isn't flagged as strangers.
+    @MainActor
+    func testNodeCorrespondentHistoryReadsPastTheFirstSnapshotPage() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-history")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
+        let messages = Self.nodeHistoryMessages(count: 450)
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(
+                databaseURL: databaseURL,
+                mailAuthority: RuntimeComposerAuthority(messages: messages, pageSize: 200)
+            ),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        defer { Task { await runtime.shutdown() } }
+        _ = await runtime.makeInboxSelectionViewModelAsync(selectedMessageID: nil)
+
+        let history = await runtime.correspondentHistory()
+        XCTAssertTrue(history.knowsParticipantSets)
+        XCTAssertTrue(history.participantSets.contains {
+            $0.addresses.isSuperset(of: ["ann@a.example", "bob@b.example", "cy@c.example"])
+        }, "the group from message 400 is read")
+    }
+
+    /// A Node that stops answering partway leaves the groups unknown: no banner from a sliver.
+    @MainActor
+    func testNodeCorrespondentHistoryIsUnknownWhenAPageFails() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-history-fail")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(
+                databaseURL: databaseURL,
+                mailAuthority: RuntimeComposerAuthority(messages: Self.nodeHistoryMessages(count: 450),
+                                                        pageSize: 200, failsAfterPages: 1)
+            ),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        defer { Task { await runtime.shutdown() } }
+
+        let history = await runtime.correspondentHistory()
+        XCTAssertFalse(history.knowsParticipantSets)
+        XCTAssertFalse(history.correspondents.isEmpty, "what was read still suggests people")
+    }
+
+    /// After the first full read, a compose open within a minute asks the Node nothing, and
+    /// later only what's newer than the newest message read is paged in.
+    @MainActor
+    func testNodeCorrespondentHistoryIsIncremental() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-history-inc")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
+        let authority = RuntimeComposerAuthority(messages: Self.nodeHistoryMessages(count: 450), pageSize: 200)
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(databaseURL: databaseURL, mailAuthority: authority),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        defer { Task { await runtime.shutdown() } }
+
+        _ = await runtime.correspondentHistory()
+        XCTAssertEqual(authority.snapshotService.calls, 3, "450 messages: three pages, once")
+        _ = await runtime.correspondentHistory()
+        XCTAssertEqual(authority.snapshotService.calls, 3, "a fresh read is used as it is")
+
+        runtime.nodeHistoryFreshness = 0
+        let newcomer = MessageSummary(
+            id: MessageID("msg_new"), threadID: ThreadID("thr_new"), from: EmailAddress("newcomer@n.example"),
+            subject: "Hi", preview: "Hi", smartCategory: .personal, labels: [], isSeen: false, mailboxPath: "INBOX",
+            isDeleted: false, body: "Hi", sentAt: Date(timeIntervalSince1970: 2_000_000),
+            to: [EmailAddress("me@example.com")], cc: []
+        )
+        authority.snapshotService.receive([newcomer], revision: "1")
+        let history = await runtime.correspondentHistory()
+        XCTAssertEqual(authority.snapshotService.calls, 4, "only the first page, where the old newest message is")
+        XCTAssertTrue(history.knowsParticipantSets)
+        XCTAssertTrue(history.correspondents.contains { $0.address == "newcomer@n.example" })
+        XCTAssertTrue(history.participantSets.contains {
+            $0.addresses.isSuperset(of: ["ann@a.example", "bob@b.example", "cy@c.example"])
+        }, "the older groups are kept")
+    }
+
+    /// Incremental reads never see mail below the cached head change: a full read comes round
+    /// again after a while, and whenever a page's order doesn't hold.
+    @MainActor
+    func testNodeCorrespondentHistoryReadsInFullAgain() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-history-full")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
+        let authority = RuntimeComposerAuthority(messages: Self.nodeHistoryMessages(count: 450), pageSize: 200)
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(databaseURL: databaseURL, mailAuthority: authority),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        defer { Task { await runtime.shutdown() } }
+        _ = await runtime.correspondentHistory()
+        XCTAssertEqual(authority.snapshotService.calls, 3)
+
+        runtime.nodeHistoryFreshness = 0
+        runtime.nodeHistoryFullReadInterval = 0
+        authority.snapshotService.receive([], revision: "1")
+        _ = await runtime.correspondentHistory()
+        XCTAssertEqual(authority.snapshotService.calls, 6, "the full read came round: three pages again")
+
+        runtime.nodeHistoryFullReadInterval = 15 * 60
+        let late = MessageSummary(
+            id: MessageID("msg_late"), threadID: ThreadID("thr_late"), from: EmailAddress("late@l.example"),
+            subject: "Hi", preview: "Hi", smartCategory: .personal, labels: [], isSeen: false, mailboxPath: "INBOX",
+            isDeleted: false, body: "Hi", sentAt: Date(timeIntervalSince1970: 1), // older than what follows it
+            to: [EmailAddress("me@example.com")], cc: []
+        )
+        authority.snapshotService.receive([late], revision: "2")
+        _ = await runtime.correspondentHistory()
+        XCTAssertEqual(authority.snapshotService.calls, 10, "a page out of order: one page, then a full read")
+    }
+
+    /// A read that failed isn't kept: the next open reads again, in full.
+    @MainActor
+    func testAFailedNodeHistoryReadIsRetried() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-node-history-retry")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
+        let authority = RuntimeComposerAuthority(messages: Self.nodeHistoryMessages(count: 450), pageSize: 200,
+                                                 failsAfterPages: 1)
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(databaseURL: databaseURL, mailAuthority: authority),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        defer { Task { await runtime.shutdown() } }
+        let failed = await runtime.correspondentHistory()
+        XCTAssertFalse(failed.knowsParticipantSets)
+        authority.snapshotService.stopFailing()
+        let retried = await runtime.correspondentHistory()
+        XCTAssertTrue(retried.knowsParticipantSets)
+    }
+
+    /// Newest first: one person per message, except message 400, which went to a group.
+    private static func nodeHistoryMessages(count: Int) -> [MessageSummary] {
+        (0..<count).map { index in
+            MessageSummary(
+                id: MessageID("msg_hist_\(index)"),
+                threadID: ThreadID("thr_hist_\(index)"),
+                from: EmailAddress(index == 400 ? "ann@a.example" : "p\(index)@x.example"),
+                subject: "Hello",
+                preview: "Hi",
+                smartCategory: .personal,
+                labels: [],
+                isSeen: true,
+                mailboxPath: "INBOX",
+                isDeleted: false,
+                body: "Hi",
+                sentAt: Date(timeIntervalSince1970: TimeInterval(1_000_000 - index)),
+                rfcMessageID: "<hist\(index)@x.example>",
+                to: index == 400 ? [EmailAddress("me@example.com"), EmailAddress("bob@b.example")] : [EmailAddress("me@example.com")],
+                cc: index == 400 ? [EmailAddress("cy@c.example")] : []
+            )
+        }
+    }
+
     @MainActor
     func testFreshNodeRuntimeDoesNotReachLegacyCredentialSetupWithEmptySQLiteProjection() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-fresh-node-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-fresh-node")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
                 databaseURL: databaseURL,
@@ -3586,9 +2481,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testSelectedNodeRuntimeUsesSharedStoreAndOnlyProjectsSelectedAccount() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-selected-node-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-selected-node")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let selected = Account(
@@ -3715,175 +2609,9 @@ final class PlainpostAppRuntimeTests: XCTestCase {
     }
 
     @MainActor
-    func testSelectedDirectRuntimeScopesAllDirectStoreAndFencesRetainedActions() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-mixed-direct-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let node = Account(
-            id: AccountID("acc_mixed_node"), displayName: "Node A",
-            email: EmailAddress("node-a@example.test"),
-            imapHost: "imap.example.test", smtpHost: "smtp.example.test"
-        )
-        let selected = Account(
-            id: AccountID("acc_mixed_selected"), displayName: "Direct B",
-            email: EmailAddress("direct-b@example.test"),
-            imapHost: "imap.example.test", smtpHost: "smtp.example.test"
-        )
-        let foreign = Account(
-            id: AccountID("acc_mixed_foreign"), displayName: "Direct C",
-            email: EmailAddress("direct-c@example.test"),
-            imapHost: "imap.example.test", smtpHost: "smtp.example.test"
-        )
-        let seed = try SQLiteMailStore(path: databaseURL.path)
-        try seed.migrate()
-        for (index, account) in [node, selected, foreign].enumerated() {
-            try seed.cacheAccountSetup(
-                account: account,
-                inbox: Mailbox(
-                    id: MailboxID("\(account.id.rawValue)-inbox"), accountID: account.id,
-                    name: "Inbox", path: "INBOX", specialUse: "\\Inbox"
-                ),
-                source: try AccountMailSource(
-                    accountID: account.id, kind: .direct, mode: nil,
-                    nodeID: nil, logicalMailboxID: nil, providerIdentity: nil,
-                    generation: 1
-                )
-            )
-            _ = try seed.commitIncomingMessage(
-                MessageSummary(
-                    id: MessageID("message-\(account.id.rawValue)"), threadID: nil,
-                    from: account.email, subject: account.displayName,
-                    preview: "Account-specific mail", smartCategory: .personal
-                ),
-                metadata: IncomingMessageSearchMetadata(
-                    to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
-                ),
-                accountID: account.id, mailboxPath: "INBOX", uidValidity: 1,
-                uid: index + 1, notificationEligible: false
-            )
-        }
-        let nodeDirectSource = try seed.mailSource(accountID: node.id)
-        _ = try seed.replaceMailSource(nodeDirectSource.nodeBacked(
-            nodeID: "00112233-4455-6677-8899-aabbccddeeff",
-            logicalMailboxID: String(repeating: "A", count: 43),
-            providerIdentity: node.email.rawValue
-        ), expectedGeneration: nodeDirectSource.generation)
-        let runtime = try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: selected.id,
-                runtimeDependencies: InMemoryAppRuntimeDependencies(
-                    credentials: InMemoryCredentialVault()
-                )
-            ),
-            notificationScheduler: NoopLocalNotificationScheduler()
-        )
-        defer { Task { await runtime.shutdown() } }
-        XCTAssertNil(runtime.mailAuthority)
-        XCTAssertNil(runtime.localAPIOwnershipState)
-        XCTAssertEqual(runtime.makeInboxViewModel().classicRows.map(\.id), ["message-acc_mixed_selected"])
-        XCTAssertEqual(runtime.makeMailSearchViewModel().accounts.map(\.id), [selected.id])
-        XCTAssertEqual(runtime.makeAccountSetupViewModel().accounts.map(\.id), [selected.id])
-        XCTAssertEqual(runtime.makeMailRulesViewModel().accounts.map(\.id), [selected.id])
-        XCTAssertEqual(runtime.makeMailLabelsViewModel().accounts.map(\.id), [selected.id])
-        XCTAssertEqual(runtime.makeAIIndexStatusModel().detail, "1 message indexed")
-        let search = runtime.makeMailSearchViewModel()
-        await runtime.refreshMailSearchMailboxes(in: search, forceReload: false)
-        XCTAssertEqual(search.mailboxes.map(\.accountID), [selected.id])
-        search.query = "Direct B"
-        search.submit()
-        await waitForTerminalSearchState(search)
-        XCTAssertEqual(search.rows.map { search.messageToOpen(for: $0) }, [MessageID("message-acc_mixed_selected")])
-        let foreignInbox = await runtime.resolveNotificationOpen(
-            NotificationOpaqueIdentities.accountInboxToken(for: node.id.rawValue)
-        )
-        XCTAssertEqual(foreignInbox, .allInboxes)
-        let foreignAction = await runtime.makeInboxMailActionViewModel().perform(
-            .markRead, messageID: "message-acc_mixed_node"
-        )
-        guard case .failed = foreignAction else {
-            return XCTFail("Direct B accepted a Node A mail action")
-        }
-        let audit = runtime.makeAuditLogViewModel()
-        try await audit.refresh()
-        // This runtime's one on-device database and rotating audit log hold every Direct
-        // and Sync Node account, so the raw combined file stays hidden on every route.
-        XCTAssertNil(audit.auditLogURL)
-        XCTAssertFalse(audit.rows.contains { $0.targetSummary.contains(node.id.rawValue) })
-        let composer = runtime.makeComposerViewModel(sourceMessageID: "message-acc_mixed_node")
-        composer.to = "recipient@example.test"
-        composer.subject = "Selected account draft"
-        composer.bodyPlain = "Only Direct B should own this draft."
-        try await composer.saveDraft()
-        let draft = try runtime.store.draft(id: DraftID(try XCTUnwrap(composer.lastDraftID)))
-        XCTAssertEqual(draft.accountID, selected.id)
-        XCTAssertEqual(try seed.mailSource(accountID: node.id).kind, .nodeBacked)
-
-        do {
-            try await runtime.openSelectedMessage(MessageID("message-acc_mixed_node"))
-            XCTFail("A Direct B runtime opened Node A mail")
-        } catch {}
-        XCTAssertFalse(try XCTUnwrap(seed.messageSummary(id: MessageID("message-acc_mixed_node"))).isSeen)
-
-        let selectedSource = try seed.mailSource(accountID: selected.id)
-        let transientNodeSource = try seed.replaceMailSource(selectedSource.nodeBacked(
-            nodeID: "11112233-4455-6677-8899-aabbccddeeff",
-            logicalMailboxID: String(repeating: "A", count: 43),
-            providerIdentity: selected.email.rawValue
-        ), expectedGeneration: selectedSource.generation)
-        _ = try seed.replaceMailSource(
-            transientNodeSource.revertedToDirect(),
-            expectedGeneration: transientNodeSource.generation
-        )
-        XCTAssertTrue(runtime.makeInboxViewModel().classicRows.isEmpty)
-        XCTAssertEqual(runtime.makeAIIndexStatusModel().detail, "0 messages indexed")
-        let refreshedRuntime = try PlainpostAppRuntime(
-            configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: selected.id,
-                runtimeDependencies: InMemoryAppRuntimeDependencies(
-                    credentials: InMemoryCredentialVault()
-                )
-            ), notificationScheduler: NoopLocalNotificationScheduler()
-        )
-        defer { Task { await refreshedRuntime.shutdown() } }
-        try await refreshedRuntime.openSelectedMessage(MessageID("message-acc_mixed_selected"))
-        XCTAssertTrue(try XCTUnwrap(seed.messageSummary(
-            id: MessageID("message-acc_mixed_selected")
-        )).isSeen)
-        let staleMessageToken = NotificationOpaqueIdentities.messageToken(
-            for: "message-acc_mixed_selected", accountID: selected.id.rawValue,
-            sourceKind: selectedSource.kind.rawValue,
-            sourceGeneration: selectedSource.generation
-        )
-        let staleMessageDestination = await runtime.resolveNotificationOpen(staleMessageToken)
-        let staleInboxDestination = await runtime.resolveNotificationOpen(
-            NotificationOpaqueIdentities.accountInboxToken(for: selected.id.rawValue)
-        )
-        XCTAssertEqual(staleMessageDestination, .allInboxes)
-        XCTAssertEqual(staleInboxDestination, .allInboxes)
-        XCTAssertNil(runtime.makeComposerReplyContext(
-            sourceMessageID: "message-acc_mixed_selected"
-        ))
-        do {
-            try await runtime.openSelectedMessage(MessageID("message-acc_mixed_selected"))
-            XCTFail("A stale Direct B runtime opened a new Direct generation")
-        } catch {}
-        let staleComposer = runtime.makeComposerViewModel()
-        staleComposer.to = "recipient@example.test"
-        staleComposer.subject = "Stale draft"
-        staleComposer.bodyPlain = "A previous Direct generation must not write."
-        do {
-            try await staleComposer.saveDraft()
-            XCTFail("A stale Direct B runtime saved a draft in a new source generation")
-        } catch {}
-        XCTAssertNil(staleComposer.lastDraftID)
-
-    }
-
-    @MainActor
-    func testNodeSettingsRemainVisibleForCachedAuthorityButProviderOnboardingIsActiveOnly() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-settings-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+    func testNodeSettingsRemainVisibleForCachedAuthority() throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("plainpost-runtime-settings")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let writableStore = try SQLiteMailStore(path: databaseURL.path)
         try writableStore.migrate()
         let authority = RuntimeComposerAuthority()
@@ -3895,10 +2623,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             ),
             notificationScheduler: NoopLocalNotificationScheduler()
         )
-        let activeSettings = try XCTUnwrap(
-            active.makeNodeSettingsViewModel(onConnectProvider: {})
-        )
-        XCTAssertTrue(activeSettings.canConnectProvider)
+        XCTAssertNotNil(active.makeNodeSettingsViewModel())
 
         let cached = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
@@ -3908,21 +2633,17 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             notificationScheduler: NoopLocalNotificationScheduler(),
             accountAccess: .cachedReadOnly
         )
-        let cachedSettings = try XCTUnwrap(
-            cached.makeNodeSettingsViewModel(onConnectProvider: {})
-        )
-        XCTAssertFalse(cachedSettings.canConnectProvider)
+        XCTAssertNotNil(cached.makeNodeSettingsViewModel())
     }
 
     @MainActor
     func testRuntimeThreadAssistantUsesRuntimeStoreContext() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-ai-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-ai")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let account = PlainpostFixtures.personalAccount
 
         let runtime = try PlainpostAppRuntime(
-            configuration: try selectedDirectRuntimeConfiguration(
+            configuration: try deviceWideDirectRuntimeConfiguration(
                 databaseURL: dbURL,
                 keychainService: "PlainpostRuntimeAITests.\(UUID().uuidString)",
                 account: account
@@ -3981,9 +2702,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeThreadTranslationUsesAndReconfiguresResolvedProviderIdentity() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-translation-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-translation")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let store = try SQLiteMailStore(path: dbURL.path)
         try store.migrate()
         let operationClient = RejectingMaintenanceOperationClient()
@@ -4066,9 +2786,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeInboxReaderContainsOnlyTheSelectedMessageThread() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-reader-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-reader")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -4105,17 +2824,22 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertEqual(inbox.selectedThread.messages.map(\.id), ["msg_first"])
         XCTAssertEqual(inbox.selectedThread.messages.first?.safeBodyText, "Complete first thread body with preserved detail.")
 
+        // The snapshot reads headers only and the shown conversation's bodies by id: never the mailbox's every body
+        // in one core reply (over the core's reply bound on a large store).
+        let recorder = try CoreRequestRecorder.install(on: runtime.store)
+        defer { recorder.uninstall() }
         let selectedInbox = runtime.makeInboxViewModel(selectedMessageID: "msg_second")
         XCTAssertEqual(selectedInbox.selectedThread.subject, "Second thread")
         XCTAssertEqual(selectedInbox.selectedThread.messages.map(\.id), ["msg_second"])
         XCTAssertEqual(selectedInbox.selectedThread.messages.first?.safeBodyText, "Complete second thread body with preserved detail.")
+        XCTAssertEqual(recorder.bodyQueries, [], "the inbox snapshot read every body")
+        XCTAssertEqual(recorder.batchSizes, [1], "only the shown conversation's body is read")
     }
 
     @MainActor
-    func testDirectAttachmentReadRequiresSelectedAccountAndCurrentSourceGeneration() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-direct-attachment-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+    func testDeviceWideDirectAttachmentReadChecksTheOwnersCurrentSourceGeneration() throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-direct-attachment")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let selected = PlainpostFixtures.personalAccount
         let foreign = Account(
             id: AccountID("foreign-attachment-account"), displayName: "Foreign",
@@ -4157,7 +2881,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         }
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: selected.id,
+                databaseURL: databaseURL,
                 runtimeDependencies: InMemoryAppRuntimeDependencies(
                     credentials: InMemoryCredentialVault()
                 )
@@ -4186,7 +2910,10 @@ final class PlainpostAppRuntimeTests: XCTestCase {
             contentDigest: Data(SHA256.hash(data: payload.data)).base64EncodedString()
         )
 
-        XCTAssertThrowsError(try runtime.saveDirectAttachmentArtifact(foreignAttachment))
+        // The device-wide runtime opens the attachment of any Direct account it serves.
+        let foreignArtifact = try runtime.saveDirectAttachmentArtifact(foreignAttachment)
+        XCTAssertEqual(try Data(contentsOf: foreignArtifact.url), payload.data)
+        try foreignArtifact.cleanup()
         XCTAssertThrowsError(try runtime.saveDirectAttachmentArtifact(MailAttachment(
             id: selectedID, filename: "different.txt", mimeType: "text/plain",
             disposition: "attachment", byteCount: payload.byteCount,
@@ -4214,9 +2941,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeReusesMailboxSnapshotAcrossSelectionUntilInvalidated() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-snapshot-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-snapshot")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -4263,9 +2989,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeDefersGroupedHTMLBodiesUntilAConversationMessageIsExpanded() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-deferred-html-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-deferred-html")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -4303,9 +3028,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeBuildsSelectionProjectionAsynchronously() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-async-selection-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-async-selection")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -4335,9 +3059,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeGroupsAThreadIntoOneRowAndRendersMessagesChronologically() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-thread-grouping-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-thread-grouping")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -4383,11 +3106,10 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testInboxConversationIncludesSentReplyWithoutAddingAnInboxRow() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-sent-history-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-sent-history")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let runtime = try PlainpostAppRuntime(
-            configuration: selectedDirectRuntimeConfiguration(
+            configuration: deviceWideDirectRuntimeConfiguration(
                 databaseURL: dbURL,
                 keychainService: "PlainpostRuntimeSentHistoryTests.\(UUID().uuidString)",
                 account: PlainpostFixtures.personalAccount
@@ -4446,9 +3168,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testReplyComposerUsesTheAccountThatReceivedTheSourceMessage() async throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-reply-account-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-reply-account")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
                 databaseURL: dbURL,
@@ -4495,14 +3216,43 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertEqual(draft.from, second.email)
     }
 
+    /// The message menu and Details read a message's stored summary under the same guards as
+    /// a reply's source.
+    @MainActor
+    func testMessageMenuSummaryIsTheStoredMessage() throws {
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-menu-summary")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(
+                databaseURL: dbURL,
+                keychainService: "PlainpostRuntimeMenuSummaryTests.\(UUID().uuidString)"
+            ),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        let me = Account(
+            id: AccountID("acc_me"), displayName: "Me", email: EmailAddress("me@example.com"),
+            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
+        )
+        try runtime.store.cacheAccounts([me])
+        try runtime.store.cacheMessage(
+            MessageSummary(
+                id: MessageID("msg_menu"), threadID: ThreadID("thr_menu"), from: EmailAddress("alice@example.com"),
+                subject: "Team plan", preview: "Hi", smartCategory: .personal, labels: [], isSeen: true,
+                mailboxPath: "Archive", isDeleted: false, body: "Hi"
+            )
+        )
+
+        XCTAssertEqual(runtime.messageMenuSummary(id: "msg_menu")?.mailboxPath, "Archive")
+        XCTAssertNil(runtime.messageMenuSummary(id: "msg_missing"))
+    }
+
     /// Reply All's macOS runtime window path (`makeComposerReplyAllContext`) must exclude
     /// every configured account's own address as well as the sender, matching the embedded
     /// coordinator's `ComposeCoordinator.replyAllRecipients`, which this reuses.
     @MainActor
     func testReplyAllComposerContextExcludesOwnAddressesAndSender() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-reply-all-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-reply-all")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
                 databaseURL: dbURL,
@@ -4543,14 +3293,79 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertEqual(context.cc, ["tom@example.com", "ann@example.com"])
     }
 
-    /// Forward's macOS runtime window path: the context comes from the selected Direct
+    /// Send Again's macOS window path copies the stored sent message.
+    @MainActor
+    func testSendAgainComposerContextCopiesTheStoredSentMessage() throws {
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-send-again")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(
+                databaseURL: dbURL,
+                keychainService: "PlainpostRuntimeSendAgainTests.\(UUID().uuidString)"
+            ),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        let me = Account(
+            id: AccountID("acc_me"), displayName: "Me", email: EmailAddress("me@example.com"),
+            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
+        )
+        try runtime.store.cacheAccounts([me])
+        try runtime.store.cacheMessage(
+            MessageSummary(
+                id: MessageID("msg_sent"), threadID: ThreadID("thr_sent"), from: me.email,
+                subject: "Re: Team plan", preview: "Thursday works.", smartCategory: .personal, labels: [],
+                isSeen: true, mailboxPath: "Sent", isDeleted: false, body: "Thursday works.",
+                to: [EmailAddress("alice@example.com")], cc: [EmailAddress("bob@example.com")]
+            ).withBcc([EmailAddress("carol@example.com")])
+        )
+
+        XCTAssertEqual(
+            runtime.makeComposerSendAgainContext(sourceMessageID: "msg_sent"),
+            ComposerSendAgainContext(
+                sourceMessageID: MessageID("msg_sent"), to: ["alice@example.com"], cc: ["bob@example.com"],
+                bcc: ["carol@example.com"], subject: "Re: Team plan", body: "Thursday works."
+            )
+        )
+        XCTAssertNil(runtime.makeComposerSendAgainContext(sourceMessageID: "msg_missing"))
+    }
+
+    /// Bcc is private to its sender: a message someone else sent never donates it to a draft.
+    @MainActor
+    func testSendAgainComposerContextDropsTheBccOfSomeoneElsesMessage() throws {
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-send-again-other")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
+        let runtime = try PlainpostAppRuntime(
+            configuration: PlainpostAppRuntimeConfiguration(
+                databaseURL: dbURL,
+                keychainService: "PlainpostRuntimeSendAgainTests.\(UUID().uuidString)"
+            ),
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        let me = Account(
+            id: AccountID("acc_me"), displayName: "Me", email: EmailAddress("me@example.com"),
+            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
+        )
+        try runtime.store.cacheAccounts([me])
+        try runtime.store.cacheMessage(
+            MessageSummary(
+                id: MessageID("msg_received"), threadID: ThreadID("thr_received"), from: EmailAddress("alice@example.com"),
+                subject: "Plan", preview: "Hi", smartCategory: .personal, labels: [],
+                isSeen: true, mailboxPath: "INBOX", isDeleted: false, body: "Hi",
+                to: [me.email], cc: []
+            ).withBcc([EmailAddress("secret@example.com")])
+        )
+
+        let context = try XCTUnwrap(runtime.makeComposerSendAgainContext(sourceMessageID: "msg_received"))
+        XCTAssertEqual(context.bcc, [])
+    }
+
+    /// Forward's macOS runtime window path: the context comes from the Direct
     /// message, and its stored attachment bytes are carried into the draft. A file the
     /// draft can't carry is reported as unavailable instead of being silently dropped.
     @MainActor
-    func testForwardComposerContextAndAttachmentsComeFromTheSelectedDirectMessage() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("runtime-forward-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+    func testForwardComposerContextAndAttachmentsComeFromTheDirectMessage() async throws {
+        let databaseURL = SQLiteTestFiles.databaseURL("runtime-forward")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let selected = PlainpostFixtures.personalAccount
         let seed = try SQLiteMailStore(path: databaseURL.path)
         try seed.migrate()
@@ -4590,7 +3405,7 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         )
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: databaseURL, selectedAccountID: selected.id,
+                databaseURL: databaseURL,
                 runtimeDependencies: InMemoryAppRuntimeDependencies(
                     credentials: InMemoryCredentialVault()
                 )
@@ -4628,9 +3443,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeGroupsLegacyPerUIDThreadIDsByNormalizedSubject() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-legacy-threading-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-legacy-threading")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
@@ -4666,9 +3480,8 @@ final class PlainpostAppRuntimeTests: XCTestCase {
 
     @MainActor
     func testRuntimeInboxReaderHasNoThreadWhenSelectionIsCleared() throws {
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-empty-reader-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-empty-reader")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let runtime = try PlainpostAppRuntime(
             configuration: runtimeConfiguration(
                 databaseURL: dbURL,
@@ -4695,210 +3508,46 @@ final class PlainpostAppRuntimeTests: XCTestCase {
         XCTAssertTrue(inbox.selectedThread.availableActions.isEmpty)
     }
 
+
+    /// The Mac's composer windows reply to your own sent message's recipients, not to you.
     @MainActor
-    func testRuntimeInboxActionsQueueAndProductionWorkerUsesStoredIMAPCredentials() async throws {
-        let imapPassword = "runtime-action-imap-secret"
-        let smtpPassword = "runtime-action-smtp-secret"
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: imapPassword,
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: smtpPassword)
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-action-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostRuntimeActionTests.\(UUID().uuidString)"
-        let isolation = RuntimeKeychainIsolation(
-            testCase: self,
-            databaseURL: dbURL,
-            keychainService: keychainService
-        )
-        let credentials = isolation.credentials
-
-        let setupRuntime = try makeRuntimeWithoutPackagedSideEffects(isolation.configuration)
-        let accountSetup = setupRuntime.makeAccountSetupViewModel()
-        accountSetup.displayName = "Personal"
-        accountSetup.email = "me@example.com"
-        accountSetup.imapHost = "127.0.0.1"
-        accountSetup.imapPort = "\(imap.port)"
-        accountSetup.smtpHost = "127.0.0.1"
-        accountSetup.smtpPort = "\(smtp.port)"
-        accountSetup.username = "me@example.com"
-        accountSetup.imapPassword = imapPassword
-        accountSetup.smtpPassword = smtpPassword
-        try await accountSetup.submit()
-
-        let runtime = try makeRuntimeWithoutPackagedSideEffects(
-            PlainpostAppRuntimeConfiguration(
-                databaseURL: dbURL, selectedAccountID: AccountID("acc_me_example_com"),
-                runtimeDependencies: isolation.runtimeDependencies
-            )
-        )
-        defer { Task { await runtime.shutdown() } }
-
-        let messageID = try XCTUnwrap(
-            runtime.store.messages.first(where: { message in
-                (try? runtime.store.membership(for: message.id).uid) == 1
-            })?.id
-        )
-        XCTAssertEqual(try runtime.store.membership(for: messageID).uid, 1)
-
-        let actions = runtime.makeInboxMailActionViewModel()
-        _ = await actions.perform(.markUnread, messageID: messageID.rawValue)
-
-        let queuedMailboxFlagJob = try XCTUnwrap(
-            runtime.store.jobs(limit: 10).first(where: { $0.kind == .mailboxFlag })
-        )
-        XCTAssertEqual(queuedMailboxFlagJob.state, .queued)
-        let worker = LocalOperationRuntime(
-            store: runtime.store,
-            credentials: credentials,
-            allowedJobKinds: PlainpostBackgroundAgentJobPolicy.allowedKinds
-        )
-        _ = try await worker.processNextJob()
-        let completedMailboxFlagJob = try runtime.store.job(id: queuedMailboxFlagJob.id)
-        XCTAssertEqual(
-            completedMailboxFlagJob.state,
-            .completed,
-            completedMailboxFlagJob.errorMessage ?? ""
-        )
-        let headerAfterMarkUnread = try await Self.remoteHeader(imap: imap, password: imapPassword)
-        XCTAssertFalse(headerAfterMarkUnread.contains("\\Seen"))
-        XCTAssertEqual(imap.loginAttempts.last, LocalIMAPLoginAttempt(username: "me@example.com", password: imapPassword))
-        XCTAssertEqual(runtime.store.messages.first(where: { $0.id == messageID })?.isSeen, false)
-
-        _ = await actions.perform(.archive, messageID: messageID.rawValue)
-
-        XCTAssertEqual(imap.archivedUIDs, [1])
-        XCTAssertEqual(imap.deletedUIDs, [1])
-        XCTAssertEqual(imap.expungeCount, 1)
-        XCTAssertEqual(runtime.store.messages.first(where: { $0.id == messageID })?.mailboxPath, "Archive")
-
-        let sqliteBytes = try Data(contentsOf: dbURL)
-        let sqliteText = String(decoding: sqliteBytes, as: UTF8.self)
-        XCTAssertFalse(sqliteText.contains(imapPassword))
-        XCTAssertFalse(sqliteText.contains(smtpPassword))
-    }
-
-    @MainActor
-    func testRuntimeComposerSendUsesStoredCredentialsWithoutCreatingAnApproval() async throws {
-        XCTAssertEqual(
-            PlainpostAppRuntime.guiMailOperationJobKinds,
-            [.inboxSync, .historicalSync, .approvedDelivery, .denySend]
-        )
-        let imapPassword = "runtime-approval-imap-secret"
-        let smtpPassword = "runtime-approval-smtp-secret"
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: imapPassword,
-            message: PlainpostFixtures.aliceMessage
-        )
-        let smtp = LocalSMTPServer(username: "me@example.com", password: smtpPassword)
-        try await imap.start()
-        try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
-        }
-
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-runtime-approval-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
-
-        let keychainService = "PlainpostRuntimeApprovalTests.\(UUID().uuidString)"
-        let isolation = RuntimeKeychainIsolation(
-            testCase: self,
-            databaseURL: dbURL,
-            keychainService: keychainService
-        )
-
-        let sendGate = ComposeSendDelayGate()
-        let setupRuntime = try makeRuntimeWithoutPackagedSideEffects(isolation.configuration)
-        let accountSetup = setupRuntime.makeAccountSetupViewModel()
-        accountSetup.displayName = "Personal"
-        accountSetup.email = "me@example.com"
-        accountSetup.imapHost = "127.0.0.1"
-        accountSetup.imapPort = "\(imap.port)"
-        accountSetup.smtpHost = "127.0.0.1"
-        accountSetup.smtpPort = "\(smtp.port)"
-        accountSetup.username = "me@example.com"
-        accountSetup.imapPassword = imapPassword
-        accountSetup.smtpPassword = smtpPassword
-        try await accountSetup.submit()
-
+    func testReplyContextsToYourOwnSentMessageAddressItsRecipients() throws {
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-runtime-own-reply")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
         let runtime = try PlainpostAppRuntime(
             configuration: PlainpostAppRuntimeConfiguration(
-                databaseURL: dbURL, selectedAccountID: AccountID("acc_me_example_com"),
-                runtimeDependencies: isolation.runtimeDependencies
+                databaseURL: dbURL,
+                keychainService: "PlainpostRuntimeOwnReplyTests.\(UUID().uuidString)"
             ),
-            notificationScheduler: NoopLocalNotificationScheduler(),
-            undoSendSleep: { _ in await sendGate.wait() }
+            notificationScheduler: NoopLocalNotificationScheduler()
+        )
+        let me = Account(
+            id: AccountID("acc_me"), displayName: "Me", email: EmailAddress("me@example.com"),
+            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
+        )
+        try runtime.store.cacheAccounts([me])
+        try runtime.store.cacheMessage(
+            MessageSummary(
+                id: MessageID("msg_own"), threadID: ThreadID("thr_own"), from: me.email,
+                subject: "Team plan", preview: "Hi", smartCategory: .personal, labels: [], isSeen: true,
+                mailboxPath: "Sent", isDeleted: false, body: "Hi",
+                to: [EmailAddress("alice@example.com"), me.email], cc: [EmailAddress("bob@example.com")]
+            )
         )
 
-        var composer: ComposerViewModel? = runtime.makeComposerViewModel()
-        weak let dismissedComposer = composer
-        composer?.to = "alice@example.com"
-        composer?.subject = "Runtime direct send"
-        composer?.bodyPlain = "Sent through stored runtime credentials."
-        let didSchedule = try await composer?.send() ?? false
-        XCTAssertTrue(didSchedule)
-
-        let scheduledMessages = await smtp.acceptedMessages()
-        XCTAssertEqual(scheduledMessages.count, 1)
-        await sendGate.waitUntilWaiting()
-        composer = nil
-        XCTAssertNil(dismissedComposer)
-
-        await sendGate.resume()
-        for _ in 0..<100 {
-            if await smtp.acceptedMessages().count == 2 { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-
-        let accepted = await smtp.acceptedMessages()
-        XCTAssertEqual(accepted.count, 2)
-        let sentMessage = try XCTUnwrap(accepted.last)
-        XCTAssertEqual(sentMessage.mailFrom, EmailAddress("me@example.com"))
-        XCTAssertEqual(sentMessage.recipients, [EmailAddress("alice@example.com")])
-        XCTAssertTrue(sentMessage.data.contains("Subject: Runtime direct send"))
-        XCTAssertTrue(sentMessage.data.contains("Sent through stored runtime credentials."))
-        XCTAssertTrue(sentMessage.data.contains("Content-Type: multipart/alternative"))
-        XCTAssertTrue(sentMessage.data.contains("Content-Type: text/plain; charset=utf-8"))
-        XCTAssertTrue(sentMessage.data.contains("Content-Type: text/html; charset=utf-8"))
-        XCTAssertFalse(sentMessage.data.contains("Bcc:"))
-        XCTAssertEqual(imap.appendedMessages.map(\.mailbox), ["Sent"])
-        XCTAssertEqual(imap.appendedMessages.first?.flags, ["\\Seen"])
-        XCTAssertTrue(imap.appendedMessages.first?.data.contains("Subject: Runtime direct send") == true)
-        XCTAssertTrue(runtime.store.approvalQueueRequests.isEmpty)
-        XCTAssertEqual(runtime.store.messages.first(where: { $0.mailboxPath == "Sent" })?.subject, "Runtime direct send")
-        XCTAssertTrue(runtime.store.auditEntries.contains { $0.action == "message.direct_send" })
-        let sqliteBytes = try Data(contentsOf: dbURL)
-        let sqliteText = String(decoding: sqliteBytes, as: UTF8.self)
-        XCTAssertFalse(sqliteText.contains(imapPassword))
-        XCTAssertFalse(sqliteText.contains(smtpPassword))
-        XCTAssertFalse(sqliteText.contains("wrong-inline-password"))
-    }
-
-    private static func remoteHeader(imap: LocalIMAPServer, password: String) async throws -> String {
-        let client = PlaintextIMAPClient(host: "127.0.0.1", port: imap.port)
-        try await client.login(username: "me@example.com", password: password)
-        _ = try await client.selectMailbox("INBOX")
-        return try await client.fetchHeader(uid: 1)
+        let reply = try XCTUnwrap(runtime.makeComposerReplyContext(sourceMessageID: "msg_own"))
+        XCTAssertEqual(reply.recipient, "alice@example.com")
+        XCTAssertEqual(reply.cc, [])
+        let replyAll = try XCTUnwrap(runtime.makeComposerReplyAllContext(sourceMessageID: "msg_own"))
+        XCTAssertEqual(replyAll.recipient, "alice@example.com")
+        XCTAssertEqual(replyAll.cc, ["bob@example.com"])
     }
 }
 
 private final class RuntimeComposerAuthority: PlainpostMailAuthority, SyncNodeStatusProviding, @unchecked Sendable {
     let accountID: AccountID? = AccountID("acc_node")
     let snapshots: any MailSnapshotServing
+    let snapshotService: RuntimeComposerSnapshotService
     let search: any MailSearchService = RuntimeComposerSearchService()
     let messages: any MailMessageServing
     private let mutationService = RuntimeComposerMutationService()
@@ -4907,8 +3556,9 @@ private final class RuntimeComposerAuthority: PlainpostMailAuthority, SyncNodeSt
     private let lock = NSLock()
     private var sender: EmailAddress?
 
-    init(messages: [MessageSummary] = []) {
-        snapshots = RuntimeComposerSnapshotService(messages: messages)
+    init(messages: [MessageSummary] = [], pageSize: Int? = nil, failsAfterPages: Int? = nil) {
+        snapshotService = RuntimeComposerSnapshotService(messages: messages, pageSize: pageSize, failsAfterPages: failsAfterPages)
+        snapshots = snapshotService
         self.messages = RuntimeComposerMessageService(messages: messages)
         mutations = mutationService
     }
@@ -4951,11 +3601,46 @@ private actor RuntimeComposerMutationService: MailMutationServing {
     func lastDraft() -> Draft? { draft }
 }
 
-private struct RuntimeComposerSnapshotService: MailSnapshotServing {
-    let messages: [MessageSummary]
+private final class RuntimeComposerSnapshotService: MailSnapshotServing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _messages: [MessageSummary]
+    private var _revision = "0"
+    private var _failsAfterPages: Int?
+    private var _calls = 0
+    /// Pages of this many (cursor: the next offset); nil serves everything in one page.
+    let pageSize: Int?
+
+    init(messages: [MessageSummary], pageSize: Int?, failsAfterPages: Int?) {
+        _messages = messages
+        self.pageSize = pageSize
+        _failsAfterPages = failsAfterPages
+    }
+
+    var calls: Int { lock.withLock { _calls } }
+
+    /// New mail arrives on the Node: newest first, with a new revision.
+    func receive(_ newest: [MessageSummary], revision: String) {
+        lock.withLock {
+            _messages = newest + _messages
+            _revision = revision
+        }
+    }
+
+    func stopFailing() { lock.withLock { _failsAfterPages = nil } }
 
     func snapshot(after: MailSearchCursor?, limit: Int) async throws -> MailSnapshotPage {
-        MailSnapshotPage(messages: messages, nextCursor: nil, revision: "0")
+        let (messages, revision, failsAfterPages) = lock.withLock { () -> ([MessageSummary], String, Int?) in
+            _calls += 1
+            return (_messages, _revision, _failsAfterPages)
+        }
+        guard let pageSize else { return MailSnapshotPage(messages: messages, nextCursor: nil, revision: revision) }
+        let offset = after.flatMap { Int($0.rawValue) } ?? 0
+        // Pages after this many throw, as a Node that stopped answering.
+        if let failsAfterPages, offset / pageSize >= failsAfterPages { throw PlainpostError.notFound("node offline") }
+        let end = min(offset + min(pageSize, limit), messages.count)
+        return MailSnapshotPage(messages: Array(messages[offset..<end]),
+                                nextCursor: end < messages.count ? MailSearchCursor(rawValue: String(end)) : nil,
+                                revision: revision)
     }
 }
 
@@ -4978,111 +3663,6 @@ private struct RuntimeComposerMessageService: MailMessageServing {
 
 private struct RuntimeComposerAttachmentService: MailAttachmentServing {
     func attachment(id: String) async throws -> MailAttachmentStream { throw PlainpostError.notFound("not used") }
-}
-
-private actor AppleBootstrapRecorder {
-    struct Call: Sendable {
-        let token: String
-        let nonce: Data
-    }
-
-    private(set) var calls: [Call] = []
-
-    func record(token: String, nonce: Data) {
-        calls.append(Call(token: token, nonce: nonce))
-    }
-
-    func waitForCount(_ expected: Int) async {
-        while calls.count < expected { await Task.yield() }
-    }
-
-}
-
-private enum AppleBootstrapTestError: Error {
-    case failed
-}
-
-private actor ControlledAppleBootstrapGate {
-    private(set) var callCount = 0
-    private var continuations: [Int: CheckedContinuation<AccountSessionState, Error>] = [:]
-    private var countWaiters: [(Int, CheckedContinuation<Void, Never>)] = []
-
-    func run() async throws -> AccountSessionState {
-        let index = callCount
-        callCount += 1
-        let ready = countWaiters.filter { callCount >= $0.0 }
-        countWaiters.removeAll { callCount >= $0.0 }
-        ready.forEach { $0.1.resume() }
-        return try await withCheckedThrowingContinuation { continuations[index] = $0 }
-    }
-
-    func waitForCount(_ expected: Int) async {
-        if callCount >= expected { return }
-        await withCheckedContinuation { countWaiters.append((expected, $0)) }
-    }
-
-    func resolve(_ index: Int, with result: Result<AccountSessionState, Error>) {
-        guard let continuation = continuations.removeValue(forKey: index) else { return }
-        continuation.resume(with: result)
-    }
-}
-
-private actor AccountApprovalRecorder {
-    private(set) var contexts: [AccountDeviceApprovalContext] = []
-    var count: Int { contexts.count }
-    func record(_ context: AccountDeviceApprovalContext) { contexts.append(context) }
-}
-
-private actor AccountApprovalLifecycleRecorder {
-    private(set) var cancelCount = 0
-    func cancel() { cancelCount += 1 }
-}
-
-private struct DenyingAccountAuthenticator: LocalApprovalAuthenticating {
-    func authenticate(reason: String) async throws { throw LocalApprovalAuthenticationError.denied }
-}
-
-private struct AllowingAccountAuthenticator: LocalApprovalAuthenticating {
-    func authenticate(reason: String) async throws {}
-}
-
-private actor NonCooperativeDelayedAccountAuthenticator: LocalApprovalAuthenticating {
-    private var started = false
-    private var continuation: CheckedContinuation<Void, Never>?
-    func authenticate(reason _: String) async throws {
-        started = true
-        await withCheckedContinuation { continuation = $0 }
-    }
-    func waitUntilStarted() async { while !started { await Task.yield() } }
-    func succeed() { continuation?.resume(); continuation = nil }
-}
-
-private actor DelayedAccountStateGate {
-    let state: AccountSessionState
-    private var started = false
-    private var startWaiters: [CheckedContinuation<Void, Never>] = []
-    private var continuation: CheckedContinuation<Void, Never>?
-
-    init(state: AccountSessionState) { self.state = state }
-
-    func run() async -> AccountSessionState {
-        started = true
-        let waiters = startWaiters
-        startWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-        await withCheckedContinuation { continuation = $0 }
-        return state
-    }
-
-    func waitUntilStarted() async {
-        if started { return }
-        await withCheckedContinuation { startWaiters.append($0) }
-    }
-
-    func release() {
-        continuation?.resume()
-        continuation = nil
-    }
 }
 
 private actor RuntimeAccountDeletionServiceClient: PlainpostServiceClientProtocol {
@@ -5779,86 +4359,9 @@ private actor RuntimeSignalRetryGate {
     }
 }
 
-private actor NonCooperativeAppleBootstrapGate {
-    private(set) var callCount = 0
-    private var started = false
-    private var startWaiters: [CheckedContinuation<Void, Never>] = []
-    private var finishContinuation: CheckedContinuation<Void, Never>?
-
-    func run() async {
-        callCount += 1
-        started = true
-        let waiters = startWaiters
-        startWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { finishContinuation = $0 }
-        } onCancel: {}
-    }
-
-    func waitUntilStarted() async {
-        if started { return }
-        await withCheckedContinuation { startWaiters.append($0) }
-    }
-
-    func finish() {
-        finishContinuation?.resume()
-        finishContinuation = nil
-    }
-}
-
-private actor CleanupRegistrationRecorder {
-    private(set) var count = 0
-    private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
-
-    func record() {
-        count += 1
-        let ready = waiters.filter { count >= $0.0 }
-        waiters.removeAll { count >= $0.0 }
-        ready.forEach { $0.1.resume() }
-    }
-
-    func waitForCount(_ expected: Int) async {
-        if count >= expected { return }
-        await withCheckedContinuation { waiters.append((expected, $0)) }
-    }
-
-    func currentCount() -> Int { count }
-}
-
-@MainActor
-private final class AccountFlowLifecycleRecorder {
-    private(set) var starts = 0
-    private(set) var refreshes = 0
-    private(set) var begins = 0
-    private(set) var cancels = 0
-
-    func start() { starts += 1 }
-    func refresh() { refreshes += 1 }
-    func begin() { begins += 1 }
-    func cancel() { cancels += 1 }
-}
-
 extension PlainpostAppRuntimeTests {
-    @MainActor
-    func testAccountSessionExposesImportedServerSetupBeforeSignInAndFencesItWhenActive() async throws {
-        let profileStore = SessionBootstrapProfileStore()
-        let importModel = SyncNodeBootstrapImportViewModel(store: profileStore)
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .active },
-            syncNodeBootstrapImportModel: importModel
-        )
 
-        XCTAssertTrue(model.showsSyncNodeBootstrapImport)
-        XCTAssertTrue(model.syncNodeBootstrapImportModel === importModel)
-
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where model.presentation != .active { await Task.yield() }
-        XCTAssertEqual(model.presentation, .active)
-        XCTAssertFalse(model.showsSyncNodeBootstrapImport)
-    }
-
-    func testSignedApplicationRoutesOpenURLAndPackagerRegistersPlainpostServerDocument() throws {
+    func testSignedApplicationRoutesJoinLinksAndPackagerRegistersPlainpostServerDocument() throws {
         let repository = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -5868,7 +4371,7 @@ extension PlainpostAppRuntimeTests {
             encoding: .utf8
         )
         XCTAssertTrue(application.contains(".onOpenURL"))
-        XCTAssertTrue(application.contains("accountLaunchModel.accountModel?.importSyncNodeBootstrapProfile"))
+        XCTAssertTrue(application.contains("deviceAccount.nodeAccountPage?.openJoinLink(url)"), "a shared join link opens Join with a Code")
 
         let packageScript = try String(
             contentsOf: repository.appendingPathComponent("Scripts/package-app-bundle.sh"),
@@ -5882,26 +4385,6 @@ extension PlainpostAppRuntimeTests {
             "public.json",
         ] {
             XCTAssertTrue(packageScript.contains(required), "missing \(required)")
-        }
-    }
-}
-
-private final class SessionBootstrapProfileStore: SyncNodeBootstrapProfileStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var profile: SyncNodeBootstrapProfile?
-
-    func load() throws -> SyncNodeBootstrapProfile? {
-        lock.withLock { profile }
-    }
-
-    func importProfile(_ profile: SyncNodeBootstrapProfile) throws {
-        lock.withLock { self.profile = profile }
-    }
-
-    func retire(expectedCapabilityID: Data) throws {
-        lock.withLock {
-            guard profile?.capabilityID == expectedCapabilityID else { return }
-            profile = nil
         }
     }
 }

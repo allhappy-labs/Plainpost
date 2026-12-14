@@ -1,0 +1,337 @@
+{
+  "kind": "autoconfig-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Autoconfig file parsing (MailAutoconfigXML.parse ↔ autoconfig.ParseConfig): the supported IMAP × SMTP pairs of a clientConfig 1.1 file. Readers: Tests/PlainpostAccountsTests/AutoconfigVectorTests.swift, Services/PlainpostGo/core/provider/autoconfig/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "gmx-like-pairs",
+      "doc": "ISPDB-style file with POP, plain and supported servers: only the supported IMAP × SMTP pairs, in file order, named by displayShortName.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+      },
+      "expect": {
+        "pairs": [
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.gmx.example",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "mail.gmx.example",
+                "port": 465,
+                "security": "ssl"
+              },
+              "username": "emailAddress"
+            },
+            "providerName": "GMX"
+          },
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.gmx.example",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "mail.gmx.example",
+                "port": 587,
+                "security": "startTLS"
+              },
+              "username": "emailAddress"
+            },
+            "providerName": "GMX"
+          }
+        ]
+      }
+    },
+    {
+      "id": "plain-only-yields-nothing",
+      "doc": "Plain sockets and unsupported ports (1993, 2525) offer nothing.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"plain.example\">\n    <domain>plain.example</domain>\n    <displayName>Plain Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>imap.plain.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.plain.example</hostname>\n      <port>1993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>smtp.plain.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>smtp.plain.example</hostname>\n      <port>2525</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "starttls-emaildomain-filled",
+      "doc": "STARTTLS on 143/587, %EMAILDOMAIN% hosts filled from the domain, %EMAILLOCALPART% usernames; displayName when there is no short name.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"tls.example\">\n    <domain>tls.example</domain>\n    <displayName>STARTTLS Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>143</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n",
+        "domain": "tls.example"
+      },
+      "expect": {
+        "pairs": [
+          {
+            "settings": {
+              "imap": {
+                "host": "mail.tls.example",
+                "port": 143,
+                "security": "startTLS"
+              },
+              "smtp": {
+                "host": "mail.tls.example",
+                "port": 587,
+                "security": "startTLS"
+              },
+              "username": "localPart"
+            },
+            "providerName": "STARTTLS Mail"
+          }
+        ]
+      }
+    },
+    {
+      "id": "emaildomain-without-domain-skipped",
+      "doc": "Without a domain a %EMAILDOMAIN% host can't be filled in, so its servers are skipped.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"tls.example\">\n    <domain>tls.example</domain>\n    <displayName>STARTTLS Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>143</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "malformed-yields-nothing",
+      "doc": "A file that isn't well-formed XML yields nothing.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"broken.example\">\n    <incomingServer type=\"imap\">\n      <hostname>imap.broken.example</hostname>\n      <port>993</port>\n      <socketType>SSL\n    </incomingServer>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "empty-document-yields-nothing",
+      "doc": "An empty body isn't an autoconfig file.",
+      "input": {
+        "xml": ""
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "unknown-username-nonimap-oauth-skipped",
+      "doc": "An unknown username placeholder, a POP3 server and an OAuth2-only server are all skipped.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>imap.x.example</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%@legacy</username></incomingServer><incomingServer type=\"pop3\"><hostname>pop.x.example</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><incomingServer type=\"imap\"><hostname>imap2.x.example</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username><authentication>OAuth2</authentication></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "multiple-servers-cross-product",
+      "doc": "Two IMAP and two SMTP servers give every pair, IMAP-major; an SMTP server without a username inherits the IMAP one; whitespace and case around values are ignored.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><displayName>Two Servers</displayName><incomingServer type=\"IMAP\"><hostname> IMAP.One.Example </hostname><port> 993 </port><socketType> ssl </socketType><username> %EMAILADDRESS% </username><authentication> Password-Cleartext </authentication></incomingServer><incomingServer type=\"imap\"><hostname>imap.two.example</hostname><port>143</port><socketType>STARTTLS</socketType><username>%EMAILADDRESS%</username><authentication>OAuth2</authentication><authentication>plain</authentication></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.one.example</hostname><port>465</port><socketType>SSL</socketType></outgoingServer><outgoingServer type=\"smtp\"><hostname>smtp.two.example</hostname><port>587</port><socketType>STARTTLS</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": [
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.one.example",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "smtp.one.example",
+                "port": 465,
+                "security": "ssl"
+              },
+              "username": "emailAddress"
+            },
+            "providerName": "Two Servers"
+          },
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.one.example",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "smtp.two.example",
+                "port": 587,
+                "security": "startTLS"
+              },
+              "username": "emailAddress"
+            },
+            "providerName": "Two Servers"
+          },
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.two.example",
+                "port": 143,
+                "security": "startTLS"
+              },
+              "smtp": {
+                "host": "smtp.one.example",
+                "port": 465,
+                "security": "ssl"
+              },
+              "username": "emailAddress"
+            },
+            "providerName": "Two Servers"
+          },
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.two.example",
+                "port": 143,
+                "security": "startTLS"
+              },
+              "smtp": {
+                "host": "smtp.two.example",
+                "port": 587,
+                "security": "startTLS"
+              },
+              "username": "emailAddress"
+            },
+            "providerName": "Two Servers"
+          }
+        ]
+      }
+    },
+    {
+      "id": "smtp-username-must-match",
+      "doc": "An SMTP server whose username differs from the IMAP server's isn't paired with it.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>imap.x.example</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILLOCALPART%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer><outgoingServer type=\"smtp\"><hostname>smtp2.x.example</hostname><port>587</port><socketType>STARTTLS</socketType><username>%EMAILLOCALPART%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": [
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.x.example",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "smtp2.x.example",
+                "port": 587,
+                "security": "startTLS"
+              },
+              "username": "localPart"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "imap-without-username-skipped",
+      "doc": "An IMAP server must say how to sign in.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>imap.x.example</hostname><port>993</port><socketType>SSL</socketType></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "socket-security-must-match-port",
+      "doc": "SSL on 143 or STARTTLS on 993/465 isn't a supported pairing.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>imap.x.example</hostname><port>143</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><incomingServer type=\"imap\"><hostname>imap2.x.example</hostname><port>993</port><socketType>STARTTLS</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>STARTTLS</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "discovered-host-refused-127-evil-com",
+      "doc": "A discovered IMAP host 127.evil.com (loopback, IP literal or loopback look-alike) is refused.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>127.evil.com</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "discovered-host-refused-127-0-0-1",
+      "doc": "A discovered IMAP host 127.0.0.1 (loopback, IP literal or loopback look-alike) is refused.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>127.0.0.1</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "discovered-host-refused-localhost",
+      "doc": "A discovered IMAP host localhost (loopback, IP literal or loopback look-alike) is refused.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>localhost</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "discovered-host-refused-mail-localhost",
+      "doc": "A discovered IMAP host mail.localhost (loopback, IP literal or loopback look-alike) is refused.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>mail.localhost</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "discovered-host-refused-10-0-0-1",
+      "doc": "A discovered IMAP host 10.0.0.1 (loopback, IP literal or loopback look-alike) is refused.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>10.0.0.1</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "discovered-host-refused-192-168-1-10",
+      "doc": "A discovered IMAP host 192.168.1.10 (loopback, IP literal or loopback look-alike) is refused.",
+      "input": {
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\"><emailProvider id=\"x.example\"><incomingServer type=\"imap\"><hostname>192.168.1.10</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></outgoingServer></emailProvider></clientConfig>\n"
+      },
+      "expect": {
+        "pairs": []
+      }
+    },
+    {
+      "id": "first-display-names-win",
+      "doc": "The first non-empty displayName and displayShortName under emailProvider are used; a displayName elsewhere is ignored.",
+      "input": {
+        "xml": "<?xml version=\"1.0\"?><clientConfig version=\"1.1\"><emailProvider id=\"x\"><displayName> </displayName><displayName>First</displayName><displayName>Second</displayName><incomingServer type=\"imap\"><displayShortName>Nested</displayShortName><hostname>imap.x.example</hostname><port>993</port><socketType>SSL</socketType><username>%EMAILADDRESS%</username></incomingServer><outgoingServer type=\"smtp\"><hostname>smtp.x.example</hostname><port>465</port><socketType>SSL</socketType></outgoingServer></emailProvider></clientConfig>"
+      },
+      "expect": {
+        "pairs": [
+          {
+            "settings": {
+              "imap": {
+                "host": "imap.x.example",
+                "port": 993,
+                "security": "ssl"
+              },
+              "smtp": {
+                "host": "smtp.x.example",
+                "port": 465,
+                "security": "ssl"
+              },
+              "username": "emailAddress"
+            },
+            "providerName": "First"
+          }
+        ]
+      }
+    }
+  ]
+}

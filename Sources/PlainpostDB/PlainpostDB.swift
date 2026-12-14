@@ -1,6 +1,9 @@
 import Foundation
 import PlainpostCore
 
+// The in-memory store is a preview and test double (stage 0's seed, token-matching search), on no production path
+// since P5-cli: Debug only, so release binaries link none of it (P5-f).
+#if DEBUG
 public final class InMemoryMailStore: AccountRepository, MailboxRepository, MessageRepository, MailboxMembershipRepository, ThreadRepository, DraftRepository, SendRequestRepository, AuditRepository, MessageMetadataRepository {
     public private(set) var accounts: [Account]
     public private(set) var mailboxes: [Mailbox]
@@ -423,7 +426,7 @@ extension InMemoryMailStore: SentMailRecordingStore {
     public func recordSentMessage(draft: Draft, requestID: SendRequestID, actor: Actor) -> MessageSummary {
         recordSentMessage(
             draft: draft,
-            messageID: MessageID("msg_sent_\(requestID.rawValue)"),
+            messageID: SQLiteMailStore.sentCopyID(draft), // as the SQLite store's (message-identity-v1)
             actor: actor,
             auditAction: "message.sent_copy"
         )
@@ -465,7 +468,7 @@ extension InMemoryMailStore: SentMailRecordingStore {
             subject: draft.subject,
             preview: draft.bodyPlain,
             smartCategory: .personal,
-            labels: ["Sent"],
+            labels: [],
             isSeen: true,
             mailboxPath: sentMailbox,
             isDeleted: false,
@@ -502,7 +505,7 @@ extension InMemoryMailStore: SendWarningRecordingStore {
     }
 }
 
-extension InMemoryMailStore: MailCache {
+extension InMemoryMailStore {
     public func cacheMailboxes(_ mailboxes: [Mailbox]) {
         self.mailboxes = mailboxes
     }
@@ -597,7 +600,7 @@ extension InMemoryMailStore: MailKnowledgeRepository {
             guard query.filter.matches(message) else { return nil }
             if let allowed, !allowed.contains(message.id) { return nil }
             if query.scope == .activeConversation,
-               MailThreading.conversationKey(for: message) != query.activeConversationKey {
+               MailThreading.listGroupKey(for: message) != query.activeConversationKey {
                 return nil
             }
             let text = "\(message.from.rawValue) \(message.subject) \(message.body)".lowercased()
@@ -618,11 +621,12 @@ extension InMemoryMailStore: MailKnowledgeRepository {
     }
 
     public func filteredMailMessages(
-        _ filter: MailKnowledgeFilter, accountID: AccountID?, limit: Int
+        _ filter: MailKnowledgeFilter, accountID: AccountID?, limit: Int, bodies: Bool
     ) throws -> MailFilterResult {
         let matching = try filteredMailMatches(filter, accountID: accountID)
             .sorted { ($0.sentAt ?? .distantPast, $0.id.rawValue) > ($1.sentAt ?? .distantPast, $1.id.rawValue) }
-        return MailFilterResult(totalCount: matching.count, messages: Array(matching.prefix(max(0, limit))))
+        let page = matching.prefix(max(0, limit)).map { bodies ? $0 : $0.withoutBodies() }
+        return MailFilterResult(totalCount: matching.count, messages: page)
     }
 
     public func filteredMailCategoryCounts(
@@ -635,7 +639,7 @@ extension InMemoryMailStore: MailKnowledgeRepository {
     public func conversationMessages(conversationKey: String, accountID: AccountID?) throws -> [MessageSummary] {
         let allowed = try accountID.map { try accountMessageIDs(accountID: $0) }
         return messages.filter { message in
-            !message.isDeleted && MailThreading.conversationKey(for: message) == conversationKey
+            !message.isDeleted && MailThreading.listGroupKey(for: message) == conversationKey
                 && (allowed?.contains(message.id) ?? true)
         }
     }
@@ -707,3 +711,4 @@ private enum Stage0Seed {
         smartCategory: .personal
     )
 }
+#endif

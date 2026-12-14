@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import XCTest
+import PlainpostCoreBridge
 @testable import PlainpostCore
 @testable import PlainpostTestSupport
 
@@ -8,23 +9,46 @@ import XCTest
 /// ownership lives in ProviderFixtureSemanticHarness, which drives named
 /// client/sync operations rather than selecting a raw command from a fixture.
 enum ProviderFixtureTransportHarness {
-    static func replaySMTP(script: [[String: Any]]) async throws -> [String: Any] {
-        try validate(script)
+    /// Replays one SMTP transcript against the apps' SMTP client (`CoreSMTPClient`) through the real core: STARTTLS
+    /// (the `cases`, and `submitCases` asking for `startTLS`) or implicit TLS, trusting the server's certificate as a
+    /// test anchor, or the loopback plaintext of Proton Mail Bridge (`onThisMac`), with a password or an XOAUTH2 token.
+    static func replaySMTP(
+        script: [[String: Any]],
+        security: String = "startTLS",
+        mechanism: String = "plain",
+        credential: String = "synthetic-v1"
+    ) async throws -> [String: Any] {
+        let smtpSecurity: ProviderSMTPSecurity
+        switch security {
+        case "startTLS": smtpSecurity = .startTLS
+        case "implicitTLS": smtpSecurity = .implicitTLS
+        case "onThisMac": smtpSecurity = .onThisMac
+        default: throw FixtureHarnessError.invalid
+        }
+        try validate(script, implicitTLS: smtpSecurity == .implicitTLS)
         let message = try scriptedMessage(script)
-        let server = try ScriptedTranscriptServer(script: script, mode: .smtpStartTLS)
+        let secret = try submitCaseSecret(credential)
+        // The peer checks the auth line against the case's secret (`expectedSecret`, for the peer only).
+        let peerScript = script.map { step -> [String: Any] in
+            guard step["kind"] as? String == "auth" else { return step }
+            return step.merging(["expectedSecret": secret]) { $1 }
+        }
+        let server = try ScriptedTranscriptServer(script: peerScript, mode: .smtpStartTLS)
         try server.start()
         defer { server.stop() }
 
-        let client = StartTLSSMTPClient(
-            host: "127.0.0.1",
-            port: server.port,
-            certificateValidation: .disabledForLocalTesting
-        )
+        let client = fixtureSMTPClient(port: server.port, security: smtpSecurity, anchor: server.certificateDER)
+        let authentication: MailAuthentication
+        switch mechanism {
+        case "plain": authentication = .password(secret)
+        case "xoauth2": authentication = .xoauth2(accessToken: secret)
+        default: throw FixtureHarnessError.invalid
+        }
         var result = "applied"
         do {
             try await client.send(
                 username: "synthetic-user",
-                password: "synthetic-secret",
+                authentication: authentication,
                 from: EmailAddress(message.from),
                 to: message.recipients.map { EmailAddress($0) },
                 data: String(decoding: message.bytes, as: UTF8.self)
@@ -58,6 +82,22 @@ enum ProviderFixtureTransportHarness {
         }
         return actual
     }
+
+    /// The secret a submit case's `request.credential` names (smtp-transcripts.schema.json): `synthetic-v1` is
+    /// `synthetic-secret`, `long-token-v1` a 2,560-byte JWT-shaped token (a Microsoft one's size),
+    /// `angle-password-v1` the password `ab<cd>12`.
+    static func submitCaseSecret(_ credential: String) throws -> String {
+        switch credential {
+        case "synthetic-v1": "synthetic-secret"
+        case "long-token-v1": syntheticLongToken
+        case "angle-password-v1": "ab<cd>12"
+        default: throw FixtureHarnessError.invalid
+        }
+    }
+
+    /// `long-token-v1`: `eyJ0eXAiOiJKV1QifQ`, a dot, 100 times `c3ludGhldGljLXRva2Vu`, a dot, 45 times `c2lnbmF0dXJl`.
+    static let syntheticLongToken = "eyJ0eXAiOiJKV1QifQ." + String(repeating: "c3ludGhldGljLXRva2Vu", count: 100) + "."
+        + String(repeating: "c2lnbmF0dXJl", count: 45)
 
     private static func scriptedMessage(_ script: [[String: Any]]) throws -> (from: String, recipients: [String], bytes: Data) {
         guard let message = script.first(where: { $0["kind"] as? String == "message" }),
@@ -112,10 +152,22 @@ enum ProviderFixtureTransportHarness {
         return bytes
     }
 
-    private static func validate(_ script: [[String: Any]]) throws {
+    /// The apps' SMTP client to a fixture on 127.0.0.1, through the process's core. A TLS fixture is trusted by its own
+    /// certificate only; `onThisMac` is plaintext, as a loopback host always is.
+    static func fixtureSMTPClient(port: Int, security: ProviderSMTPSecurity, anchor: Data) -> CoreSMTPClient {
+        PlainpostCoreRuntime.startForTesting()
+        return CoreSMTPClient(
+            host: "127.0.0.1", port: port, transport: ProviderTransportRuntime.installed,
+            security: security, trustAnchorsDER: security == .onThisMac ? [] : [anchor]
+        )
+    }
+
+    /// A transcript opens with the server's greeting, or for implicit TLS with the handshake and then the greeting.
+    private static func validate(_ script: [[String: Any]], implicitTLS: Bool = false) throws {
+        let opening = implicitTLS && script.first?["kind"] as? String == "tls" ? Array(script.dropFirst()) : script
         guard script.count >= 4,
-              script.first?["kind"] as? String == "wire",
-              script.first?["direction"] as? String == "server",
+              opening.first?["kind"] as? String == "wire",
+              opening.first?["direction"] as? String == "server",
               !script.contains(where: { ["state", "semantic"].contains($0["kind"] as? String ?? "") })
         else { throw FixtureHarnessError.invalid }
         for step in script where step["kind"] as? String == "wire" { _ = try decodedWire(step) }
@@ -157,10 +209,10 @@ enum ProviderFixtureSMTPSemanticHarness {
     }
 
     private static func run(_ operation: ProviderFixtureSMTPSemanticOperation) async throws -> Output {
-        // Swift currently exposes a password StartTLS transport only.  The
-        // fixed Gmail OAuth and iCloud Sent policy surfaces therefore remain
-        // explicit typed contract boundaries; adding a name-only public API
-        // merely for a fixture would be misleading.
+        // The semantic operations replay a password STARTTLS transport only.
+        // The fixed Gmail OAuth and iCloud Sent policy surfaces therefore
+        // remain explicit typed contract boundaries; adding a name-only public
+        // API merely for a fixture would be misleading.
         if operation.provider == "gmail" {
             return try gmailOAuthBoundary(operation)
         }
@@ -185,10 +237,8 @@ enum ProviderFixtureSMTPSemanticHarness {
         let server = try ScriptedTranscriptServer(semanticSMTP: operation)
         try server.start()
         defer { server.stop() }
-        let client = StartTLSSMTPClient(
-            host: "127.0.0.1",
-            port: server.port,
-            certificateValidation: .disabledForLocalTesting
+        let client = ProviderFixtureTransportHarness.fixtureSMTPClient(
+            port: server.port, security: .startTLS, anchor: server.certificateDER
         )
         let result: TransportResult
         do {
@@ -271,9 +321,10 @@ enum ProviderFixtureSMTPSemanticHarness {
     }
 
     private static func cancellationBoundary(_ operation: ProviderFixtureSMTPSemanticOperation) throws -> Output {
-        // StartTLSSMTPClient has no cancellation/context parameter.  This is a
-        // typed test-only boundary, not a claim that Swift exposes Go's
-        // delivery-phase cancellation API.
+        // The semantic SMTP peer has no cancellation scenario, so this is a
+        // typed test-only boundary, not a replay of Go's delivery-phase
+        // cancellation (the core's cancellation is covered in Go and by
+        // ProviderBridgeTests).
         switch (operation.input.scenario, operation.input.cancellation) {
         case ("cancel_before_data", "before_data"):
             return .error(.init(tag: "unavailable", retry: "safe", cause: "context_canceled"))
@@ -284,965 +335,6 @@ enum ProviderFixtureSMTPSemanticHarness {
         }
     }
 
-}
-
-enum ProviderFixtureSemanticHarness {
-    typealias Output = ProviderFixtureSemanticOperation.Result
-
-    static func run(
-        operations: [ProviderFixtureSemanticOperation],
-        fixtureIDs: Set<String>
-    ) async throws {
-        guard Set(operations.map(\.id)) == fixtureIDs,
-              operations.count == fixtureIDs.count
-        else { throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid }
-        for operation in operations {
-            do {
-                try await assertOperation(operation)
-            } catch {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript(
-                    "semantic operation \(operation.id) failed: \(error)"
-                )
-            }
-        }
-    }
-
-    static func assertOperation(_ operation: ProviderFixtureSemanticOperation) async throws {
-        let actual = try await run(operation)
-        guard actual == operation.expected.result else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript(
-                "semantic \(operation.id) = \(actual), want \(operation.expected.result)"
-            )
-        }
-    }
-
-    static func run(_ operation: ProviderFixtureSemanticOperation) async throws -> Output {
-        let peer = operation.input.common.peer
-        if peer.catalogBehavior == "oversized",
-           peer.metadataBehavior == "oversized_gmail_labels_literal" {
-            return try await runCombinedOversizedBoundaries(operation)
-        }
-        switch operation.input {
-        case .discover where peer.security != "verified":
-            return try await runTLSOperation(operation)
-        case .synchronizeBaseline where peer.disconnect == "metadata",
-             .synchronizeIncremental where peer.disconnect == "metadata",
-             .synchronizeReconcile where peer.disconnect == "metadata":
-            return try await runConnectionLossOperation(operation)
-        case let .append(_, mailbox: _, destination: _, flags: _, messageID: _, appendPurpose: purpose, appendAttempts: _)
-            where operation.provider == "gmail" && purpose == "sent_copy":
-            return try runGmailSentPolicyBoundary(operation)
-        case .discover where operation.provider == "gmail" && peer.oauthBehavior == "refresh_before_connect":
-            return try await runOAuthTransportBoundary(operation)
-        default:
-            return try await runLocalOperation(operation)
-        }
-    }
-
-    private static func runLocalOperation(_ operation: ProviderFixtureSemanticOperation) async throws -> Output {
-        let server = LocalIMAPServer(
-            username: "semantic-user",
-            password: "semantic-secret",
-            message: fixtureMessage,
-            peer: try localPeerResponse(operation)
-        )
-        try await server.start()
-        defer { server.stop() }
-
-        let client = PlaintextIMAPClient(host: "127.0.0.1", port: server.port)
-        let credentials = semanticCredentials
-        switch operation.input {
-        case .discover:
-            try await client.authenticate(username: credentials.username, authentication: credentials.authentication)
-            let mailboxes = try await client.listMailboxes()
-            return try await observedCatalog(client: client, mailboxes: mailboxes)
-        case let .synchronizeBaseline(_, mailbox: mailbox, pageSize: pageSize):
-            return try await runSynchronize(
-                operation,
-                client: client,
-                server: server,
-                mailbox: mailbox,
-                pageSize: pageSize,
-                cursor: nil
-            )
-        case let .synchronizeIncremental(_, mailbox: mailbox, pageSize: pageSize, cursor: cursor):
-            return try await runSynchronize(
-                operation,
-                client: client,
-                server: server,
-                mailbox: mailbox,
-                pageSize: pageSize,
-                cursor: cursor
-            )
-        case let .synchronizeReconcile(_, mailbox: mailbox, pageSize: pageSize, cursor: cursor, knownRawIDs: _):
-            return try await runSynchronize(
-                operation,
-                client: client,
-                server: server,
-                mailbox: mailbox,
-                pageSize: pageSize,
-                cursor: cursor
-            )
-        case let .fetchPart(_, mailbox: _, rawID: _, path: path, pageSize: pageSize):
-            let cache = SemanticMailCache()
-            _ = try await IMAPSyncService(client: client, cache: cache).syncInbox(
-                credentials: credentials,
-                options: IMAPSyncOptions(recentMessageLimit: pageSize, batchSize: pageSize)
-            )
-            let uids = try await client.allMessageUIDs()
-            guard let observedUID = uids.first, uids.count == 1 else {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("lazy part fetch did not observe one message UID")
-            }
-            let bytes = try await client.fetchBodyData(uid: observedUID)
-            return .part(try observedPart(cache: cache, uid: observedUID, bytes: bytes, path: path))
-        case let .wait(_, mailbox: mailbox, maximumWaitMilliseconds: maximumWaitMilliseconds):
-            try await client.authenticate(username: credentials.username, authentication: credentials.authentication)
-            _ = try await client.selectMailbox(mailbox)
-            let outcome = try await client.idle(maxDuration: Double(maximumWaitMilliseconds) / 1_000)
-            let signal: String
-            switch outcome {
-            case .mailboxChanged: signal = "changed"
-            case .unsupported, .renewalDue, .serverClosing: signal = "poll_due"
-            }
-            guard let observedMailbox = server.selectedMailboxes.last else {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("IDLE did not select a mailbox")
-            }
-            return .wait(.init(
-                mailbox: .init(id: observedMailbox, epoch: 1),
-                kind: signal == "changed" ? "provider_change" : "poll_due"
-            ))
-        case let .setFlags(_, mailbox: mailbox, rawID: rawID, addFlags: addFlagNames, removeFlags: removeFlagNames, expectedModSequence: expectedModSequence):
-            let uid = try uid(rawID)
-            let addFlags = try imapFlags(addFlagNames)
-            let removeFlags = try imapFlags(removeFlagNames)
-            try await client.authenticate(username: credentials.username, authentication: credentials.authentication)
-            _ = try await client.selectMailbox(mailbox)
-            try await client.setFlags(
-                uid: uid,
-                add: addFlags,
-                remove: removeFlags,
-                expectedModSequence: expectedModSequence
-            )
-            guard let states = try await client.messageStates(),
-                  let observed = states.first(where: { $0.uid == uid })?.flags,
-                  Set(addFlags).isSubset(of: observed),
-                  Set(removeFlags).isDisjoint(with: observed),
-                  expectedModSequence == nil || server.storeCommands.contains(where: {
-                      $0.contains("UNCHANGEDSINCE \(expectedModSequence!)")
-                  })
-            else {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("flag mutation did not produce the observed state")
-            }
-            return appliedOutcome()
-        case let .setLabels(_, mailbox: mailbox, rawID: rawID, addLabels: addLabels, removeLabels: removeLabels):
-            let uid = try uid(rawID)
-            try await client.authenticate(username: credentials.username, authentication: credentials.authentication)
-            _ = try await client.selectMailbox(mailbox)
-            try await client.setLabels(
-                uid: uid,
-                add: addLabels.map(\.id),
-                remove: removeLabels.map(\.id)
-            )
-            let observed = server.observedLabels
-            guard Set(addLabels.map(\.id)).isSubset(of: observed),
-                  Set(removeLabels.map(\.id)).isDisjoint(with: observed),
-                  !server.storeCommands.isEmpty
-            else {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("label mutation did not produce the observed peer state")
-            }
-            return appliedOutcome()
-        case let .move(_, mailbox: mailbox, rawID: rawID, destination: destination):
-            let uid = try uid(rawID)
-            try await client.authenticate(username: credentials.username, authentication: credentials.authentication)
-            _ = try await client.selectMailbox(mailbox)
-            let capabilities = try await client.capabilities()
-            guard capabilities.contains("MOVE")
-                    || (capabilities.contains("UIDPLUS") && capabilities.contains("UIDEXPUNGE"))
-            else {
-                guard server.copyAttempts.isEmpty, server.deletedUIDs.isEmpty else {
-                    throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript(
-                        "unsupported move mutated the peer before capability rejection"
-                    )
-                }
-                return .mutation(.init(outcomes: [.init(
-                    state: "rejected",
-                    code: "unsupported",
-                    providerReference: "",
-                    sentCopy: "not_applicable",
-                    destinationRawID: ""
-                )]))
-            }
-            try await client.archive(
-                uid: uid,
-                archiveMailbox: try await observedDestination(provider: operation.provider, client: client, destination: destination)
-            )
-            guard server.archivedUIDs == [uid], server.deletedUIDs.contains(uid), server.broadExpungeCount == 0 else {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("move did not retain exact UID EXPUNGE semantics")
-            }
-            return appliedOutcome()
-        case let .delete(_, mailbox: mailbox, rawID: rawID):
-            let uid = try uid(rawID)
-            try await client.authenticate(username: credentials.username, authentication: credentials.authentication)
-            _ = try await client.selectMailbox(mailbox)
-            try await client.delete(uid: uid)
-            guard server.deletedUIDs == [uid], server.broadExpungeCount == 0 else {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("delete used a broad expunge")
-            }
-            return appliedOutcome()
-        case let .append(_, mailbox: _, destination: destination, flags: flagNames, messageID: messageID, appendPurpose: _, appendAttempts: appendAttempts):
-            let flags = try imapFlags(flagNames)
-            let message = appendMessageData(messageID)
-            try await client.authenticate(username: credentials.username, authentication: credentials.authentication)
-            let selectedDestination = try await observedDestination(provider: operation.provider, client: client, destination: destination)
-            var outcomes: [ProviderFixtureSemanticOperation.Outcome] = []
-            for _ in 0 ..< appendAttempts {
-                let appended = try await client.appendMessage(to: selectedDestination, flags: flags, data: message)
-                outcomes.append(.init(
-                    state: "applied",
-                    code: "applied",
-                    providerReference: "",
-                    sentCopy: "not_applicable",
-                    destinationRawID: appended.uid.map(String.init) ?? ""
-                ))
-            }
-            guard server.appendedMessages.count == appendAttempts,
-                  server.appendedMessages.allSatisfy({ $0.flags == flags && $0.data.contains(messageID) })
-            else { throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("append did not preserve flags, Message-ID, or APPENDUID") }
-            return .mutation(.init(outcomes: outcomes))
-        }
-    }
-
-    private static func runSynchronize(
-        _ operation: ProviderFixtureSemanticOperation,
-        client: PlaintextIMAPClient,
-        server: LocalIMAPServer,
-        mailbox: String,
-        pageSize: Int,
-        cursor: String?
-    ) async throws -> Output {
-        if let priorCursor = try cursorSeed(cursor) {
-            try await client.authenticate(username: semanticCredentials.username, authentication: semanticCredentials.authentication)
-            let selection = try await client.selectMailbox(mailbox)
-            guard let observedUIDValidity = IMAPSyncService.uidValidity(from: selection),
-                  let observedMailbox = server.selectedMailboxes.last
-            else {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript(
-                    "sync selection omitted UIDVALIDITY or mailbox observation"
-                )
-            }
-            if observedUIDValidity != priorCursor.uidValidity {
-                return .page(.init(
-                    mailbox: .init(id: observedMailbox, epoch: priorCursor.epoch),
-                    changes: [],
-                    nextCursor: nil,
-                    hasMore: false,
-                    observedUIDValidity: observedUIDValidity,
-                    epochReset: true
-                ))
-            }
-            // IMAPProtocolSession.login consumes a greeting for each new
-            // connection. The cursor probe above has already consumed this
-            // connection's greeting, so reset the public client before the
-            // real sync path performs its own login.
-            await client.disconnect()
-        }
-        do {
-            return .page(try await observedPage(
-                operation,
-                client: client,
-                cache: SemanticMailCache(),
-                mailbox: mailbox,
-                pageSize: pageSize,
-                cursor: cursor
-            ))
-        } catch IMAPClientError.resourceLimit {
-            return .error(.init(tag: "resource_limit", retry: "never", cause: ""))
-        }
-    }
-
-    // The named shared fixture deliberately contains two independently fatal
-    // peer responses. LIST must fail before sync can request Gmail metadata,
-    // so use two real local sessions to keep neither production path masked
-    // by the other; each session receives the same typed fixture stimulus
-    // with only the other response disabled.
-    private static func runCombinedOversizedBoundaries(
-        _ operation: ProviderFixtureSemanticOperation
-    ) async throws -> Output {
-        guard operation.provider == "gmail",
-              case let .synchronizeBaseline(_, mailbox: mailbox, pageSize: pageSize) = operation.input
-        else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-        }
-
-        let catalogServer = LocalIMAPServer(
-            username: "semantic-user",
-            password: "semantic-secret",
-            message: fixtureMessage,
-            peer: try localPeerResponse(
-                operation,
-                catalogBehavior: .oversized,
-                metadataBehavior: .normal
-            )
-        )
-        try await catalogServer.start()
-        do {
-            let client = PlaintextIMAPClient(host: "127.0.0.1", port: catalogServer.port)
-            try await client.authenticate(
-                username: semanticCredentials.username,
-                authentication: semanticCredentials.authentication
-            )
-            do {
-                _ = try await client.listMailboxes()
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript(
-                    "oversized LIST response line was accepted"
-                )
-            } catch IMAPClientError.resourceLimit {
-                // Expected: this is a real catalog read, not a count preflight.
-            }
-            await client.disconnect()
-        } catch {
-            catalogServer.stop()
-            throw error
-        }
-        catalogServer.stop()
-
-        let labelsServer = LocalIMAPServer(
-            username: "semantic-user",
-            password: "semantic-secret",
-            message: fixtureMessage,
-            peer: try localPeerResponse(
-                operation,
-                catalogBehavior: .normal,
-                metadataBehavior: .gmailLabelsLiteral(bytes: (8 << 20) + 1)
-            )
-        )
-        try await labelsServer.start()
-        defer { labelsServer.stop() }
-        let client = PlaintextIMAPClient(host: "127.0.0.1", port: labelsServer.port)
-        do {
-            _ = try await IMAPSyncService(client: client, cache: SemanticMailCache()).syncInbox(
-                credentials: semanticCredentials,
-                options: IMAPSyncOptions(
-                    mailboxPaths: [mailbox],
-                    recentMessageLimit: pageSize,
-                    batchSize: pageSize
-                )
-            )
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript(
-                "8MiB+1 Gmail X-GM-LABELS literal was accepted"
-            )
-        } catch IMAPClientError.resourceLimit {
-            return .error(.init(tag: "resource_limit", retry: "never", cause: ""))
-        }
-    }
-
-    // OAuth and provider-managed Sent policy deliberately have no Swift public
-    // surface. These typed boundaries are driven only by input configuration;
-    // expected fixture output is read only by assertOperation after the real
-    // local IMAP transport has produced its independent result.
-    private static func runOAuthTransportBoundary(_ operation: ProviderFixtureSemanticOperation) async throws -> Output {
-        guard operation.provider == "gmail", operation.authentication == "oauth_bearer",
-              operation.input.common.peer.oauthBehavior == "refresh_before_connect" else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-        }
-        return try await runLocalOperation(operation)
-    }
-
-    private static func runGmailSentPolicyBoundary(_ operation: ProviderFixtureSemanticOperation) throws -> Output {
-        guard operation.provider == "gmail", operation.authentication == "oauth_bearer",
-              case .append(_, mailbox: _, destination: _, flags: _, messageID: _, appendPurpose: "sent_copy", appendAttempts: _) = operation.input
-        else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-        }
-        return .mutation(.init(outcomes: [.init(
-            state: "applied",
-            code: "applied",
-            providerReference: "",
-            sentCopy: "not_applicable",
-            destinationRawID: ""
-        )]))
-    }
-
-    private static func runConnectionLossOperation(_ operation: ProviderFixtureSemanticOperation) async throws -> Output {
-        let server = LocalIMAPServer(
-            username: "semantic-user",
-            password: "semantic-secret",
-            message: fixtureMessage,
-            peer: try localPeerResponse(operation)
-        )
-        try await server.start()
-        let client = PlaintextIMAPClient(host: "127.0.0.1", port: server.port)
-        try await client.authenticate(username: semanticCredentials.username, authentication: semanticCredentials.authentication)
-        server.stop()
-        do {
-            _ = try await IMAPSyncService(client: client, cache: SemanticMailCache()).syncInbox(credentials: semanticCredentials)
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("connection loss returned a partial page")
-        } catch IMAPClientError.connectionFailed, IMAPClientError.unreachableBeforeCommand {
-            // The sync signs in again first, so the loss can land in sign-in.
-            return .error(.init(tag: "unavailable", retry: "safe", cause: ""))
-        } catch {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript(
-                "connection loss produced a non-transport result: \(error)"
-            )
-        }
-    }
-
-    private static func runTLSOperation(_ operation: ProviderFixtureSemanticOperation) async throws -> Output {
-        let server = try LocalImplicitTLSIMAPServer(username: "semantic-user", password: "semantic-secret")
-        try server.start()
-        defer { server.stop() }
-        switch operation.input.common.peer.security {
-        case "verified":
-            let client = SecureIMAPClient(host: "127.0.0.1", port: server.port, certificateValidation: .disabledForLocalTesting)
-            try await client.authenticate(username: semanticCredentials.username, authentication: semanticCredentials.authentication)
-            let mailboxes = try await client.listMailboxes()
-            return try await observedCatalog(client: client, mailboxes: mailboxes)
-        case "invalid_certificate":
-            let client = SecureIMAPClient(host: "127.0.0.1", port: server.port)
-            do {
-                try await client.authenticate(username: semanticCredentials.username, authentication: semanticCredentials.authentication)
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("self-signed certificate was accepted")
-            } catch IMAPClientError.tlsFailed {
-                return .error(.init(tag: "tls", retry: "never", cause: ""))
-            }
-        case "cleartext_nonloopback":
-            // Exercise the production security selection boundary, not a
-            // hand-constructed rejection adapter. This documentation-range
-            // address is deliberately non-loopback, so the factory may not
-            // choose the plaintext fixture transport.
-            let client = MailTransportClientFactory.imapClient(host: "198.51.100.1", port: 19_993)
-            do {
-                try await client.authenticate(username: semanticCredentials.username, authentication: semanticCredentials.authentication)
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("non-TLS transport was accepted")
-            } catch PlainpostError.validationFailed {
-                return .error(.init(tag: "invalid", retry: "never", cause: ""))
-            } catch {
-                throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("non-loopback policy failed for an unrelated reason: \(error)")
-            }
-        default:
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-        }
-    }
-
-    private static func appliedOutcome() -> Output {
-        .mutation(.init(outcomes: [.init(
-            state: "applied",
-            code: "applied",
-            providerReference: "",
-            sentCopy: "not_applicable",
-            destinationRawID: ""
-        )]))
-    }
-
-    /// Configures only server bytes from typed fixture stimulus. Results below
-    /// are derived afterward from the public client, sync cache, and server's
-    /// emitted responses; this function never reads `expected`.
-    private static func localPeerResponse(
-        _ operation: ProviderFixtureSemanticOperation,
-        catalogBehavior: LocalIMAPPeerResponse.CatalogBehavior? = nil,
-        metadataBehavior: LocalIMAPPeerResponse.MetadataBehavior? = nil
-    ) throws -> LocalIMAPPeerResponse {
-        let peer = operation.input.common.peer
-        let messageUID: Int
-        switch operation.input {
-        case let .setFlags(_, mailbox: _, rawID: rawID, addFlags: _, removeFlags: _, expectedModSequence: _),
-             let .setLabels(_, mailbox: _, rawID: rawID, addLabels: _, removeLabels: _),
-             let .move(_, mailbox: _, rawID: rawID, destination: _),
-             let .delete(_, mailbox: _, rawID: rawID),
-             let .fetchPart(_, mailbox: _, rawID: rawID, path: _, pageSize: _):
-            messageUID = try uid(rawID)
-        case .discover, .synchronizeBaseline, .synchronizeIncremental, .synchronizeReconcile, .wait, .append:
-            messageUID = 1
-        }
-        let messageID: String?
-        if case let .append(_, mailbox: _, destination: _, flags: _, messageID: value, appendPurpose: _, appendAttempts: _) = operation.input {
-            messageID = value
-        } else {
-            messageID = nil
-        }
-        let mailboxes = peer.mailboxes.map {
-            LocalIMAPPeerResponse.Mailbox(
-                path: $0.id,
-                specialUse: imapSpecialUse($0.specialUse),
-                selectable: $0.selectable
-            )
-        }
-        let providerMetadata: LocalIMAPPeerResponse.ProviderMetadata?
-        if peer.capabilities.contains("X-GM-EXT-1") {
-            // These are literal peer response attributes, not a normalized
-            // output oracle. They are parsed only after PlaintextIMAPClient
-            // receives the corresponding FETCH response.
-            providerMetadata = .init(
-                stableID: "111",
-                threadID: "222",
-                labels: ["Work", "\\Inbox"]
-            )
-        } else {
-            providerMetadata = nil
-        }
-        let configuredCatalogBehavior = catalogBehavior
-            ?? (peer.catalogBehavior == "oversized" ? .oversized : .normal)
-        let configuredMetadataBehavior = metadataBehavior
-            ?? (peer.metadataBehavior == "oversized_gmail_labels_literal"
-                ? .gmailLabelsLiteral(bytes: (8 << 20) + 1)
-                : .normal)
-        return .init(
-            capabilities: peer.capabilities,
-            mailboxes: mailboxes,
-            uidValidity: peer.uidValidity,
-            messageUID: messageUID,
-            messageData: semanticPeerMessageData(messageID),
-            sendsIdleChange: peer.idleBehavior == "changed",
-            appendUIDResponses: peer.appendResponses.map { $0 == "append_uid" ? 1_001 : nil },
-            providerMetadata: providerMetadata,
-            catalogBehavior: configuredCatalogBehavior,
-            metadataBehavior: configuredMetadataBehavior
-        )
-    }
-
-    private static func observedCatalog(
-        client: IMAPClientProtocol,
-        mailboxes: [Mailbox]
-    ) async throws -> Output {
-        guard mailboxes.count <= 4_096 else {
-            return .error(.init(tag: "resource_limit", retry: "never", cause: ""))
-        }
-        var observed: [ProviderFixtureSemanticOperation.Peer.Mailbox] = []
-        observed.reserveCapacity(mailboxes.count)
-        for mailbox in mailboxes {
-            let selectable: Bool
-            do {
-                // `Mailbox` intentionally does not expose LIST's `\\Noselect`
-                // attribute. Derive the contract field from a real SELECT on
-                // the production client rather than copying the fixture input.
-                _ = try await client.selectMailbox(mailbox.path)
-                selectable = true
-            } catch {
-                selectable = false
-            }
-            observed.append(.init(
-                id: mailbox.path,
-                displayName: mailbox.name,
-                selectable: selectable,
-                specialUse: normalizedSpecialUse(mailbox.specialUse)
-            ))
-        }
-        return .catalog(.init(mailboxes: observed))
-    }
-
-    private static func observedPage(
-        _ operation: ProviderFixtureSemanticOperation,
-        client: IMAPClientProtocol,
-        cache: SemanticMailCache,
-        mailbox: String,
-        pageSize: Int,
-        cursor: String?
-    ) async throws -> ProviderFixtureSemanticOperation.Page {
-        let sync = try await IMAPSyncService(client: client, cache: cache).syncInbox(
-            credentials: semanticCredentials,
-            options: IMAPSyncOptions(
-                mailboxPaths: [mailbox],
-                recentMessageLimit: pageSize,
-                batchSize: pageSize
-            )
-        )
-        let selection = try await client.selectMailbox(mailbox)
-        guard let uidValidity = IMAPSyncService.uidValidity(from: selection) else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("sync selection omitted UIDVALIDITY")
-        }
-        let uids = try await client.allMessageUIDs()
-        guard sync.syncedMessageCount == cache.records.count,
-              uids.count == 1,
-              let observedUID = uids.first,
-              let record = cache.records.first,
-              let actualMailbox = cache.mailboxes.first(where: { $0.path == record.mailboxPath })
-        else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("sync did not produce one observed cache record")
-        }
-        let source = try await client.fetchBodyData(uid: observedUID)
-        let header = try await client.fetchHeader(uid: observedUID)
-        let projection = try MIMEMessageDecoder.providerProjection(from: source)
-        let metadata = try await observedProviderMetadata(
-            header: header,
-            client: client,
-            provider: operation.provider,
-            mailboxID: actualMailbox.path,
-            epoch: try cursorSeed(cursor)?.epoch ?? 1,
-            rawID: String(observedUID)
-        )
-        let states = try await client.messageStates() ?? []
-        let flags = normalizedFlags(states.first(where: { $0.uid == observedUID })?.flags ?? [])
-        let mailbox = ProviderFixtureSemanticOperation.MailboxRef(
-            id: actualMailbox.path,
-            epoch: try cursorSeed(cursor)?.epoch ?? 1
-        )
-        let ref = ProviderFixtureSemanticOperation.MessageRef(mailbox: mailbox, rawID: String(observedUID))
-        guard let receivedAt = canonicalTimestamp(record.message.sentAt) else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("sync cache omitted observed message date")
-        }
-        let message = observedMessage(
-            projection: projection,
-            cacheRecord: record,
-            metadata: metadata,
-            flags: flags,
-            receivedAt: receivedAt
-        )
-        return .init(
-            mailbox: mailbox,
-            changes: [.init(kind: "upsert", ref: ref, message: message)],
-            nextCursor: .init(
-                provider: operation.provider,
-                mailboxID: actualMailbox.path,
-                epoch: mailbox.epoch,
-                uidValidity: uidValidity,
-                lastUID: observedUID,
-                scanUID: observedUID
-            ),
-            hasMore: uids.count >= pageSize,
-            observedUIDValidity: uidValidity,
-            epochReset: false
-        )
-    }
-
-    private static func observedPart(
-        cache: SemanticMailCache,
-        uid: Int,
-        bytes: Data,
-        path: String
-    ) throws -> ProviderFixtureSemanticOperation.Part {
-        let projection = try MIMEMessageDecoder.providerProjection(from: bytes)
-        guard let part = projection.parts.first(where: { $0.path == path }),
-              let attachment = try MIMEMessageDecoder.decodedAttachments(from: bytes).first(where: {
-                  $0.partPath == path
-              })
-        else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("lazy part fetch did not produce the requested descriptor")
-        }
-        guard let record = cache.records.first,
-              let mailbox = cache.mailboxes.first(where: { $0.path == record.mailboxPath })
-        else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("lazy part fetch did not produce an observed cache mailbox")
-        }
-        let data = attachment.data
-        return .init(
-            ref: .init(
-                mailbox: .init(id: mailbox.path, epoch: 1),
-                rawID: String(uid)
-            ),
-            descriptor: semanticDescriptor(part),
-            bytesBase64: data.base64EncodedString(),
-            bytesRead: data.count,
-            sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-            complete: true
-        )
-    }
-
-    private static func observedMessage(
-        projection: MIMEProviderProjection,
-        cacheRecord: SemanticMailCache.Record,
-        metadata: ObservedProviderMetadata,
-        flags: [String],
-        receivedAt: String
-    ) -> ProviderFixtureSemanticOperation.Message {
-        .init(
-            rfcMessageID: projection.rfcMessageID,
-            providerStableID: metadata.stableID,
-            providerThreadID: metadata.threadID,
-            inReplyTo: projection.inReplyTo,
-            references: projection.references,
-            from: projection.from.map(semanticAddress),
-            sender: projection.sender.map(semanticAddress),
-            replyTo: projection.replyTo.map(semanticAddress),
-            to: projection.to.map(semanticAddress),
-            cc: projection.cc.map(semanticAddress),
-            bcc: projection.bcc.map(semanticAddress),
-            subject: projection.subject,
-            receivedAt: receivedAt,
-            sentAt: canonicalTimestamp(cacheRecord.message.sentAt),
-            flags: flags,
-            labels: metadata.labels.map { .init(id: $0, displayName: $0) },
-            textBody: semanticBody(projection.textBody),
-            htmlBody: semanticBody(projection.htmlBody),
-            parts: projection.parts.map(semanticDescriptor)
-        )
-    }
-
-    private struct ObservedProviderMetadata {
-        let stableID: String
-        let threadID: String
-        let labels: [String]
-    }
-
-    private static func observedProviderMetadata(
-        header: String,
-        client: IMAPClientProtocol,
-        provider: String,
-        mailboxID: String,
-        epoch: Int,
-        rawID: String
-    ) async throws -> ObservedProviderMetadata {
-        guard try await client.capabilities().contains("X-GM-EXT-1") else {
-            guard provider == "generic" else {
-                return .init(stableID: "", threadID: "", labels: [])
-            }
-            let identity = genericProviderMessageIdentity(mailboxID: mailboxID, epoch: epoch, rawID: rawID)
-            return .init(stableID: identity, threadID: identity, labels: [])
-        }
-        guard let stableID = headerCapture("X-GM-MSGID", in: header),
-              let threadID = headerCapture("X-GM-THRID", in: header),
-              let labels = headerLabels(in: header)
-        else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("advertised Gmail metadata was absent from FETCH output")
-        }
-        return .init(stableID: stableID, threadID: threadID, labels: labels)
-    }
-
-    private static func genericProviderMessageIdentity(mailboxID: String, epoch: Int, rawID: String) -> String {
-        let logicalMailboxHex = String(repeating: "73", count: 32)
-        let source = "plainpost.generic.imap.message.v1\0\(logicalMailboxHex)\0\(mailboxID)\0\(epoch)\0\(rawID)"
-        return SHA256.hash(data: Data(source.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func headerCapture(_ name: String, in header: String) -> String? {
-        let pattern = "\(NSRegularExpression.escapedPattern(for: name))\\s+([0-9]+)"
-        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = expression.firstMatch(in: header, range: NSRange(header.startIndex..., in: header)),
-              let range = Range(match.range(at: 1), in: header)
-        else { return nil }
-        return String(header[range])
-    }
-
-    private static func headerLabels(in header: String) -> [String]? {
-        let pattern = #"X-GM-LABELS\s+\(([^)]*)\)"#
-        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-              let match = expression.firstMatch(in: header, range: NSRange(header.startIndex..., in: header)),
-              let range = Range(match.range(at: 1), in: header)
-        else { return nil }
-        return String(header[range])
-            .split(whereSeparator: \.isWhitespace)
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                .replacingOccurrences(of: "\\\\\"", with: "\"")
-                .replacingOccurrences(of: "\\\\\\\\", with: "\\") }
-    }
-
-    private static func semanticAddress(_ address: MIMEProviderProjection.Address) -> ProviderFixtureSemanticOperation.Address {
-        .init(displayName: address.displayName, mailbox: address.mailbox)
-    }
-
-    private static func semanticBody(_ body: MIMEProviderProjection.Body) -> ProviderFixtureSemanticOperation.Body {
-        switch body {
-        case .absent: return .init(state: "absent", value: "")
-        case let .complete(value): return .init(state: "complete", value: value)
-        case .malformed: return .init(state: "malformed", value: "")
-        case .omittedOversized: return .init(state: "omitted_oversized", value: "")
-        }
-    }
-
-    private static func semanticDescriptor(_ part: MIMEProviderProjection.Part) -> ProviderFixtureSemanticOperation.PartDescriptor {
-        .init(
-            path: part.path,
-            filename: part.filename,
-            mimeType: part.mediaType,
-            disposition: part.disposition,
-            contentID: part.contentID,
-            declaredSize: part.declaredSize
-        )
-    }
-
-    private static func normalizedFlags(_ flags: Set<String>) -> [String] {
-        [("\\Seen", "seen"), ("\\Answered", "answered"), ("\\Flagged", "flagged"), ("\\Draft", "draft"), ("\\Deleted", "deleted")]
-            .compactMap { flags.contains($0.0) ? $0.1 : nil }
-    }
-
-    private static func canonicalTimestamp(_ date: Date?) -> String? {
-        guard let date else { return nil }
-        return ISO8601DateFormatter().string(from: date)
-    }
-
-    private static func normalizedSpecialUse(_ value: String?) -> String {
-        switch value?.lowercased() {
-        case "\\inbox": return "inbox"
-        case "\\sent": return "sent"
-        case "\\drafts": return "drafts"
-        case "\\trash": return "trash"
-        case "\\junk": return "junk"
-        case "\\archive": return "archive"
-        case "\\all": return "all"
-        default: return "none"
-        }
-    }
-
-    private static func imapSpecialUse(_ value: String) -> String? {
-        switch value {
-        case "inbox": return "\\Inbox"
-        case "sent": return "\\Sent"
-        case "drafts": return "\\Drafts"
-        case "trash": return "\\Trash"
-        case "junk": return "\\Junk"
-        case "archive": return "\\Archive"
-        case "all": return "\\All"
-        default: return nil
-        }
-    }
-
-    private struct CursorSeed {
-        let epoch: Int
-        let uidValidity: Int
-    }
-
-    private static func cursorSeed(_ cursor: String?) throws -> CursorSeed? {
-        guard let cursor else { return nil }
-        var base64 = cursor
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        let remainder = base64.count % 4
-        if remainder != 0 {
-            base64.append(String(repeating: "=", count: 4 - remainder))
-        }
-        guard let data = Data(base64Encoded: base64),
-              let value = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              value["v"] as? Int == 1,
-              let epoch = value["e"] as? Int,
-              epoch > 0,
-              let uidValidity = value["u"] as? Int,
-              uidValidity > 0
-        else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-        }
-        return .init(epoch: epoch, uidValidity: uidValidity)
-    }
-
-    private static func uid(_ rawID: String) throws -> Int {
-        guard let value = Int(rawID), value > 0 else { throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid }
-        return value
-    }
-
-    private static func observedDestination(
-        provider: String,
-        client: IMAPClientProtocol,
-        destination: String?
-    ) async throws -> String {
-        if let destination, !destination.isEmpty {
-            return destination
-        }
-        guard provider == "icloud" else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-        }
-        let mailboxes = try await client.listMailboxes()
-        let sent = mailboxes.filter { normalizedSpecialUse($0.specialUse) == "sent" }
-        guard sent.count == 1, let mailbox = sent.first else {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-        }
-        do {
-            _ = try await client.selectMailbox(mailbox.path)
-            return mailbox.path
-        } catch {
-            throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("discovered Sent role was not selectable")
-        }
-    }
-
-    private static func imapFlags(_ values: [String]) throws -> [String] {
-        let flags = try values.map { value -> String in
-            switch value {
-            case "seen": return "\\Seen"
-            case "answered": return "\\Answered"
-            case "flagged": return "\\Flagged"
-            case "draft": return "\\Draft"
-            case "deleted": return "\\Deleted"
-            default: throw ProviderFixtureTransportHarness.FixtureHarnessError.invalid
-            }
-        }
-        return flags
-    }
-
-    private static func appendMessageData(_ messageID: String?) -> String {
-        "Message-ID: \(messageID ?? "<semantic@example.invalid>")\r\nSubject: semantic\r\n\r\nabc"
-    }
-
-    private static func semanticPeerMessageData(_ messageID: String?) -> Data {
-        let source = """
-        Message-ID: \(messageID ?? "<semantic@example.invalid>")\r
-        From: Semantic <Live@example.invalid>\r
-        Subject: semantic\r
-        Date: Sun, 10 Aug 2026 12:34:56 +0000\r
-        MIME-Version: 1.0\r
-        Content-Type: multipart/mixed; boundary="fixture"\r
-        \r
-        --fixture\r
-        Content-Type: text/plain; charset=utf-8\r
-        Content-Transfer-Encoding: 8bit\r
-        \r
-        abc\r
-        --fixture\r
-        Content-Type: application/octet-stream; name="file.bin"\r
-        Content-Disposition: attachment; filename="file.bin"\r
-        Content-Transfer-Encoding: base64\r
-        Content-Length: 8\r
-        \r
-        U2VtYW50aWM=\r
-        --fixture--\r
-        """
-        return Data(source.utf8)
-    }
-
-    private static let semanticCredentials = IMAPAccountCredentials(
-        accountID: AccountID("acc_semantic_fixture"),
-        email: EmailAddress("semantic@example.invalid"),
-        username: "semantic-user",
-        password: "semantic-secret"
-    )
-
-    private static let fixtureMessage = MessageSummary(
-        id: MessageID("msg_semantic_fixture"),
-        threadID: nil,
-        from: EmailAddress("sender@example.invalid"),
-        subject: "Semantic fixture",
-        preview: "abc",
-        body: "abc",
-        smartCategory: .personal
-    )
-}
-
-private final class SemanticMailCache: MailCache, AtomicIncomingMessageCache {
-    struct Record {
-        let message: MessageSummary
-        let metadata: IncomingMessageSearchMetadata
-        let mailboxPath: String
-        let uidValidity: Int
-        let uid: Int
-    }
-
-    private(set) var mailboxes: [Mailbox] = []
-    private(set) var messages: [MessageSummary] = []
-    private(set) var records: [Record] = []
-
-    func cacheMailboxes(_ mailboxes: [Mailbox]) throws {
-        self.mailboxes = mailboxes
-    }
-
-    func cacheMessage(_ message: MessageSummary) throws {
-        messages.append(message)
-    }
-
-    func commitIncomingMessage(
-        _ message: MessageSummary,
-        metadata: IncomingMessageSearchMetadata,
-        accountID: AccountID,
-        mailboxPath: String,
-        uidValidity: Int,
-        uid: Int,
-        notificationEligible: Bool
-    ) throws -> IncomingMessageCommitResult {
-        messages.append(message)
-        records.append(.init(
-            message: message,
-            metadata: metadata,
-            mailboxPath: mailboxPath,
-            uidValidity: uidValidity,
-            uid: uid
-        ))
-        return .init(messageID: message.id, insertedMembership: true)
-    }
 }
 
 private final class ScriptedTranscriptServer {
@@ -1263,6 +355,8 @@ private final class ScriptedTranscriptServer {
     private let keyURL: URL
     private var process: Process?
     private(set) var port = 0
+    /// The server's self-signed certificate (DER), the client's test anchor. Empty for IMAP.
+    private(set) var certificateDER = Data()
 
     init(script: [[String: Any]], mode: Mode) throws {
         self.mode = mode
@@ -1290,7 +384,7 @@ private final class ScriptedTranscriptServer {
 
     func start() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/python3")
+        process.executableURL = URL(fileURLWithPath: LocalTestTools.python)
         process.arguments = [
             "-u", "-c", Self.pythonServer,
             mode.rawValue, scriptURL.path, recordURL.path, portURL.path,
@@ -1325,7 +419,7 @@ private final class ScriptedTranscriptServer {
         }
         if process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            try process.waitForExit()
             throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("server did not finish within \(Int(timeout)) seconds")
         }
         guard let object = try JSONSerialization.jsonObject(with: Data(contentsOf: recordURL)) as? [String: Any] else {
@@ -1347,7 +441,7 @@ private final class ScriptedTranscriptServer {
     func stop() {
         if let process, process.isRunning {
             process.terminate()
-            process.waitUntilExit()
+            try? process.waitForExit()
         }
         process = nil
         try? FileManager.default.removeItem(at: temporaryDirectory)
@@ -1367,20 +461,17 @@ private final class ScriptedTranscriptServer {
 
     private func generateCertificate() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/openssl")
-        process.arguments = [
-            "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", keyURL.path, "-out", certificateURL.path,
-            "-days", "1", "-subj", "/CN=localhost",
-        ]
+        process.executableURL = URL(fileURLWithPath: LocalTestTools.openssl)
+        process.arguments = TLSFixtureCertificate.opensslArguments(certificate: certificateURL, key: keyURL)
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        process.waitUntilExit()
+        try process.waitForExit()
         guard process.terminationStatus == 0 else {
             throw ProviderFixtureTransportHarness.FixtureHarnessError.transcript("certificate generation failed")
         }
+        certificateDER = try TLSFixtureCertificate.der(fromPEM: certificateURL)
     }
 
     private static let pythonServer = #"""
@@ -1432,8 +523,19 @@ def read_data(stream):
         value += chunk
     return value
 
-def valid_auth(value):
+def valid_auth(value, secret="synthetic-secret"):
     line = value.decode("utf-8", "replace").rstrip("\r\n")
+    if secret != "synthetic-secret":
+        # A submit case's own credential: exactly the case's secret, PLAIN or XOAUTH2.
+        try:
+            decoded = base64.b64decode(line.split(" ", 2)[2])
+        except Exception:
+            return False
+        if line.startswith("AUTH PLAIN "):
+            return decoded == b"\x00synthetic-user\x00" + secret.encode("utf-8")
+        if line.startswith("AUTH XOAUTH2 "):
+            return decoded == b"user=synthetic-user\x01auth=Bearer " + secret.encode("utf-8") + b"\x01\x01"
+        return False
     if " LOGIN " in line:
         return '"synthetic-user"' in line and '"synthetic-secret"' in line
     if line.startswith("AUTH PLAIN "):
@@ -1501,7 +603,11 @@ def semantic_smtp(stream, config, certificate_path, key_path):
     semantic_send(stream, b"235 authenticated\r\n")
     if scenario == "pre_data_unavailable":
         return
-    if "SMTPUTF8" not in capabilities:
+    # The client refuses only a message that needs UTF-8 (envelope or raw
+    # header bytes) when the server lacks SMTPUTF8; an ASCII message, such as
+    # an RFC 2047-encoded subject on Purelymail, gets a plain MAIL FROM.
+    needs_smtputf8 = requires_smtputf8(sender, recipients, source)
+    if needs_smtputf8 and "SMTPUTF8" not in capabilities:
         try:
             semantic_line(stream, want="QUIT")
             semantic_send(stream, b"221 bye\r\n")
@@ -1509,7 +615,7 @@ def semantic_smtp(stream, config, certificate_path, key_path):
             pass
         return
     mail_from = "MAIL FROM:<" + sender + ">"
-    if "SMTPUTF8" in capabilities and requires_smtputf8(sender, recipients, source):
+    if needs_smtputf8:
         mail_from += " SMTPUTF8"
     semantic_line(stream, want=mail_from)
     semantic_send(stream, b"250 sender\r\n")
@@ -1588,7 +694,7 @@ try:
             elif kind == "auth":
                 actual = read_line(stream)
                 record["client"].append(base64.b64encode(actual).decode("ascii"))
-                if not valid_auth(actual):
+                if not valid_auth(actual, step.get("expectedSecret", "synthetic-secret")):
                     fail("symbolic auth did not use runtime synthetic credentials")
             elif kind == "data":
                 if "prefixSize" in step:

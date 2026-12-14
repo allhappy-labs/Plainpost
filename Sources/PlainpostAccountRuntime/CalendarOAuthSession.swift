@@ -83,7 +83,7 @@ public final class CalendarOAuthSession {
         switch failure {
         case .cannotStart: .cannotStart
         case .invalidCallback: .invalidCallback
-        case .denied: .denied
+        case .denied, .consentBlocked, .refused: .denied
         case .timedOut: .timedOut
         case .cancelled: .cancelled
         }

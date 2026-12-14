@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
-import PlainpostServiceIPC
+import PlainpostCore
+@testable import PlainpostServiceIPC
+@testable import PlainpostServiceRuntime
 
 final class GoogleAccountForegroundOperationTests: XCTestCase {
     private let accessToken = "ya29.access-secret"
@@ -73,6 +75,61 @@ final class GoogleAccountForegroundOperationTests: XCTestCase {
             Mirror(reflecting: payload).children.map { String(describing: $0.value) }.joined(separator: "|"),
             dumped(payload),
         ])
+    }
+
+    /// "Use an App Password" crosses as its own operation (the CLI can't send it) and never prints the password.
+    func testAppPasswordSwitchRoundTripsWithEmptyResultAndRedacts() throws {
+        let payload = PlainpostGoogleAppPasswordSwitchPayload(accountID: "acc_ada_gmail_com", appPassword: "abcdsecretwxyzqq")
+        let operation = PlainpostForegroundOperation.switchGoogleAccountToAppPassword(payload)
+
+        try operation.validate()
+        let request = try operation.requestDTO()
+        XCTAssertEqual(request.kind, .switchGoogleAccountToAppPassword)
+        guard case .switchGoogleAccountToAppPassword(let decoded) = try PlainpostForegroundOperation(requestDTO: request) else {
+            return XCTFail("Expected the app-password switch.")
+        }
+        XCTAssertEqual(decoded.accountID, "acc_ada_gmail_com")
+        XCTAssertEqual(decoded.appPassword, "abcdsecretwxyzqq")
+
+        let response = try PlainpostForegroundOperationResult.switchGoogleAccountToAppPassword.responseDTO()
+        XCTAssertEqual(String(decoding: response.archivedPayload, as: UTF8.self), "{}")
+        guard case .switchGoogleAccountToAppPassword = try PlainpostForegroundOperationResult(responseDTO: response) else {
+            return XCTFail("Expected the empty switch result.")
+        }
+        for rendering in [
+            String(describing: payload), String(reflecting: payload), String(describing: operation),
+            Mirror(reflecting: payload).children.map { String(describing: $0.value) }.joined(separator: "|"),
+            dumped(payload),
+        ] {
+            XCTAssertFalse(rendering.contains("secret"), rendering)
+        }
+
+        for invalid in [
+            PlainpostGoogleAppPasswordSwitchPayload(accountID: "", appPassword: "abcdefghijklmnop"),
+            PlainpostGoogleAppPasswordSwitchPayload(accountID: "acc_ada_gmail_com", appPassword: ""),
+            PlainpostGoogleAppPasswordSwitchPayload(accountID: "acc_ada_gmail_com", appPassword: String(repeating: "a", count: 1_025)),
+        ] {
+            XCTAssertThrowsError(try PlainpostForegroundOperation.switchGoogleAccountToAppPassword(invalid).validate())
+        }
+    }
+
+    /// The switch's reason survives the Mac's XPC boundary, so the Mac words a failure as the iPhone does.
+    func testTheSwitchReasonCrossesXPC() {
+        for failure in GoogleAppPasswordSwitchFailure.allCases {
+            let error = PlainpostServiceClientError.appPasswordSwitchFailed(failure)
+            XCTAssertEqual(PlainpostServiceClientError(dto: PlainpostServiceErrorMapper.dto(from: error)), error)
+        }
+    }
+
+    /// Only the app may switch an account to an app password: not the CLI, not the browser host.
+    func testOnlyTheAppMaySwitchToAnAppPassword() {
+        let operation = PlainpostForegroundOperation.switchGoogleAccountToAppPassword(
+            PlainpostGoogleAppPasswordSwitchPayload(accountID: "acc_ada_gmail_com", appPassword: "abcdefghijklmnop"))
+        for capability in PlainpostClientCapability.allCases {
+            XCTAssertEqual(PlainpostServiceExport.allows(operation, for: capability), capability == .app, "\(capability)")
+        }
+        XCTAssertFalse(PlainpostServiceExport.allows(operation, for: .cli))
+        XCTAssertFalse(PlainpostServiceExport.allows(operation, for: .browserHost))
     }
 
     func testValidationRejectsMalformedTokensIdentitiesAndExpiry() throws {

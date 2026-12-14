@@ -1,3 +1,4 @@
+import PlainpostAccountRuntime
 import SwiftUI
 import PlainpostAI
 import PlainpostAccounts
@@ -48,7 +49,7 @@ private let localDeviceName = "device"
 private let localKeychainDescription = "this device's Keychain"
 #else
 private let localDeviceName = "Mac"
-private let localKeychainDescription = "this Mac's Keychain"
+private let localKeychainDescription = "\(OnboardingCopy.thisDevice)'s Keychain"
 #endif
 
 enum PlainpostAIGenerationPolicy {
@@ -66,115 +67,13 @@ enum PlainpostAIGenerationPolicy {
         true
         #endif
     }
-}
 
-enum MailSearchIndexRebuildState: Equatable, Sendable {
-    case loading
-    case preparing
-    case ready
-    case rebuilding
-    case unavailable
-    case failed
-}
-
-enum MailSearchIndexRebuildPresentation {
-    static let confirmationMessage = "Plainpost will rebuild its local search index. Your mail is retained and never deleted. Search is unavailable until rebuilding finishes."
-}
-
-@MainActor
-final class MailSearchIndexRebuildController: ObservableObject {
-    typealias IndexState = () async -> MailSearchIndexState
-    typealias Rebuild = () async throws -> Void
-    typealias Announce = @MainActor (String) -> Void
-
-    @Published private(set) var state: MailSearchIndexRebuildState = .loading
-    @Published private(set) var accessibilityAnnouncement: String?
-    let allowsRebuild: Bool
-
-    private let indexStateAction: IndexState
-    private let rebuildAction: Rebuild
-    private let announceAction: Announce
-
-    init(
-        indexState: @escaping IndexState = { .unavailable },
-        rebuild: @escaping Rebuild = {},
-        allowsRebuild: Bool = true,
-        announce: @escaping Announce = MailSearchIndexRebuildController.postAccessibilityAnnouncement
-    ) {
-        indexStateAction = indexState
-        rebuildAction = rebuild
-        self.allowsRebuild = allowsRebuild
-        announceAction = announce
-    }
-
-    func refresh() async {
-        let indexState = await indexStateAction()
-        guard state != .rebuilding else { return }
-        state = Self.presentationState(indexState)
-    }
-
-    func rebuild() async {
-        guard allowsRebuild, state != .rebuilding else { return }
-        state = .rebuilding
-        publishAnnouncement("Search index rebuild started.")
-        do {
-            try await rebuildAction()
-            state = Self.presentationState(await indexStateAction())
-            publishAnnouncement(state == .ready
-                ? "Search index rebuild completed."
-                : "Search index rebuild finished. \(Self.accessibilityStatus(state))")
-        } catch is CancellationError {
-            state = Self.presentationState(await indexStateAction())
-            publishAnnouncement("Search index rebuild cancelled.")
-        } catch let error as MailSearchError where error == .cancelled {
-            state = Self.presentationState(await indexStateAction())
-            publishAnnouncement("Search index rebuild cancelled.")
-        } catch {
-            state = .failed
-            publishAnnouncement("Search index rebuild failed. Try again.")
-        }
-    }
-
-    private func publishAnnouncement(_ announcement: String) {
-        accessibilityAnnouncement = announcement
-        announceAction(announcement)
-    }
-
-    private static func postAccessibilityAnnouncement(_ announcement: String) {
-#if os(macOS)
-        NSAccessibility.post(
-            element: NSApplication.shared,
-            notification: .announcementRequested,
-            userInfo: [
-                .announcement: announcement,
-                .priority: NSAccessibilityPriorityLevel.medium.rawValue,
-            ]
-        )
-#endif
-    }
-
-    private static func presentationState(
-        _ state: MailSearchIndexState
-    ) -> MailSearchIndexRebuildState {
-        switch state {
-        case .preparing: .preparing
-        case .ready: .ready
-        case .rebuilding: .rebuilding
-        case .unavailable: .unavailable
-        }
-    }
-
-    private static func accessibilityStatus(
-        _ state: MailSearchIndexRebuildState
-    ) -> String {
-        switch state {
-        case .loading: "Search index state is loading."
-        case .preparing: "Search index is preparing."
-        case .ready: "Search is ready."
-        case .rebuilding: "Search index is rebuilding."
-        case .unavailable: "Search is unavailable."
-        case .failed: "Search index rebuild failed."
-        }
+    /// Whether AI work may run at all: the system allows it and the user hasn't turned AI off.
+    /// Gates the Smart Inbox AI pass (and the labels it assigns) wherever it starts.
+    static func allowsRuns(
+        preferences: any AIProviderPreferenceStore = UserDefaultsAIProviderPreferenceStore()
+    ) -> Bool {
+        current && !AIProviderSelection.isOff(preferences)
     }
 }
 
@@ -185,7 +84,7 @@ public struct SettingsWorkspace: View {
     /// replaces it once one arrives.
     @State private var showsAddAccountByDefault = false
     @ObservedObject var accountSetup: AccountSetupViewModel
-    let accountSessionModel: AccountSessionViewModel?
+    let deviceAccount: DeviceAccountModel?
     let nodeSettings: SyncNodeSettingsViewModel?
     @ObservedObject var aiProviderSettings: AIProviderSettingsViewModel
     @ObservedObject var translationSettings: TranslationLanguageSettingsViewModel
@@ -193,13 +92,15 @@ public struct SettingsWorkspace: View {
     @ObservedObject var auditLog: AuditLogViewModel
     @ObservedObject var mailRules: MailRulesViewModel
     @ObservedObject var mailLabels: MailLabelsViewModel
+    @ObservedObject var mailTemplates: SnippetsViewModel
     @ObservedObject var maintenance: MailMaintenanceViewModel
-    @StateObject var searchIndexRebuild: MailSearchIndexRebuildController
+    /// The Inbox's splits, for Settings › Inbox; nil where there are none (previews).
+    let inboxSplits: InboxSplitsModel?
 
     public init(
         selection: Binding<PlainpostSettingsDestination?>,
         accountSetup: AccountSetupViewModel,
-        accountSessionModel: AccountSessionViewModel? = nil,
+        deviceAccount: DeviceAccountModel? = nil,
         nodeSettings: SyncNodeSettingsViewModel? = nil,
         aiProviderSettings: AIProviderSettingsViewModel,
         translationSettings: TranslationLanguageSettingsViewModel? = nil,
@@ -207,13 +108,13 @@ public struct SettingsWorkspace: View {
         auditLog: AuditLogViewModel,
         mailRules: MailRulesViewModel,
         mailLabels: MailLabelsViewModel,
+        mailTemplates: SnippetsViewModel = .preview(),
         maintenance: MailMaintenanceViewModel,
-        searchIndexState: @escaping () async -> MailSearchIndexState = { .unavailable },
-        rebuildSearchIndex: @escaping () async throws -> Void = {}
+        inboxSplits: InboxSplitsModel? = nil
     ) {
         self._selection = selection
         self.accountSetup = accountSetup
-        self.accountSessionModel = accountSessionModel
+        self.deviceAccount = deviceAccount
         self.nodeSettings = nodeSettings
         self.aiProviderSettings = aiProviderSettings
         self.translationSettings = translationSettings
@@ -229,71 +130,44 @@ public struct SettingsWorkspace: View {
         self.auditLog = auditLog
         self.mailRules = mailRules
         self.mailLabels = mailLabels
+        self.mailTemplates = mailTemplates
         self.maintenance = maintenance
-        self._searchIndexRebuild = StateObject(
-            wrappedValue: MailSearchIndexRebuildController(
-                indexState: searchIndexState,
-                rebuild: rebuildSearchIndex
-            )
-        )
-    }
-
-    init(
-        selection: Binding<PlainpostSettingsDestination?>,
-        accountSetup: AccountSetupViewModel,
-        accountSessionModel: AccountSessionViewModel? = nil,
-        nodeSettings: SyncNodeSettingsViewModel? = nil,
-        aiProviderSettings: AIProviderSettingsViewModel,
-        translationSettings: TranslationLanguageSettingsViewModel? = nil,
-        aiIndexStatus: AIIndexStatusModel,
-        auditLog: AuditLogViewModel,
-        mailRules: MailRulesViewModel,
-        mailLabels: MailLabelsViewModel,
-        maintenance: MailMaintenanceViewModel,
-        searchIndexRebuild: MailSearchIndexRebuildController
-    ) {
-        self._selection = selection
-        self.accountSetup = accountSetup
-        self.accountSessionModel = accountSessionModel
-        self.nodeSettings = nodeSettings
-        self.aiProviderSettings = aiProviderSettings
-        self.translationSettings = translationSettings
-            ?? TranslationLanguageSettingsViewModel(
-                options: [
-                    TranslationLanguageOption(
-                        id: TranslationLanguageCatalog.defaultLanguageID,
-                        localizedName: "English"
-                    ),
-                ]
-            )
-        self.aiIndexStatus = aiIndexStatus
-        self.auditLog = auditLog
-        self.mailRules = mailRules
-        self.mailLabels = mailLabels
-        self.maintenance = maintenance
-        self._searchIndexRebuild = StateObject(wrappedValue: searchIndexRebuild)
+        self.inboxSplits = inboxSplits
     }
 
     private var accountRows: [SettingsAccountRow] {
         SettingsAccountRow.rows(accountSetup: accountSetup, host: settingsHost)
     }
 
+    /// The sidebar: room for its longest label (about 170 pt) and the glyph, no more (r10: 220).
+    static let sidebarWidth: CGFloat = 220
+    #if os(macOS)
+    /// The Mac settings window's width, fixed: the sidebar beside the pages' 640 pt column and
+    /// its margins, with no empty band right of the column (it was 1120 pt wide, ~200 pt spare).
+    public static var windowWidth: CGFloat { SettingsGroupMetrics.windowWidth }
+    #endif
+
     public var body: some View {
         let rows = accountRows
         let destination = selection ?? SettingsAccountRow.reconciledDestination(current: nil, rows: rows)
         HStack(spacing: 0) {
             SettingsRootList(selection: $selection, accountRows: rows, navigation: .selection)
-                .frame(width: 260)
-                .background(.regularMaterial)
+                .frame(width: Self.sidebarWidth)
+                // The side layers' one neutral surface, not the window material, which took
+                // the desktop's warmth.
+                .background(PlainpostTokens.Palette.raisedSurface)
 
-            Divider()
+            // Raised meets the page: the pane hairline.
+            Rectangle()
+                .fill(PlainpostTokens.Palette.hairline)
+                .frame(width: 1)
 
             // Account pages push Folders and Server Settings.
             NavigationStack {
                 SettingsDetailWorkspace(
                     destination: destination,
                     accountSetup: accountSetup,
-                    accountSessionModel: accountSessionModel,
+                    deviceAccount: deviceAccount,
                     nodeSettings: nodeSettings,
                     aiProviderSettings: aiProviderSettings,
                     translationSettings: translationSettings,
@@ -301,13 +175,25 @@ public struct SettingsWorkspace: View {
                     auditLog: auditLog,
                     mailRules: mailRules,
                     mailLabels: mailLabels,
+                    mailTemplates: mailTemplates,
                     maintenance: maintenance,
-                    searchIndexRebuild: searchIndexRebuild,
-                    selection: $selection
+                    selection: $selection,
+                    inboxSplits: inboxSplits
                 )
+                .settingsPageChrome()
             }
+            #if os(macOS)
+            // The forms draw no background of their own: the page is one canvas edge to edge,
+            // not a column of the form's grey inside a wider one.
+            .scrollContentBackground(.hidden)
+            #endif
             // A new page starts a new stack, so a pushed Folders page doesn't outlive its account.
             .id(destination)
+            // The page fills the pane; its form keeps a 640 pt column 32 pt from the sidebar,
+            // left-aligned as System Settings' (r10: centred, it floated ~180 pt off the sidebar).
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // White cards on the grey settings canvas.
+            .background(PlainpostTokens.Palette.settingsCanvas)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .onChange(of: rows.map(\.destination), initial: true) { _, _ in
@@ -333,7 +219,7 @@ struct SettingsDetailWorkspace: View {
     @Environment(\.plainpostCalendarAuthority) private var calendarAuthority
     let destination: PlainpostSettingsDestination
     @ObservedObject var accountSetup: AccountSetupViewModel
-    let accountSessionModel: AccountSessionViewModel?
+    let deviceAccount: DeviceAccountModel?
     let nodeSettings: SyncNodeSettingsViewModel?
     @ObservedObject var aiProviderSettings: AIProviderSettingsViewModel
     @ObservedObject var translationSettings: TranslationLanguageSettingsViewModel
@@ -341,11 +227,13 @@ struct SettingsDetailWorkspace: View {
     @ObservedObject var auditLog: AuditLogViewModel
     @ObservedObject var mailRules: MailRulesViewModel
     @ObservedObject var mailLabels: MailLabelsViewModel
+    @ObservedObject var mailTemplates: SnippetsViewModel
     @ObservedObject var maintenance: MailMaintenanceViewModel
-    @ObservedObject var searchIndexRebuild: MailSearchIndexRebuildController
     /// The host's settings selection, so a finished Add Account can open the new account.
     /// Nil where pages are pushed (iPhone).
     var selection: Binding<PlainpostSettingsDestination?>? = nil
+    /// The Inbox's splits, for Settings › Inbox.
+    var inboxSplits: InboxSplitsModel? = nil
     @Environment(\.plainpostSettingsHost) private var settingsHost
 
     var body: some View {
@@ -359,11 +247,11 @@ struct SettingsDetailWorkspace: View {
                 if let account = settingsHost.nodeMailAccounts.first(where: { $0.logicalMailboxID == id }) {
                     NodeAccountSettingsPage(account: account)
                 } else {
-                    ContentUnavailableView("Account unavailable", systemImage: "exclamationmark.triangle")
+                    EmptyState("Account unavailable", systemImage: "exclamationmark.triangle", tint: PlainpostTokens.Palette.statusWarning)
                 }
             }
         }
-        .background(MailDesign.background)
+        .background(PlainpostTokens.Palette.settingsCanvas)
         .id(destination)
     }
 
@@ -371,12 +259,13 @@ struct SettingsDetailWorkspace: View {
     private func sectionDetail(_ selectedSection: PlainpostSettingsSection) -> some View {
         switch selectedSection {
         case .accounts:
-            AddAccountSettingsPage(accountSetup: accountSetup, nodeSettings: nodeSettings, selection: selection)
-        case .plainpostAccount:
-            PlainpostAccountSettingsPage(accountSessionModel: accountSessionModel)
+            AddAccountSettingsPage(accountSetup: accountSetup, selection: selection)
         case .syncNode:
-            SyncNodeSettingsPage(session: accountSessionModel, nodeSettings: nodeSettings)
-        case .smartInbox:
+            SyncNodeSettingsPage(nodeSettings: nodeSettings)
+        case .inbox:
+            let splits = inboxSplits ?? InboxSplitsModel()
+            InboxSettingsPage(splits: splits, library: SplitLibraryModel(splits: splits))
+        case .ai:
             SmartInboxSettingsPage(
                 settings: aiProviderSettings,
                 translation: translationSettings,
@@ -384,119 +273,109 @@ struct SettingsDetailWorkspace: View {
             )
         case .rulesLabels:
             RulesLabelsSettingsPage(rules: mailRules, labels: mailLabels)
-        case .notifications:
-            NotificationsSettingsPage()
+        case .signatures:
+            if let signatures = settingsHost.signatures {
+                SignaturesSettingsPage(model: signatures)
+            }
+        case .snippets:
+            SnippetsSettingsPage(model: mailTemplates)
         case .privacy:
             PrivacySettingsPage()
-        case .troubleshooting:
-            TroubleshootingSettingsPage(
+        case .advanced:
+            AdvancedSettingsPage(
                 auditLog: auditLog,
                 maintenance: maintenance,
                 accountSetup: accountSetup,
-                searchIndexRebuild: searchIndexRebuild
+                aiIndexStatus: aiIndexStatus
             )
-        #if os(macOS)
+        case .general:
+            GeneralSettingsPage()
         case .calendars:
             calendarsDetail
-        #endif
         }
     }
 
-    #if os(macOS)
+    /// The Calendars page draws its own settings form; without a calendar it explains why.
+    @ViewBuilder
     private var calendarsDetail: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                // Only wire a real mailbox-discovery retry when the authority comes from
-                // the live session; a design-preview or test override (the environment
-                // value) has no session to re-read mailboxes from.
-                let usesSessionAuthority = calendarAuthority == nil
-                if let calendarAuthority = calendarAuthority ?? accountSessionModel?.calendarAuthority {
-                    CalendarSettingsView(
-                        service: calendarAuthority,
-                        // Non-destructive: re-reads the session's mailbox assignments
-                        // without invalidating or recreating `calendarAuthority`, which
-                        // the week view and thread invitations may still be using.
-                        refreshSendingMailboxes: usesSessionAuthority ? { [weak accountSessionModel] in
-                            await accountSessionModel?.refreshCalendarSendingMailboxes() ?? []
-                        } : nil
-                    ).id(calendarAuthority.accountID)
-                } else {
-                    ContentUnavailableView("Calendar unavailable", systemImage: "calendar", description: Text("Connect your Sync Node to set up calendars."))
-                    Button("Retry Calendar") { Task { await accountSessionModel?.prepareCalendarAuthority() } }
-                }
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 12)
-            .padding(.bottom, 36)
-            .frame(maxWidth: 820, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .top)
+        if let deviceAccount {
+            CalendarSettingsDetail(
+                override: calendarAuthority, deviceAccount: deviceAccount, accountNames: calendarAccountNames,
+                googleConsent: .accountSetup(accountSetup))
+        } else if let calendarAuthority {
+            CalendarSettingsView(service: calendarAuthority, accountNames: calendarAccountNames, googleConsent: .accountSetup(accountSetup))
+                .id(calendarAuthority.accountID)
+        } else {
+            CalendarSettingsDetail.unavailablePage(retry: nil)
         }
     }
-    #endif
+
+    /// The mail accounts' addresses, for each Direct account's calendar section.
+    private var calendarAccountNames: [String: String] {
+        Dictionary(accountSetup.accounts.map { ($0.id.rawValue, $0.email.rawValue) }, uniquingKeysWith: { first, _ in first })
+    }
 }
 
-struct SearchIndexDiagnosticsPanel: View {
-    @ObservedObject var controller: MailSearchIndexRebuildController
-    @State private var confirmsRebuild = false
+/// Settings › Calendars over this device's account: it follows the calendar as it comes up. The
+/// iPhone builds its calendar on first need, so a cold page starts it.
+struct CalendarSettingsDetail: View {
+    let override: (any AccountCalendar)?
+    @ObservedObject var deviceAccount: DeviceAccountModel
+    var accountNames: [String: String] = [:]
+    var googleConsent: CalendarGoogleConsent?
 
-    var body: some View {
-        Group {
-            if controller.allowsRebuild {
-                Section("Search Index") {
-                    HStack {
-                        Button("Rebuild Search Index") {
-                            confirmsRebuild = true
-                        }
-                        .disabled(controller.state == .rebuilding)
-                        .accessibilityHint("Mail is retained. Search is unavailable while rebuilding.")
-                        Spacer()
-                        statusLabel
+    static func unavailablePage(retry: (() -> Void)?) -> some View {
+        SettingsPage(.calendars) {
+            FormSection(footer: unavailableFooter()) {
+                FormActionRow {
+                    FormStatus(.note, unavailableTitle)
+                        .accessibilityIdentifier("settings.calendars.unavailable")
+                } secondary: {
+                    EmptyView()
+                } primary: {
+                    if let retry {
+                        FormButton("Try Again", identifier: "settings.calendars.retry", action: retry)
                     }
                 }
             }
         }
-        .confirmationDialog(
-            "Rebuild Search Index?",
-            isPresented: $confirmsRebuild,
-            titleVisibility: .visible
-        ) {
-            Button("Rebuild Search Index") {
-                Task { await controller.rebuild() }
+    }
+
+    static let unavailableTitle = "Calendar unavailable"
+
+    static func unavailableFooter(_ wording: NodeWording = .current) -> String {
+        wording.isHosted
+            ? "Add a mail account or turn on Plainpost Sync to set up calendars."
+            : "Add a mail account or connect your server to set up calendars."
+    }
+
+    var body: some View {
+        Group {
+            // Only wire a real mailbox-discovery retry when the authority comes from the device's
+            // account; a design-preview or test override has no account to re-read mailboxes from.
+            if let authority = override ?? deviceAccount.calendarAuthority {
+                CalendarSettingsView(
+                    service: authority,
+                    // Non-destructive: re-reads the Node's mailbox assignments without invalidating
+                    // or recreating the authority, which the week and thread invitations may be using.
+                    refreshSendingMailboxes: override == nil ? { [weak deviceAccount] in
+                        await deviceAccount?.refreshCalendarSendingMailboxes() ?? []
+                    } : nil,
+                    accountNames: accountNames, googleConsent: googleConsent
+                ).id(ObjectIdentifier(authority))
+            } else {
+                Self.unavailablePage { Task { await deviceAccount.prepareCalendarAuthority() } }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(MailSearchIndexRebuildPresentation.confirmationMessage)
         }
-        .task { await controller.refresh() }
+        .task { await deviceAccount.prepareCalendarAuthority() }
     }
-
-    @ViewBuilder
-    private var statusLabel: some View {
-        switch controller.state {
-        case .loading:
-            Label("Loading", systemImage: "ellipsis.circle")
-        case .preparing:
-            Label("Preparing", systemImage: "hourglass")
-        case .ready:
-            Label("Ready", systemImage: "checkmark.circle")
-        case .rebuilding:
-            Label("Rebuilding", systemImage: "arrow.triangle.2.circlepath")
-        case .unavailable:
-            Label("Unavailable", systemImage: "exclamationmark.circle")
-                .foregroundStyle(.orange)
-        case .failed:
-            Label("Failed", systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.orange)
-        }
-    }
-
 }
 
 struct SettingsPageHeader: View {
     let title: String
     let detail: String
     let systemImage: String
-    var tint: Color = .accentColor
+    var tint: Color = PlainpostTokens.Palette.accent
 
     var body: some View {
         SystemSettingsHero(
@@ -508,281 +387,129 @@ struct SettingsPageHeader: View {
     }
 }
 
-struct TranslationLanguagePickerPopover: View {
-    @ObservedObject var viewModel: TranslationLanguageSettingsViewModel
-    @Binding var isPresented: Bool
-    @FocusState private var isSearchFieldFocused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Translation Language")
-                .font(.headline)
-
-            TextField("Search languages", text: $viewModel.query)
-                .textFieldStyle(.roundedBorder)
-                .focused($isSearchFieldFocused)
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(viewModel.filteredOptions) { option in
-                        Button {
-                            viewModel.selectLanguage(option.id)
-                            isPresented = false
-                        } label: {
-                            HStack {
-                                Text(option.localizedName)
-                                Spacer()
-                                if option.id == viewModel.selectedLanguageID {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 30)
-                    }
-                }
-            }
-            .frame(height: 260)
-        }
-        .padding(14)
-        .frame(width: 320)
-        .onAppear {
-            isSearchFieldFocused = true
-        }
-    }
-}
-
+/// The on-device AI index's state, what it does, and how it's kept: a kit form on both apps.
 struct AIIndexStatusWorkspace: View {
     let status: AIIndexStatusModel
-    private var tint: Color { status.needsAttention ? .orange : MailDesign.accentTeal }
 
     var body: some View {
-        Form {
-            Section("On-device index") {
-                LabeledContent("State") {
-                    Label(status.title, systemImage: status.needsAttention ? "exclamationmark.triangle" : "checkmark.circle.fill")
-                        .foregroundStyle(tint)
+        PlainpostForm(layout: .page) {
+            FormSection("On-device index", footer: status.needsAttention
+                ? "Rebuild the index before relying on semantic search results."
+                : "The index is ready and current for the local mailbox cache.") {
+                FormRow("State") {
+                    FormStatus(status.needsAttention ? .attention : .ok, status.title)
                 }
-                LabeledContent("Messages", value: status.detail)
-                LabeledContent("Provider", value: "Local search index")
-                LabeledContent("Storage", value: "On this \(localDeviceName)")
+                FormValueRow("Messages", value: status.detail)
+                FormValueRow("Provider", value: "Local search index")
+                FormValueRow("Storage", value: "On this \(localDeviceName)")
             }
-
-            Section("Capabilities") {
-                Label("Semantic mail search", systemImage: "magnifyingglass")
-                Label("Local message embeddings", systemImage: "cpu")
-                Label("Automatic freshness tracking", systemImage: "clock.arrow.circlepath")
+            FormSection("Capabilities") {
+                FormRow("Semantic mail search", icon: "magnifyingglass")
+                FormRow("Local message embeddings", icon: "cpu")
+                FormRow("Automatic freshness tracking", icon: "clock.arrow.circlepath")
             }
-
-            Section("Privacy and maintenance") {
-                LabeledContent("Local-only embeddings", value: "Enabled")
-                LabeledContent("Remote provider isolation", value: "Enabled")
-                LabeledContent("Freshness", value: status.needsAttention ? "Needs attention" : "Current")
-                Text(
-                    status.needsAttention
-                        ? "Rebuild the index before relying on semantic search results."
-                        : "The index is ready and current for the local mailbox cache."
-                )
-                .foregroundStyle(.secondary)
+            FormSection("Privacy and maintenance") {
+                FormValueRow("Local-only embeddings", value: "Enabled")
+                FormValueRow("Remote provider isolation", value: "Enabled")
+                FormValueRow("Freshness", value: status.needsAttention ? "Needs attention" : "Current")
             }
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: 760)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .navigationTitle("AI Index")
-        .background(MailDesign.background)
+        .navigationTitle("AI Index Status")
+        .background(PlainpostTokens.Palette.settingsCanvas)
     }
 }
 
-/// Shown above account settings when an account must sign in again: an OAuth
-/// provider refused the grant, or "Start Over with Saved Sign-ins" set the
-/// account's saved sign-in aside.
-struct OAuthReauthorizationBanner: View {
+/// The account page's first section when the account must sign in again (`AccountReauthorizationPresentation`):
+/// the state as a warning status with the step that fixes it (Mac: the trailing glass button; iPhone: the accent
+/// row under it), and what it means in the footer.
+struct AccountReauthorizationSection: View {
     @ObservedObject var viewModel: AccountSetupViewModel
-    /// Opens the password sheet, for a password account.
-    var enterPassword: (() -> Void)?
-
-    static func defaultMessage(microsoft: Bool) -> String {
-        microsoft
-            ? "Microsoft stopped accepting Plainpost's access to this mailbox. Mail won't sync or send until you sign in again."
-            : "Google stopped accepting Plainpost's access to this account. Mail won't sync or send until you sign in again."
-    }
-
-    static let passwordTitle = "Enter your password again"
-    static let passwordMessage =
-        "Plainpost no longer has the saved password for this account. Mail won't sync or send until you enter it again."
+    let perform: (AccountSignInPresentation.Action) -> Void
 
     var body: some View {
-        if viewModel.selectedAccountNeedsPasswordAgain {
-            passwordBody
-        } else {
-            oauthBody
-        }
-    }
-
-    private var passwordBody: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title3)
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(Self.passwordTitle)
-                    .font(.headline)
-                Text(Self.passwordMessage)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            if let enterPassword {
-                Button("Enter Password…", action: enterPassword)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("password-reenter")
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: 820, alignment: .leading)
-        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: MailDesign.Radius.panel))
-        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.panel).stroke(Color.orange.opacity(0.35)))
-        .accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder private var oauthBody: some View {
-        let microsoft = viewModel.isSelectedAccountMicrosoftOAuth
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title3)
-                .foregroundStyle(.orange)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(microsoft ? "Microsoft Mail needs you to sign in again" : "Gmail needs you to sign in again")
-                    .font(.headline)
-                Text((microsoft ? viewModel.microsoftReauthorizationMessage : viewModel.gmailReauthorizationMessage)
-                     ?? Self.defaultMessage(microsoft: microsoft))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Button {
-                guard let accountID = viewModel.account?.id else { return }
-                Task {
-                    if microsoft { await viewModel.reauthorizeMicrosoft(accountID: accountID) }
-                    else { await viewModel.reauthorizeGmail(accountID: accountID) }
-                }
-            } label: {
-                if viewModel.reauthorizingAccountID != nil {
-                    ProgressView().controlSize(.small)
-                    Text(microsoft ? "Waiting for Microsoft…" : "Waiting for Google…")
-                } else {
-                    Text("Sign in again")
+        let presentation = viewModel.selectedAccountReauthorization
+        FormSection(footer: presentation.message) {
+            FormActionRow {
+                FormStatus(.attention, presentation.title)
+                    .accessibilityIdentifier("settings.account.reauthorization")
+            } secondary: {
+                EmptyView()
+            } primary: {
+                if let action = presentation.action {
+                    FormButton(action.title, role: .primary, isWorking: action.isWorking, identifier: action.identifier) {
+                        perform(action.action)
+                    }
+                    .disabled(viewModel.reauthorizingAccountID != nil)
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(viewModel.reauthorizingAccountID != nil ||
-                      (microsoft ? !viewModel.isMicrosoftSignInAvailable : !viewModel.isGoogleSignInAvailable))
-            .accessibilityIdentifier(microsoft ? "microsoft-reauthorize" : "gmail-reauthorize")
         }
-        .padding(14)
-        .frame(maxWidth: 820, alignment: .leading)
-        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: MailDesign.Radius.panel))
-        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.panel).stroke(Color.orange.opacity(0.35)))
-        .accessibilityElement(children: .contain)
     }
 }
 
+/// The Change Password sheet's fields: one app password for Gmail and iCloud, else the incoming and outgoing
+/// passwords. Accounts signed in with Google or Microsoft have no password here; their Sign-in row
+/// (`AccountSignInRow`) offers what they can do.
 struct CredentialReplacementSection: View {
     @ObservedObject var viewModel: AccountSetupViewModel
 
     var body: some View {
-        if viewModel.isSelectedAccountGoogleOAuth {
-            googleSignInSection
-        } else if viewModel.isSelectedAccountMicrosoftOAuth {
-            microsoftSignInSection
-        } else {
-            passwordSection
-        }
-    }
-
-    /// OAuth accounts have no password to change: the row names the sign-in and offers it again.
-    private var googleSignInSection: some View {
-        LabeledContent("Sign-in") {
-            HStack {
-                Text("Google account").foregroundStyle(.secondary)
-                reauthorizeButton(title: "Sign in again")
-                    .accessibilityIdentifier("credential-replacement-google-reauthorize")
-            }
-        }
-    }
-
-    private var microsoftSignInSection: some View {
-        LabeledContent("Sign-in") {
-            HStack {
-                Text("Microsoft account").foregroundStyle(.secondary)
-                Button("Sign in again") {
-                    guard let accountID = viewModel.account?.id else { return }
-                    Task { await viewModel.reauthorizeMicrosoft(accountID: accountID) }
-                }
-                .disabled(viewModel.reauthorizingAccountID != nil || !viewModel.isMicrosoftSignInAvailable)
-                .accessibilityIdentifier("credential-replacement-microsoft-sign-in")
-            }
-        }
-    }
-
-    private func reauthorizeButton(title: String) -> some View {
-        Button(title) {
-            guard let accountID = viewModel.account?.id else { return }
-            Task { await viewModel.reauthorizeGmail(accountID: accountID) }
-        }
-        .disabled(viewModel.reauthorizingAccountID != nil || !viewModel.isGoogleSignInAvailable)
-    }
-
-    @ViewBuilder
-    private var passwordSection: some View {
-        Section("Credentials") {
+        FormSection("Credentials") {
             if viewModel.usesSharedAppPassword {
                 // One app password covers incoming and outgoing mail.
                 let label = viewModel.isSelectedAccountGmail ? "Google App Password" : "App-specific password"
-                passwordField(label, prompt: label, text: $viewModel.imapPassword, identifier: "credential-replacement-incoming")
+                FormTextField(label, text: $viewModel.imapPassword, prompt: label, kind: .password,
+                              identifier: "credential-replacement-incoming")
             } else {
-                passwordField("IMAP password", prompt: "New IMAP password", text: $viewModel.imapPassword, identifier: "credential-replacement-incoming")
-                passwordField("SMTP password", prompt: "New SMTP password", text: $viewModel.smtpPassword, identifier: "credential-replacement-outgoing")
+                FormTextField("Incoming mail password", text: $viewModel.imapPassword, prompt: "New password",
+                              kind: .password, identifier: "credential-replacement-incoming")
+                FormTextField("Outgoing mail password", text: $viewModel.smtpPassword, prompt: "New password",
+                              kind: .password, identifier: "credential-replacement-outgoing")
             }
+            // The sheet only ever shows a problem; a saved password closes it and the account
+            // page confirms.
+            if viewModel.credentialSettingsMessageKind != .success,
+               let message = viewModel.credentialSettingsMessage {
+                FormStatus(FormStatusKind(viewModel.credentialSettingsMessageKind), message)
+                    .accessibilityIdentifier("credential-replacement-status")
+            }
+        }
+        .disabled(viewModel.isSavingAccountCredentials)
+    }
+}
 
-            HStack {
-                if let message = viewModel.credentialSettingsMessage {
-                    Label(
-                        message,
-                        systemImage: message.hasSuffix("updated.") ? "checkmark.circle.fill" : "exclamationmark.triangle"
-                    )
-                    .foregroundStyle(message.hasSuffix("updated.") ? Color.green : Color.orange)
-                }
-                Spacer()
-                Button(viewModel.usesSharedAppPassword ? "Update Password" : "Update Passwords") {
-                    Task {
-                        await viewModel.saveAccountPasswords()
-                    }
-                }
-                .disabled(viewModel.isCredentialSaveDisabled)
-                .accessibilityIdentifier("credential-replacement-update")
-            }
+/// The Change Password sheet (both apps), a kit sheet (`FormSheet`): the new password(s), Cancel,
+/// and Update Password, which shows its progress in place and closes the sheet once the password
+/// is saved.
+struct CredentialReplacementSheet: View {
+    @ObservedObject var viewModel: AccountSetupViewModel
+    let close: () -> Void
+
+    var body: some View {
+        FormSheet(
+            "Change Password",
+            cancel: .cancel(isEnabled: !viewModel.isSavingAccountCredentials, action: close),
+            confirm: update,
+            macWidth: 520, macHeight: viewModel.usesSharedAppPassword ? 260 : 300
+        ) {
+            CredentialReplacementSection(viewModel: viewModel)
+        }
+        .interactiveDismissDisabled(viewModel.isSavingAccountCredentials)
+    }
+
+    /// Update Password: "Updating…" with a spinner while it saves.
+    var update: FormSheetAction {
+        FormSheetAction(
+            updateTitle, isEnabled: !viewModel.isCredentialSaveDisabled, isWorking: viewModel.isSavingAccountCredentials,
+            identifier: "credential-replacement-update"
+        ) {
+            Task { if await viewModel.saveAccountPasswords() { close() } }
         }
     }
 
-    private func passwordField(
-        _ label: String, prompt: String, text: Binding<String>, identifier: String
-    ) -> some View {
-        LabeledContent(label) {
-            SecureField(prompt, text: text)
-                .textFieldStyle(.roundedBorder)
-                .labelsHidden()
-                .frame(maxWidth: 360)
-                .accessibilityLabel(label)
-                .accessibilityIdentifier(identifier)
-        }
+    private var updateTitle: String {
+        if viewModel.isSavingAccountCredentials { return "Updating…" }
+        return viewModel.usesSharedAppPassword ? "Update Password" : "Update Passwords"
     }
 }
 
@@ -796,31 +523,27 @@ enum AccountDeletionConfirmation {
     }
 }
 
-/// The account page's last section: Remove Account… plus the outcome of the last removal.
+/// The account page's last section, on both apps: Remove Account… (red, a kit destructive
+/// action) in a group of its own, with the outcome of the last removal beside it.
 struct AccountDeletionDangerSection: View {
     @ObservedObject var viewModel: AccountSetupViewModel
     let requestConfirmation: () -> Void
 
     var body: some View {
-        Section {
-            Button("Remove Account…", role: .destructive, action: requestConfirmation)
-                .disabled(viewModel.isDeletingAccount)
-                .accessibilityIdentifier("account-deletion-open-confirmation")
-            if let message = viewModel.accountDeletionMessage {
-                AccountDeletionStatusNotice(message: message)
+        FormSection {
+            FormActionRow {
+                if let message = viewModel.accountDeletionMessage {
+                    FormStatus(FormStatusKind(viewModel.accountDeletionMessageKind), message)
+                        .accessibilityIdentifier("account-deletion-status")
+                }
+            } secondary: {
+                EmptyView()
+            } primary: {
+                FormButton("Remove Account…", role: .destructive, identifier: "account-deletion-open-confirmation",
+                           action: requestConfirmation)
+                    .disabled(viewModel.isDeletingAccount)
             }
         }
-    }
-}
-
-struct AccountDeletionStatusNotice: View {
-    let message: String
-
-    var body: some View {
-        Text(message)
-            .foregroundStyle(message.hasPrefix("Account deleted") ? Color.green : Color.orange)
-            .accessibilityLabel(message)
-            .accessibilityIdentifier("account-deletion-status")
     }
 }
 
@@ -828,10 +551,12 @@ struct AccountDeletionConfirmationActions: View {
     @ObservedObject var viewModel: AccountSetupViewModel
 
     var body: some View {
+        // form-kit-lint: allow (the confirmation dialog's buttons)
         Button("Cancel", role: .cancel) {}
             .accessibilityLabel("Cancel account deletion")
             .accessibilityIdentifier("account-deletion-cancel")
 
+        // form-kit-lint: allow (the confirmation dialog's buttons)
         Button("Delete from Plainpost", role: .destructive) {
             deleteAccount()
         }
@@ -847,110 +572,19 @@ struct AccountDeletionConfirmationActions: View {
     }
 }
 
-struct AccountSetupLayoutMetrics: Equatable {
-    let contentMaxWidth: CGFloat
-    let contentLeadingInset: CGFloat
-    let panelSpacing: CGFloat
-    let panelPadding: CGFloat
-    let rowVerticalPadding: CGFloat
-    let fieldLabelWidth: CGFloat
-    let contentTopPadding: CGFloat
-    let contentBottomPadding: CGFloat
-    let headerHorizontalInset: CGFloat
-    let backLaneWidth: CGFloat
-    let headerTopPadding: CGFloat
-    let headerBottomPadding: CGFloat
-    let headerTextLayoutPriority: Double
-    let headerTitleLineLimit: Int
-
-    static let standard = AccountSetupLayoutMetrics(
-        contentMaxWidth: 760,
-        contentLeadingInset: 50,
-        panelSpacing: 14,
-        panelPadding: 16,
-        rowVerticalPadding: 8,
-        fieldLabelWidth: 128,
-        contentTopPadding: 10,
-        contentBottomPadding: 28,
-        headerHorizontalInset: 28,
-        backLaneWidth: 36,
-        headerTopPadding: 26,
-        headerBottomPadding: 0,
-        headerTextLayoutPriority: 1,
-        headerTitleLineLimit: 1
-    )
-}
-
-struct AccountSetupLabeledContentStyle: LabeledContentStyle {
-    let labelWidth: CGFloat
-
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            configuration.label
-                .frame(width: labelWidth, alignment: .leading)
-
-            configuration.content
-                .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-    }
-}
-
-struct AccountSetupPanel<Content: View>: View {
-    let title: String
-    let footer: String?
-    let layout: AccountSetupLayoutMetrics
-    private let content: Content
-
-    init(
-        _ title: String,
-        footer: String? = nil,
-        layout: AccountSetupLayoutMetrics = .standard,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.title = title
-        self.footer = footer
-        self.layout = layout
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.headline)
-
-            content
-                .labeledContentStyle(AccountSetupLabeledContentStyle(labelWidth: layout.fieldLabelWidth))
-                .padding(.top, 8)
-
-            if let footer {
-                Divider()
-                    .padding(.top, 10)
-                Text(footer)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 10)
-            }
-        }
-        .padding(layout.panelPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: MailDesign.Radius.panel))
-        .overlay(
-            RoundedRectangle(cornerRadius: MailDesign.Radius.panel)
-                .stroke(MailDesign.stroke)
-        )
-    }
-}
-
 public struct AccountSetupWorkspace: View {
     @ObservedObject var viewModel: AccountSetupViewModel
-    /// In Sync Node mode the Gmail tile connects the Google mailbox to the Node instead of
-    /// starting the direct Google flow.
-    private let connectNodeGoogle: (() -> Void)?
-    private let layout = AccountSetupLayoutMetrics.standard
+    /// Mac: "Done" after an add (Settings opens the new account's page).
+    private let onDone: (() -> Void)?
+    /// Settings › Add Account: laid out in the settings pages' column.
+    private let inSettings: Bool
 
-    public init(viewModel: AccountSetupViewModel, connectNodeGoogle: (() -> Void)? = nil) {
+    public init(
+        viewModel: AccountSetupViewModel, onDone: (() -> Void)? = nil, inSettings: Bool = false
+    ) {
         self.viewModel = viewModel
-        self.connectNodeGoogle = connectNodeGoogle
+        self.onDone = onDone
+        self.inSettings = inSettings
     }
 
     public var body: some View {
@@ -961,964 +595,37 @@ public struct AccountSetupWorkspace: View {
             if let recovery = viewModel.microsoftSetupRecoveryMessage {
                 recoveryNotice(recovery, accountID: viewModel.microsoftSetupRecoveryAccountID, isGoogle: false)
             }
-            switch viewModel.selectedProvider {
-            case nil:
-                providerChooser
-            case .gmail:
-                #if os(iOS)
-                iosGmailSetup
-                #else
-                gmailSetup
-                #endif
-            case .microsoft:
-                #if os(iOS)
-                microsoftSetup
-                #else
-                otherAccountSetup
-                #endif
-            case .icloud:
-                icloudSetup
-            case .other:
-                #if os(iOS)
-                iosOtherAccountSetup
-                #else
-                otherAccountSetup
-                #endif
-            }
+            // Every account is set up email-first: the address, then the detected provider's one
+            // action.
+            EmailFirstSetupHost(
+                viewModel: viewModel, onDone: onDone, inSettings: inSettings)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(MailDesign.background)
-        #if os(iOS)
-        .navigationTitle(viewModel.selectedProvider == .gmail ? "Gmail" : "Account Setup")
-        .navigationBarTitleDisplayMode(viewModel.selectedProvider == .gmail ? .inline : .automatic)
-        #else
-        .navigationTitle("Account Setup")
-        #endif
+        .background(inSettings ? PlainpostTokens.Palette.addAccountSettingsCanvas : PlainpostTokens.Palette.canvas)
+        .navigationTitle("Add Account")
     }
 
     private func recoveryNotice(_ message: String, accountID: AccountID?, isGoogle: Bool) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.callout)
-                .foregroundStyle(.orange)
-            Spacer(minLength: 8)
+        PlainpostNotice(.warning, message: message, style: .card, actionsPlacement: .trailing) {
             if let accountID, let recovered = viewModel.accounts.first(where: { $0.id == accountID }) {
-                Button("Open \(recovered.email.rawValue)") {
+                FormButton("Open \(recovered.email.rawValue)", identifier: isGoogle
+                    ? "account-setup.google-recovery.open" : "account-setup.microsoft-recovery.open") {
                     if isGoogle { viewModel.openRecoveredGoogleAccount() }
                     else { viewModel.openRecoveredMicrosoftAccount() }
                 }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier(isGoogle
-                    ? "account-setup.google-recovery.open" : "account-setup.microsoft-recovery.open")
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: 12))
-        .padding(.horizontal, 24)
-        .padding(.top, 12)
+        .padding(.horizontal, PlainpostTokens.Spacing.xxl)
+        .padding(.top, PlainpostTokens.Spacing.m)
         .accessibilityIdentifier(isGoogle
             ? "account-setup.google-recovery" : "account-setup.microsoft-recovery")
     }
 
-    private var providerChooser: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            setupHeader(
-                eyebrow: "STEP 1 OF 2",
-                title: "Add a mail account",
-                detail: providerChooserDetail,
-                symbol: "envelope.badge.shield.half.filled",
-                tint: MailDesign.accentBlue
-            )
-
-            compactSetupContent {
-                providerButton(
-                    provider: .gmail,
-                    title: "Gmail",
-                    detail: viewModel.gmailProviderDetail,
-                    symbol: "g.circle.fill",
-                    tint: Color(red: 0.84, green: 0.23, blue: 0.18),
-                    badge: "GUIDED"
-                )
-                #if os(iOS)
-                providerButton(
-                    provider: .microsoft,
-                    title: "Microsoft Mail",
-                    detail: "Sign in with Outlook.com or Microsoft 365. Mail access must be enabled for the mailbox.",
-                    symbol: "m.square.fill",
-                    tint: MailDesign.accentBlue,
-                    badge: "GUIDED"
-                )
-                #endif
-                providerButton(
-                    provider: .icloud,
-                    title: "iCloud Mail",
-                    detail: "Connect with an Apple app-specific password. Servers are configured for you.",
-                    symbol: "icloud.fill",
-                    tint: MailDesign.accentBlue,
-                    badge: "GUIDED"
-                )
-                providerButton(
-                    provider: .other,
-                    title: "Other IMAP account",
-                    detail: viewModel.otherIMAPDetail,
-                    symbol: "server.rack",
-                    tint: MailDesign.accentBlue,
-                    badge: nil
-                )
-                Label(
-                    credentialStorageDescription,
-                    systemImage: "lock.shield"
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var providerChooserDetail: String {
-        #if os(iOS)
-        "Choose your provider. Gmail, Microsoft, and iCloud have guided setup; other providers can use manual IMAP and SMTP settings."
-        #else
-        "Choose your provider. Gmail and iCloud have guided setup; other providers can use manual IMAP and SMTP settings."
-        #endif
-    }
-
-    private var credentialStorageDescription: String {
-        #if os(iOS)
-        return "Passwords stay in this device's Keychain. Cached mail stays on this device."
-        #else
-        return "Passwords and Google sign-in are stored in macOS Keychain. Mail and the AI index stay on this Mac by default."
-        #endif
-    }
-
-    #if os(iOS)
-    private var microsoftSetup: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            setupHeader(
-                eyebrow: "STEP 2 OF 2", title: "Connect Microsoft Mail",
-                detail: "Use your Microsoft account to connect Outlook.com or Microsoft 365 mail.",
-                symbol: "m.square.fill", tint: MailDesign.accentBlue, showsBackButton: true
-            )
-            compactSetupContent {
-                AccountSetupPanel("Your Microsoft Mail account", layout: layout) {
-                    VStack(spacing: 0) {
-                        accountSetupRow {
-                            LabeledContent("Your name") {
-                                TextField("Shown to recipients", text: $viewModel.displayName)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .accessibilityIdentifier("account-setup.microsoft-name")
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("Email address") {
-                                TextField("name@outlook.com", text: $viewModel.email)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .textContentType(.emailAddress)
-                                    .textInputAutocapitalization(.never)
-                                    .keyboardType(.emailAddress)
-                                    .accessibilityIdentifier("account-setup.microsoft-email")
-                            }
-                        }
-                    }
-                }
-                if viewModel.isMicrosoftSignInAvailable {
-                    AccountSetupPanel(
-                        "Microsoft sign-in",
-                        footer: "Plainpost asks for Microsoft Mail access. Credentials stay in \(localKeychainDescription).",
-                        layout: layout
-                    ) {
-                        Text("Your browser opens Microsoft sign-in. Your mailbox must permit IMAP and SMTP AUTH.")
-                            .font(.callout)
-                            .padding(.vertical, layout.rowVerticalPadding)
-                    }
-                } else {
-                    AccountSetupPanel("Microsoft sign-in", layout: layout) {
-                        Label(AccountSetupViewModel.microsoftSignInUnavailableMessage,
-                              systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                            .padding(.vertical, layout.rowVerticalPadding)
-                    }
-                }
-                connectPanel
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(MailDesign.background)
-    }
-    #endif
-
-#if os(iOS)
-    private var iosGmailSetup: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Sign in with your Google account to connect Gmail.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                Task { await viewModel.signInWithGoogle() }
-            } label: {
-                HStack(spacing: 10) {
-                    if viewModel.isGoogleSignInInProgress {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "person.badge.key")
-                    }
-                    Text(iosGoogleSignInTitle)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(!viewModel.isGoogleSignInAvailable || viewModel.isGoogleSignInInProgress || viewModel.isSubmitting)
-            .accessibilityIdentifier("gmail-sign-in-with-google")
-
-            if let message = iosGoogleSignInStatus {
-                Text(message)
-                    .font(.footnote)
-                    .foregroundStyle(iosGoogleSignInHasError ? .red : MailDesign.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("gmail-sign-in-status")
-            }
-
-            Button("Choose another provider") {
-                viewModel.showProviderChooser()
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.tint)
-            .disabled(viewModel.isSubmitting)
-            .accessibilityIdentifier("gmail-choose-provider")
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 24)
-        .padding(.top, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(MailDesign.background)
-    }
-
-    private var iosGoogleSignInTitle: String {
-        switch viewModel.gmailSignInState {
-        case .waitingForBrowser: "Waiting for Google…"
-        case .verifying: "Connecting…"
-        default: "Sign in with Google"
-        }
-    }
-
-    private var iosGoogleSignInStatus: String? {
-        switch viewModel.gmailSignInState {
-        case .unavailable: AccountSetupViewModel.googleSignInUnavailableMessage
-        case .waitingForBrowser: "Finish signing in with Google in your browser."
-        case .verifying: "Connecting to Gmail…"
-        case .failed(let message): message
-        case .idle: nil
-        }
-    }
-
-    private var iosGoogleSignInHasError: Bool {
-        if case .unavailable = viewModel.gmailSignInState { return true }
-        if case .failed = viewModel.gmailSignInState { return true }
-        return false
-    }
-#else
-    private var gmailSetup: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            setupHeader(
-                eyebrow: "STEP 2 OF 2",
-                title: "Connect Gmail",
-                detail: "Sign in with Google in your browser. Plainpost configures the secure mail servers for you.",
-                symbol: "g.circle.fill",
-                tint: .red,
-                showsBackButton: true
-            )
-
-            compactSetupContent {
-                AccountSetupPanel("Your Google account", layout: layout) {
-                    VStack(spacing: 0) {
-                        accountSetupRow {
-                            LabeledContent("Your name") {
-                                TextField("Shown to recipients", text: $viewModel.displayName)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Your name")
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("Google account") {
-                                TextField("name@gmail.com", text: $viewModel.email)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .textContentType(.emailAddress)
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Google account email address")
-                                    .disabled(viewModel.isGoogleSignInInProgress)
-                            }
-                        }
-                    }
-                }
-
-                if viewModel.isGoogleSignInAvailable {
-                    AccountSetupPanel(
-                        "Google sign-in",
-                        footer: "Plainpost asks Google for Gmail access only. The sign-in stays in \(localKeychainDescription).",
-                        layout: layout
-                    ) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Your browser opens Google's sign-in page. Choose the account above and allow Gmail access.")
-                                .font(.callout)
-                            Text("No App Password needed. Gmail sends one verification email to your own address during setup.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, layout.rowVerticalPadding)
-                    }
-                    connectPanel
-                } else {
-                    AccountSetupPanel("Google sign-in", layout: layout) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Label(AccountSetupViewModel.googleSignInUnavailableMessage, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
-                            Text("You can still add Gmail with a Google App Password as an Other IMAP account.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                            Button {
-                                viewModel.selectProvider(.other)
-                            } label: {
-                                Label("Use Other IMAP account", systemImage: "server.rack")
-                            }
-                            .buttonStyle(.bordered)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .padding(.vertical, layout.rowVerticalPadding)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(MailDesign.background)
-    }
-#endif
-
-    private var icloudSetup: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            setupHeader(
-                eyebrow: "STEP 2 OF 2",
-                title: "Connect iCloud Mail",
-                detail: "Plainpost uses Apple's secure iCloud Mail servers on this device.",
-                symbol: "icloud.fill",
-                tint: MailDesign.accentBlue,
-                showsBackButton: true
-            )
-
-            compactSetupContent {
-                AccountSetupPanel("Your iCloud Mail account", layout: layout) {
-                    VStack(spacing: 0) {
-                        accountSetupRow {
-                            LabeledContent("Your name") {
-                                TextField("Shown to recipients", text: $viewModel.displayName)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Your name")
-                                    .accessibilityIdentifier("account-setup.icloud-name")
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("Full email address") {
-                                TextField("name@icloud.com", text: $viewModel.email)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .textContentType(.emailAddress)
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Full iCloud Mail email address")
-                                    .accessibilityIdentifier("account-setup.icloud-email")
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("App-specific password") {
-                                SecureField("Apple app-specific password", text: $viewModel.icloudAppPassword)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Apple app-specific password")
-                                    .accessibilityIdentifier("account-setup.icloud-password")
-                            }
-                        }
-                    }
-                }
-
-                AccountSetupPanel("Create an app-specific password", layout: layout) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("At account.apple.com, open Sign-In and Security, then create an app-specific password. Apple Account two-factor authentication is required.")
-                        Text("Paste that password above. Do not enter your Apple Account password. Plainpost uses your full email address for both incoming and outgoing mail.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.callout)
-                    .padding(.vertical, layout.rowVerticalPadding)
-                    .accessibilityIdentifier("account-setup.icloud-guidance")
-                }
-                connectPanel
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(MailDesign.background)
-    }
-
-    private var otherAccountSetup: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            setupHeader(
-                eyebrow: "STEP 2 OF 2",
-                title: "Connect another provider",
-                detail: "Enter the secure IMAP and SMTP settings supplied by your mail provider.",
-                symbol: "server.rack",
-                tint: MailDesign.accentBlue,
-                showsBackButton: true
-            )
-
-            compactSetupContent {
-                AccountSetupPanel("Identity", layout: layout) {
-                    VStack(spacing: 0) {
-                        accountSetupRow {
-                            LabeledContent("Display name") {
-                                TextField("Personal", text: $viewModel.displayName)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Display name")
-                                    .accessibilityIdentifier("account-setup.display-name")
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("Email address") {
-                                TextField("me@example.com", text: $viewModel.email)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .textContentType(.emailAddress)
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Email address")
-                                    .accessibilityIdentifier("account-setup.email")
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("Username") {
-                                TextField("Username", text: $viewModel.username)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("Username")
-                                    .accessibilityIdentifier("account-setup.username")
-                            }
-                        }
-                    }
-                }
-
-                AccountSetupPanel("Incoming mail (IMAP)", layout: layout) {
-                    VStack(spacing: 0) {
-                        accountSetupRow {
-                            LabeledContent("Server") {
-                                HStack {
-                                    TextField("imap.example.com", text: $viewModel.imapHost)
-                                        .textFieldStyle(.roundedBorder)
-                                        .labelsHidden()
-                                        .accessibilityLabel("IMAP server")
-                                        .accessibilityIdentifier("account-setup.imap-host")
-                                    TextField("Port", text: $viewModel.imapPort)
-                                        .textFieldStyle(.roundedBorder)
-                                        .labelsHidden()
-                                        .frame(width: 76)
-                                        .accessibilityLabel("IMAP port")
-                                        .accessibilityIdentifier("account-setup.imap-port")
-                                }
-                                .frame(maxWidth: 360)
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("Password") {
-                                SecureField("IMAP password", text: $viewModel.imapPassword)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("IMAP password")
-                                    .accessibilityIdentifier("account-setup.imap-password")
-                            }
-                        }
-                    }
-                }
-
-                AccountSetupPanel("Outgoing mail (SMTP)", layout: layout) {
-                    VStack(spacing: 0) {
-                        accountSetupRow {
-                            LabeledContent("Server") {
-                                HStack {
-                                    TextField("smtp.example.com", text: $viewModel.smtpHost)
-                                        .textFieldStyle(.roundedBorder)
-                                        .labelsHidden()
-                                        .accessibilityLabel("SMTP server")
-                                        .accessibilityIdentifier("account-setup.smtp-host")
-                                    TextField("Port", text: $viewModel.smtpPort)
-                                        .textFieldStyle(.roundedBorder)
-                                        .labelsHidden()
-                                        .frame(width: 76)
-                                        .accessibilityLabel("SMTP port")
-                                        .accessibilityIdentifier("account-setup.smtp-port")
-                                }
-                                .frame(maxWidth: 360)
-                            }
-                        }
-                        Divider()
-                        accountSetupRow {
-                            LabeledContent("Password") {
-                                SecureField("SMTP password", text: $viewModel.smtpPassword)
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                    .frame(maxWidth: 360)
-                                    .accessibilityLabel("SMTP password")
-                                    .accessibilityIdentifier("account-setup.smtp-password")
-                            }
-                        }
-                    }
-                }
-
-                connectPanel
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(MailDesign.background)
-    }
-
-    #if os(iOS)
-    private var iosOtherAccountSetup: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            setupHeader(
-                eyebrow: "STEP 2 OF 2",
-                title: "Connect another provider",
-                detail: "Enter your provider's secure IMAP and SMTP settings.",
-                symbol: "server.rack",
-                tint: MailDesign.accentBlue,
-                showsBackButton: true
-            )
-            Form {
-                Section("Identity") {
-                    TextField("Display name", text: $viewModel.displayName)
-                        .accessibilityIdentifier("account-setup.display-name")
-                    TextField("Email address", text: $viewModel.email)
-                        .textContentType(.emailAddress)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("account-setup.email")
-                    TextField("Username", text: $viewModel.username)
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("account-setup.username")
-                }
-                Section("Incoming mail (IMAP)") {
-                    TextField("IMAP server", text: $viewModel.imapHost)
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("account-setup.imap-host")
-                    TextField("IMAP port", text: $viewModel.imapPort)
-                        .keyboardType(.numberPad)
-                        .accessibilityIdentifier("account-setup.imap-port")
-                    SecureField("IMAP password", text: $viewModel.imapPassword)
-                        .accessibilityIdentifier("account-setup.imap-password")
-                }
-                Section("Outgoing mail (SMTP)") {
-                    TextField("SMTP server", text: $viewModel.smtpHost)
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("account-setup.smtp-host")
-                    TextField("SMTP port", text: $viewModel.smtpPort)
-                        .keyboardType(.numberPad)
-                        .accessibilityIdentifier("account-setup.smtp-port")
-                    SecureField("SMTP password", text: $viewModel.smtpPassword)
-                        .accessibilityIdentifier("account-setup.smtp-password")
-                }
-                Section("Connection") {
-                    statusLabel
-                    manualConnectButton
-                    Text(manualConnectionFooter)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .toolbar {
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button("Done") {
-                        UIApplication.shared.sendAction(
-                            #selector(UIResponder.resignFirstResponder),
-                            to: nil, from: nil, for: nil
-                        )
-                    }
-                    .accessibilityIdentifier("account-setup.dismiss-keyboard")
-                }
-            }
-        }
-        .navigationTitle("Account Setup")
-    }
-    #endif
-
-    private func compactSetupContent<Content: View>(
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: layout.panelSpacing) {
-                content()
-            }
-            .frame(
-                maxWidth: layout.contentMaxWidth - (layout.contentLeadingInset * 2),
-                alignment: .leading
-            )
-            .padding(.horizontal, layout.contentLeadingInset)
-            .padding(.top, layout.contentTopPadding)
-            .padding(.bottom, layout.contentBottomPadding)
-            .frame(maxWidth: layout.contentMaxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .background(MailDesign.background)
-    }
-
-    private func accountSetupRow<Content: View>(
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, layout.rowVerticalPadding)
-    }
-
-    private func setupHeader(
-        eyebrow: String,
-        title: String,
-        detail: String,
-        symbol: String,
-        tint: Color,
-        showsBackButton: Bool = false
-    ) -> some View {
-        HStack(spacing: 14) {
-            if showsBackButton {
-                Button {
-                    viewModel.showProviderChooser()
-                } label: {
-                    Label("Back", systemImage: "chevron.left")
-                        .labelStyle(.iconOnly)
-                        .frame(width: layout.backLaneWidth, height: 36)
-                }
-                .buttonStyle(.borderless)
-                .disabled(viewModel.isSubmitting)
-                .accessibilityLabel("Back to provider selection")
-                .accessibilityHint("Choose a different mail provider")
-                .help("Choose another provider")
-            }
-
-            Image(systemName: symbol)
-                .font(.system(size: 26, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 48, height: 48)
-                .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(eyebrow)
-                    .font(.caption2.weight(.bold))
-                    .tracking(0.8)
-                    .foregroundStyle(tint)
-                Text(title)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(layout.headerTitleLineLimit)
-                    .truncationMode(.tail)
-                Text(detail)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(layout.headerTextLayoutPriority)
-        }
-        .padding(.horizontal, layout.headerHorizontalInset)
-        .padding(.top, layout.headerTopPadding)
-        .padding(.bottom, layout.headerBottomPadding)
-    }
-
-    private func providerButton(
-        provider: MailProviderKind,
-        title: String,
-        detail: String,
-        symbol: String,
-        tint: Color,
-        badge: String?
-    ) -> some View {
-        Button {
-            if provider == .gmail, let connectNodeGoogle {
-                connectNodeGoogle()
-            } else {
-                viewModel.selectProvider(provider)
-            }
-        } label: {
-            HStack(spacing: 16) {
-                Image(systemName: symbol)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 48, height: 48)
-                    .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-
-                VStack(alignment: .leading, spacing: 5) {
-                    providerTitle(title, badge: badge, tint: tint)
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                }
-
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(MailDesign.stroke))
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("account-setup.provider.\(provider.rawValue)")
-        .accessibilityHint(
-            provider == .gmail ? "Opens guided Gmail and Google Workspace setup"
-                : provider == .microsoft ? "Opens guided Microsoft Mail setup"
-                : provider == .icloud ? "Opens guided iCloud Mail setup"
-                : "Opens manual IMAP and SMTP setup"
-        )
-    }
-
-    @ViewBuilder
-    private func providerTitle(_ title: String, badge: String?, tint: Color) -> some View {
-        #if os(iOS)
-        ViewThatFits(in: .horizontal) {
-            providerTitleRow(title, badge: badge, tint: tint)
-                .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.headline)
-                if let badge {
-                    providerBadge(badge, tint: tint)
-                }
-            }
-        }
-        #else
-        providerTitleRow(title, badge: badge, tint: tint)
-        #endif
-    }
-
-    private func providerTitleRow(_ title: String, badge: String?, tint: Color) -> some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.headline)
-                #if os(iOS)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                #endif
-            if let badge {
-                providerBadge(badge, tint: tint)
-            }
-        }
-    }
-
-    private func providerBadge(_ badge: String, tint: Color) -> some View {
-        Text(badge)
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(tint.opacity(0.11), in: Capsule())
-    }
-
-    private var connectPanel: some View {
-        AccountSetupPanel(
-            "Connection",
-            footer: viewModel.selectedProvider == .gmail
-                ? "You can cancel with Back while Plainpost waits for Google."
-                : viewModel.selectedProvider == .microsoft
-                ? "You can cancel with Back while Plainpost waits for Microsoft."
-                : manualConnectionFooter,
-            layout: layout
-        ) {
-            if case .failed = viewModel.status {
-                VStack(alignment: .leading, spacing: 12) {
-                    statusLabel
-                    connectButton
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 14) {
-                        statusLabel
-                            .layoutPriority(1)
-                        Spacer()
-                        connectButton
-                    }
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        statusLabel
-                        connectButton
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                }
-            }
-        }
-    }
-
-    private var manualConnectionFooter: String {
-        #if os(iOS)
-        return "Plainpost sends one verification email to your address during setup. Passwords stay in this device's Keychain."
-        #else
-        return "Plainpost sends one verification email to your address during setup. Credentials are stored in the macOS Keychain."
-        #endif
-    }
-
-    @ViewBuilder
-    private var connectButton: some View {
-        if viewModel.selectedProvider == .gmail {
-            googleSignInButton
-        } else if viewModel.selectedProvider == .microsoft {
-            microsoftSignInButton
-        } else {
-            manualConnectButton
-        }
-    }
-
-    private var googleSignInButton: some View {
-        Button {
-            Task { await viewModel.signInWithGoogle() }
-        } label: {
-            switch viewModel.gmailSignInState {
-            case .waitingForBrowser:
-                ProgressView()
-                    .controlSize(.small)
-                Text("Waiting for Google…")
-            case .verifying:
-                ProgressView()
-                    .controlSize(.small)
-                Text("Connecting…")
-            default:
-                Label("Sign in with Google", systemImage: "person.badge.key")
-            }
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .frame(minWidth: 190)
-        .disabled(viewModel.isGoogleSignInDisabled)
-        .keyboardShortcut(.defaultAction)
-        .accessibilityIdentifier("gmail-sign-in-with-google")
-    }
-
-    private var microsoftSignInButton: some View {
-        Button {
-            Task { await viewModel.signInWithMicrosoft() }
-        } label: {
-            switch viewModel.microsoftSignInState {
-            case .waitingForBrowser:
-                ProgressView().controlSize(.small)
-                Text("Waiting for Microsoft…")
-            case .verifying:
-                ProgressView().controlSize(.small)
-                Text("Connecting…")
-            default:
-                Label("Sign in with Microsoft", systemImage: "person.badge.key")
-            }
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .frame(minWidth: 190)
-        .disabled(viewModel.isMicrosoftSignInDisabled)
-        .keyboardShortcut(.defaultAction)
-        .accessibilityIdentifier("microsoft-sign-in")
-    }
-
-    private var manualConnectButton: some View {
-        Button {
-            Task { try? await viewModel.submit() }
-        } label: {
-            if viewModel.isSubmitting {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Connecting…")
-            } else {
-                Label("Connect Account", systemImage: "checkmark")
-            }
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .frame(minWidth: 170)
-        .disabled(viewModel.isConnectDisabled)
-        .keyboardShortcut(.defaultAction)
-    }
-
-    @ViewBuilder
-    private var statusLabel: some View {
-        switch viewModel.status {
-        case .idle where viewModel.selectedProvider == .gmail:
-            Label(
-                viewModel.gmailSignInReadinessMessage,
-                systemImage: viewModel.gmailSignInState == .waitingForBrowser
-                    ? "safari"
-                    : (viewModel.isGoogleSignInDisabled ? "info.circle" : "lock.fill")
-            )
-                .foregroundStyle(MailDesign.secondaryText)
-        case .idle where viewModel.selectedProvider == .microsoft:
-            Label(viewModel.microsoftSignInReadinessMessage,
-                  systemImage: viewModel.isMicrosoftSignInDisabled ? "info.circle" : "lock.fill")
-                .foregroundStyle(MailDesign.secondaryText)
-        case .idle where viewModel.selectedProvider == .icloud:
-            Label(
-                viewModel.icloudReadinessMessage,
-                systemImage: viewModel.isConnectDisabled ? "info.circle" : "lock.fill"
-            )
-                .foregroundStyle(MailDesign.secondaryText)
-        case .idle:
-            Label(
-                viewModel.isConnectDisabled
-                    ? "Complete every field to enable Connect."
-                    : "Ready to connect securely.",
-                systemImage: viewModel.isConnectDisabled ? "info.circle" : "lock.fill"
-            )
-                .foregroundStyle(MailDesign.secondaryText)
-        case .validating where viewModel.selectedProvider == .gmail:
-            Label(viewModel.gmailSignInReadinessMessage, systemImage: "clock")
-                .foregroundStyle(MailDesign.secondaryText)
-        case .validating where viewModel.selectedProvider == .microsoft:
-            Label(viewModel.microsoftSignInReadinessMessage, systemImage: "clock")
-                .foregroundStyle(MailDesign.secondaryText)
-        case .validating:
-            Label("Validating account...", systemImage: "clock")
-                .foregroundStyle(MailDesign.secondaryText)
-        case .syncing:
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(viewModel.syncStatusMessage)
-            }
-            .foregroundStyle(MailDesign.secondaryText)
-        case .connected:
-            Label(viewModel.syncStatusMessage, systemImage: "checkmark.circle.fill")
-                .foregroundStyle(MailDesign.accentTeal)
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .foregroundStyle(.red)
-        }
-    }
 }
 
+/// Settings › Rules & Labels' Labels: the labels, each a row that opens its editor (a pushed
+/// page, `mailLabelsEditing`), and Add Label as the list's last row. The page's account menu
+/// (`AccountScopedFilterSection`) picks whose labels show.
 public struct MailLabelsSettingsPanel: View {
     @ObservedObject var viewModel: MailLabelsViewModel
 
@@ -1928,78 +635,19 @@ public struct MailLabelsSettingsPanel: View {
 
     public var body: some View {
         AccountScopedManagementPanel(
-            selection: Binding(
-                get: { viewModel.selection },
-                set: { viewModel.selectAccount($0) }
-            ),
-            accounts: viewModel.accounts,
-            itemTitle: "Labels",
+            title: "Labels",
+            addTitle: "Add Label…",
             addAccessibilityLabel: "Add mail label",
-            add: viewModel.addLabel,
-            isConfirmationPresented: Binding(
-                get: { viewModel.confirmation != nil },
-                set: { if !$0 { viewModel.dismissConfirmation() } }
-            ),
-            isEditorPresented: Binding(
-                get: { viewModel.draft != nil },
-                set: { presented in
-                    if !presented {
-                        viewModel.selectedLabelID = nil
-                        viewModel.draft = nil
-                    }
-                }
-            )
-        ) { showEditor in
-            #if os(iOS)
+            add: viewModel.addLabel
+        ) {
+            ForEach(viewModel.labels) { label in
+                labelRow(label)
+            }
+        } footer: {
             if viewModel.labels.isEmpty {
-                MailLabelEmptyListContent()
-            } else {
-                ForEach(viewModel.labels) { label in
-                    labelRow(label, showEditor: showEditor)
-                }
-            }
-            #else
-            if viewModel.labels.isEmpty {
-                MailLabelEmptyListContent()
-            } else {
-                List(viewModel.labels, selection: selectedLabel(openEditor: showEditor)) { label in
-                    labelRow(label, showEditor: showEditor)
-                        .tag(label.id)
-                }
-                .listStyle(.inset)
-            }
-            #endif
-        } editorContent: {
-            Group {
-                if viewModel.draft != nil {
-                    MailLabelEditor(viewModel: viewModel)
-                } else {
-                    ContentUnavailableView("Select a Label", systemImage: "tag")
-                }
-            }
-        } confirmation: {
-            if let confirmation = viewModel.confirmation {
-                MailLabelConfirmationSheet(
-                    viewModel: viewModel,
-                    confirmation: confirmation
-                )
+                Text(MailLabelEditorText.emptyFooter).accessibilityIdentifier("labels.empty")
             }
         }
-        .onAppear {
-            Task { await viewModel.load() }
-        }
-    }
-
-    private func selectedLabel(openEditor: @escaping () -> Void) -> Binding<String?> {
-        Binding(
-            get: { viewModel.selectedLabelID },
-            set: {
-                if let id = $0 {
-                    viewModel.selectLabel(id: id)
-                    openEditor()
-                }
-            }
-        )
     }
 
     private func scopeLabel(_ scope: MailLabelScope) -> String {
@@ -2007,126 +655,196 @@ public struct MailLabelsSettingsPanel: View {
         case .allAccounts:
             "All Accounts"
         case .account(let id):
-            viewModel.accounts.first { $0.id == id }?.displayName ?? "This Account"
+            AccountListNames.name(for: id, in: viewModel.accounts) ?? "This Account"
         }
     }
 
-    private func labelRow(_ label: MailLabelDefinition, showEditor: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Toggle("", isOn: Binding(
-                get: { label.isSmartInboxEnabled },
-                set: { enabled in
-                    #if os(iOS)
-                    // On iOS a selected label pushes the editor; the toggle changes only the flag.
-                    Task { await viewModel.setSmartInboxEnabled(enabled, forLabelID: label.id) }
-                    #else
-                    viewModel.selectLabel(id: label.id)
-                    viewModel.setSmartInboxEnabled(enabled)
-                    guard viewModel.draft?.isSmartInboxEnabled == enabled else { return }
-                    Task { await viewModel.save() }
-                    #endif
-                }
-            ))
-            .labelsHidden()
-            .accessibilityIdentifier("label.smart-inbox-toggle.\(label.id)")
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label.title).lineLimit(1)
-                Text(scopeLabel(label.scope))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-            #if os(iOS)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                viewModel.selectLabel(id: label.id)
-                showEditor()
-            }
-            .accessibilityAction(named: "Edit label") {
-                viewModel.selectLabel(id: label.id)
-                showEditor()
-            }
-            #endif
-        }
-        .accessibilityLabel("\(label.title), \(scopeLabel(label.scope))")
+    private func labelRow(_ label: MailLabelDefinition) -> some View {
+        let scope = scopeLabel(label.scope)
+        return AccountScopedItemRow(
+            title: label.title,
+            subtitle: MailLabelEditorText.rowSubtitle(label, scope: scope),
+            value: MailLabelEditorText.rowValue(label),
+            open: { viewModel.selectLabel(id: label.id) },
+            openAccessibilityName: "Edit label",
+            identifier: "labels.row.\(label.id)",
+            accessibilityLabel: MailLabelEditorText.rowLabel(label, scope: scope)
+        )
     }
 }
 
-struct MailLabelEmptyListContent: View {
-    // The shared 240-point list pane after its 16-point horizontal padding.
-    private static let maximumContentWidth: CGFloat = 208
+extension View {
+    /// The label editor, pushed while a label (or a new one) is open, its confirmation sheet,
+    /// and the labels' first load. On the Rules & Labels page, outside its form.
+    func mailLabelsEditing(_ viewModel: MailLabelsViewModel) -> some View {
+        modifier(MailLabelsEditing(viewModel: viewModel))
+    }
+}
 
-    var body: some View {
-        ContentUnavailableView(
-            "No Labels",
-            systemImage: "tag",
-            description: Text("Create a label to organize mail.")
-        )
-        .fixedSize(horizontal: false, vertical: true)
-        #if os(iOS)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        #else
-        .frame(maxWidth: Self.maximumContentWidth, maxHeight: .infinity)
-        #endif
-        .clipped()
+private struct MailLabelsEditing: ViewModifier {
+    @ObservedObject var viewModel: MailLabelsViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .accountScopedEditing(
+                isEditorPresented: Binding(
+                    get: { viewModel.draft != nil },
+                    set: { presented in
+                        if !presented {
+                            viewModel.selectedLabelID = nil
+                            viewModel.draft = nil
+                        }
+                    }
+                ),
+                isConfirmationPresented: Binding(
+                    get: { viewModel.confirmation != nil },
+                    set: { if !$0 { viewModel.dismissConfirmation() } }
+                ),
+                editor: { MailLabelEditor(viewModel: viewModel) },
+                confirmation: {
+                    if let confirmation = viewModel.confirmation {
+                        MailLabelConfirmationSheet(viewModel: viewModel, confirmation: confirmation)
+                    }
+                }
+            )
+            .task { await viewModel.load() }
+            // An account removed or added in the session shows in the picker at once (#104).
+            .onReceive(MailStoreChangeSignal.mainThreadChanges) { scope in
+                guard scope == .all || scope == .accounts else { return }
+                viewModel.accountsDidChange()
+            }
+    }
+}
+
+enum MailLabelEditorText {
+    static let autoDoneTitle = "Auto Done"
+    static let autoDoneFooter = "New mail with this label skips the Inbox and is marked Done."
+    static let autoDoneTag = "Auto Done"
+    static let smartInboxTitle = "Use in Smart Inbox"
+    static let descriptionTitle = "Description"
+    static let descriptionPrompt = "What mail belongs here? Smart Inbox matches this."
+    static let smartInboxFooter = "Smart Inbox gives this label to new mail that matches the description."
+    static let emptyFooter = "No labels yet. Add one to organize mail."
+    static let smartInboxValue = "Smart Inbox"
+    static let descriptionLimit = 280
+
+    /// What VoiceOver hears for a label row, and how the tag shows on one.
+    static func rowLabel(_ label: MailLabelDefinition, scope: String) -> String {
+        label.autoDone ? "\(label.title), \(scope), \(autoDoneTag)" : "\(label.title), \(scope)"
+    }
+
+    /// A label row's second line: its scope, and Auto Done when it's on.
+    static func rowSubtitle(_ label: MailLabelDefinition, scope: String) -> String {
+        label.autoDone ? "\(scope) · \(autoDoneTag)" : scope
+    }
+
+    /// A label row's state, trailing: "Smart Inbox" while the AI sorts mail into it.
+    static func rowValue(_ label: MailLabelDefinition) -> String? {
+        label.isSmartInboxEnabled ? smartInboxValue : nil
+    }
+
+    /// The Auto Done switch's subtitle, or nil where the switch isn't shown (a read-only store). Auto Done runs in
+    /// the core on every device, so both apps offer it alike.
+    static func autoDoneNote(offersAutoDone: Bool) -> String? {
+        offersAutoDone ? autoDoneFooter : nil
+    }
+
+    /// The description's count under its editor: "42 / 280".
+    static func descriptionCount(_ description: String) -> String {
+        "\(description.count) / \(descriptionLimit)"
     }
 }
 
 private struct MailLabelEditor: View {
+    /// Reclassifying runs the AI: with AI off it isn't offered.
+    @AppStorage(UserDefaultsAIProviderPreferenceStore.selectedProviderDefaultsKey) private var aiProviderID = ""
     @ObservedObject var viewModel: MailLabelsViewModel
 
+    private var isExisting: Bool { viewModel.draft?.existingLabelID != nil }
+    private var isAIOff: Bool { aiProviderID == AIProviderSelection.offProviderID }
+
     var body: some View {
-        Form {
-            Section("Label") {
-                TextField("Title", text: draftBinding(\.title, default: ""))
-                Toggle(
-                    "Use in Smart Inbox",
+        SettingsSubpage(title) {
+            FormSection("Label") {
+                FormTextField("Title", text: draftBinding(\.title, default: ""), prompt: "Name",
+                              identifier: "labels.editor.title")
+                FormValueRow("Scope", value: scopeText)
+            }
+            // What Smart Inbox does with the label: the switch, what it matches, and (where it
+            // runs) whether that mail skips the Inbox, together, since each needs the one above.
+            FormSection("Smart Inbox") {
+                FormToggle(
+                    MailLabelEditorText.smartInboxTitle,
                     isOn: Binding(
                         get: { viewModel.draft?.isSmartInboxEnabled == true },
                         set: { viewModel.setSmartInboxEnabled($0) }
-                    )
+                    ),
+                    identifier: "labels.editor.smartInbox"
                 )
-                LabeledContent("Scope", value: scopeText)
-            }
-            Section("Classification Description") {
-                TextEditor(text: draftBinding(\.description, default: ""))
-                    .frame(minHeight: 88)
-                HStack {
-                    Spacer()
-                    Text("\(viewModel.draft?.description.count ?? 0) / 280")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                FormTextEditor(
+                    MailLabelEditorText.descriptionTitle, text: draftBinding(\.description, default: ""),
+                    prompt: MailLabelEditorText.descriptionPrompt, height: 72, lines: 2...8,
+                    identifier: "labels.editor.description"
+                )
+                // Where the store is writable: the core marks the mail Done on every device.
+                if let note = MailLabelEditorText.autoDoneNote(offersAutoDone: viewModel.offersAutoDone) {
+                    FormToggle(
+                        MailLabelEditorText.autoDoneTitle,
+                        subtitle: note,
+                        isOn: Binding(
+                            get: { viewModel.draft?.autoDone == true },
+                            set: { viewModel.setAutoDone($0) }
+                        ),
+                        identifier: "labels.editor.autoDone"
+                    )
+                    .disabled(viewModel.draft?.isSmartInboxEnabled != true)
+                }
+            } footer: {
+                HStack(alignment: .firstTextBaseline, spacing: PlainpostTokens.Spacing.m) {
+                    Text(MailLabelEditorText.smartInboxFooter)
+                    Spacer(minLength: 0)
+                    Text(MailLabelEditorText.descriptionCount(viewModel.draft?.description ?? ""))
+                        .monospacedDigit()
+                        .accessibilityLabel("\(viewModel.draft?.description.count ?? 0) of \(MailLabelEditorText.descriptionLimit) characters")
                 }
             }
-            if let message = viewModel.validationMessage {
-                Text(message).foregroundStyle(.red)
-            }
-            if let progress = viewModel.progress {
-                Text(progress.summary).foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Save Label") {
-                    Task { await viewModel.save() }
+            FormSection(footer: isExisting && isAIOff ? AIProviderSelection.turnOnToReclassify : nil) {
+                if let message = viewModel.validationMessage {
+                    FormStatus(.error, message)
                 }
-                .buttonStyle(.borderedProminent)
-                if viewModel.draft?.existingLabelID != nil {
-                    Button("Reclassify Existing") {
-                        Task { await viewModel.previewReclassification() }
+                if let progress = viewModel.progress {
+                    FormStatus(.note, progress.summary)
+                }
+                FormActionRow {
+                    if isExisting, !isAIOff {
+                        FormButton("Reclassify Existing…") {
+                            Task { await viewModel.previewReclassification() }
+                        }
                     }
-                    Button("Delete", role: .destructive) {
-                        Task { await viewModel.previewDeletion() }
+                } primary: {
+                    FormButton("Save Label", role: .primary, isWorking: viewModel.isWorking) {
+                        Task { await viewModel.save() }
                     }
                 }
-                if viewModel.isWorking {
-                    ProgressView().controlSize(.small)
+            }
+            if isExisting {
+                FormSection {
+                    FormActionRow {
+                        FormButton("Delete Label…", role: .destructive, identifier: "labels.editor.delete") {
+                            Task { await viewModel.previewDeletion() }
+                        }
+                    }
                 }
             }
         }
-        .formStyle(.grouped)
-        #if os(iOS)
-        .scrollContentBackground(.hidden)
-        #endif
-        .padding(8)
+    }
+
+    /// The pushed page's title: the label's name, or New Label.
+    private var title: String {
+        guard let draft = viewModel.draft else { return "Label" }
+        guard draft.existingLabelID != nil else { return "New Label" }
+        let name = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Label" : name
     }
 
     private var scopeText: String {
@@ -2173,49 +891,35 @@ private struct MailLabelConfirmationSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title2.bold())
-            Text(detail)
-            List {
+        FormSheet(
+            title,
+            cancel: .cancel {
+                viewModel.dismissConfirmation()
+                dismiss()
+            },
+            confirm: FormSheetAction(confirmButtonTitle, role: isDelete ? .destructive : .primary, action: confirm),
+            macHeight: 340
+        ) {
+            FormSection(footer: detail) {
                 switch confirmation {
                 case .disableForEmptyDescription:
-                    LabeledContent("Smart Inbox", value: "Will be disabled")
+                    FormValueRow("Smart Inbox", value: "Will be disabled")
                 case .reclassify(let preview):
-                    LabeledContent("Scope", value: scopeText(preview.scope))
-                    LabeledContent("Messages", value: "\(preview.affectedMessageCount)")
-                    LabeledContent("Updates", value: "Category and Smart Inbox labels")
+                    FormValueRow("Scope", value: scopeText(preview.scope))
+                    FormValueRow("Messages", value: "\(preview.affectedMessageCount)")
+                    FormValueRow("Updates", value: "Category and Smart Inbox labels")
                 case .delete(let preview):
-                    LabeledContent("Scope", value: scopeText(preview.scope))
-                    LabeledContent("Messages", value: "\(preview.affectedMessageCount)")
-                    LabeledContent("Mail Rules", value: "\(preview.affectedRuleCount)")
-                }
-            }
-            .frame(minHeight: 220)
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    viewModel.dismissConfirmation()
-                    dismiss()
-                }
-                if case .delete = confirmation {
-                    Button("Delete", role: .destructive) {
-                        confirm()
-                    }
-                    .buttonStyle(.borderedProminent)
-                } else {
-                    Button(confirmButtonTitle) {
-                        confirm()
-                    }
-                    .buttonStyle(.borderedProminent)
+                    FormValueRow("Scope", value: scopeText(preview.scope))
+                    FormValueRow("Messages", value: "\(preview.affectedMessageCount)")
+                    FormValueRow("Mail Rules", value: "\(preview.affectedRuleCount)")
                 }
             }
         }
-        .padding(24)
-        #if os(iOS)
-        .frame(maxWidth: .infinity, minHeight: 420)
-        #else
-        .frame(minWidth: 560, minHeight: 420)
-        #endif
+    }
+
+    private var isDelete: Bool {
+        if case .delete = confirmation { return true }
+        return false
     }
 
     private var title: String {
@@ -2267,6 +971,10 @@ private struct MailLabelConfirmationSheet: View {
     }
 }
 
+/// Settings › Rules & Labels' Rules: the paused status, the rules, each a row that opens its
+/// editor (a pushed page, `mailRulesEditing`), and Add Rule as the list's last row; notes on
+/// rules this device can't use yet in the footer. The page's account menu
+/// (`AccountScopedFilterSection`) picks whose rules show.
 public struct MailRulesSettingsPanel: View {
     @ObservedObject var viewModel: MailRulesViewModel
 
@@ -2276,227 +984,274 @@ public struct MailRulesSettingsPanel: View {
 
     public var body: some View {
         AccountScopedManagementPanel(
-            selection: Binding(
-                get: { viewModel.selection },
-                set: { viewModel.selectAccount($0) }
-            ),
-            accounts: viewModel.accounts,
-            itemTitle: "Rules",
+            title: "Rules",
+            addTitle: "Add Rule…",
             addAccessibilityLabel: "Add mail rule",
-            add: viewModel.beginAddingRule,
-            isConfirmationPresented: Binding(
-                get: { viewModel.existingPreview != nil },
-                set: { if !$0 { viewModel.dismissExistingPreview() } }
-            ),
-            isEditorPresented: Binding(
-                get: { viewModel.draft != nil },
-                set: { presented in
-                    if !presented {
-                        viewModel.selectedRuleID = nil
-                        viewModel.draft = nil
-                    }
+            add: viewModel.beginAddingRule
+        ) {
+            MailRulesStatusLine()
+            ForEach(viewModel.visibleRules) { rule in
+                ruleRow(rule)
+            }
+        } footer: {
+            if viewModel.visibleRules.isEmpty || !viewModel.syncNotes.isEmpty {
+            VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xs) {
+                if viewModel.visibleRules.isEmpty {
+                    Text(MailRuleRowText.emptyFooter).accessibilityIdentifier("rules.empty")
                 }
-            )
-        ) { showEditor in
-            #if os(iOS)
-            if viewModel.visibleRules.isEmpty {
-                ContentUnavailableView(
-                    "No Mail Rules",
-                    systemImage: "line.3.horizontal.decrease.circle",
-                    description: Text("Add a rule to reduce inbox noise.")
-                )
-            } else {
-                ForEach(viewModel.visibleRules) { rule in
-                    ruleRow(rule, showEditor: showEditor)
+                // Rules from other devices (through the Sync Node) that this one can't use yet.
+                ForEach(viewModel.syncNotes, id: \.self) { note in
+                    Text(note).accessibilityIdentifier("rules.syncNote")
                 }
             }
-            #else
-            if viewModel.visibleRules.isEmpty {
-                ContentUnavailableView(
-                    "No Mail Rules",
-                    systemImage: "line.3.horizontal.decrease.circle",
-                    description: Text("Add a rule to reduce inbox noise.")
-                )
-            } else {
-                List(viewModel.visibleRules, selection: selectedRule(openEditor: showEditor)) { rule in
-                    ruleRow(rule, showEditor: showEditor)
-                        .tag(rule.id)
-                }
-                .listStyle(.inset)
-            }
-            #endif
-        } editorContent: {
-            Group {
-                if viewModel.draft != nil {
-                    MailRuleEditor(viewModel: viewModel)
-                } else {
-                    ContentUnavailableView(
-                        "Select a Rule",
-                        systemImage: "slider.horizontal.3",
-                        description: Text("Choose a rule or add a new one.")
-                    )
-                }
-            }
-        } confirmation: {
-            if let preview = viewModel.existingPreview {
-                MailRuleExistingConfirmation(viewModel: viewModel, preview: preview)
             }
         }
-        .onAppear {
-            viewModel.reload()
-            if viewModel.selectedRuleID == nil, let first = viewModel.visibleRules.first {
-                viewModel.selectRule(id: first.id)
-            }
-        }
-    }
-
-    private func selectedRule(openEditor: @escaping () -> Void) -> Binding<String?> {
-        Binding(
-            get: { viewModel.selectedRuleID },
-            set: {
-                if let id = $0 {
-                    viewModel.selectRule(id: id)
-                    openEditor()
-                }
-            }
-        )
     }
 
     private func scopeLabel(_ scope: MailRuleScope) -> String {
         switch scope {
         case .allAccounts: "All Accounts"
-        case .account(let id): viewModel.accounts.first { $0.id == id }?.displayName ?? "This Account"
+        case .account(let id): AccountListNames.name(for: id, in: viewModel.accounts) ?? "This Account"
         }
     }
 
-    private func ruleRow(_ rule: MailRule, showEditor: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Toggle("", isOn: Binding(
-                get: { rule.isEnabled },
-                set: { viewModel.setEnabled(id: rule.id, isEnabled: $0) }
-            ))
-            .labelsHidden()
-            VStack(alignment: .leading, spacing: 3) {
-                Text(rule.name).lineLimit(1)
-                Text(scopeLabel(rule.scope))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-            #if os(iOS)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                viewModel.selectRule(id: rule.id)
-                showEditor()
-            }
-            .accessibilityAction(named: "Edit rule") {
-                viewModel.selectRule(id: rule.id)
-                showEditor()
-            }
-            #endif
+    @ViewBuilder private func ruleRow(_ rule: MailRule) -> some View {
+        let notes = [
+            viewModel.runLocationNote(for: rule), viewModel.nodeStatusNote(for: rule), viewModel.labelNote(for: rule),
+            viewModel.readOnlyNote(for: rule),
+        ].compactMap { $0 }
+        let junkNote = viewModel.junkWarning(for: rule)
+        AccountScopedItemRow(
+            title: rule.name,
+            subtitle: MailRuleRowText.subtitle(scope: scopeLabel(rule.scope), notes: notes),
+            value: MailRuleRowText.value(isEnabled: rule.isEnabled),
+            open: { viewModel.selectRule(id: rule.id) },
+            openAccessibilityName: "Edit rule",
+            identifier: "rules.row.\(rule.id)",
+            accessibilityLabel: MailRuleRowText.accessibilityLabel(
+                rule.name, scope: scopeLabel(rule.scope), isEnabled: rule.isEnabled, notes: notes + [junkNote].compactMap { $0 })
+        )
+        // A warning, so it keeps its colour and glyph, under the rule it's about.
+        if let junkNote {
+            FormStatus(.attention, junkNote)
         }
-        .accessibilityLabel("\(rule.name), \(scopeLabel(rule.scope))")
+    }
+}
+
+/// A rule row's words, shared by both apps.
+enum MailRuleRowText {
+    static let emptyFooter = "No rules yet. Add one to reduce inbox noise."
+    static let offValue = "Off"
+
+    /// The second line: the rule's scope, then its notes, each on a line of its own.
+    static func subtitle(scope: String, notes: [String]) -> String {
+        ([scope] + notes).joined(separator: "\n")
+    }
+
+    /// The rule's state, trailing: "Off" while it's turned off, nothing while it runs.
+    static func value(isEnabled: Bool) -> String? {
+        isEnabled ? nil : offValue
+    }
+
+    static func accessibilityLabel(_ name: String, scope: String, isEnabled: Bool, notes: [String]) -> String {
+        ([name, scope] + (isEnabled ? [] : [offValue]) + notes).joined(separator: ", ")
+    }
+}
+
+extension View {
+    /// The rule editor, pushed while a rule (or a new one) is open, the Apply to Existing
+    /// confirmation, and the rules' loading. On the Rules & Labels page, outside its form.
+    func mailRulesEditing(_ viewModel: MailRulesViewModel) -> some View {
+        modifier(MailRulesEditing(viewModel: viewModel))
+    }
+}
+
+private struct MailRulesEditing: ViewModifier {
+    @ObservedObject var viewModel: MailRulesViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .accountScopedEditing(
+                isEditorPresented: Binding(
+                    get: { viewModel.draft != nil },
+                    set: { presented in
+                        if !presented {
+                            viewModel.selectedRuleID = nil
+                            viewModel.draft = nil
+                        }
+                    }
+                ),
+                isConfirmationPresented: Binding(
+                    get: { viewModel.existingPreview != nil },
+                    set: { if !$0 { viewModel.dismissExistingPreview() } }
+                ),
+                editor: { MailRuleEditor(viewModel: viewModel) },
+                confirmation: {
+                    if let preview = viewModel.existingPreview {
+                        MailRuleExistingConfirmation(viewModel: viewModel, preview: preview)
+                    }
+                }
+            )
+            // A rule pulled from the Sync Node (or changed by another process) shows up while open.
+            .onReceive(MailStoreChangeSignal.mainThreadChanges) { scope in
+                guard scope == .all || scope == .accounts else { return }
+                viewModel.storeDidChange()
+            }
+            .onAppear { viewModel.reload() }
     }
 }
 
 private struct MailRuleEditor: View {
     @ObservedObject var viewModel: MailRulesViewModel
 
+    private var isExisting: Bool { viewModel.draft?.existingRuleID != nil }
+
     var body: some View {
-        Form {
-            Section("Rule") {
-                TextField("Rule name", text: draftBinding(\.name, default: ""))
-                Toggle("Enabled", isOn: draftBinding(\.isEnabled, default: true))
-                LabeledContent("Scope", value: scopeText)
-            }
-            Section("Match all conditions") {
-                if let draft = viewModel.draft {
-                    ForEach(Array(draft.conditions.enumerated()), id: \.element.id) { index, condition in
-                        #if os(iOS)
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("Condition \(index + 1)")
-                                    .font(.subheadline.weight(.semibold))
-                                Spacer()
-                                Button(role: .destructive) { removeCondition(index) } label: {
-                                    Image(systemName: "minus.circle")
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Remove condition")
+        let readOnly = viewModel.draftReadOnlyNote != nil
+        return SettingsSubpage(title) {
+            Group {
+                FormSection("Rule") {
+                    FormTextField("Name", text: draftBinding(\.name, default: ""), prompt: "Rule name",
+                                  identifier: "rules.editor.name")
+                    FormToggle("Enabled", isOn: draftBinding(\.isEnabled, default: true), identifier: "rules.editor.enabled")
+                    FormValueRow("Scope", value: scopeText)
+                } footer: {
+                    ruleNotes
+                }
+                FormSection("Match all conditions") {
+                    if let draft = viewModel.draft {
+                        ForEach(Array(draft.conditions.enumerated()), id: \.element.id) { index, condition in
+                            if condition.field == .thread {
+                                // Only Mute makes a thread condition; the menus never offer it.
+                                FormRow(draft.conversationConditionText)
+                                    .accessibilityIdentifier("rules.threadCondition")
+                            } else {
+                                FormCriterionRow(
+                                    field: conditionBinding(index, \.field, condition.field),
+                                    fields: Self.editableFields.map { FormPickerOption($0, fieldTitle($0)) },
+                                    match: conditionBinding(index, \.operator, condition.operator),
+                                    operators: validOperators(for: condition.field).map { FormPickerOption($0, operatorTitle($0)) },
+                                    value: .text(conditionBinding(index, \.value, condition.value),
+                                                 prompt: valuePrompt(condition.operator)),
+                                    identifier: "rules.condition.\(index)",
+                                    onRemove: { removeCondition(index) }
+                                )
                             }
-                            Picker("Field", selection: conditionBinding(index, \.field, condition.field)) {
-                                ForEach(MailRuleConditionField.allCases, id: \.self) {
-                                    Text(fieldTitle($0)).tag($0)
-                                }
-                            }
-                            Picker("Match", selection: conditionBinding(index, \.operator, condition.operator)) {
-                                ForEach(validOperators(for: condition.field), id: \.self) {
-                                    Text(operatorTitle($0)).tag($0)
-                                }
-                            }
-                            TextField("Value", text: conditionBinding(index, \.value, condition.value))
-                                .textFieldStyle(.roundedBorder)
                         }
-                        #else
-                        HStack {
-                            Picker("Field", selection: conditionBinding(index, \.field, condition.field)) {
-                                ForEach(MailRuleConditionField.allCases, id: \.self) {
-                                    Text(fieldTitle($0)).tag($0)
-                                }
-                            }
-                            Picker("Match", selection: conditionBinding(index, \.operator, condition.operator)) {
-                                ForEach(validOperators(for: condition.field), id: \.self) {
-                                    Text(operatorTitle($0)).tag($0)
-                                }
-                            }
-                            TextField("Value", text: conditionBinding(index, \.value, condition.value))
-                            Button(role: .destructive) { removeCondition(index) } label: {
-                                Image(systemName: "minus.circle")
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Remove condition")
+                    }
+                    FormActionRow {
+                        FormButton("Add Condition", systemImage: "plus", identifier: "rules.addCondition") { addCondition() }
+                    }
+                }
+                FormSection(
+                    "Actions",
+                    footer: viewModel.draft?.actions.isSuperset(of: [.skipInbox, .moveToJunk]) == true
+                        ? "Move to Junk wins over Skip Inbox." : nil
+                ) {
+                    ForEach(MailRuleAction.allCases, id: \.self) { action in
+                        FormToggle(actionTitle(action), isOn: actionBinding(action))
+                    }
+                }
+                if !viewModel.availableLabelActions.isEmpty {
+                    FormSection("Labels") {
+                        ForEach(viewModel.availableLabelActions) { label in
+                            FormToggle(label.title, isOn: labelBinding(label.id))
                         }
-                        #endif
-                    }
-                }
-                Button("Add Condition", systemImage: "plus") { addCondition() }
-            }
-            Section("Actions") {
-                ForEach(MailRuleAction.allCases, id: \.self) { action in
-                    Toggle(actionTitle(action), isOn: actionBinding(action))
-                }
-            }
-            if !viewModel.availableLabelActions.isEmpty {
-                Section("Labels") {
-                    ForEach(viewModel.availableLabelActions) { label in
-                        Toggle(label.title, isOn: labelBinding(label.id))
                     }
                 }
             }
-            if let message = viewModel.validationMessage {
-                Text(message).foregroundStyle(.red)
-            }
-            if let run = viewModel.activeRun {
-                Text("Queued \(run.enqueuedItemCount) of \(run.totalItemCount) existing messages")
-                    .foregroundStyle(.secondary)
-            }
-            HStack {
-                Button("Save Rule") { viewModel.saveDraft() }
-                    .buttonStyle(.borderedProminent)
-                if viewModel.draft?.existingRuleID != nil {
-                    Button("Apply to Existing") {
-                        Task { await viewModel.previewExisting() }
-                    }
-                    Button("Delete", role: .destructive) { viewModel.deleteSelectedRule() }
+            .disabled(readOnly)
+            FormSection {
+                if let message = viewModel.validationMessage {
+                    FormStatus(.error, message)
                 }
-                if viewModel.isWorking { ProgressView().controlSize(.small) }
+                if let run = viewModel.activeRun {
+                    FormStatus(.working, "Queued \(run.enqueuedItemCount) of \(run.totalItemCount) existing messages")
+                }
+                FormActionRow {
+                    if isExisting {
+                        FormButton("Apply to Existing…", identifier: "rules.editor.applyExisting") {
+                            Task { await viewModel.previewExisting() }
+                        }
+                        .disabled(readOnly || !viewModel.canApplyToExisting(scope: viewModel.draft?.scope ?? .allAccounts))
+                    }
+                } primary: {
+                    FormButton("Save Rule", role: .primary, isWorking: viewModel.isWorking, identifier: "rules.editor.save") {
+                        viewModel.saveDraft()
+                    }
+                    .disabled(readOnly)
+                }
+            } footer: {
+                if isExisting, let scope = viewModel.draft?.scope, let note = viewModel.existingMailNote(scope: scope) {
+                    Text(note).accessibilityIdentifier("rules.existingMailNote")
+                }
+            }
+            if isExisting {
+                FormSection {
+                    FormActionRow {
+                        FormButton("Delete Rule", role: .destructive, identifier: "rules.editor.delete") {
+                            viewModel.deleteSelectedRule()
+                        }
+                        .disabled(readOnly)
+                    }
+                }
             }
         }
-        .formStyle(.grouped)
-        #if os(iOS)
-        .scrollContentBackground(.hidden)
-        #endif
-        .padding(8)
+        .alert(
+            MailRulesViewModel.editConflictMessage,
+            isPresented: Binding(
+                get: { viewModel.hasEditConflict },
+                set: { if !$0 { viewModel.dismissEditConflict() } }
+            )
+        ) {
+            Button("Reload") { viewModel.resolveEditConflictByReloading() }
+            Button("Keep Mine") { viewModel.resolveEditConflictKeepingMine() }
+            Button("Cancel", role: .cancel) { viewModel.dismissEditConflict() }
+        } message: {
+            Text("Reload shows the other device's version. Keep Mine saves your changes and takes theirs in the fields you didn't change.")
+        }
+    }
+
+    /// The rule's notes, under its group: why it can't be edited here, where it runs, its labels,
+    /// and a Junk warning in the warning's colour. From the draft, so they follow the actions as
+    /// they are edited.
+    @ViewBuilder private var ruleNotes: some View {
+        if let draft = viewModel.draft {
+            let rule = draft.existingRuleID.flatMap { id in viewModel.visibleRules.first { $0.id == id } }
+            let notes = [
+                viewModel.draftReadOnlyNote, viewModel.runLocationNote(scope: draft.scope),
+                rule.flatMap { viewModel.nodeStatusNote(for: $0) },
+                viewModel.labelNote(scope: draft.scope, hasLabels: !draft.selectedLabelIDs.isEmpty),
+            ].compactMap { $0 }
+            let junk = viewModel.junkWarning(scope: draft.scope, actions: draft.actions, ruleID: draft.existingRuleID)
+            if !notes.isEmpty || junk != nil {
+            VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xs) {
+                ForEach(notes, id: \.self) { note in
+                    Text(note).accessibilityIdentifier(note == viewModel.draftReadOnlyNote ? "rules.readOnlyNote" : "")
+                }
+                if let junk {
+                    FormStatus(.attention, junk)
+                }
+            }
+            }
+        }
+    }
+
+    /// The value field's prompt: an address, a domain, or words in the subject.
+    private func valuePrompt(_ op: MailRuleConditionOperator) -> String {
+        switch op {
+        case .emailIs: "name@example.com"
+        case .domainIs: "example.com"
+        case .contains, .threadIs: "Words"
+        }
+    }
+
+    /// The pushed page's title: the rule's name, or New Rule.
+    private var title: String {
+        guard let draft = viewModel.draft else { return "Rule" }
+        guard draft.existingRuleID != nil else { return "New Rule" }
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Rule" : name
     }
 
     private var scopeText: String {
@@ -2577,23 +1332,31 @@ private struct MailRuleEditor: View {
         )
     }
 
+    /// The fields a person can pick. The thread condition is Mute's alone.
+    private static let editableFields = MailRuleConditionField.allCases.filter { $0 != .thread }
+
     private func validOperators(for field: MailRuleConditionField) -> [MailRuleConditionOperator] {
-        field == .subject ? [.contains] : [.emailIs, .domainIs]
+        switch field {
+        case .subject: [.contains]
+        case .thread: [.threadIs]
+        case .from, .recipients: [.emailIs, .domainIs]
+        }
     }
 
     private func fieldTitle(_ field: MailRuleConditionField) -> String {
-        switch field { case .from: "From"; case .recipients: "To / Cc"; case .subject: "Subject" }
+        switch field { case .from: "From"; case .recipients: "To / Cc"; case .subject: "Subject"; case .thread: "Conversation" }
     }
 
     private func operatorTitle(_ op: MailRuleConditionOperator) -> String {
-        switch op { case .emailIs: "is email"; case .domainIs: "is domain"; case .contains: "contains" }
+        switch op { case .emailIs: "is email"; case .domainIs: "is domain"; case .contains: "contains"; case .threadIs: "is" }
     }
 
     private func actionTitle(_ action: MailRuleAction) -> String {
         switch action {
-        case .skipInbox: "Skip Inbox (Archive)"
+        case .skipInbox: "Skip Inbox (Mark Done)"
         case .markAsRead: "Mark as Read"
         case .suppressNotification: "Suppress Notification"
+        case .moveToJunk: "Move to Junk"
         }
     }
 }
@@ -2604,31 +1367,29 @@ private struct MailRuleExistingConfirmation: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Apply Rule to Existing Mail?").font(.title2.bold())
-            Text("\(preview.matches.count) messages match: \(preview.archiveCount) will be archived and \(preview.markReadCount) marked read.")
-            List(preview.matches.prefix(100)) { match in
-                VStack(alignment: .leading) {
-                    Text(match.subject).lineLimit(1)
-                    Text(match.sender.rawValue).font(.caption).foregroundStyle(.secondary)
-                }
+        FormSheet(
+            "Apply Rule to Existing Mail?",
+            cancel: .cancel {
+                viewModel.dismissExistingPreview()
+                dismiss()
+            },
+            confirm: FormSheetAction("Apply", identifier: "rules.existing.apply") {
+                Task { await viewModel.confirmApplyExisting(); dismiss() }
+            },
+            macHeight: 480
+        ) {
+            FormSection {
+                FormValueRow("Matching messages", value: preview.matches.count.formatted())
+                FormValueRow("Marked done", value: preview.archiveCount.formatted())
+                FormValueRow("Moved to Junk", value: preview.junkCount.formatted())
+                FormValueRow("Marked read", value: preview.markReadCount.formatted())
             }
-            .frame(minHeight: 220)
-            HStack {
-                Spacer()
-                Button("Cancel") { viewModel.dismissExistingPreview(); dismiss() }
-                Button("Apply") {
-                    Task { await viewModel.confirmApplyExisting(); dismiss() }
+            FormSection("Messages") {
+                ForEach(preview.matches.prefix(100)) { match in
+                    FormRow(match.subject, subtitle: match.sender.rawValue)
                 }
-                .buttonStyle(.borderedProminent)
             }
         }
-        .padding(24)
-        #if os(iOS)
-        .frame(maxWidth: .infinity, minHeight: 420)
-        #else
-        .frame(minWidth: 560, minHeight: 420)
-        #endif
     }
 }
 

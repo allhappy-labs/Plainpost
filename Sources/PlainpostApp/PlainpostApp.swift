@@ -1,6 +1,11 @@
 import SwiftUI
 import PlainpostCore
+import PlainpostCoreNodeStore
+import PlainpostServiceIPC
+import PlainpostCoreBridge
 import PlainpostAccountRuntime
+import PlainpostDB
+import PlainpostProtocolTypes
 #if DEBUG
 @_spi(DesignPreview) import PlainpostUI
 #else
@@ -8,7 +13,6 @@ import PlainpostUI
 #endif
 import AppKit
 import Combine
-import Network
 import ServiceManagement
 @preconcurrency import UserNotifications
 
@@ -16,8 +20,6 @@ import ServiceManagement
 @MainActor
 enum PlainpostDebugMailboxUIAcceptance {
     static let environmentKey = "PLAINPOST_MAILBOX_UI_ACCEPTANCE"
-    static let initialInboxMode = InboxDisplayMode.focusedList
-    static let initialSmartInboxBundle: SmartInboxDisplayBundle? = nil
     static let composerPresentationPolicy = ComposerPresentationPolicy.snapshotWindow
 
     enum Error: Swift.Error, Equatable {
@@ -177,6 +179,7 @@ final class PlainpostApplicationDelegate: NSObject, NSApplicationDelegate,
     private let openMailboxOverride: (() -> Void)?
     private let initialWindowCheckDelay: TimeInterval
     private var attentionObserver: NSObjectProtocol?
+    private var appearanceObserver: NSObjectProtocol?
     private var attentionContexts: [UUID: PlainpostNotificationAttentionContext] = [:]
     private var notificationOpenHandler: ((String) -> Void)?
     private var pendingNotificationOpenTokens: [String] = []
@@ -225,6 +228,16 @@ final class PlainpostApplicationDelegate: NSObject, NSApplicationDelegate,
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installNotificationDelegate(self)
+        // Settings › General › Appearance, now and whenever it changes.
+        AppearancePreference.stored().apply()
+        appearanceObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let preference = AppearancePreference.stored()
+                if NSApp.appearance?.name != preference.appearance?.name { preference.apply() }
+            }
+        }
         attentionObserver = NotificationCenter.default.addObserver(
             forName: .plainpostNotificationAttentionUpdate,
             object: nil,
@@ -236,8 +249,8 @@ final class PlainpostApplicationDelegate: NSObject, NSApplicationDelegate,
             Task { @MainActor in self?.apply(update) }
         }
         if isLoginLaunch {
-            // Menu bar only. The account session, runtime and notification
-            // delivery start without a window; reopening from the Dock,
+            // Menu bar only. The runtime and notification delivery start
+            // without a window; reopening from the Dock,
             // Finder or the menu bar presents the mailbox.
             presenceController.enterBackground()
         } else {
@@ -325,8 +338,23 @@ final class PlainpostApplicationDelegate: NSObject, NSApplicationDelegate,
         } else {
             pendingNotificationOpenTokens.append(token)
         }
+        bringMailboxWindowForward()
+    }
+
+    private func bringMailboxWindowForward() {
         prepareForWindowPresentation()
-        openMailboxUsingApplicationCommand()
+        // The open mailbox window shows the message: the window command makes a new one
+        // each time (a second session reading the whole mailbox again). SwiftUI names the
+        // mailbox group's windows after its id; without one, the command opens it.
+        if let window = NSApp.windows.first(where: {
+            PlainpostApplicationPresence.isUserFacingWindow($0)
+                && $0.identifier?.rawValue.hasPrefix("main") == true
+        }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            openMailboxUsingApplicationCommand()
+        }
         activateAfterWindowPresentation()
     }
 
@@ -337,6 +365,11 @@ final class PlainpostApplicationDelegate: NSObject, NSApplicationDelegate,
             UNNotificationPresentationOptions
         ) -> Void
     ) {
+        if notification.request.content.categoryIdentifier == PlainpostLockedVaultNotice.categoryIdentifier, NSApp.isActive {
+            // The window in front already shows the unlock screen.
+            completionHandler([])
+            return
+        }
         let token = notification.request.content.userInfo["plainpost.openToken"] as? String
         let policy = PlainpostNotificationPresentationPolicy.resolve(
             isApplicationActive: NSApp.isActive,
@@ -356,7 +389,14 @@ final class PlainpostApplicationDelegate: NSObject, NSApplicationDelegate,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let token = response.notification.request.content.userInfo[
+        let content = response.notification.request.content
+        if PlainpostLockedVaultNoticeTap.handle(categoryIdentifier: content.categoryIdentifier) {
+            // The window shows the unlock screen behind the prompt the tap asked for.
+            bringMailboxWindowForward()
+        } else if PlainpostSyncServiceNoticeTap.handle(categoryIdentifier: content.categoryIdentifier)
+            || PlainpostSyncFailureTap.handle(categoryIdentifier: content.categoryIdentifier, userInfo: content.userInfo) {
+            bringMailboxWindowForward()
+        } else if let token = response.notification.request.content.userInfo[
             "plainpost.openToken"
         ] as? String {
             handleNotificationOpenToken(token)
@@ -479,6 +519,127 @@ enum PlainpostLoginLaunchStartup {
     }
 }
 
+/// The Mac app's Go mail core (Spec A): a reader of the service's core directory, beside the app
+/// database. Opening it installs its rule evaluator (`MailRuleEvaluation`), which every rule the app
+/// evaluates (Rules & Labels previews, Block, reminder alerts) goes through. A core that doesn't open
+/// pauses rules and leaves mail and alerts alone (`PlainpostCoreRuntime.startOrPauseRules`).
+/// It's also the transport of Gmail setup's code exchange and identity check
+/// (`ProviderTransportRuntime.setup`, which the reader's role allows); everything that sends or
+/// refreshes runs in the service's writer core. Without the core, setup's Google calls fail as
+/// "Google unreachable, try again" (`GoogleOAuthError.unavailable`).
+///
+/// P4-f2: the reader also answers the app's list, thread and reader reads (`CoreMailStoreReaders`, read by
+/// `PlainpostAppRuntime` through `CoreInboxProjectionSource`), and every write the app process makes into the
+/// moved tables goes to the service's writer core over XPC (`CoreServiceClient.installAppWriter`). Since P5-r0b
+/// it is the app's one read seam: every read of a moved table, calls and submits (search), goes to it, in the
+/// app process (phase 5 plan, decisions 4 and 5).
+enum PlainpostAppCore {
+    static func start(databaseURL: URL) {
+        let directory = PlainpostCoreRuntime.dataDirectory(besideDatabase: databaseURL)
+        _ = openReader(dataDirectory: directory)
+        let channel = PlainpostServiceClient()
+        CoreServiceClient.installAppWriter(channel: channel, coreDirectory: directory)
+        installServiceNodeClient(channel: channel)
+        calendarChannel = channel
+    }
+
+    nonisolated(unsafe) private static var calendarChannel: PlainpostServiceClient?
+
+    /// The calendar's way to the core (P7-u1; phase 7 decision 5): calls to the app's reader core (bounded local reads
+    /// of `core-calendar.sqlite`), submits to the service's writer core over the core channel.
+    static func calendarTransport() -> CoreCalendarTransport {
+        let channel = calendarChannel ?? PlainpostServiceClient()
+        return CoreCalendarTransport(
+            call: { request in
+                guard let core = PlainpostCoreRuntime.current else { throw PlainpostCore.CoreError.closed }
+                return try core.calendarCall(request)
+            },
+            submit: { request in
+                let envelope = try JSONEncoder().encode(CoreAPIV1.RequestEnvelope.attributed(request))
+                let response = try await channel.performCoreRequest(envelope, submit: true)
+                return try JSONDecoder().decode(CoreAPIV1.ResponseEnvelope.self, from: response)
+            })
+    }
+
+    /// The app's handle on its service's Node client over XPC (P6-h2; `NodeClientBridgeFactory.serviceNodeClient`).
+    /// The service runs the client; the app sends only what the core channel admits (`NodeProxyRequest`,
+    /// `NodeAttachmentFetch`, `NodeMirrorWake`, `NodeMirrorPasses`, `NodeSearch`, `NodeOverview`), and the service stamps caller `app`
+    /// and this Mac's Node account on each, so the account ID here is a placeholder. The app's own Node sender stays the service's
+    /// Node session route (`ServiceBrokeredNodeSender`), which the service answers through the same lane.
+    static func installServiceNodeClient(channel: PlainpostServiceClient) {
+        let client = CoreNodeClient(transport: ServiceCoreNodeTransport(channel: channel), nodeAccountID: "service")
+        NodeClientBridgeFactory.serviceNodeClient = NodeClientHandle(
+            // The app never starts clients (the service does, one per membership): no memberships of its own.
+            facade: CoreNodeClientFacade(client: client, config: .mac(membership: nil), memberships: { [] }),
+            appSender: ServiceBrokeredNodeSender(serviceClient: channel),
+            // A search's Node phase (P6-n2): `NodeSearch` on the service's writer core, stamped with its Node account.
+            nodeSearch: { try await client.app.search($0) },
+            // The user-record sync's pass (P6-u4): `UserRecordSync` on the service's writer core, stamped likewise.
+            userRecordSync: { try await client.app.syncUserRecords(force: $0) },
+            // The Sync Node page's chosen membership (#76): `NodeOverview` over the core channel; the service's core
+            // reads that Node on its own client's lane.
+            nodeOverview: { try await client.app.overview(nodeID: $0) })
+    }
+
+    /// The reader core for the application model (`PlainpostApplicationModel.coreLaunch`): before each runtime it
+    /// opens the reader again when `start` couldn't (R5), so a failure is "Mail can't start" with Try Again, not
+    /// a window whose every list fails with `noCoreReader`.
+    static func launch(databaseURL: URL) -> MailCoreLaunch {
+        let directory = PlainpostCoreRuntime.dataDirectory(besideDatabase: databaseURL)
+        return MailCoreLaunch { openReader(dataDirectory: directory) }
+    }
+
+    /// Opens the reader core (or gets the one open) and installs its reads; why it didn't open otherwise (rules
+    /// are paused meanwhile, `PlainpostCoreRuntime.startReportingFailure`).
+    private static func openReader(dataDirectory directory: URL) -> MailCoreOpenFailure? {
+        if let core = PlainpostCoreRuntime.current, CoreMailStoreReader.isInstalled(on: core) { return nil }
+        // The reader only reads the account bootstrap manifest the service's writer keeps current (#87); the origin
+        // keeps the two cores' configurations alike.
+        switch PlainpostCoreRuntime.startReportingFailure(
+            dataDirectory: directory, role: .reader, centralOrigin: CentralServerConfigurationResolver.coreOrigin()
+        ) {
+        case .success(let core):
+            installReader(core)
+            return nil
+        case .failure(let error):
+            return MailCoreOpenFailure(
+                description: error.localizedDescription,
+                storeUnusable: (error as? PlainpostCore.CoreError) == .openFailed(PlainpostCore.openStoreUnusable)
+            )
+        }
+    }
+
+    /// Every read of the moved tables through `core`, for its file. None when it didn't open: every read of a
+    /// moved table, the runtime's lists included, then throws `noCoreReader` (there is no read over the attach).
+    static func installReader(_ core: PlainpostCore?) {
+        guard let core else { return }
+        CoreMailStoreReader.install(on: core)
+    }
+
+    #if DEBUG
+    /// The seeded calendar's core (`PlainpostCoreRuntime.openSeededCalendarCore`, its own writer beside the seeded
+    /// store); its changes reach the calendar as the service's forwarded events do.
+    static func seededCalendarTransport(directory: URL) throws -> CoreCalendarTransport {
+        let core = try PlainpostCoreRuntime.openSeededCalendarCore(directory: directory) {
+            CoreChangeSignal.post(CoreChangeSignal.calendarChanged($0))
+        }
+        return CoreCalendarTransport(call: { try core.calendarCall($0) }, submit: { try await core.calendarSubmit($0) })
+    }
+
+    /// The seeded store's core: a reader, its reads through the core as the installed app's are. With the
+    /// mail fixture (`DebugSeededCoreMail`) the writer is already open, with its engine and writer: this
+    /// gets it and installs its reader.
+    static func startSeeded(databaseURL: URL) {
+        let directory = PlainpostCoreRuntime.dataDirectory(besideDatabase: databaseURL)
+        let writer = DebugSeededCoreMailFixture.isRequested()
+        let core = PlainpostCoreRuntime.startOrPauseRules(
+            dataDirectory: directory, role: writer ? .writer : .reader, allowTestAnchors: writer
+        )
+        installReader(core)
+    }
+    #endif
+}
+
 enum PlainpostWindowToolbarConfiguration {
     static let mailboxShowsTitle = false
     static let composeShowsTitle = true
@@ -489,15 +650,14 @@ enum PlainpostWindowToolbarConfiguration {
 struct PlainpostApplication: App {
     @NSApplicationDelegateAdaptor(PlainpostApplicationDelegate.self) private var appDelegate
     @AppStorage("Plainpost.smartInbox.enabled") private var smartInboxEnabled = true
+    @AppStorage("Plainpost.hintStrip.visible") private var hintStripVisible = true
+    /// The key mailbox window's folders and right panel, for the menus' Show/Hide titles.
+    @FocusedValue(\.mailShellMenuState) private var shellMenuState
     @StateObject private var applicationModel: PlainpostApplicationModel
-    @StateObject private var accountLaunchModel: PlainpostAccountLaunchModel
-    @StateObject private var centralServerSetupModel: CentralServerSetupViewModel
+    @StateObject private var deviceAccount: DeviceAccountModel
     @StateObject private var contactDirectory: ContactDirectoryModel
     @StateObject private var siteIconDirectory: SiteIconDirectoryModel
-    /// Owns the runtime while no window is open; nil in UI acceptance.
-    private let runtimeLifetime: PlainpostRuntimeLifetime?
     private let loginItemModel: PlainpostLoginItemModel?
-    private let sessionRecovery: PlainpostSessionRecoveryTriggers?
     private static let presentsMailboxAtLaunch =
         PlainpostApplicationDelegate.presentsMailboxAtLaunch(arguments: CommandLine.arguments)
 #if DEBUG
@@ -506,9 +666,73 @@ struct PlainpostApplication: App {
 #endif
 
     init() {
-        PlainpostLoginLaunchStartup.resolve()
 #if DEBUG
         let environment = ProcessInfo.processInfo.environment
+        let seededStore: Bool
+        do {
+            seededStore = try PlainpostDebugSeededStore.resolve(
+                environment: environment, bundleIdentifier: Bundle.main.bundleIdentifier
+            )
+        } catch {
+            preconditionFailure(
+                "Invalid Plainpost Debug seeded store configuration (\(error)): launch it with Scripts/run-mac-seeded-store.sh"
+            )
+        }
+        if seededStore {
+            PlainpostDebugSeededStore.isolateHome()
+            // Make Default never changes this Mac's real mail handler from the seeded app.
+            DefaultMailApp.current = InMemoryDefaultMailApp()
+            PlainpostDebugSeededStore.applyOnboardingKeys(environment: environment, defaults: .standard)
+            // Dictation here never touches the microphone or the speech model.
+            ComposeVoice.makeTranscriber = {
+                ScriptedVoiceTranscriber(mode: environment[PlainpostDebugSeededStore.voiceEnvironmentKey])
+            }
+            // No login-item check and no instance lock: both live with the installed app's data.
+            MailStoreChangeSignal.debugKeepsChangesInProcess = true
+            mailboxUIAcceptanceEnabled = false
+            mailboxScrollProfileEnabled = false
+            do {
+                let databaseURL = try PlainpostDebugSeededStore.prepare()
+                PlainpostAppCore.startSeeded(databaseURL: databaseURL)
+                let serviceClient = try DebugSeededServiceClient(databaseURL: databaseURL)
+                let applicationModel = PlainpostApplicationModel.debugSeededStore {
+                    try PlainpostAppRuntime(debugSeededStoreAt: databaseURL, serviceClient: serviceClient, followUpAccount: DebugSeededMailFixture.workAccountID)
+                }
+                let presentationDependencies = try PlainpostApplicationPresentationDependencies.debugAcceptance(
+                    rootURL: databaseURL.deletingLastPathComponent()
+                )
+                _applicationModel = StateObject(wrappedValue: applicationModel)
+                // With the beta flag, the Sync step's Turn on works over a fake flow;
+                // PLAINPOST_SEEDED_NO_MEMBER=1 is a device with no Node, for the Needs Plainpost Sync
+                // sheet; otherwise a member with the seeded calendar (a seeded core's, P7-seed).
+                let deviceAccount: DeviceAccountModel
+                if PlainpostSyncAvailability.isTurnOnOffered() {
+                    deviceAccount = PlainpostSyncTurnOnPreview.seededDeviceAccount()
+                } else if environment["PLAINPOST_SEEDED_NO_MEMBER"] == "1" {
+                    deviceAccount = DeviceAccountModel()
+                } else if environment["PLAINPOST_SEEDED_CALENDAR"] == DebugGoogleConsentCalendar.scenario {
+                    // A Direct Google account whose calendar waits for Google's consent, with a fake consent (P7-g2),
+                    // as on the iPhone.
+                    deviceAccount = DebugGoogleConsentCalendar.deviceAccount()
+                } else {
+                    // PLAINPOST_SEEDED_CALENDAR picks another seeded scenario (settings-direct: a Direct account's
+                    // own CalDAV setup, P7-u2), as on the iPhone.
+                    let scenario = environment["PLAINPOST_SEEDED_CALENDAR"].flatMap(DebugSeededCalendar.Scenario.init(rawValue:)) ?? .seeded
+                    deviceAccount = DebugSeededCalendar.deviceAccount(scenario, transport: try PlainpostAppCore.seededCalendarTransport(
+                        directory: databaseURL.deletingLastPathComponent().appendingPathComponent("SeededCalendar", isDirectory: true)))
+                }
+                _deviceAccount = StateObject(wrappedValue: deviceAccount)
+                _contactDirectory = StateObject(wrappedValue: presentationDependencies.contactDirectory)
+                _siteIconDirectory = StateObject(wrappedValue: presentationDependencies.siteIconDirectory)
+                loginItemModel = nil
+                FileHandle.standardError.write(Data("Plainpost seeded store: \(databaseURL.path)\n".utf8))
+                Task { @MainActor in applicationModel.start() }
+            } catch {
+                preconditionFailure("Plainpost Debug seeded store could not be prepared: \(error)")
+            }
+            return
+        }
+        PlainpostLoginLaunchStartup.resolve()
         let mailboxUIAcceptance: Bool
         do {
             mailboxUIAcceptance = try PlainpostDebugMailboxUIAcceptance.resolve(
@@ -550,152 +774,90 @@ struct PlainpostApplication: App {
                 _applicationModel = StateObject(
                     wrappedValue: .debugMailboxUIAcceptance()
                 )
-                let secrets = InMemoryAccountSecretStore()
-                let configuration = try CentralServerConfiguration(originText: "https://plainpost-api.olhapi.com")
-                let configurationStore = KeychainCentralServerConfigurationStore(secretStore: secrets)
-                _ = try configurationStore.installSelectionIfAbsent(configuration.canonicalSelectionRecord)
-                let credentials = AccountCredentialStore(secretStore: secrets, service: "debug.mailbox.acceptance")
-                let launchModel = PlainpostAccountLaunchModel(
-                    resolver: CentralServerConfigurationResolver(store: configurationStore),
-                    store: configurationStore,
-                    credentials: credentials,
-                    bundledDocument: nil,
-                    makeAccountModel: { _ in .debugAuthorized() }
-                )
-                _accountLaunchModel = StateObject(wrappedValue: launchModel)
-                _centralServerSetupModel = StateObject(wrappedValue: CentralServerSetupViewModel { [weak launchModel] origin in
-                    await launchModel?.save(originText: origin)
-                    return launchModel?.selectedServer.map(CentralServerResolution.configured) ?? .setupRequired
-                })
+                _deviceAccount = StateObject(wrappedValue: DeviceAccountModel())
                 _contactDirectory = StateObject(
                     wrappedValue: presentationDependencies.contactDirectory
                 )
                 _siteIconDirectory = StateObject(
                     wrappedValue: presentationDependencies.siteIconDirectory
                 )
-                runtimeLifetime = nil
                 loginItemModel = nil
-                sessionRecovery = nil
             } catch {
                 preconditionFailure("Invalid Plainpost Debug mailbox UI acceptance storage")
             }
         } else {
+            PlainpostAppCore.start(databaseURL: PlainpostAppRuntimeConfiguration.defaultDatabaseURL())
             let applicationModel = PlainpostApplicationModel(startsImmediately: false)
+            applicationModel.coreLaunch = PlainpostAppCore.launch(databaseURL: PlainpostAppRuntimeConfiguration.defaultDatabaseURL())
             _applicationModel = StateObject(wrappedValue: applicationModel)
-            let credentials = AccountCredentialStore(accessGroup: PlainpostAccountSharedKeychain.accessGroup)
-            let nodeSessionClient = applicationModel.nodeSessionClient
-            let configurationStore = KeychainCentralServerConfigurationStore(
-                accessGroup: PlainpostAccountSharedKeychain.accessGroup
-            )
-            let launchModel = PlainpostAccountLaunchModel(
-                resolver: CentralServerConfigurationResolver(store: configurationStore),
-                store: configurationStore,
-                credentials: credentials,
-                makeAccountModel: { server in
-                    try AccountSessionViewModel.production(
-                        server: server,
-                        credentials: credentials,
-                        nodeSessionClient: nodeSessionClient,
-                        purgeManagedData: { _ in try await applicationModel.purgePlainpostManagedData() }
-                    )
-                }
-            )
-            _accountLaunchModel = StateObject(wrappedValue: launchModel)
-            _centralServerSetupModel = StateObject(wrappedValue: CentralServerSetupViewModel { [weak launchModel] origin in
-                await launchModel?.save(originText: origin)
-                if let server = launchModel?.selectedServer { return .configured(server) }
-                if let repair = launchModel?.repair { return .repairRequired(repair) }
-                return .setupRequired
-            })
+            _deviceAccount = StateObject(wrappedValue: .production(
+                serviceClient: applicationModel.nodeSessionClient,
+                credentials: AccountCredentialStore(accessGroup: PlainpostAccountSharedKeychain.accessGroup),
+                calendarTransport: PlainpostAppCore.calendarTransport()
+            ))
             _contactDirectory = StateObject(wrappedValue: .system())
             _siteIconDirectory = StateObject(wrappedValue: .system())
-            let background = Self.startBackgroundLifetime(
-                applicationModel: applicationModel,
-                launchModel: launchModel
-            )
-            runtimeLifetime = background.lifetime
-            loginItemModel = background.loginItem
-            sessionRecovery = background.recovery
+            loginItemModel = Self.startInBackground(applicationModel: applicationModel)
         }
 #else
+        PlainpostLoginLaunchStartup.resolve()
+        PlainpostAppCore.start(databaseURL: PlainpostAppRuntimeConfiguration.defaultDatabaseURL())
         let applicationModel = PlainpostApplicationModel(startsImmediately: false)
+        applicationModel.coreLaunch = PlainpostAppCore.launch(databaseURL: PlainpostAppRuntimeConfiguration.defaultDatabaseURL())
         _applicationModel = StateObject(wrappedValue: applicationModel)
-        let credentials = AccountCredentialStore(accessGroup: PlainpostAccountSharedKeychain.accessGroup)
-        let nodeSessionClient = applicationModel.nodeSessionClient
-        let configurationStore = KeychainCentralServerConfigurationStore(
-            accessGroup: PlainpostAccountSharedKeychain.accessGroup
-        )
-        let launchModel = PlainpostAccountLaunchModel(
-            resolver: CentralServerConfigurationResolver(store: configurationStore),
-            store: configurationStore,
-            credentials: credentials,
-            makeAccountModel: { server in
-                try AccountSessionViewModel.production(
-                    server: server,
-                    credentials: credentials,
-                    nodeSessionClient: nodeSessionClient,
-                    purgeManagedData: { _ in try await applicationModel.purgePlainpostManagedData() }
-                )
-            }
-        )
-        _accountLaunchModel = StateObject(wrappedValue: launchModel)
-        _centralServerSetupModel = StateObject(wrappedValue: CentralServerSetupViewModel { [weak launchModel] origin in
-            await launchModel?.save(originText: origin)
-            if let server = launchModel?.selectedServer { return .configured(server) }
-            if let repair = launchModel?.repair { return .repairRequired(repair) }
-            return .setupRequired
-        })
+        _deviceAccount = StateObject(wrappedValue: .production(
+            serviceClient: applicationModel.nodeSessionClient,
+            credentials: AccountCredentialStore(accessGroup: PlainpostAccountSharedKeychain.accessGroup),
+            calendarTransport: PlainpostAppCore.calendarTransport()
+        ))
         _contactDirectory = StateObject(wrappedValue: .system())
         _siteIconDirectory = StateObject(wrappedValue: .system())
-        let background = Self.startBackgroundLifetime(
-            applicationModel: applicationModel,
-            launchModel: launchModel
-        )
-        runtimeLifetime = background.lifetime
-        loginItemModel = background.loginItem
-        sessionRecovery = background.recovery
+        loginItemModel = Self.startInBackground(applicationModel: applicationModel)
 #endif
     }
 
-    /// The runtime follows the account session rather than the mailbox
-    /// window, so closing the last window keeps notifications flowing and a
-    /// hidden login launch starts them with no window at all.
-    private static func startBackgroundLifetime(
-        applicationModel: PlainpostApplicationModel,
-        launchModel: PlainpostAccountLaunchModel
-    ) -> (
-        lifetime: PlainpostRuntimeLifetime,
-        loginItem: PlainpostLoginItemModel,
-        recovery: PlainpostSessionRecoveryTriggers
-    ) {
-        let isLoginLaunch = PlainpostLoginLaunch.isLoginLaunch(arguments: CommandLine.arguments)
-        let lifetime = PlainpostRuntimeLifetime(applicationModel: applicationModel)
-        lifetime.observe(
-            launchModel.$accountModel
-                .map { model -> AnyPublisher<AccountSessionViewModel.Presentation?, Never> in
-                    guard let model else { return Just(nil).eraseToAnyPublisher() }
-                    return model.$presentation.map(Optional.some).eraseToAnyPublisher()
-                }
-                .switchToLatest()
-                .eraseToAnyPublisher()
+    /// The Dock's unread badge, for the app's life (the iPhone's app icon badge's twin).
+    @MainActor private static var dockBadge: PlainpostDockBadge?
+
+    /// The runtime runs whether or not a window is open, so closing the last window keeps
+    /// notifications flowing and a hidden login launch starts them with no window at all.
+    /// Vault ruling (user, binding): the vault stays unlocked for the whole login session; it
+    /// locks only on Lock Vault or when the service terminates.
+    private static func startInBackground(applicationModel: PlainpostApplicationModel) -> PlainpostLoginItemModel {
+        installLockedVaultNotice(on: applicationModel)
+        dockBadge = PlainpostDockBadge(applicationModel: applicationModel)
+        Task { @MainActor in applicationModel.start() }
+        let loginItem = PlainpostLoginItemModel.production(
+            isLoginLaunch: PlainpostLoginLaunch.isLoginLaunch(arguments: CommandLine.arguments)
         )
-        if isLoginLaunch {
-            // No window will prepare the session.
-            launchModel.accountModel?.prepare()
-        }
-        let loginItem = PlainpostLoginItemModel.production(isLoginLaunch: isLoginLaunch)
         Task { @MainActor in await loginItem.reconcile() }
-        // Every launch: after a manual launch's window closes, a failed
-        // background refresh must recover without a window too.
-        let recovery = PlainpostSessionRecoveryTriggers(launchModel: launchModel)
-        return (lifetime, loginItem, recovery)
+        return loginItem
+    }
+
+    /// A Mac locked with no window open says so (issue #53): the alert, its Unlock action, and the tap.
+    private static func installLockedVaultNotice(on applicationModel: PlainpostApplicationModel) {
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            UNUserNotificationCenter.current().setNotificationCategories([PlainpostSystemLockedVaultNotice.category])
+        }
+        applicationModel.lockedVaultAnnouncer = PlainpostLockedVaultAnnouncer(
+            notice: PlainpostSystemLockedVaultNotice(),
+            isApplicationActive: { NSApp?.isActive ?? false }
+        )
+        PlainpostLockedVaultNoticeTap.unlock = { [weak applicationModel] in applicationModel?.unlockVault() }
     }
 
     var body: some Scene {
         WindowGroup("Plainpost", id: "main") {
             Group {
 #if DEBUG
-            if mailboxUIAcceptanceEnabled {
+            if PlainpostDebugSeededStore.opensDesignKit {
+                DesignKitGallery()
+                    .frame(minWidth: 720, minHeight: 600)
+            } else if let scenario = OnboardingSetupPreviewScenario.requested {
+                // Add your email in one state, on a scripted setup (`PLAINPOST_SETUP_PREVIEW`).
+                OnboardingSetupPreview(scenario: scenario)
+                    .frame(minWidth: 720, minHeight: 600)
+            } else if mailboxUIAcceptanceEnabled {
                 PlainpostDebugMailboxUIAcceptanceRoot(
                     scrollProfile: mailboxScrollProfileEnabled
                 )
@@ -703,41 +865,59 @@ struct PlainpostApplication: App {
                     .mailSiteIconDirectory(siteIconDirectory)
                     .task { await contactDirectory.prepare() }
             } else {
-                accountLaunchContent
+                mailContent
             }
 #else
-            accountLaunchContent
+            mailContent
 #endif
             }
+            // The app's one accent, whatever accent colour the Mac is set to: checkboxes,
+            // prominent buttons and links wear the post blue, never the system's purple.
+            .tint(PlainpostTokens.Palette.accent)
             .onOpenURL { url in
-                accountLaunchModel.accountModel?.importSyncNodeBootstrapProfile(from: url)
+                // A tap on a follow-up or missed Send Later alert, handed over by the service that posted it
+                // (#95): it opens like a notification tap.
+                if let tap = DeviceJobAlertTap(url: url) {
+                    appDelegate.handleNotificationOpenToken(tap.openToken)
+                    return
+                }
+                // A mailto link (Plainpost as the default mail app) opens a new draft; a
+                // shared join code opens Join with a Code.
+                if applicationModel.mailtoRequests.open(url) { return }
+                _ = deviceAccount.nodeAccountPage?.openJoinLink(url)
             }
+            .environment(\.mailtoRequests, applicationModel.mailtoRequests)
+            .environment(\.mailDestinationRequests, applicationModel.mailDestinationRequests)
+            // An open mail window takes mailto and join links; without this every link opened
+            // another main window.
+            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
             .onAppear {
                 appDelegate.setNotificationOpenHandler { token in
                     applicationModel.requestNotificationOpen(token: token)
                 }
             }
-            // The first message opened shouldn't wait for WebKit to start.
-            .task { HTMLMessageWebViewPool.prewarm() }
+            // The first message opened shouldn't wait for WebKit to start. A moment after the
+            // window opens, so starting WebKit doesn't hold up the mail list's first rows.
+            .task {
+                try? await Task.sleep(for: .seconds(1))
+                HTMLMessageWebViewPool.prewarm()
+            }
         }
         .defaultSize(width: 1440, height: 900)
         .defaultLaunchBehavior(Self.presentsMailboxAtLaunch ? .presented : .suppressed)
         .restorationBehavior(.disabled)
+        // No title bar band: the mailbox window has no toolbar, so its content starts under
+        // the traffic lights, as Superhuman's does.
+        .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: PlainpostWindowToolbarConfiguration.mailboxShowsTitle))
         .commands {
-            if let accountSessionModel = accountLaunchModel.accountModel {
-                PlainpostWindowCommands(
-                    applicationDelegate: appDelegate,
-                    accountSessionModel: accountSessionModel
-                )
-            }
+            PlainpostWindowCommands(applicationDelegate: appDelegate)
 
             CommandGroup(replacing: .newItem) {
                 Button("New Message", systemImage: "square.and.pencil") {
                     PlainpostAppCommand.compose.post()
                 }
                 .keyboardShortcut("n", modifiers: [.command])
-                .disabled(accountLaunchModel.accountModel?.presentation.allowsMailboxMutations != true)
             }
 
             CommandMenu("Navigate") {
@@ -746,15 +926,41 @@ struct PlainpostApplication: App {
                         PlainpostAppCommand.smartInbox.post()
                     }
                     .keyboardShortcut("1", modifiers: [.command])
-                    .disabled(accountLaunchModel.accountModel?.presentation.allowsMailbox != true)
-                }
 
-                Button("Agent Approvals", systemImage: "checkmark.shield") {
-                    PlainpostAppCommand.approvalQueue.post()
+                    Divider()
                 }
-                .keyboardShortcut("2", modifiers: [.command])
-                .disabled(accountLaunchModel.accountModel?.presentation.allowsMailboxMutations != true)
+                // Agent Approvals is in ⌘K (Agent), not the menu bar.
 
+                Button(MailShellMenuState.foldersTitle(shellMenuState), systemImage: "sidebar.left") {
+                    PlainpostAppCommand.toggleDrawer.post()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+
+                Divider()
+
+                // All Accounts is ⌃0, then each account in drawer order is ⌃1 to ⌃9.
+                ForEach(PlainpostAppCommand.accountShortcuts, id: \.self) { command in
+                    let index = command.accountShortcutIndex ?? 0
+                    Button(index == 0 ? "All Accounts" : "Account \(index)") {
+                        command.post()
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index)")), modifiers: [.control])
+                }
+            }
+
+            CommandGroup(after: .sidebar) {
+                Button(MailShellMenuState.rightPanelTitle(shellMenuState), systemImage: "sidebar.right") {
+                    PlainpostAppCommand.toggleRightPanel.post()
+                }
+                .keyboardShortcut("0", modifiers: [.command, .option])
+
+                Button("New Ask Chat", systemImage: "square.and.pencil") {
+                    PlainpostAppCommand.newAskChat.post()
+                }
+                .keyboardShortcut("j", modifiers: [.command, .shift])
+
+                // App-wide: every window's strip follows it, whichever window is key.
+                Toggle("Show Shortcut Hints", isOn: $hintStripVisible)
             }
 
             CommandGroup(after: .textEditing) {
@@ -762,13 +968,14 @@ struct PlainpostApplication: App {
                     PlainpostAppCommand.focusSearch.post()
                 }
                 .keyboardShortcut("f", modifiers: [.command])
-                .disabled(accountLaunchModel.accountModel?.presentation.allowsMailbox != true)
 
                 Button("Command Center", systemImage: "command") {
-                    PlainpostAppCommand.commandCenter.post()
+                    // While compose has focus, ⌘K is compose's own command palette.
+                    if !ComposeCommandRouting.togglePaletteIfComposeFocused() {
+                        PlainpostAppCommand.commandCenter.post()
+                    }
                 }
                 .keyboardShortcut("k", modifiers: [.command])
-                .disabled(accountLaunchModel.accountModel?.presentation.allowsMailboxMutations != true)
             }
         }
 
@@ -779,112 +986,69 @@ struct PlainpostApplication: App {
                     PlainpostDebugComposerSceneContent(
                         request: request.wrappedValue ?? .newMessage
                     )
-                } else if accountLaunchModel.accountModel?.presentation.allowsMailboxMutations == true {
+                } else {
                     PlainpostComposerSceneRoot(
                         request: request.wrappedValue ?? .newMessage,
                         applicationModel: applicationModel
                     )
-                } else {
-                    AccountSceneUnavailableView(message: "An active account session is required to compose mail.")
                 }
 #else
-                if accountLaunchModel.accountModel?.presentation.allowsMailboxMutations == true {
-                    PlainpostComposerSceneRoot(
-                        request: request.wrappedValue ?? .newMessage,
-                        applicationModel: applicationModel
-                    )
-                } else {
-                    AccountSceneUnavailableView(message: "An active account session is required to compose mail.")
-                }
+                PlainpostComposerSceneRoot(
+                    request: request.wrappedValue ?? .newMessage,
+                    applicationModel: applicationModel
+                )
 #endif
             }
+            .tint(PlainpostTokens.Palette.accent)
             .mailContactDirectory(contactDirectory)
             .mailSiteIconDirectory(siteIconDirectory)
         }
-        .defaultSize(width: 760, height: 680)
-        .windowToolbarStyle(.unified(showsTitle: PlainpostWindowToolbarConfiguration.composeShowsTitle))
+        // A letter's proportions: the r5 panel saw the 680 pt window as a big empty box.
+        .defaultSize(width: 720, height: 580)
+        // Compact: the title row stays the bar's height with its own title item (r11).
+        .windowToolbarStyle(.unifiedCompact(showsTitle: PlainpostWindowToolbarConfiguration.composeShowsTitle))
+        // Links go to the mail windows, never a composer.
+        .handlesExternalEvents(matching: [])
 
         Settings {
-            Group {
-                if let accountSessionModel = accountLaunchModel.accountModel,
-                   accountSessionModel.presentation.allowsMailboxMutations {
-                    PlainpostSettingsSceneRoot(
-                        applicationModel: applicationModel,
-                        accountSessionModel: accountSessionModel
-                    )
-                        .task { await contactDirectory.prepare() }
-                } else {
-                    VStack(spacing: 20) {
-                        AccountSceneUnavailableView(message: "An active account session is required to change settings.")
-                        // Offline, the mailbox is read-only but Plainpost
-                        // still runs in the background, so opening at login
-                        // stays adjustable.
-                        if accountLaunchModel.accountModel?.presentation.allowsMailbox == true,
-                           let loginItemModel {
-                            PlainpostLoginItemSettingsGroup(model: loginItemModel)
-                                .frame(maxWidth: 560)
-                                .padding(.horizontal, 28)
-                        }
-                    }
-                    .padding(.bottom, 28)
-                }
-            }
+            PlainpostSettingsSceneRoot(
+                applicationModel: applicationModel,
+                deviceAccount: deviceAccount
+            )
+            .tint(PlainpostTokens.Palette.accent)
+            .task { await contactDirectory.prepare() }
             .mailContactDirectory(contactDirectory)
             .mailSiteIconDirectory(siteIconDirectory)
             .environment(\.plainpostLoginItemModel, loginItemModel)
         }
-        .defaultSize(width: 1120, height: 760)
+        // The sidebar and the pages' column, no wider: the window keeps that width (System
+        // Settings' way) and only its height changes.
+        .defaultSize(width: SettingsWorkspace.windowWidth, height: 760)
+        .windowResizability(.contentSize)
         .windowToolbarStyle(.unified(showsTitle: PlainpostWindowToolbarConfiguration.settingsShowsTitle))
 
         MenuBarExtra {
-            if let accountSessionModel = accountLaunchModel.accountModel {
-                PlainpostMenuBarMenu(
-                    applicationDelegate: appDelegate,
-                    accountSessionModel: accountSessionModel,
-                    applicationModel: applicationModel,
-                    loginItemModel: loginItemModel
-                )
-            } else {
-                Text("Open Plainpost to configure Central")
-            }
+            PlainpostMenuBarMenu(
+                applicationDelegate: appDelegate,
+                applicationModel: applicationModel,
+                loginItemModel: loginItemModel
+            )
         } label: {
-            Image(nsImage: PlainpostMenuBarMarkImage.template)
-                .accessibilityLabel("Plainpost")
+            PlainpostMenuBarLabel(applicationModel: applicationModel)
         }
         .menuBarExtraStyle(.menu)
     }
 
-    @ViewBuilder
-    private var accountLaunchContent: some View {
-        if accountLaunchModel.isChangingServer {
-            ProgressView("Changing Server…")
-        } else if let accountSessionModel = accountLaunchModel.accountModel {
-            AccountSessionRootView(
-                model: accountSessionModel,
-                changeServer: accountLaunchModel.canChangeServer ? {
-                    Task { await accountLaunchModel.changeServer() }
-                } : nil
-            ) { readOnly, _ in
-                PlainpostRuntimeRootView(
-                    applicationModel: applicationModel,
-                    accountSessionModel: accountSessionModel,
-                    readOnly: readOnly
-                )
-            }
-            .mailContactDirectory(contactDirectory)
-            .mailSiteIconDirectory(siteIconDirectory)
-            .task { accountSessionModel.prepare() }
-            .task(id: accountSessionModel.presentation.allowsMailbox) {
-                guard accountSessionModel.presentation.allowsMailbox else { return }
-                await contactDirectory.prepare()
-            }
-        } else {
-            CentralServerSetupView(
-                model: centralServerSetupModel,
-                repair: accountLaunchModel.repair,
-                cancel: accountLaunchModel.canCancelServerChange ? { accountLaunchModel.cancelChangeServer() } : nil
-            )
-        }
+    /// The mail, Direct or through this Mac's Node account.
+    private var mailContent: some View {
+        PlainpostRuntimeRootView(
+            applicationModel: applicationModel,
+            deviceAccount: deviceAccount
+        )
+        .deviceAccount(deviceAccount)
+        .mailContactDirectory(contactDirectory)
+        .mailSiteIconDirectory(siteIconDirectory)
+        .task { await contactDirectory.prepare() }
     }
 }
 
@@ -901,9 +1065,6 @@ private struct PlainpostDebugMailboxUIAcceptanceRoot: View {
         PlainpostRootView(
             viewModel: scrollProfile ? .debugScrollProfilePreview() : .designPreview(),
             aiAssistant: .designPreview(),
-            initialInboxMode: PlainpostDebugMailboxUIAcceptance.initialInboxMode,
-            initialSmartInboxBundle:
-                PlainpostDebugMailboxUIAcceptance.initialSmartInboxBundle,
             composerPresentationPolicy:
                 PlainpostDebugMailboxUIAcceptance.composerPresentationPolicy,
             designNow: Self.designNow
@@ -915,7 +1076,6 @@ private struct PlainpostDebugMailboxUIAcceptanceRoot: View {
 private struct PlainpostWindowCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     let applicationDelegate: PlainpostApplicationDelegate
-    @ObservedObject var accountSessionModel: AccountSessionViewModel
 
     var body: some Commands {
         CommandMenu("Mailbox") {
@@ -925,8 +1085,26 @@ private struct PlainpostWindowCommands: Commands {
                 }
             }
             .keyboardShortcut("0", modifiers: [.command])
-            .disabled(!accountSessionModel.presentation.allowsMailbox)
+
+            Button("Refresh Mail", systemImage: "arrow.clockwise") {
+                PlainpostAppCommand.refreshMail.post()
+            }
+            .keyboardShortcut("r", modifiers: [.command])
         }
+    }
+}
+
+/// The menu bar icon; with a lock beside it while the vault is locked, when nothing syncs.
+private struct PlainpostMenuBarLabel: View {
+    @ObservedObject var applicationModel: PlainpostApplicationModel
+
+    var body: some View {
+        let status = PlainpostMenuBarStatus(
+            vaultState: applicationModel.vaultLaunchState,
+            ownership: applicationModel.serviceOwnership
+        )
+        Image(nsImage: status.showsLockedMark ? PlainpostMenuBarMarkImage.lockedTemplate : PlainpostMenuBarMarkImage.template)
+            .accessibilityLabel(status.showsLockedMark ? "Plainpost, locked" : "Plainpost")
     }
 }
 
@@ -934,15 +1112,12 @@ private struct PlainpostMenuBarMenu: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     let applicationDelegate: PlainpostApplicationDelegate
-    @ObservedObject var accountSessionModel: AccountSessionViewModel
     @ObservedObject var applicationModel: PlainpostApplicationModel
     let loginItemModel: PlainpostLoginItemModel?
 
     private var status: PlainpostMenuBarStatus {
         PlainpostMenuBarStatus(
             vaultState: applicationModel.vaultLaunchState,
-            presentation: accountSessionModel.presentation,
-            transientFailure: accountSessionModel.transientFailure,
             ownership: applicationModel.serviceOwnership,
             lockError: applicationModel.lockVaultError
         )
@@ -973,14 +1148,12 @@ private struct PlainpostMenuBarMenu: View {
                 openWindow(value: PlainpostComposerWindowRequest.newMessage)
             }
         }
-        .disabled(!accountSessionModel.presentation.allowsMailboxMutations)
 
         Button("Settings…", systemImage: "gearshape") {
             applicationDelegate.presentWindow {
                 openSettings()
             }
         }
-        .disabled(!accountSessionModel.presentation.allowsMailbox)
 
         if let loginItemModel {
             PlainpostMenuBarLoginItemToggle(model: loginItemModel)
@@ -1016,42 +1189,6 @@ private struct PlainpostMenuBarLoginItemToggle: View {
     }
 }
 
-/// Feeds the session recovery monitor its system triggers. Created for
-/// every launch: the monitor itself only retries while no window is open.
-@MainActor
-final class PlainpostSessionRecoveryTriggers {
-    let monitor: PlainpostSessionRecoveryMonitor
-    private let pathMonitor = NWPathMonitor()
-    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
-
-    init(launchModel: PlainpostAccountLaunchModel) {
-        monitor = PlainpostSessionRecoveryMonitor(
-            accountModels: launchModel.$accountModel.eraseToAnyPublisher(),
-            isHidden: { !PlainpostApplicationPresence.hasOnScreenWindow(in: NSApp.windows) }
-        )
-        pathMonitor.pathUpdateHandler = { [weak self] path in
-            let satisfied = path.status == .satisfied
-            Task { @MainActor in self?.monitor.networkPathChanged(satisfied: satisfied) }
-        }
-        pathMonitor.start(queue: .main)
-        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification)
-        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.sessionDidBecomeActiveNotification)
-        observe(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked"))
-    }
-
-    isolated deinit {
-        pathMonitor.cancel()
-        for (center, token) in observers { center.removeObserver(token) }
-    }
-
-    private func observe(_ center: NotificationCenter, _ name: Notification.Name) {
-        let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.monitor.conditionsMayHaveChanged() }
-        }
-        observers.append((center, token))
-    }
-}
-
 @MainActor
 private struct PlainpostComposerSceneRoot: View {
     let request: PlainpostComposerWindowRequest
@@ -1067,85 +1204,174 @@ private struct PlainpostComposerSceneRoot: View {
     }
 }
 
+/// What a composer scene reads to prepare its draft: the runtime, or a test's stand-in.
 @MainActor
-private struct PlainpostComposerSceneContent: View {
-    @StateObject private var composer: ComposerViewModel
-    @State private var hasRequestedForwardAttachments = false
-    private let runtime: PlainpostAppRuntime
-    /// The files a forward still has to attach. The scene can't await in `init`, so the
-    /// forward's body is prepared there, marked as loading (which holds Send), and its
-    /// files are added on appear.
-    private let pendingForwardAttachments: [MailAttachment]
+protocol ComposerSceneSource: AnyObject {
+    func makeComposerViewModel(sourceMessageID: String?) -> ComposerViewModel
+    func makeComposeAIServices() -> ComposeAIServices
+    /// The draft's context, read off the main actor.
+    func composerSceneContext(for request: PlainpostComposerWindowRequest) async -> ComposerSceneContext
+    func forwardAttachments(from sources: [MailAttachment]) async -> (attachments: [DraftAttachment], unavailable: [String])
+    func loadCorrespondentHistory() async -> CorrespondentHistory
+}
 
-    init(runtime: PlainpostAppRuntime, request: PlainpostComposerWindowRequest) {
-        self.runtime = runtime
-        let sourceMessageID: String? = switch request {
-        case .newMessage: nil
-        case .reply(let sourceMessageID): sourceMessageID
-        case .replyAll(let sourceMessageID): sourceMessageID
-        case .forward(let sourceMessageID): sourceMessageID
-        case .aiReply(let sourceMessageID, _, _): sourceMessageID
-        case .restore: nil
+extension PlainpostAppRuntime: ComposerSceneSource {}
+
+/// A composer scene's composer and writing menu, made once per scene. SwiftUI evaluates a
+/// `StateObject`'s initial value only when it installs the scene, so a re-render never
+/// prepares the draft again (Quick Reply would apply its template and record its use each
+/// time). Making it reads nothing from the store: the window shows at once, holding Send
+/// (and the fields) with "Loading the message…" while `prepare()` (the scene's `.task`) reads
+/// the message a reply answers off the main actor and fills the draft in.
+@MainActor
+final class PlainpostComposerScenePreparation: ObservableObject {
+    let composer: ComposerViewModel
+    let aiMenu: ComposeAIMenuModel
+    let request: PlainpostComposerWindowRequest
+    private let source: ComposerSceneSource
+    /// Draft Reply with AI: the window starts Draft reply once, when prepared.
+    private(set) var startsAIDraftOnOpen = false
+    @Published private(set) var isPrepared = false
+
+    init(source: ComposerSceneSource, request: PlainpostComposerWindowRequest) {
+        self.source = source
+        self.request = request
+        let composer = source.makeComposerViewModel(sourceMessageID: ComposerSceneContext.sourceMessageID(of: request))
+        self.composer = composer
+        aiMenu = ComposeAIMenuModel(composer: composer, services: source.makeComposeAIServices())
+        if ComposerSceneContext.sourceMessageID(of: request) != nil {
+            composer.beginPreparingContext()
         }
-        let composer = runtime.makeComposerViewModel(sourceMessageID: sourceMessageID)
+    }
+
+    static func sourceMessageID(of request: PlainpostComposerWindowRequest) -> String? {
+        ComposerSceneContext.sourceMessageID(of: request)
+    }
+
+    /// Fills the draft in from the request, once: the reply's context, a forward's body (its
+    /// files follow), a restored snapshot. What it opens with is the baseline, so an untouched
+    /// reply never becomes a draft.
+    ///
+    /// Safe to cancel: a cancelled read leaves the draft unprepared (Send still waiting), and
+    /// the scene's restarted `.task` reads again. Of two reads that overlap, the first to
+    /// finish fills the draft in.
+    func prepare() async {
+        if !isPrepared {
+            let context = await source.composerSceneContext(for: request)
+            guard !Task.isCancelled else { return }
+            if !isPrepared { apply(context) }
+        }
+        await attachPendingForwardFiles()
+    }
+
+    /// A forward's (or Send Again's) original files, still to attach after a cancelled read.
+    private var pendingForwardAttachments: [MailAttachment] = []
+
+    /// Reads the forward's files and attaches them; the composer keeps edits made meanwhile.
+    /// Cancelled, they stay pending for the restarted task.
+    private func attachPendingForwardFiles() async {
+        guard !pendingForwardAttachments.isEmpty else { return }
+        let files = await source.forwardAttachments(from: pendingForwardAttachments)
+        guard !Task.isCancelled, !pendingForwardAttachments.isEmpty else { return }
+        pendingForwardAttachments = []
+        composer.attachForwardedFiles(files.attachments, unavailable: files.unavailable)
+    }
+
+    private func apply(_ context: ComposerSceneContext) {
+        isPrepared = true
+        composer.endPreparingContext()
         var pendingForwardAttachments: [MailAttachment] = []
-        switch request {
-        case .newMessage:
+        switch (request, context) {
+        case (.newMessage, _):
             composer.prepareNewMessage()
-        case .reply(let sourceMessageID):
-            if let context = runtime.makeComposerReplyContext(sourceMessageID: sourceMessageID) {
-                composer.prepareReply(context: context)
+        case let (.quickReply(_, templateID), .reply(reply)):
+            if let reply { composer.prepareReply(context: reply) } else { composer.prepareNewMessage() }
+            composer.applyTemplate(id: templateID)
+        case let (.replyDraftingWithAI, .reply(reply)):
+            if let reply {
+                composer.prepareReply(context: reply)
+                startsAIDraftOnOpen = true
             } else {
                 composer.prepareNewMessage()
             }
-        case .replyAll(let sourceMessageID):
-            if let context = runtime.makeComposerReplyAllContext(sourceMessageID: sourceMessageID) {
-                composer.prepareReplyAll(context: context)
-            } else {
-                composer.prepareNewMessage()
-            }
-        case .forward(let sourceMessageID):
-            if let context = runtime.makeComposerForwardContext(sourceMessageID: sourceMessageID) {
-                composer.prepareForward(context: context, attachments: [], unavailable: [])
-                pendingForwardAttachments = runtime.forwardAttachmentSources(for: sourceMessageID)
-                composer.beginAttachingForwardedFiles(count: pendingForwardAttachments.count)
-            } else {
-                composer.prepareNewMessage()
-            }
-        case .aiReply(let sourceMessageID, let bodyMarkdown, let recipient):
-            if let context = runtime.makeComposerReplyContext(sourceMessageID: sourceMessageID, recipient: recipient) {
-                composer.prepareAIDraftReply(context: context, bodyMarkdown: bodyMarkdown)
+        case let (.aiReply(_, bodyMarkdown, _), .reply(reply)):
+            if let reply {
+                composer.prepareAIDraftReply(context: reply, bodyMarkdown: bodyMarkdown)
             } else {
                 composer.prepareNewMessage()
                 composer.bodyMarkdown = bodyMarkdown
             }
-        case .restore(let snapshot):
+        case let (.aiReplyAll(_, bodyMarkdown), .replyAll(reply)):
+            if let reply {
+                composer.prepareAIDraftReplyAll(context: reply, bodyMarkdown: bodyMarkdown)
+            } else {
+                composer.prepareNewMessage()
+                composer.bodyMarkdown = bodyMarkdown
+            }
+        case let (_, .reply(reply)):
+            if let reply { composer.prepareReply(context: reply) } else { composer.prepareNewMessage() }
+        case let (_, .replyAll(reply)):
+            if let reply { composer.prepareReplyAll(context: reply) } else { composer.prepareNewMessage() }
+        case let (_, .forward(forward, files)):
+            if let forward {
+                composer.prepareForward(context: forward, attachments: [], unavailable: [])
+                pendingForwardAttachments = files
+                composer.beginAttachingForwardedFiles(count: files.count)
+            } else {
+                composer.prepareNewMessage()
+            }
+        case let (_, .sendAgain(again, files)):
+            if let again {
+                composer.prepareSendAgain(context: again, attachments: [], unavailable: [])
+                pendingForwardAttachments = files
+                composer.beginAttachingForwardedFiles(count: files.count)
+            } else {
+                composer.prepareNewMessage()
+            }
+        case let (.restore(snapshot), _):
             composer.restore(from: snapshot)
+        case (_, .none):
+            composer.prepareNewMessage()
         }
+        composer.markOpened()
         self.pendingForwardAttachments = pendingForwardAttachments
-        _composer = StateObject(wrappedValue: composer)
+    }
+
+    /// True once, after `prepare`, when the window should start Draft reply.
+    func takeAIDraftOnOpen() -> Bool {
+        defer { startsAIDraftOnOpen = false }
+        return startsAIDraftOnOpen
+    }
+
+    func loadCorrespondentHistory() async -> CorrespondentHistory {
+        await source.loadCorrespondentHistory()
+    }
+}
+
+@MainActor
+private struct PlainpostComposerSceneContent: View {
+    @StateObject private var prepared: PlainpostComposerScenePreparation
+
+    init(runtime: PlainpostAppRuntime, request: PlainpostComposerWindowRequest) {
+        _prepared = StateObject(wrappedValue: PlainpostComposerScenePreparation(source: runtime, request: request))
     }
 
     var body: some View {
-        PlainpostComposerSceneView(composer: composer)
-            .task { await attachForwardedFiles() }
-    }
-
-    /// Loads a forward's original files once and hands them to the composer, which keeps
-    /// any edits made meanwhile and releases Send.
-    private func attachForwardedFiles() async {
-        guard !pendingForwardAttachments.isEmpty, !hasRequestedForwardAttachments else { return }
-        hasRequestedForwardAttachments = true
-        let files = await runtime.forwardAttachments(from: pendingForwardAttachments)
-        guard !Task.isCancelled else { return }
-        composer.attachForwardedFiles(files.attachments, unavailable: files.unavailable)
+        // The surface shows at once; Send waits while the message is read in.
+        PlainpostComposerSceneView(
+            composer: prepared.composer,
+            aiMenu: prepared.aiMenu,
+            loadCorrespondents: { [prepared] in await prepared.loadCorrespondentHistory() },
+            takesAIDraftOnOpen: { [prepared] in prepared.takeAIDraftOnOpen() }
+        )
+        .task { await prepared.prepare() }
     }
 }
 
 #if DEBUG
 @MainActor
 private struct PlainpostDebugComposerSceneContent: View {
-    @StateObject private var composer: ComposerViewModel
+    @State private var composer: ComposerViewModel
 
     init(request: PlainpostComposerWindowRequest) {
         let composer = ComposerViewModel.preview()
@@ -1154,14 +1380,17 @@ private struct PlainpostDebugComposerSceneContent: View {
             composer.restore(from: snapshot)
         case .newMessage:
             composer.prepareNewMessage()
-        case .reply, .replyAll, .forward:
+        case .reply, .replyAll, .forward, .sendAgain, .quickReply, .replyDraftingWithAI:
             composer.prepareNewMessage()
+        case .aiReplyAll(_, let bodyMarkdown):
+            composer.prepareNewMessage()
+            composer.bodyMarkdown = bodyMarkdown
         case .aiReply(_, let bodyMarkdown, let recipient):
             composer.prepareNewMessage()
             composer.to = recipient
             composer.bodyMarkdown = bodyMarkdown
         }
-        _composer = StateObject(wrappedValue: composer)
+        _composer = State(initialValue: composer)
     }
 
     var body: some View {
@@ -1173,47 +1402,36 @@ private struct PlainpostDebugComposerSceneContent: View {
 @MainActor
 private struct PlainpostComposerSceneView: View {
     @Environment(\.dismissWindow) private var dismissWindow
-    @ObservedObject var composer: ComposerViewModel
+    var composer: ComposerViewModel
+    /// The AI writing menu; nil in the DEBUG preview composer.
+    var aiMenu: ComposeAIMenuModel? = nil
+    var loadCorrespondents: (() async -> CorrespondentHistory)? = nil
+    var takesAIDraftOnOpen: () -> Bool = { false }
 
     var body: some View {
+        // The compose surface holds Send (⌘↩, ⇧⌘D), 📎, snippets, ✦, Writing Tools, Send Later
+        // and where the draft stands in its footer, so the title bar is the title alone: "New
+        // Message", then the subject once typed. Drafts save themselves; ⌘S saves at once.
         ComposerWindow(
             viewModel: composer,
+            aiMenu: aiMenu,
             close: { dismissWindow() },
             showsEmbeddedChrome: false,
-            showsCommandBar: false
+            showsCommandBar: false,
+            loadCorrespondents: loadCorrespondents,
+            takesAIDraftOnOpen: takesAIDraftOnOpen
         )
         .frame(minWidth: 620, minHeight: 520)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                ComposerToolbarStatusCapsule(
-                    isWorking: composer.isWorking,
-                    message: composer.displayStatusMessage,
-                    tint: .secondary
-                )
+        .navigationTitle(ComposeWindowTitle.text(subject: composer.subject))
+        .background {
+            Button("Save Draft") {
+                Task { try? await composer.saveDraft() }
             }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button("Save Draft", systemImage: "doc.badge.plus") {
-                    Task { try? await composer.saveDraft() }
-                }
-                .keyboardShortcut("s", modifiers: [.command])
-                .help("Save Draft (⌘S)")
-                .disabled(!composer.canSaveDraft)
-
-                Button {
-                    Task {
-                        if (try? await composer.send()) == true {
-                            dismissWindow()
-                        }
-                    }
-                } label: {
-                    Label("Send", systemImage: "paperplane.fill")
-                }
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-                .help("Send (⇧⌘D)")
-                .disabled(!composer.canSend)
-            }
+            .keyboardShortcut("s", modifiers: [.command])
+            .disabled(!composer.canSaveDraft)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
         }
     }
 }
@@ -1221,15 +1439,73 @@ private struct PlainpostComposerSceneView: View {
 @MainActor
 private struct PlainpostSettingsSceneRoot: View {
     @ObservedObject var applicationModel: PlainpostApplicationModel
-    @ObservedObject var accountSessionModel: AccountSessionViewModel
+    let deviceAccount: DeviceAccountModel
+    @Environment(\.openWindow) private var openWindow
+
+    /// Replay the tour: it runs in a mail window, opened if none is.
+    private func replayTour() {
+        // The window brought forward runs the tour; with none, the one opened for it.
+        let front = targetMailWindow
+        guard applicationModel.onboarding.replayTour(inWindowNumber: front?.windowNumber) else { return }
+        showMailWindow()
+    }
+
+    /// Settings › Advanced's Agent Approvals and AI Index Status: the mail window brought forward
+    /// shows it once its mail is on screen (a window just opened, unlocking or in onboarding
+    /// takes it when its shell shows).
+    private func openMailDestination(_ destination: PlainpostDestination) {
+        let window = showMailWindow()
+        applicationModel.mailDestinationRequests.request(destination, inWindowNumber: window?.windowNumber)
+    }
+
+    /// The mail window Settings brings forward: the frontmost visible one, else a minimised one.
+    private var targetMailWindow: NSWindow? {
+        let windows = NSApp.orderedWindows + NSApp.windows.filter { !NSApp.orderedWindows.contains($0) }
+        let candidates = windows.map { window in
+            MailWindowTarget.Candidate(
+                number: window.windowNumber,
+                isMail: window.identifier?.rawValue.hasPrefix("main") == true,
+                isVisible: window.isVisible,
+                isMiniaturized: window.isMiniaturized
+            )
+        }
+        guard let chosen = MailWindowTarget.choose(candidates) else { return nil }
+        return windows.first { $0.windowNumber == chosen.number }
+    }
+
+    /// Brings a mail window forward (restoring a minimised one), or opens one when there is
+    /// none. Returns the window brought forward; nil when one was opened.
+    @discardableResult
+    private func showMailWindow() -> NSWindow? {
+        if let mailWindow = targetMailWindow {
+            if mailWindow.isMiniaturized { mailWindow.deminiaturize(nil) }
+            mailWindow.makeKeyAndOrderFront(nil)
+            return mailWindow
+        }
+        openWindow(id: "main")
+        return nil
+    }
 
     @ViewBuilder
     var body: some View {
         if let runtime = applicationModel.runtime {
             PlainpostSettingsSceneContent(
                 runtime: runtime,
-                accountSessionModel: accountSessionModel
+                deviceAccount: deviceAccount
             )
+            .replayTour(applicationModel.onboarding, run: replayTour)
+            .environment(\.openMailDestination, openMailDestination)
+        } else if applicationModel.vaultLaunchState == .serviceUnavailable {
+            // The mail window shows the saved mail under the same notice; Settings waits for
+            // the service, with the same way to ask again.
+            AppShellPrompt(
+                systemImage: "exclamationmark.triangle", title: "Plainpost Service isn't answering.",
+                message: "Settings open once it answers.", tint: AppShellPrompt.neutralTint,
+                actions: [AppShellPromptAction("Try Again", action: applicationModel.retry)])
+                .frame(minWidth: 420, minHeight: 260)
+        } else if applicationModel.vaultLaunchState == .checking {
+            AppShellLoadingView(applicationModel.isUnlocking ? "Unlocking Plainpost…" : "Connecting to Plainpost Service…")
+                .frame(minWidth: 420, minHeight: 260)
         } else {
             SceneRuntimeErrorView(message: applicationModel.runtimeError ?? "Settings are unavailable.")
         }
@@ -1247,16 +1523,19 @@ private struct PlainpostSettingsSceneContent: View {
     @StateObject private var mailRules: MailRulesViewModel
     @StateObject private var mailLabels: MailLabelsViewModel
     @StateObject private var notificationPermission = NotificationPermissionModel()
-    @ObservedObject private var accountSessionModel: AccountSessionViewModel
+    @ObservedObject private var deviceAccount: DeviceAccountModel
+    private let mailTemplates: SnippetsViewModel
     private let nodeSettings: SyncNodeSettingsViewModel?
     private let aiIndexStatus: AIIndexStatusModel
-    private let searchIndexState: () async -> MailSearchIndexState
-    private let rebuildSearchIndex: () async throws -> Void
     private let settingsHost: PlainpostSettingsHost
+    private let runtime: PlainpostAppRuntime
+    /// Observed: a Settings window opened before any mail session shows the splits once one
+    /// starts, without reopening.
+    @ObservedObject private var inboxSplits: InboxSplitsSource
 
     init(
         runtime: PlainpostAppRuntime,
-        accountSessionModel: AccountSessionViewModel
+        deviceAccount: DeviceAccountModel
     ) {
         let accountSetup = runtime.makeAccountSetupViewModel()
         let aiProviderSettings = runtime.makeAIProviderSettingsViewModel()
@@ -1273,25 +1552,20 @@ private struct PlainpostSettingsSceneContent: View {
         )
         _mailRules = StateObject(wrappedValue: runtime.makeMailRulesViewModel())
         _mailLabels = StateObject(wrappedValue: runtime.makeMailLabelsViewModel())
-        self.accountSessionModel = accountSessionModel
+        mailTemplates = runtime.mailTemplates
+        self.deviceAccount = deviceAccount
         nodeSettings = runtime.makeNodeSettingsViewModel()
         aiIndexStatus = runtime.makeAIIndexStatusModel()
-        searchIndexState = { [service = runtime.mailSearchService] in
-            await service.indexState()
-        }
-        rebuildSearchIndex = { [service = runtime.mailSearchService] in
-            try await service.rebuildIndex()
-        }
-        var host = PlainpostSettingsHost()
-        host.nodeMailAccounts = runtime.settingsNodeMailAccounts
-        settingsHost = host
+        settingsHost = PlainpostRuntimeRootView.settingsHost(for: runtime, deviceAccount: deviceAccount)
+        inboxSplits = runtime.settingsInboxSplitsSource
+        self.runtime = runtime
     }
 
     var body: some View {
         SettingsWorkspace(
             selection: $selection,
             accountSetup: accountSetup,
-            accountSessionModel: accountSessionModel,
+            deviceAccount: deviceAccount,
             nodeSettings: nodeSettings,
             aiProviderSettings: aiProviderSettings,
             translationSettings: translationSettings,
@@ -1299,14 +1573,22 @@ private struct PlainpostSettingsSceneContent: View {
             auditLog: auditLog,
             mailRules: mailRules,
             mailLabels: mailLabels,
+            mailTemplates: mailTemplates,
             maintenance: maintenance,
-            searchIndexState: searchIndexState,
-            rebuildSearchIndex: rebuildSearchIndex
+            inboxSplits: inboxSplits.model
         )
-        .frame(minWidth: 820, minHeight: 560)
+        .frame(width: SettingsWorkspace.windowWidth)
+        .frame(minHeight: 560)
         .background(SettingsWindowChrome(title: windowTitle))
+        // Compose's Edit Signatures…, a broken account's Account Settings in the drawer: this
+        // window opens or comes forward on that page.
+        .onReceive(SettingsSectionRequests.shared.$pending) { _ in
+            if let destination = SettingsSectionRequests.shared.take() { selection = destination }
+        }
         .notificationPermission(notificationPermission)
-        .environment(\.plainpostCalendarAuthority, accountSessionModel.calendarAuthority)
+        .environment(\.plainpostCalendarAuthority, deviceAccount.calendarAuthority)
+        .plainpostCalendarRecords(of: runtime)
+        .syncNodeMoveProgress(settingsHost.syncNodeAccountMove)
         .plainpostSettingsHost(settingsHost)
     }
 
@@ -1377,90 +1659,121 @@ private struct SceneRuntimeErrorView: View {
     let message: String
 
     var body: some View {
-        ContentUnavailableView(
-            "Plainpost is unavailable",
-            systemImage: "exclamationmark.triangle",
-            description: Text(message)
-        )
-        .frame(minWidth: 420, minHeight: 260)
-    }
-}
-
-private struct AccountSceneUnavailableView: View {
-    let message: String
-
-    var body: some View {
-        ContentUnavailableView(
-            "Plainpost is locked",
-            systemImage: "lock.fill",
-            description: Text(message)
-        )
-        .frame(minWidth: 420, minHeight: 260)
+        AppShellPrompt.failure(title: "Plainpost is unavailable", message: message)
+            .frame(minWidth: 420, minHeight: 260)
     }
 }
 
 @MainActor
 private struct PlainpostRuntimeRootView: View {
     @ObservedObject var applicationModel: PlainpostApplicationModel
-    @ObservedObject var accountSessionModel: AccountSessionViewModel
-    let readOnly: Bool
+    @ObservedObject var deviceAccount: DeviceAccountModel
     @Environment(\.openSettings) private var openSettings
+    init(applicationModel: PlainpostApplicationModel, deviceAccount: DeviceAccountModel) {
+        self.applicationModel = applicationModel
+        self.deviceAccount = deviceAccount
+    }
 
-    /// The Settings pieces the main window needs: the Node's mail accounts. Mac reads
-    /// the Plainpost Account and Sync Node pages from `accountSessionModel` directly, so
-    /// unlike iOS this host carries no page builders.
-    static func settingsHost(for runtime: PlainpostAppRuntime) -> PlainpostSettingsHost {
+    /// The app's one onboarding; the gate applies once the runtime is ready.
+    private var onboarding: OnboardingModel { applicationModel.onboarding }
+
+    /// The Settings pieces the main window and the Settings scene need: the Sync Node page,
+    /// and the Node's mail accounts and how each is doing.
+    static func settingsHost(for runtime: PlainpostAppRuntime, deviceAccount: DeviceAccountModel) -> PlainpostSettingsHost {
         var host = PlainpostSettingsHost()
+        host.nodeAccountPage = deviceAccount.nodeAccountPage
+        // The page's status and catalog follow the membership it shows (#76), as on the iPhone.
+        runtime.followPageMembership(deviceAccount.nodeAccountPage)
+        host.signatures = runtime.signatures
         host.nodeMailAccounts = runtime.settingsNodeMailAccounts
+        host.syncNodeAccounts = runtime.syncNodeAccountsModel
+        host.syncNodeSignInAgain = runtime.syncNodeSignInAgain
+        host.syncNodeLastSyncedAt = { [weak runtime] accountID in await runtime?.syncNodeLastSyncedAt(accountID: accountID) }
+        // "Connect Google Calendar" for a Direct Google account's calendar (SPEC-H 8.1: its own Google sign-in, whatever
+        // the mail signs in with), as on the iPhone.
+        host.calendarGoogleConsent = .host(store: runtime.store, authorization: runtime.makeGoogleCalendarAuthorization())
+        // Settings › Advanced › Mail Engine: the service's and this app's core crash reports and fault logs, as on the
+        // iPhone (FFI-3).
+        host.coreDiagnosticsDirectory = PlainpostCoreRuntime.dataDirectory(besideDatabase: runtime.configuration.databaseURL)
+        // Settings › Privacy › Connected clients: approving and revoking MCP clients' and the browser extension's grants
+        // (agent-actions slice 7, section 16). Mac only: the iPhone has no MCP, CLI or Local API.
+        host.mcpClients = runtime.makeMCPClientsModel()
+        // Move All on the Sync Node page and Use Sync Node on an account's page; the service
+        // moves the account and switches it once the Node has caught up.
+        if let move = runtime.syncNodeAccountMove {
+            host.syncNodeAccountMove = move
+            host.useSyncNodeForAccount = { accountID in Task { await move.moveOne(accountID) } }
+        }
+        // Plainpost Sync: its checklist moves accounts with this runtime and connects Google
+        // Calendar on the Node (as the iPhone's does). Attached once per move model, after this view update,
+        // never during it; a runtime without moves (the saved mail) leaves the checklist as it is.
+        if let plainpostSync = deviceAccount.plainpostSync {
+            host.plainpostSync = plainpostSync
+            if let moves = runtime.syncNodeAccountMove, !plainpostSync.hasAttached(moves) {
+                Task { @MainActor [weak deviceAccount] in
+                    guard !plainpostSync.hasAttached(moves), let deviceAccount else { return }
+                    plainpostSync.attach(moves: moves, connectCalendar: deviceAccount.plainpostSyncCalendarConsent)
+                }
+            }
+        }
         return host
     }
 
     var body: some View {
         Group {
-            switch applicationModel.vaultLaunchState {
-        case .checking:
-            VStack(spacing: 12) {
-                ProgressView().controlSize(.large)
-                Text("Opening Plainpost…").font(.headline)
-                Text("Checking your Plainpost vault").font(.callout).foregroundStyle(.secondary)
-            }.frame(minWidth: 520, minHeight: 320)
-        case .locked: MailKeychainUnlockView(unlock: applicationModel.unlockVault)
-        case .keyMissing:
-            PlainpostVaultKeyMissingView(
-                startOverError: applicationModel.vaultStartOverError,
-                startOver: applicationModel.startOverWithSavedSignIns
-            )
-        case .keyAmbiguous:
-            PlainpostVaultIssueView(
-                title: "Multiple Plainpost Vault Keys were found",
-                message:
-                    "Plainpost did not choose or change a key. Contact support to identify the correct Plainpost Vault Key before continuing."
-            )
-        case .ciphertextInvalid:
-            PlainpostVaultIssueView(
-                title: "Encrypted credential data is invalid",
-                message:
-                    "Plainpost could not safely read the encrypted credential data, so it was preserved unchanged. Contact support before making any credential changes."
-            )
-        case .unsupportedVersion(let version):
-            PlainpostVaultIssueView(
-                title: "This vault version is not supported",
-                message:
-                    "The encrypted credentials use vault version \(version). Update Plainpost or contact support; the existing data was preserved unchanged."
-            )
-        case .authorizationFailed:
-            PlainpostVaultIssueView(
-                title: "Vault authorization failed",
-                message:
-                    "Plainpost could not authorize access. Check your Mac authentication settings, then try again.",
-                buttonTitle: "Try Again", action: applicationModel.retry)
-        case .serviceUnavailable:
-            PlainpostVaultIssueView(
-                title: "Plainpost Service is unavailable",
-                message:
-                    "Plainpost could not reach its signed local service. Make sure Plainpost is installed correctly, then try again.",
-                buttonTitle: "Try Again", action: applicationModel.retry)
-            case .ready: readyContent
+            // One branch for the saved mail through checking and an unanswered service, so a
+            // retry doesn't rebuild it.
+            if let cached = applicationModel.cachedMailRuntime,
+               [.checking, .serviceUnavailable].contains(applicationModel.vaultLaunchState) {
+                cachedMail(cached, serviceUnavailable: applicationModel.vaultLaunchState == .serviceUnavailable)
+            } else {
+                switch applicationModel.vaultLaunchState {
+                case .checking where applicationModel.isUnlocking:
+                    // Unlock clicked: a wait through Touch ID or the password, then the mail.
+                    AppShellLoadingView("Unlocking Plainpost…", detail: "Confirm it's you to open your mail")
+                        .frame(minWidth: 520, minHeight: 320)
+                        .accessibilityIdentifier("vault.unlocking")
+                case .checking:
+                    AppShellLoadingView("Opening Plainpost…", detail: "Checking your Plainpost vault")
+                        .frame(minWidth: 520, minHeight: 320)
+                case .locked: MailKeychainUnlockView(unlock: applicationModel.unlockVault)
+                case .keyMissing:
+                    PlainpostVaultKeyMissingView(
+                        startOverError: applicationModel.vaultStartOverError,
+                        startOver: applicationModel.startOverWithSavedSignIns
+                    )
+                case .keyAmbiguous:
+                    PlainpostVaultIssueView(
+                        title: "Multiple Plainpost Vault Keys were found",
+                        message:
+                            "Plainpost did not choose or change a key. Email support@plainpost.dev to identify the correct Plainpost Vault Key before continuing."
+                    )
+                case .ciphertextInvalid:
+                    PlainpostVaultIssueView(
+                        title: "Encrypted credential data is invalid",
+                        message:
+                            "Plainpost could not safely read the encrypted credential data, so it was preserved unchanged. Email support@plainpost.dev before making any credential changes."
+                    )
+                case .unsupportedVersion(let version):
+                    PlainpostVaultIssueView(
+                        title: "This vault version is not supported",
+                        message:
+                            "The encrypted credentials use vault version \(version). Update Plainpost or contact support; the existing data was preserved unchanged."
+                    )
+                case .authorizationFailed:
+                    PlainpostVaultIssueView(
+                        title: "Vault authorization failed",
+                        message:
+                            "Plainpost could not authorize access. Check your Mac authentication settings, then try again.",
+                        buttonTitle: "Try Again", action: applicationModel.retry)
+                case .serviceUnavailable:
+                    PlainpostVaultIssueView(
+                        title: "Plainpost Service is unavailable",
+                        message:
+                            "Plainpost could not reach its signed local service. Make sure Plainpost is installed correctly, then try again.",
+                        buttonTitle: "Try Again", action: applicationModel.retry)
+                case .ready: readyContent
+                }
             }
         }
         // After starting over, each account must sign in again: Settings
@@ -1468,108 +1781,106 @@ private struct PlainpostRuntimeRootView: View {
         .onChange(of: applicationModel.startedOverWithSavedSignIns) { _, startedOver in
             if startedOver { openSettings() }
         }
-        // PlainpostRuntimeLifetime starts and stops the runtime from the
-        // account session; closing this window leaves it running.
+        // The runtime starts at launch; closing this window leaves it running.
+    }
+
+    /// The mail saved on this Mac, read-only, while the service is slow to answer.
+    @ViewBuilder
+    private func cachedMail(_ runtime: PlainpostAppRuntime, serviceUnavailable: Bool) -> some View {
+        if (try? runtime.mailAccountsExist()) == true {
+            cachedMailShell(runtime, serviceUnavailable: serviceUnavailable)
+        } else {
+            // No saved mail to show (a fresh install, or the accounts can't be read yet): a
+            // neutral wait, not an empty mail window; onboarding follows once the service answers.
+            Group {
+                if serviceUnavailable {
+                    AppShellPrompt(
+                        systemImage: "exclamationmark.triangle", title: "Plainpost Service isn't answering.",
+                        tint: AppShellPrompt.neutralTint,
+                        actions: [AppShellPromptAction("Try Again", action: applicationModel.retry)])
+                } else {
+                    AppShellLoadingView("Opening Plainpost…")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 520, minHeight: 320)
+            .accessibilityIdentifier("cached-mail.waiting")
+        }
+    }
+
+    private func cachedMailShell(_ runtime: PlainpostAppRuntime, serviceUnavailable: Bool) -> some View {
+        VStack(spacing: 0) {
+            if serviceUnavailable {
+                AppShellStatusStrip(
+                    .notice(.warning, systemImage: "exclamationmark.triangle"),
+                    message: "Plainpost Service isn't answering. This is the mail saved on this Mac.",
+                    identifier: "cached-mail.status"
+                ) {
+                    Button("Try Again", action: applicationModel.retry)
+                        .buttonStyle(.plainpost(.secondary, size: .small))
+                }
+            } else {
+                AppShellStatusStrip(.working, message: "Connecting to Plainpost Service…", identifier: "cached-mail.status")
+            }
+            Divider()
+            runtime.makeRootView(deviceAccount: deviceAccount)
+                .plainpostSettingsHost(Self.settingsHost(for: runtime, deviceAccount: deviceAccount))
+        }
     }
 
     @ViewBuilder
     private var readyContent: some View {
         if let runtime = applicationModel.runtime {
-            if readOnly {
-                PlainpostCachedMailboxRoot(calendarAccountID: accountSessionModel.calendarCacheAccountID, runtime: runtime)
-            } else {
-                runtime.makeRootView(
-                    accountSessionModel: accountSessionModel,
-                    notificationOpenRequest: applicationModel.notificationOpenRequest,
-                    notificationOpenHandled: applicationModel.consumeNotificationOpenRequest
-                )
-                .plainpostSettingsHost(Self.settingsHost(for: runtime))
+            // A core that finds the storage damaged asks to Reset Mail Storage (STO-5), as on the iPhone: the
+            // service resets its live core in place and the mail resyncs.
+            MailStorageDamagePromptHost(action: applicationModel.mailStorageReset) {
+                VStack(spacing: 0) {
+                    // The storage update's notices (sends that may have been sent, drafts kept aside or given
+                    // up on), as on the iPhone; a blocked update is `MailCantStartView` below instead.
+                    MacMailStoreUpdateStrip(runtime: runtime)
+                    runtime.makeRootView(
+                        deviceAccount: deviceAccount,
+                        notificationOpenRequest: applicationModel.notificationOpenRequest,
+                        notificationOpenHandled: applicationModel.consumeNotificationOpenRequest,
+                        onboarding: onboarding
+                    )
+                }
             }
+            .onAppear(perform: onboarding.start)
+            .syncNodeMoveProgress(runtime.syncNodeAccountMove)
+            .plainpostSettingsHost(Self.settingsHost(for: runtime, deviceAccount: deviceAccount))
+        } else if let notice = applicationModel.mailCantStart {
+            MailCantStartView(notice, reset: applicationModel.mailStorageReset, retry: applicationModel.retry)
+                .frame(minWidth: 520, minHeight: 240)
         } else if let runtimeError = applicationModel.runtimeError {
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Plainpost could not start", systemImage: "exclamationmark.triangle.fill")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.orange)
-                Text(runtimeError)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Retry", action: applicationModel.retry)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(24)
-            .frame(width: 520, alignment: .leading)
-            .frame(minWidth: 520, minHeight: 240, alignment: .center)
-            .accessibilityElement(children: .contain)
+            AppShellPrompt.failure(
+                title: "Plainpost could not start", message: runtimeError,
+                actions: [AppShellPromptAction("Retry", action: applicationModel.retry)])
+                .frame(minWidth: 520, minHeight: 240)
         } else {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.large)
-                Text("Opening Plainpost…")
-                    .font(.headline)
-                Text("Preparing your local mailbox")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(minWidth: 520, minHeight: 320)
+            AppShellLoadingView("Opening Plainpost…", detail: "Preparing your local mailbox")
+                .frame(minWidth: 520, minHeight: 320)
         }
     }
 }
 
-/// Offline leases expose only immutable cached message navigation. Keeping
-/// this root separate prevents the full mailbox root from constructing
-/// settings, approvals, compose, AI, search, or mutation models.
-@MainActor
-private struct PlainpostCachedMailboxRoot: View {
-    let calendarAccountID: String?
-    @State private var showsCalendar = false
+/// `MailStoreUpdateNoticeStrip` over the mail: read when the window opens, and again on store changes
+/// while it shows; closing it acknowledges a closable notice, as on the iPhone.
+private struct MacMailStoreUpdateStrip: View {
     let runtime: PlainpostAppRuntime
-    @State private var selection: String?
-
-    private var model: InboxViewModel {
-        runtime.makeInboxViewModel(selectedMessageID: selection)
-    }
+    @State private var notice: MailStoreUpdateNotice?
 
     var body: some View {
-        NavigationSplitView {
-            List(model.classicRows, selection: $selection) { row in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(row.senderDisplayName ?? row.sender).font(.headline)
-                    Text(row.subject).font(.subheadline)
-                    Text(row.preview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                }
-                .tag(row.id)
-            }
-            .navigationTitle("Cached Mail")
-        } detail: {
-            if selection == nil {
-                ContentUnavailableView("Select a cached message", systemImage: "envelope.open")
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(model.selectedThread.subject).font(.title2.bold())
-                        ForEach(model.selectedThread.messages) { message in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(message.senderDisplayName ?? message.sender).font(.headline)
-                                Text(message.safeBodyText).textSelection(.enabled)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding()
-                }
+        Group {
+            if let notice {
+                MailStoreUpdateNoticeStrip(notice) { self.notice = runtime.dismissMailStoreUpdateNotice() }
+                Divider()
             }
         }
-        .toolbar {
-            if calendarAccountID != nil { Button("Cached Calendar", systemImage: "calendar") { showsCalendar = true } }
-        }
-        .sheet(isPresented: $showsCalendar) {
-            if let calendarAccountID {
-                VStack(spacing: 0) {
-                    HStack { Text("Cached Calendar").font(.headline); Spacer(); Button("Done") { showsCalendar = false } }.padding()
-                    runtime.makeCachedCalendarView(accountID: calendarAccountID)
-                }.frame(minWidth: 900, minHeight: 640)
-            }
+        .task { notice = runtime.mailStoreUpdateNotice }
+        .onReceive(MailStoreChangeSignal.mainThreadChanges) { _ in
+            // Only while it shows: once the old file's drafts are back it goes.
+            if notice != nil { notice = runtime.mailStoreUpdateNotice }
         }
     }
 }
@@ -1578,24 +1889,10 @@ private struct MailKeychainUnlockView: View {
     let unlock: () -> Void
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 38, weight: .medium))
-                .foregroundStyle(.tint)
-            Text("Unlock Mail")
-                .font(.title2.weight(.semibold))
-            Text("Plainpost needs access to the mail credentials stored in your Mac Keychain. Unlock them to open your mailbox and resume mail work.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 390)
-            Button("Unlock Plainpost Credentials", systemImage: "key.fill", action: unlock)
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
+        AppShellPrompt(
+            systemImage: "lock.fill", title: "Unlock Mail",
+            message: "Plainpost needs access to the mail credentials stored in your Mac Keychain. Unlock them to open your mailbox and resume mail work.",
+            actions: [AppShellPromptAction("Unlock Plainpost Credentials", action: unlock)])
     }
 }
 
@@ -1618,28 +1915,10 @@ struct PlainpostVaultKeyMissingView: View {
     @State private var confirmsStartOver = false
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "key.slash")
-                .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(Self.title)
-                .font(.title3.weight(.semibold))
-            Text(Self.message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            Button(Self.startOverButtonTitle) { confirmsStartOver = true }
-                .keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier("vault-start-over")
-            if let startOverError {
-                Label(startOverError, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-            }
-        }
+        AppShellPrompt(
+            systemImage: "key.slash", title: Self.title, message: Self.message, tint: AppShellPrompt.neutralTint,
+            actions: [AppShellPromptAction(Self.startOverButtonTitle, identifier: "vault-start-over") { confirmsStartOver = true }],
+            statusKind: .warning, statusMessage: startOverError)
         .frame(minWidth: 520, minHeight: 320)
         .confirmationDialog(Self.confirmationTitle, isPresented: $confirmsStartOver) {
             Button(Self.confirmationButtonTitle, action: startOver)
@@ -1657,20 +1936,9 @@ private struct PlainpostVaultIssueView: View {
     var action: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "key.slash")
-                .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(title)
-                .font(.title3.weight(.semibold))
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            if let buttonTitle, let action {
-                Button(buttonTitle, action: action).keyboardShortcut(.defaultAction)
-            }
-        }.frame(minWidth: 520, minHeight: 320)
+        AppShellPrompt(
+            systemImage: "key.slash", title: title, message: message, tint: AppShellPrompt.neutralTint,
+            actions: buttonTitle.flatMap { title in action.map { [AppShellPromptAction(title, action: $0)] } } ?? [])
+            .frame(minWidth: 520, minHeight: 320)
     }
 }

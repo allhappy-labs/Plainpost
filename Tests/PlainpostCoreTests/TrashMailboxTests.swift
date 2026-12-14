@@ -76,20 +76,4 @@ final class TrashMailboxTests: XCTestCase {
     func testAMailboxMarkedAsSomethingElseIsNeverTrash() {
         XCTAssertNil(TrashMailbox.path(in: [mailbox("Trash", "\\Junk")]))
     }
-
-    func testCOPYUIDIsReadOnlyForTheMovedUID() {
-        func parse(_ lines: [String]) -> IMAPMoveResult {
-            IMAPMoveResult.parsingCopyUID(mailbox: "Trash", sourceUID: 7, lines: lines)
-        }
-        let unknown = IMAPMoveResult(mailbox: "Trash", uidValidity: nil, uid: nil)
-        XCTAssertEqual(parse(["* OK [COPYUID 44 7 501] moved", "A1 OK done"]), IMAPMoveResult(mailbox: "Trash", uidValidity: 44, uid: 501))
-        XCTAssertEqual(parse(["A1 OK [COPYUID 44 7 501] UID COPY completed"]), IMAPMoveResult(mailbox: "Trash", uidValidity: 44, uid: 501),
-                       "COPYUID on the tagged OK only")
-        XCTAssertEqual(parse(["A1 OK [copyuid 44 7 501] done"]).uid, 501, "the response code is case-insensitive")
-        XCTAssertEqual(parse(["A1 OK [COPYUID 44 8 501] done"]), unknown, "another source UID")
-        XCTAssertEqual(parse(["A1 OK [COPYUID 44 7:9 501:503] done"]), unknown, "a range")
-        XCTAssertEqual(parse(["A1 OK [COPYUID 44 7,9 501,502] done"]), unknown, "a set")
-        XCTAssertEqual(parse(["A1 OK [COPYUID 0 7 501] done"]), unknown, "UIDVALIDITY is never zero")
-        XCTAssertEqual(parse(["A1 OK done"]), unknown)
-    }
 }

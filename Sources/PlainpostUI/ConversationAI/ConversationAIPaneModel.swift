@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostAI
 import PlainpostCore
@@ -8,28 +9,32 @@ struct ConversationAIContext: Sendable {
     let summary: EmailSummaryContext
     let askMail: AskMailActiveContext
     let messages: [ThreadMessageModel]
+    /// The message a draft replies to: the newest one sent to the user, or the selected one.
+    let replyMessageID: MessageID
 
     /// Identifies the conversation: a different key is a different conversation.
     var conversationKey: String { askMail.conversationKey }
-    /// The message a draft replies to: the selected one.
-    var replyMessageID: MessageID { summary.messageID }
     /// The newest message: the one detected actions come from.
     var newestMessage: ThreadMessageModel? { messages.last }
 
     /// The context for `thread` with `selectedMessageID` selected, or nil while the thread
-    /// doesn't hold that message yet.
-    static func make(selectedMessageID: String, thread: ThreadDetailModel) -> ConversationAIContext? {
+    /// doesn't hold that message yet. A draft answers `replyMessageID` (the newest message sent
+    /// to the user, `ComposeCoordinator.aiReplySourceMessageID`) when given, else the selection.
+    static func make(selectedMessageID: String, thread: ThreadDetailModel, replyMessageID: String? = nil) -> ConversationAIContext? {
         guard let summary = PlainpostRootView.summaryContext(selectedMessageID: selectedMessageID, thread: thread),
               let askMail = PlainpostRootView.askMailContext(selectedMessageID: selectedMessageID, thread: thread)
         else { return nil }
-        return ConversationAIContext(summary: summary, askMail: askMail, messages: thread.messages)
+        return ConversationAIContext(
+            summary: summary, askMail: askMail, messages: thread.messages,
+            replyMessageID: replyMessageID.map { MessageID($0) } ?? summary.messageID
+        )
     }
 }
 
 extension ConversationAIContext: Equatable {
     /// The summary context's fingerprint already covers the messages' IDs and bodies.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.summary == rhs.summary && lhs.askMail == rhs.askMail
+        lhs.summary == rhs.summary && lhs.askMail == rhs.askMail && lhs.replyMessageID == rhs.replyMessageID
     }
 }
 

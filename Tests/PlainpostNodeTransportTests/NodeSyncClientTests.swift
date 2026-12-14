@@ -19,20 +19,6 @@ final class NodeSyncClientTests: XCTestCase {
         XCTAssertEqual(try NodeSyncCodec.decodeProviderSyncRequest(request.body), NodeSyncProviderSyncRequest())
     }
 
-    func testNotificationRecipientRemovalUsesAuthenticatedRetryableRoute() async throws {
-        let sender = RecordingNodeSessionSender(responses: [
-            NodeHTTPResponse(statusCode: 204, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: Data())
-        ])
-
-        try await NodeSyncClient(sender: sender).removeNotificationRecipient()
-
-        let requests = await sender.requests()
-        let request = try XCTUnwrap(requests.first)
-        XCTAssertEqual(request.method, "DELETE")
-        XCTAssertEqual(request.path, "/v1/notifications/recipient")
-        XCTAssertEqual(try NodeSyncCodec.decodeNotificationRecipientRemovalRequest(request.body), NodeSyncNotificationRecipientRemovalRequest())
-    }
-
     func testNotificationPolicyRoundTripsOpaqueMailboxAndUsesExactUpdateRetry() async throws {
         let mailbox = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 0x2A, count: 32)))
         let state = try NodeSyncNotificationPolicy(logicalMailboxID: mailbox, mode: .senderSubject, version: "2", scopeVersion: "2", override: true)
@@ -50,6 +36,32 @@ final class NodeSyncClientTests: XCTestCase {
         XCTAssertFalse(String(decoding: recorded[0].body, as: UTF8.self).contains("provider"))
     }
 
+    func testSearchV2ClientPostsV2AndDecodesPage() async throws {
+        let mailbox = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 0x2B, count: 32)))
+        let answer = #"{"bodySearched":false,"kind":"node-sync.search-page.v2","messages":[],"nextCursor":"","owners":[],"revision":"7"}"#
+        let sender = RecordingNodeSessionSender(responses: [
+            NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: Data(answer.utf8))
+        ])
+        let request = try NodeSyncSearchRequest(after: "", limit: 20, logicalMailboxIDs: [mailbox], query: "zebra")
+        let page = try await NodeSyncClient(sender: sender).searchV2(request)
+        XCTAssertEqual(page.bodySearched, false)
+        XCTAssertEqual(page.owners, [])
+        XCTAssertEqual(page.revision, "7")
+        let recorded = await sender.requests()
+        XCTAssertEqual(recorded.map(\.method), ["POST"])
+        XCTAssertEqual(recorded.map(\.path), ["/v1/search"])
+        XCTAssertEqual(try NodeSyncCodec.decodeSearchRequestV2(recorded[0].body), request)
+        XCTAssertTrue(String(decoding: recorded[0].body, as: UTF8.self).contains(#""kind":"node-sync.search-request.v2""#))
+        // A v1 answer to a v2 request is refused, not read as v2.
+        let v1Sender = RecordingNodeSessionSender(responses: [
+            NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: Data(#"{"kind":"node-sync.search-page.v1","messages":[],"nextCursor":"","revision":"7"}"#.utf8))
+        ])
+        do {
+            _ = try await NodeSyncClient(sender: v1Sender).searchV2(request)
+            XCTFail("a v1 page was read as a v2 answer")
+        } catch {}
+    }
+
     func testCentralVersionZeroBootstrapCannotReachNodeWire() async throws {
         let mailbox = try XCTUnwrap(LogicalMailboxID(rawValue: Data(repeating: 0x2E, count: 32)))
         XCTAssertThrowsError(try NodeSyncNotificationPolicyUpdateRequest(
@@ -59,7 +71,7 @@ final class NodeSyncClientTests: XCTestCase {
     func testMessageEncodesRawIdentifierAsCanonicalBase64URLPathToken() async throws {
         let messageID = "<unicode-é@example.test>"
         let message = NodeSyncMessage(
-            attachments: [], bcc: [], cc: [], flags: [],
+            attachments: [], bcc: [], cc: [], conversationKey: "cv1_0123456789abcdef0123456789abcdef01234567", flags: [],
             from: [NodeSyncAddress(displayName: "Sender", mailbox: "sender@example.test")],
             htmlBody: NodeSyncBody(state: .absent, value: nil), id: messageID,
             inReplyTo: [], labels: [], receivedAt: "2026-08-27T10:00:00Z", references: [],
@@ -110,7 +122,7 @@ final class NodeSyncClientTests: XCTestCase {
         let encodedLogical = try NodeSyncCodec.encodeLogicalMailboxID(logical)
         let messageID = "gm2.0123456789abcdef0123456789abcdef01234567"
         let message = NodeSyncMessage(
-            attachments: [], bcc: [], cc: [], flags: [],
+            attachments: [], bcc: [], cc: [], conversationKey: "cv1_0123456789abcdef0123456789abcdef01234567", flags: [],
             from: [NodeSyncAddress(displayName: "Sender", mailbox: "sender@example.test")],
             htmlBody: NodeSyncBody(state: .absent, value: nil), id: messageID,
             inReplyTo: [], labels: [], receivedAt: "2026-08-27T10:00:00Z", references: [],
@@ -153,7 +165,7 @@ final class NodeSyncClientTests: XCTestCase {
 
     func testSnapshotUsesCanonicalRequestAndMapsWirePage() async throws {
         let message = NodeSyncMessage(
-            attachments: [], bcc: [], cc: [], flags: ["seen"],
+            attachments: [], bcc: [], cc: [], conversationKey: "cv1_0123456789abcdef0123456789abcdef01234567", flags: ["seen"],
             from: [NodeSyncAddress(displayName: "Sender", mailbox: "sender@example.com")],
             htmlBody: NodeSyncBody(state: .absent, value: nil), id: "message-1",
             inReplyTo: [], labels: [], receivedAt: "2026-08-26T10:00:00Z", references: [],
@@ -223,42 +235,19 @@ final class NodeSyncClientTests: XCTestCase {
         XCTAssertTrue(request.body.isEmpty)
     }
 
-    func testNotificationRecipientTransferUsesAuthenticatedVersionedRoute() async throws {
-        let result = try NodeSyncNotificationRecipientResult(state: "applied")
-        let sender = RecordingNodeSessionSender(responses: [
-            NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: try NodeSyncCodec.encodeNotificationRecipientResult(result))
-        ])
-        let request = try NodeSyncNotificationRecipientRequest(
-            accountID: "10000000-0000-4000-8000-000000000801", deviceID: "20000000-0000-4000-8000-000000000801", trustEpoch: "1", trustRevision: "3",
-            trustHead: Data(repeating: 1, count: 32), routingHandle: Data(repeating: 2, count: 32), agreementPublicKey: Data([4] + Array(repeating: 3, count: 64)), deviceSignature: Data(repeating: 4, count: 64), trustCommit: Data("commit".utf8)
-        )
-        let actual = try await NodeSyncClient(sender: sender).applyNotificationRecipient(request)
-        XCTAssertEqual(actual, result)
-        let requests = await sender.requests()
-        let recorded = try XCTUnwrap(requests.first)
-        XCTAssertEqual(recorded.method, "PUT")
-        XCTAssertEqual(recorded.path, "/v1/notifications/recipient")
-        XCTAssertEqual(try NodeSyncCodec.decodeNotificationRecipientRequest(recorded.body), request)
-    }
-
-    func testBackupAndEraseUseAuthenticatedNonRetryingOperationRoutes() async throws {
+    func testBackupUsesTheAuthenticatedNonRetryingOperationRoute() async throws {
         let backup = try NodeSyncOperationResult(state: "verified", backup: "verified", completedAt: "2026-08-27T10:00:00Z", upgradeStatus: "ready")
-        let erase = try NodeSyncOperationResult(state: "erased", backup: "unchanged", completedAt: nil, upgradeStatus: "blocked")
         let sender = RecordingNodeSessionSender(responses: [
             NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: try encodeOperationResult(backup, kind: "node-sync.backup-result.v1")),
-            NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: try encodeOperationResult(erase, kind: "node-sync.erase-result.v1"))
         ])
         let client = NodeSyncClient(sender: sender)
 
         let actualBackup = try await client.backup()
-        let actualErase = try await client.erase(confirmation: "ERASE SYNC NODE")
         XCTAssertEqual(actualBackup, backup)
-        XCTAssertEqual(actualErase, erase)
         let requests = await sender.requests()
-        XCTAssertEqual(requests.map(\.path), ["/v1/operations/backup", "/v1/operations/erase"])
-        XCTAssertEqual(requests.map(\.method), ["POST", "POST"])
+        XCTAssertEqual(requests.map(\.path), ["/v1/operations/backup"])
+        XCTAssertEqual(requests.map(\.method), ["POST"])
         XCTAssertEqual(try decodeRequestKind(requests[0].body), "node-sync.backup-request.v1")
-        XCTAssertEqual(try decodeRequestKind(requests[1].body), "node-sync.erase-request.v1")
     }
 
     func testOperationResultRejectsUnknownStateAndRouteMismatch() throws {
@@ -269,22 +258,16 @@ final class NodeSyncClientTests: XCTestCase {
         XCTAssertThrowsError(try NodeSyncCodec.decodeOperationResult(mismatch))
     }
 
-    func testBackupAndEraseRejectOppositeOperationResponseFamilies() async throws {
-        let backup = try NodeSyncOperationResult(state: "verified", backup: "verified", completedAt: "2026-08-27T10:00:00Z", upgradeStatus: "ready")
+    func testBackupRejectsAnEraseResponse() async throws {
         let erase = try NodeSyncOperationResult(state: "erased", backup: "unchanged", completedAt: nil, upgradeStatus: "blocked")
         let sender = RecordingNodeSessionSender(responses: [
             NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: try encodeOperationResult(erase, kind: "node-sync.erase-result.v1")),
-            NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example.ts.net:443")!, headers: [:], body: try encodeOperationResult(backup, kind: "node-sync.backup-result.v1")),
         ])
         let client = NodeSyncClient(sender: sender)
 
         do {
             _ = try await client.backup()
             XCTFail("backup must reject an erase response")
-        } catch { }
-        do {
-            _ = try await client.erase(confirmation: "ERASE SYNC NODE")
-            XCTFail("erase must reject a backup response")
         } catch { }
     }
 
@@ -714,6 +697,34 @@ final class NodeSyncClientTests: XCTestCase {
         XCTAssertEqual(requests.count, 1)
     }
 
+    // From an iPhone log: the mirror's coordinates read lost its connection after it was
+    // sent, the whole pass failed, and a tapped notification's message never landed. A
+    // read is asked again once: the transport replays its sequence, so the Node either
+    // answers it or reports it consumed and the read goes again.
+    func testAReadWhoseConnectionDropsAfterSendingIsAskedOnceMore() async throws {
+        for (method, path) in [("POST", "/v1/mail/mirror/coordinates"), ("POST", "/v1/mail/snapshot"), ("GET", "/v1/status")] {
+            let sender = DropsOnceThenAnswersSender()
+            let client = NodeSyncClient(sender: sender, maximumAttempts: 2)
+            let response = try await client.execute(method: method, path: path, body: Data(), retryable: true)
+            XCTAssertEqual(response.statusCode, 200, path)
+            let calls = await sender.callCount()
+            XCTAssertEqual(calls, 2, path)
+        }
+    }
+
+    func testAWriteWhoseConnectionDropsAfterSendingIsNotAskedAgain() async throws {
+        let sender = DropsOnceThenAnswersSender()
+        let client = NodeSyncClient(sender: sender, maximumAttempts: 2)
+        do {
+            _ = try await client.execute(method: "POST", path: "/v1/notifications/policy", body: Data(), retryable: true)
+            XCTFail("a write was retried")
+        } catch let error as NodeSyncClientError {
+            XCTAssertEqual(error, .transportAfterDispatch)
+        }
+        let calls = await sender.callCount()
+        XCTAssertEqual(calls, 1)
+    }
+
     func testMutationPostDispatchFailureIsAmbiguousAndNeverRetried() async throws {
         let sender = PostDispatchFailureSender()
         let client = NodeSyncClient(sender: sender, maximumAttempts: 3)
@@ -966,6 +977,18 @@ actor AdmissionStreamingSender: NodeSessionStreamingRequestSending, NodePendingR
     }
 
     func events() -> [String] { recordedEvents }
+}
+
+actor DropsOnceThenAnswersSender: NodeSessionRequestSending {
+    private var calls = 0
+
+    func send(method: String, path: String, body: Data, maximumResponseBytes: Int) async throws -> NodeHTTPResponse {
+        calls += 1
+        if calls == 1 { throw NodeSessionError.transportFailureAfterDispatch }
+        return NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.tail1234.ts.net:8443\(path)")!, headers: [:], body: Data("{}".utf8))
+    }
+
+    func callCount() -> Int { calls }
 }
 
 actor PostDispatchFailureSender: NodeSessionRequestSending {

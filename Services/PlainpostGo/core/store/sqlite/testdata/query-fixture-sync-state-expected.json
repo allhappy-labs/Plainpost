@@ -1,0 +1,1410 @@
+{
+  "cases" : [
+    {
+      "accountID" : "acc-a",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-a",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+          {
+            "mailboxPath" : "Archive",
+            "mode" : "complete"
+          },
+          {
+            "mailboxPath" : "INBOX",
+            "mode" : "recent"
+          },
+          {
+            "mailboxPath" : "Junk",
+            "mode" : "off"
+          },
+          {
+            "mailboxPath" : "Projects",
+            "mode" : "bogus"
+          },
+          {
+            "mailboxPath" : "archive",
+            "mode" : "recent"
+          }
+        ],
+        "preferences" : {
+          "downloadCompleteHistory" : true,
+          "realTimeMonitoringEnabled" : false,
+          "recentMessageLimit" : 250
+        }
+      }
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-b",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+          {
+            "mailboxPath" : "INBOX",
+            "mode" : "off"
+          }
+        ],
+        "preferences" : {
+          "downloadCompleteHistory" : false,
+          "realTimeMonitoringEnabled" : true,
+          "recentMessageLimit" : 0
+        }
+      }
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-c",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+
+        ]
+      }
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-d",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+
+        ],
+        "preferences" : {
+          "downloadCompleteHistory" : false,
+          "realTimeMonitoringEnabled" : true,
+          "recentMessageLimit" : 20000
+        }
+      }
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-e",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+
+        ]
+      }
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-f",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+
+        ],
+        "preferences" : {
+          "downloadCompleteHistory" : false,
+          "realTimeMonitoringEnabled" : true,
+          "recentMessageLimit" : 2
+        }
+      }
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-x",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+          {
+            "mailboxPath" : "INBOX",
+            "mode" : "complete"
+          }
+        ],
+        "preferences" : {
+          "downloadCompleteHistory" : true,
+          "realTimeMonitoringEnabled" : true,
+          "recentMessageLimit" : 50
+        }
+      }
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "rows",
+      "name" : "rows-preferences-acc-none",
+      "op" : "syncPreferences",
+      "result" : {
+        "mailboxes" : [
+
+        ]
+      }
+    },
+    {
+      "accountIDs" : [
+        "acc-a",
+        "acc-b",
+        "acc-c",
+        "acc-d",
+        "acc-e",
+        "acc-f",
+        "acc-x",
+        "acc-none"
+      ],
+      "kind" : "rows",
+      "name" : "rows-status-acc-a+acc-b+acc-c+acc-d+acc-e+acc-f+acc-x+acc-none",
+      "op" : "syncStatus",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "mailboxes" : [
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 10,
+              "estimatedTotal" : 40,
+              "lastError" : "timeout",
+              "mailboxPath" : "Archive",
+              "phase" : "recent-import",
+              "updatedAt" : 1700000800
+            },
+            {
+              "baselineComplete" : true,
+              "complete" : false,
+              "downloaded" : 120,
+              "estimatedTotal" : 300,
+              "mailboxPath" : "INBOX",
+              "phase" : "backfill",
+              "updatedAt" : 1700000700
+            },
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 0,
+              "mailboxPath" : "Junk",
+              "phase" : "discovery",
+              "updatedAt" : 1700000100
+            },
+            {
+              "baselineComplete" : false,
+              "complete" : true,
+              "downloaded" : 5,
+              "estimatedTotal" : 5,
+              "mailboxPath" : "Sent",
+              "phase" : "weird",
+              "updatedAt" : 1700000600
+            },
+            {
+              "baselineComplete" : true,
+              "complete" : true,
+              "downloaded" : 3,
+              "estimatedTotal" : 0,
+              "mailboxPath" : "Zeta",
+              "phase" : "incremental",
+              "updatedAt" : 1700000650.5
+            }
+          ],
+          "sourceChangedAt" : 1700000100
+        },
+        {
+          "accountID" : "acc-b",
+          "mailboxes" : [
+            {
+              "baselineComplete" : true,
+              "complete" : true,
+              "downloaded" : 44,
+              "estimatedTotal" : 44,
+              "mailboxPath" : "INBOX",
+              "phase" : "idle",
+              "updatedAt" : 1700000450
+            }
+          ],
+          "mirrorBootstrapUpdatedAt" : 1700000900,
+          "sourceChangedAt" : 1700000200
+        },
+        {
+          "accountID" : "acc-c",
+          "mailboxes" : [
+
+          ],
+          "sourceChangedAt" : 1700000300
+        },
+        {
+          "accountID" : "acc-d",
+          "mailboxes" : [
+            {
+              "baselineComplete" : false,
+              "complete" : true,
+              "downloaded" : 8,
+              "lastError" : "stale error",
+              "mailboxPath" : "Inbox",
+              "phase" : "idle",
+              "updatedAt" : 1700000300
+            },
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 0,
+              "estimatedTotal" : 0,
+              "mailboxPath" : "inbox",
+              "phase" : "discovery",
+              "updatedAt" : 1700000990
+            }
+          ]
+        },
+        {
+          "accountID" : "acc-e",
+          "mailboxes" : [
+
+          ],
+          "sourceChangedAt" : 1700000950
+        },
+        {
+          "accountID" : "acc-f",
+          "mailboxes" : [
+
+          ],
+          "mirrorBootstrapUpdatedAt" : 1700000600,
+          "sourceChangedAt" : 1700000400
+        },
+        {
+          "accountID" : "acc-x",
+          "mailboxes" : [
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 2,
+              "estimatedTotal" : 9,
+              "mailboxPath" : "INBOX",
+              "phase" : "recent-import",
+              "updatedAt" : 1700009999
+            }
+          ],
+          "mirrorBootstrapUpdatedAt" : 1700000980,
+          "sourceChangedAt" : 1700000500
+        },
+        {
+          "accountID" : "acc-none",
+          "mailboxes" : [
+
+          ]
+        }
+      ]
+    },
+    {
+      "accountIDs" : [
+        "acc-d",
+        "acc-a",
+        "acc-d"
+      ],
+      "kind" : "rows",
+      "name" : "rows-status-acc-d+acc-a+acc-d",
+      "op" : "syncStatus",
+      "result" : [
+        {
+          "accountID" : "acc-d",
+          "mailboxes" : [
+            {
+              "baselineComplete" : false,
+              "complete" : true,
+              "downloaded" : 8,
+              "lastError" : "stale error",
+              "mailboxPath" : "Inbox",
+              "phase" : "idle",
+              "updatedAt" : 1700000300
+            },
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 0,
+              "estimatedTotal" : 0,
+              "mailboxPath" : "inbox",
+              "phase" : "discovery",
+              "updatedAt" : 1700000990
+            }
+          ]
+        },
+        {
+          "accountID" : "acc-a",
+          "mailboxes" : [
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 10,
+              "estimatedTotal" : 40,
+              "lastError" : "timeout",
+              "mailboxPath" : "Archive",
+              "phase" : "recent-import",
+              "updatedAt" : 1700000800
+            },
+            {
+              "baselineComplete" : true,
+              "complete" : false,
+              "downloaded" : 120,
+              "estimatedTotal" : 300,
+              "mailboxPath" : "INBOX",
+              "phase" : "backfill",
+              "updatedAt" : 1700000700
+            },
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 0,
+              "mailboxPath" : "Junk",
+              "phase" : "discovery",
+              "updatedAt" : 1700000100
+            },
+            {
+              "baselineComplete" : false,
+              "complete" : true,
+              "downloaded" : 5,
+              "estimatedTotal" : 5,
+              "mailboxPath" : "Sent",
+              "phase" : "weird",
+              "updatedAt" : 1700000600
+            },
+            {
+              "baselineComplete" : true,
+              "complete" : true,
+              "downloaded" : 3,
+              "estimatedTotal" : 0,
+              "mailboxPath" : "Zeta",
+              "phase" : "incremental",
+              "updatedAt" : 1700000650.5
+            }
+          ],
+          "sourceChangedAt" : 1700000100
+        },
+        {
+          "accountID" : "acc-d",
+          "mailboxes" : [
+            {
+              "baselineComplete" : false,
+              "complete" : true,
+              "downloaded" : 8,
+              "lastError" : "stale error",
+              "mailboxPath" : "Inbox",
+              "phase" : "idle",
+              "updatedAt" : 1700000300
+            },
+            {
+              "baselineComplete" : false,
+              "complete" : false,
+              "downloaded" : 0,
+              "estimatedTotal" : 0,
+              "mailboxPath" : "inbox",
+              "phase" : "discovery",
+              "updatedAt" : 1700000990
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "accountIDs" : [
+
+      ],
+      "kind" : "rows",
+      "name" : "rows-status-none",
+      "op" : "syncStatus",
+      "result" : [
+
+      ]
+    },
+    {
+      "kind" : "store",
+      "name" : "store-mailSources",
+      "op" : "mailSources",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "generation" : 2,
+          "kind" : "direct",
+          "logicalMailboxID" : null,
+          "mode" : null,
+          "nodeID" : null,
+          "providerIdentity" : null
+        },
+        {
+          "accountID" : "acc-b",
+          "generation" : 5,
+          "kind" : "node_backed",
+          "logicalMailboxID" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbA",
+          "mode" : "node",
+          "nodeID" : "11111111-1111-4111-8111-111111111111",
+          "providerIdentity" : "imap:b@example.com"
+        },
+        {
+          "accountID" : "acc-c",
+          "generation" : 1,
+          "kind" : "node_backed",
+          "logicalMailboxID" : "ccccccccccccccccccccccccccccccccccccccccccA",
+          "mode" : "fallback",
+          "nodeID" : "11111111-1111-4111-8111-111111111111",
+          "providerIdentity" : "imap:c@example.com"
+        },
+        {
+          "accountID" : "acc-d",
+          "generation" : 0,
+          "kind" : "direct",
+          "logicalMailboxID" : null,
+          "mode" : null,
+          "nodeID" : null,
+          "providerIdentity" : null
+        },
+        {
+          "accountID" : "acc-e",
+          "generation" : 0,
+          "kind" : "direct",
+          "logicalMailboxID" : null,
+          "mode" : null,
+          "nodeID" : null,
+          "providerIdentity" : null
+        },
+        {
+          "accountID" : "acc-f",
+          "generation" : 3,
+          "kind" : "node_backed",
+          "logicalMailboxID" : "ffffffffffffffffffffffffffffffffffffffffffA",
+          "mode" : "node",
+          "nodeID" : "22222222-2222-4222-8222-222222222222",
+          "providerIdentity" : "imap:f@example.com"
+        }
+      ]
+    },
+    {
+      "kind" : "store",
+      "name" : "store-directSyncAccounts",
+      "op" : "directSyncAccounts",
+      "result" : [
+        "acc-a",
+        "acc-c",
+        "acc-d",
+        "acc-e"
+      ]
+    },
+    {
+      "kind" : "store",
+      "name" : "store-everyAccountFinishedFirstSync",
+      "op" : "everyAccountFinishedFirstSync",
+      "result" : false
+    },
+    {
+      "kind" : "store",
+      "name" : "store-accountSyncProgress-1700000000",
+      "now" : 1700000000,
+      "op" : "accountSyncProgress",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "completed" : 10,
+          "isFirstSync" : false,
+          "total" : 40
+        },
+        {
+          "accountID" : "acc-b",
+          "completed" : null,
+          "isFirstSync" : true,
+          "total" : null
+        },
+        {
+          "accountID" : "acc-c",
+          "completed" : null,
+          "isFirstSync" : true,
+          "total" : null
+        },
+        {
+          "accountID" : "acc-d",
+          "completed" : null,
+          "isFirstSync" : false,
+          "total" : null
+        },
+        {
+          "accountID" : "acc-e",
+          "completed" : null,
+          "isFirstSync" : true,
+          "total" : null
+        }
+      ]
+    },
+    {
+      "kind" : "store",
+      "name" : "store-accountSyncProgress-1700001000",
+      "now" : 1700001000,
+      "op" : "accountSyncProgress",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "completed" : 10,
+          "isFirstSync" : false,
+          "total" : 40
+        },
+        {
+          "accountID" : "acc-b",
+          "completed" : null,
+          "isFirstSync" : true,
+          "total" : null
+        },
+        {
+          "accountID" : "acc-d",
+          "completed" : null,
+          "isFirstSync" : false,
+          "total" : null
+        },
+        {
+          "accountID" : "acc-e",
+          "completed" : null,
+          "isFirstSync" : true,
+          "total" : null
+        }
+      ]
+    },
+    {
+      "kind" : "store",
+      "name" : "store-accountSyncProgress-1700001300",
+      "now" : 1700001300,
+      "op" : "accountSyncProgress",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "completed" : 10,
+          "isFirstSync" : false,
+          "total" : 40
+        },
+        {
+          "accountID" : "acc-b",
+          "completed" : null,
+          "isFirstSync" : true,
+          "total" : null
+        },
+        {
+          "accountID" : "acc-d",
+          "completed" : null,
+          "isFirstSync" : false,
+          "total" : null
+        },
+        {
+          "accountID" : "acc-e",
+          "completed" : null,
+          "isFirstSync" : true,
+          "total" : null
+        }
+      ]
+    },
+    {
+      "kind" : "store",
+      "name" : "store-accountSyncProgress-1700005000",
+      "now" : 1700005000,
+      "op" : "accountSyncProgress",
+      "result" : [
+
+      ]
+    },
+    {
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-all",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : 1700000990
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-a",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-a",
+        "downloadCompleteHistory" : true,
+        "realTimeMonitoringEnabled" : false,
+        "recentMessageLimit" : 250
+      }
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-a",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "mailboxPath" : "Archive",
+          "mode" : "complete"
+        },
+        {
+          "accountID" : "acc-a",
+          "mailboxPath" : "INBOX",
+          "mode" : "recent"
+        },
+        {
+          "accountID" : "acc-a",
+          "mailboxPath" : "Junk",
+          "mode" : "off"
+        },
+        {
+          "accountID" : "acc-a",
+          "mailboxPath" : "archive",
+          "mode" : "recent"
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-a",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+        {
+          "accountID" : "acc-a",
+          "complete" : false,
+          "downloaded" : 10,
+          "estimatedTotal" : 40,
+          "lastError" : "timeout",
+          "mailboxPath" : "Archive",
+          "phase" : "recent-import",
+          "updatedAt" : 1700000800
+        },
+        {
+          "accountID" : "acc-a",
+          "complete" : false,
+          "downloaded" : 120,
+          "estimatedTotal" : 300,
+          "lastError" : null,
+          "mailboxPath" : "INBOX",
+          "phase" : "backfill",
+          "updatedAt" : 1700000700
+        },
+        {
+          "accountID" : "acc-a",
+          "complete" : false,
+          "downloaded" : 0,
+          "estimatedTotal" : null,
+          "lastError" : null,
+          "mailboxPath" : "Junk",
+          "phase" : "discovery",
+          "updatedAt" : 1700000100
+        },
+        {
+          "accountID" : "acc-a",
+          "complete" : true,
+          "downloaded" : 5,
+          "estimatedTotal" : 5,
+          "lastError" : null,
+          "mailboxPath" : "Sent",
+          "phase" : "failed",
+          "updatedAt" : 1700000600
+        },
+        {
+          "accountID" : "acc-a",
+          "complete" : true,
+          "downloaded" : 3,
+          "estimatedTotal" : 0,
+          "lastError" : null,
+          "mailboxPath" : "Zeta",
+          "phase" : "incremental",
+          "updatedAt" : 1700000650.5
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-a",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : 1700000700
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-a",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-a",
+        "generation" : 2,
+        "kind" : "direct",
+        "logicalMailboxID" : null,
+        "mode" : null,
+        "nodeID" : null,
+        "providerIdentity" : null
+      }
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-a",
+      "op" : "explicitMailSource",
+      "result" : {
+        "accountID" : "acc-a",
+        "generation" : 2,
+        "kind" : "direct",
+        "logicalMailboxID" : null,
+        "mode" : null,
+        "nodeID" : null,
+        "providerIdentity" : null
+      }
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-a",
+      "op" : "requireDirectMailSource",
+      "result" : "ok"
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-a",
+      "op" : "requireDirectSyncSource",
+      "result" : "ok"
+    },
+    {
+      "accountID" : "acc-a",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-a",
+      "op" : "runsDirectSync",
+      "result" : true
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-b",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-b",
+        "downloadCompleteHistory" : false,
+        "realTimeMonitoringEnabled" : true,
+        "recentMessageLimit" : 1
+      }
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-b",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "mailboxPath" : "INBOX",
+          "mode" : "off"
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-b",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+        {
+          "accountID" : "acc-b",
+          "complete" : true,
+          "downloaded" : 44,
+          "estimatedTotal" : 44,
+          "lastError" : null,
+          "mailboxPath" : "INBOX",
+          "phase" : "idle",
+          "updatedAt" : 1700000450
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-b",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : 1700000450
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-b",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-b",
+        "generation" : 5,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbA",
+        "mode" : "node",
+        "nodeID" : "11111111-1111-4111-8111-111111111111",
+        "providerIdentity" : "imap:b@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-b",
+      "op" : "explicitMailSource",
+      "result" : {
+        "accountID" : "acc-b",
+        "generation" : 5,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbA",
+        "mode" : "node",
+        "nodeID" : "11111111-1111-4111-8111-111111111111",
+        "providerIdentity" : "imap:b@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-b",
+      "error" : "generationConflict",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-b",
+      "op" : "requireDirectMailSource"
+    },
+    {
+      "accountID" : "acc-b",
+      "error" : "generationConflict",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-b",
+      "op" : "requireDirectSyncSource"
+    },
+    {
+      "accountID" : "acc-b",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-b",
+      "op" : "runsDirectSync",
+      "result" : false
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-c",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-c",
+        "downloadCompleteHistory" : false,
+        "realTimeMonitoringEnabled" : true,
+        "recentMessageLimit" : 100
+      }
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-c",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-c",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-c",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : null
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-c",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-c",
+        "generation" : 1,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "ccccccccccccccccccccccccccccccccccccccccccA",
+        "mode" : "fallback",
+        "nodeID" : "11111111-1111-4111-8111-111111111111",
+        "providerIdentity" : "imap:c@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-c",
+      "op" : "explicitMailSource",
+      "result" : {
+        "accountID" : "acc-c",
+        "generation" : 1,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "ccccccccccccccccccccccccccccccccccccccccccA",
+        "mode" : "fallback",
+        "nodeID" : "11111111-1111-4111-8111-111111111111",
+        "providerIdentity" : "imap:c@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-c",
+      "error" : "generationConflict",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-c",
+      "op" : "requireDirectMailSource"
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-c",
+      "op" : "requireDirectSyncSource",
+      "result" : "ok"
+    },
+    {
+      "accountID" : "acc-c",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-c",
+      "op" : "runsDirectSync",
+      "result" : true
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-d",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-d",
+        "downloadCompleteHistory" : false,
+        "realTimeMonitoringEnabled" : true,
+        "recentMessageLimit" : 10000
+      }
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-d",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-d",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+        {
+          "accountID" : "acc-d",
+          "complete" : true,
+          "downloaded" : 8,
+          "estimatedTotal" : null,
+          "lastError" : "stale error",
+          "mailboxPath" : "Inbox",
+          "phase" : "idle",
+          "updatedAt" : 1700000300
+        },
+        {
+          "accountID" : "acc-d",
+          "complete" : false,
+          "downloaded" : 0,
+          "estimatedTotal" : 0,
+          "lastError" : null,
+          "mailboxPath" : "inbox",
+          "phase" : "discovery",
+          "updatedAt" : 1700000990
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-d",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : 1700000990
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-d",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-d",
+        "generation" : 0,
+        "kind" : "direct",
+        "logicalMailboxID" : null,
+        "mode" : null,
+        "nodeID" : null,
+        "providerIdentity" : null
+      }
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-d",
+      "op" : "explicitMailSource",
+      "result" : null
+    },
+    {
+      "accountID" : "acc-d",
+      "error" : "schemaUnavailable",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-d",
+      "op" : "requireDirectMailSource"
+    },
+    {
+      "accountID" : "acc-d",
+      "error" : "schemaUnavailable",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-d",
+      "op" : "requireDirectSyncSource"
+    },
+    {
+      "accountID" : "acc-d",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-d",
+      "op" : "runsDirectSync",
+      "result" : true
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-e",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-e",
+        "downloadCompleteHistory" : false,
+        "realTimeMonitoringEnabled" : true,
+        "recentMessageLimit" : 100
+      }
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-e",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-e",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-e",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : null
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-e",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-e",
+        "generation" : 0,
+        "kind" : "direct",
+        "logicalMailboxID" : null,
+        "mode" : null,
+        "nodeID" : null,
+        "providerIdentity" : null
+      }
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-e",
+      "op" : "explicitMailSource",
+      "result" : {
+        "accountID" : "acc-e",
+        "generation" : 0,
+        "kind" : "direct",
+        "logicalMailboxID" : null,
+        "mode" : null,
+        "nodeID" : null,
+        "providerIdentity" : null
+      }
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-e",
+      "op" : "requireDirectMailSource",
+      "result" : "ok"
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-e",
+      "op" : "requireDirectSyncSource",
+      "result" : "ok"
+    },
+    {
+      "accountID" : "acc-e",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-e",
+      "op" : "runsDirectSync",
+      "result" : true
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-f",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-f",
+        "downloadCompleteHistory" : false,
+        "realTimeMonitoringEnabled" : true,
+        "recentMessageLimit" : 2
+      }
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-f",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-f",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-f",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : null
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-f",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-f",
+        "generation" : 3,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "ffffffffffffffffffffffffffffffffffffffffffA",
+        "mode" : "node",
+        "nodeID" : "22222222-2222-4222-8222-222222222222",
+        "providerIdentity" : "imap:f@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-f",
+      "op" : "explicitMailSource",
+      "result" : {
+        "accountID" : "acc-f",
+        "generation" : 3,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "ffffffffffffffffffffffffffffffffffffffffffA",
+        "mode" : "node",
+        "nodeID" : "22222222-2222-4222-8222-222222222222",
+        "providerIdentity" : "imap:f@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-f",
+      "error" : "generationConflict",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-f",
+      "op" : "requireDirectMailSource"
+    },
+    {
+      "accountID" : "acc-f",
+      "error" : "generationConflict",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-f",
+      "op" : "requireDirectSyncSource"
+    },
+    {
+      "accountID" : "acc-f",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-f",
+      "op" : "runsDirectSync",
+      "result" : false
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-x",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-x",
+        "downloadCompleteHistory" : true,
+        "realTimeMonitoringEnabled" : true,
+        "recentMessageLimit" : 50
+      }
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-x",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+        {
+          "accountID" : "acc-x",
+          "mailboxPath" : "INBOX",
+          "mode" : "complete"
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-x",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+        {
+          "accountID" : "acc-x",
+          "complete" : false,
+          "downloaded" : 2,
+          "estimatedTotal" : 9,
+          "lastError" : null,
+          "mailboxPath" : "INBOX",
+          "phase" : "recent-import",
+          "updatedAt" : 1700009999
+        }
+      ]
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-x",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : null
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-x",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-x",
+        "generation" : 7,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA",
+        "mode" : "node",
+        "nodeID" : "22222222-2222-4222-8222-222222222222",
+        "providerIdentity" : "imap:x@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-x",
+      "op" : "explicitMailSource",
+      "result" : {
+        "accountID" : "acc-x",
+        "generation" : 7,
+        "kind" : "node_backed",
+        "logicalMailboxID" : "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxA",
+        "mode" : "node",
+        "nodeID" : "22222222-2222-4222-8222-222222222222",
+        "providerIdentity" : "imap:x@example.com"
+      }
+    },
+    {
+      "accountID" : "acc-x",
+      "error" : "generationConflict",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-x",
+      "op" : "requireDirectMailSource"
+    },
+    {
+      "accountID" : "acc-x",
+      "error" : "generationConflict",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-x",
+      "op" : "requireDirectSyncSource"
+    },
+    {
+      "accountID" : "acc-x",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-x",
+      "op" : "runsDirectSync",
+      "result" : false
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "store",
+      "name" : "store-syncPreferences-acc-none",
+      "op" : "syncPreferences",
+      "result" : {
+        "accountID" : "acc-none",
+        "downloadCompleteHistory" : false,
+        "realTimeMonitoringEnabled" : true,
+        "recentMessageLimit" : 100
+      }
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "store",
+      "name" : "store-mailboxSyncPreferences-acc-none",
+      "op" : "mailboxSyncPreferences",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "store",
+      "name" : "store-mailboxSyncStatuses-acc-none",
+      "op" : "mailboxSyncStatuses",
+      "result" : [
+
+      ]
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "store",
+      "name" : "store-lastSuccessfulMailboxSyncAt-acc-none",
+      "op" : "lastSuccessfulMailboxSyncAt",
+      "result" : null
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "store",
+      "name" : "store-mailSource-acc-none",
+      "op" : "mailSource",
+      "result" : {
+        "accountID" : "acc-none",
+        "generation" : 0,
+        "kind" : "direct",
+        "logicalMailboxID" : null,
+        "mode" : null,
+        "nodeID" : null,
+        "providerIdentity" : null
+      }
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "store",
+      "name" : "store-explicitMailSource-acc-none",
+      "op" : "explicitMailSource",
+      "result" : null
+    },
+    {
+      "accountID" : "acc-none",
+      "error" : "schemaUnavailable",
+      "kind" : "store",
+      "name" : "store-requireDirectMailSource-acc-none",
+      "op" : "requireDirectMailSource"
+    },
+    {
+      "accountID" : "acc-none",
+      "error" : "schemaUnavailable",
+      "kind" : "store",
+      "name" : "store-requireDirectSyncSource-acc-none",
+      "op" : "requireDirectSyncSource"
+    },
+    {
+      "accountID" : "acc-none",
+      "kind" : "store",
+      "name" : "store-runsDirectSync-acc-none",
+      "op" : "runsDirectSync",
+      "result" : true
+    }
+  ],
+  "comment" : "Written by Tests\/PlainpostDBTests\/CoreSyncStateQueryFixtureTests.swift (P5-r5) over query-fixture-sync-state-{app,seed}.sql: rows cases are the rows the Swift store's statements read; store cases are its methods' answers."
+}

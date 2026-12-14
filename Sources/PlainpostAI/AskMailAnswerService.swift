@@ -47,7 +47,8 @@ public final class AskMailAnswerService<Store: LocalAIStore & MailKnowledgeRepos
     }
 
     private func list(_ plan: AskMailQueryPlan, question: String, accountID: AccountID?) throws -> AskMailAnswer {
-        var result = try store.filteredMailMessages(plan.filter, accountID: accountID, limit: 1_000)
+        // The list shows rows (sender, subject, preview), never a body: 1,000 whole newsletters were a 29 MiB reply.
+        var result = try store.filteredMailMessages(plan.filter, accountID: accountID, limit: 1_000, bodies: false)
         guard !result.messages.isEmpty else { return AskMailListComposer.noMatch(plan: plan, question: question) }
         guard plan.grouping == .category else { return AskMailListComposer.answer(plan: plan, result: result) }
         let counts = try store.filteredMailCategoryCounts(plan.filter, accountID: accountID)
@@ -60,7 +61,9 @@ public final class AskMailAnswerService<Store: LocalAIStore & MailKnowledgeRepos
             var peopleFilter = plan.filter
             peopleFilter.categories = peopleCategories.sorted { $0.rawValue < $1.rawValue }
             let fetchedIDs = Set(result.messages.map(\.id))
-            let people = try store.filteredMailMessages(peopleFilter, accountID: accountID, limit: AskMailLimits.rowsPerSection)
+            let people = try store.filteredMailMessages(
+                peopleFilter, accountID: accountID, limit: AskMailLimits.rowsPerSection, bodies: false
+            )
                 .messages.filter { !fetchedIDs.contains($0.id) }
             result = MailFilterResult(totalCount: result.totalCount, messages: result.messages + people)
         }
@@ -118,7 +121,7 @@ public final class AskMailAnswerService<Store: LocalAIStore & MailKnowledgeRepos
         cards.sort { (Self.cardDate($0) ?? .distantFuture) < (Self.cardDate($1) ?? .distantFuture) }
         let cardedMessageIDs = Set(cards.map(\.source.messageID))
         let waitingFilter = MailKnowledgeFilter(unreadOnly: true, mailbox: .inbox, categories: [.personal])
-        let waitingResult = try store.filteredMailMessages(waitingFilter, accountID: accountID, limit: 5)
+        let waitingResult = try store.filteredMailMessages(waitingFilter, accountID: accountID, limit: 5, bodies: false)
         let waitingMessages = waitingResult.messages.filter { !cardedMessageIDs.contains($0.id) }
         let waitingExcludedCount = waitingResult.messages.count - waitingMessages.count
         let waitingTotalCount = waitingResult.totalCount - waitingExcludedCount
@@ -210,7 +213,7 @@ public final class AskMailAnswerService<Store: LocalAIStore & MailKnowledgeRepos
         Email from \(recipientName), subject \(subject):
         \(String(target.body.prefix(1_600)))
         """
-        let generation = try await provider.generate(AIGenerationRequest(prompt: prompt))
+        let generation = try await provider.generate(AIGenerationRequest(prompt: prompt, feature: .askMail, accountID: input.accountID))
 
         let draftBlock = AskMailDraftBlock(
             id: "draft-\(target.id.rawValue)",

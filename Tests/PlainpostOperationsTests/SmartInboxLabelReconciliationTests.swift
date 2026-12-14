@@ -6,8 +6,10 @@ import XCTest
 @testable import PlainpostDB
 @testable import PlainpostOperationRuntime
 @testable import PlainpostOperations
+import PlainpostCoreBridge
 import PlainpostSecrets
 import PlainpostTestSupport
+import GRDB
 
 private enum SmartInboxLabelTestActors {
     static let user = Actor(
@@ -181,12 +183,12 @@ final class SmartInboxLabelReconciliationTests: XCTestCase {
             modelID: "local-model"
         )
         let job = try fixture.store.enqueueJob(.init(
-            kind: .searchRebuild,
-            payloadJSON: plainpostTestSearchRebuildPayloadJSON,
+            kind: .aiOperation,
+            payloadJSON: plainpostTestAIOperationPayloadJSON,
             idempotencyKey: "account-resolution-\(UUID().uuidString)"
         ))
         let claimed = try XCTUnwrap(
-            fixture.store.claimNextJob(allowedKinds: [.searchRebuild])
+            fixture.store.claimNextJob(allowedKinds: [.aiOperation])
         )
         let leaseToken = try XCTUnwrap(claimed.leaseToken)
         try fixture.store.prepareSmartInboxWork(
@@ -248,6 +250,10 @@ final class SmartInboxLabelReconciliationTests: XCTestCase {
     }
 
     func testApprovedSmartInboxLabelAcceptanceFlow() async throws {
+        // The rule processor evaluates through the process's installed evaluator (the Go core's), which degrades
+        // to "no rule matched" when none is installed: start it here instead of relying on an earlier class having
+        // started it (run alone or filtered, this test saw no rule labels).
+        PlainpostCoreRuntime.startForTesting()
         let fixture = try SmartInboxLabelRuntimeFixture(
             seedDefaultLabels: false,
             seedMessage: false
@@ -323,10 +329,11 @@ final class SmartInboxLabelReconciliationTests: XCTestCase {
         )
         try fixture.store.saveMailRule(multipleLabelsRule)
         try fixture.store.saveMailRule(labelOnlyRule)
-        _ = try MailRuleProcessor(store: fixture.store).processNewMessages(
-            [fixture.messageID],
-            accountID: fixture.accountID
-        )
+        // The rules' labels, as the core's sync pass puts them on new mail (CR-9): applied here to existing mail.
+        let processor = MailRuleProcessor(store: fixture.store)
+        for rule in [multipleLabelsRule, labelOnlyRule] {
+            _ = try processor.applyExisting(rule: rule)
+        }
         XCTAssertEqual(
             Set(try fixture.sources(for: "travel")),
             [.rule(ruleID: "travel-rule"), .smartInbox]
@@ -1556,10 +1563,10 @@ private final class SmartInboxLabelRuntimeFixture {
         seedDefaultLabels: Bool = true,
         seedMessage: Bool = true
     ) throws {
-        databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-label-runtime-\(UUID().uuidString).sqlite")
+        databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-label-runtime")
         store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
+        try store.databasePool.write { try $0.execute(sql: "DELETE FROM mail_labels WHERE id LIKE 'builtin.%'") }
         try store.cacheAccounts([account])
         if seedDefaultLabels {
             for label in [
@@ -1620,7 +1627,7 @@ private final class SmartInboxLabelRuntimeFixture {
 
     deinit {
         let auditLogURL = store.auditLogURL
-        try? FileManager.default.removeItem(at: databaseURL)
+        FileManager.default.removeSQLiteDatabase(at: databaseURL)
         try? FileManager.default.removeItem(at: auditLogURL)
     }
 
@@ -1693,30 +1700,7 @@ private final class SmartInboxLabelRuntimeFixture {
     }
 
     func makeSmartInboxReady() throws {
-        let input = PlainpostInboxSyncInput(
-            accountID: account.id,
-            trigger: .manual,
-            scope: .recent
-        )
-        let job = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .inboxSync,
-                payloadJSON: String(
-                    decoding: try JSONEncoder().encode(input),
-                    as: UTF8.self
-                ),
-                idempotencyKey: "label-runtime-sync-\(UUID().uuidString)"
-            )
-        )
-        let claimed = try XCTUnwrap(
-            store.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        )
-        XCTAssertEqual(claimed.id, job.id)
-        try store.completeJob(
-            id: claimed.id,
-            leaseToken: try XCTUnwrap(claimed.leaseToken),
-            resultArtifactID: nil
-        )
+        try seedSyncReadiness(store: store, databaseURL: databaseURL, accountID: account.id)
     }
 
     func executeSQL(_ sql: String) throws {
@@ -1724,6 +1708,7 @@ private final class SmartInboxLabelRuntimeFixture {
         guard sqlite3_open(databaseURL.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: databaseURL.path)
         defer { sqlite3_close(database) }
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not execute SQLite statement.")
@@ -1757,6 +1742,7 @@ private final class SmartInboxLabelRuntimeFixture {
         guard sqlite3_open(databaseURL.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: databaseURL.path)
         defer { sqlite3_close(database) }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,

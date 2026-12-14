@@ -1,0 +1,330 @@
+{
+  "kind": "message-identity-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Mail account IDs, v2 (docs/plans/2026-11-19-conversation-state-design.md §2.4, #23): acc2_ + the first 32 lowercase hex digits of SHA-256(\"plainpost.mail-account.v2\" 0x00 scope 0x00 address), UTF-8. scope is \"personal\", or the team tenant ID as a lowercase canonical UUID for a mailbox held through a team membership; address is trimmed (Foundation's whitespacesAndNewlines) and lowercased as Swift's lowercased() does (each scalar's full mapping, no context, no normalization). Injective up to SHA-256, unlike v1 (acc_ + the address with every non-letter/digit as _, kept only as the rule/label rescope's matcher: Protocol/mail-rules-v1 stableAccountIDs). Written from the design, not captured; readers: Tests/PlainpostCoreTests/MailAccountIDVectorTests.swift (AccountID.stableAccountID), Services/PlainpostGo/core/policy/rules/vector_account_ids_test.go (rules.StableAccountID).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "plain-address",
+      "doc": "A plain address in the personal scope.",
+      "input": {
+        "accounts": [
+          {
+            "email": "ada@example.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_8b5ef556879a62a1389506200d12916e"
+        ]
+      }
+    },
+    {
+      "id": "dot-and-underscore-differ",
+      "doc": "a.b@ and a_b@ (one acc_a_b_x_com in v1) are two accounts.",
+      "input": {
+        "accounts": [
+          {
+            "email": "a.b@x.com",
+            "scope": "personal"
+          },
+          {
+            "email": "a_b@x.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_e9680520594e8f0a7345f5545d06851b",
+          "acc2_9fb2e0802add0761a3bb3283de3312d7"
+        ]
+      }
+    },
+    {
+      "id": "plus-and-hyphen-differ",
+      "doc": "a+b@ and a-b@ (one acc_a_b_x_com in v1) are two accounts, and differ from a.b@.",
+      "input": {
+        "accounts": [
+          {
+            "email": "a+b@x.com",
+            "scope": "personal"
+          },
+          {
+            "email": "a-b@x.com",
+            "scope": "personal"
+          },
+          {
+            "email": "a.b@x.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_59c42a4c895502786f92516c1120d4cf",
+          "acc2_34a4e8544f891ace795e99d99381f02b",
+          "acc2_e9680520594e8f0a7345f5545d06851b"
+        ]
+      }
+    },
+    {
+      "id": "domain-punctuation-differs",
+      "doc": "ab@x-y.com and ab@x.y.com are two accounts.",
+      "input": {
+        "accounts": [
+          {
+            "email": "ab@x-y.com",
+            "scope": "personal"
+          },
+          {
+            "email": "ab@x.y.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_033f6ef2e46fd84359afe478b9d5d318",
+          "acc2_0a725a5bd8aca133d71392729897622f"
+        ]
+      }
+    },
+    {
+      "id": "case-folds",
+      "doc": "Case doesn't matter: one account.",
+      "input": {
+        "accounts": [
+          {
+            "email": "Ada.Lovelace@Example.COM",
+            "scope": "personal"
+          },
+          {
+            "email": "ada.lovelace@example.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_48553cf31edeef6fc040f0589936b1ea",
+          "acc2_48553cf31edeef6fc040f0589936b1ea"
+        ]
+      }
+    },
+    {
+      "id": "trims",
+      "doc": "Spaces, tabs and line breaks at the ends are trimmed; one account.",
+      "input": {
+        "accounts": [
+          {
+            "email": " \tada@example.com\r\n",
+            "scope": "personal"
+          },
+          {
+            "email": "ada@example.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_8b5ef556879a62a1389506200d12916e",
+          "acc2_8b5ef556879a62a1389506200d12916e"
+        ]
+      }
+    },
+    {
+      "id": "trims-no-break-and-zero-width-space",
+      "doc": "A no-break space and U+200B at the ends are in Foundation's whitespace set.",
+      "input": {
+        "accounts": [
+          {
+            "email": "​ada@example.com ",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_8b5ef556879a62a1389506200d12916e"
+        ]
+      }
+    },
+    {
+      "id": "inner-space-kept",
+      "doc": "Whitespace inside the address is kept.",
+      "input": {
+        "accounts": [
+          {
+            "email": "a b@example.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_6f93437436b3a616d45a6ddd30f9b492"
+        ]
+      }
+    },
+    {
+      "id": "team-scope-differs",
+      "doc": "One address held personally and through a team tenant is two accounts.",
+      "input": {
+        "accounts": [
+          {
+            "email": "ada@example.com",
+            "scope": "personal"
+          },
+          {
+            "email": "ada@example.com",
+            "scope": "4f2c1c9e-6b1d-4c35-9f0a-2b7e9d1a3c55"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_8b5ef556879a62a1389506200d12916e",
+          "acc2_6a478ea13b319e3267c0a2e32670cbe4"
+        ]
+      }
+    },
+    {
+      "id": "team-scope-uuid-lowercased",
+      "doc": "The team tenant ID is hashed as a lowercase canonical UUID, however it was written.",
+      "input": {
+        "accounts": [
+          {
+            "email": "ada@example.com",
+            "scope": "4F2C1C9E-6B1D-4C35-9F0A-2B7E9D1A3C55"
+          },
+          {
+            "email": "ada@example.com",
+            "scope": "4f2c1c9e-6b1d-4c35-9f0a-2b7e9d1a3c55"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_6a478ea13b319e3267c0a2e32670cbe4",
+          "acc2_6a478ea13b319e3267c0a2e32670cbe4"
+        ]
+      }
+    },
+    {
+      "id": "teams-differ",
+      "doc": "The same address in two team tenants is two accounts.",
+      "input": {
+        "accounts": [
+          {
+            "email": "ada@example.com",
+            "scope": "4f2c1c9e-6b1d-4c35-9f0a-2b7e9d1a3c55"
+          },
+          {
+            "email": "ada@example.com",
+            "scope": "0e1f2a3b-4c5d-4e7f-8091-a2b3c4d5e6f7"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_6a478ea13b319e3267c0a2e32670cbe4",
+          "acc2_a4050003f4211a31a3d6969ffd533ef9"
+        ]
+      }
+    },
+    {
+      "id": "unicode-address",
+      "doc": "A non-ASCII address lowercases each scalar (Ö to ö, É to é).",
+      "input": {
+        "accounts": [
+          {
+            "email": "Zoë.Örnek@Exämple.DE",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_119ebefcb4f8448203641abcb6bcb86d"
+        ]
+      }
+    },
+    {
+      "id": "unicode-dotted-capital-i",
+      "doc": "İ lowercases to i and a combining dot above (the full mapping).",
+      "input": {
+        "accounts": [
+          {
+            "email": "İLKER@örnek.com",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_53f046956c204f014b812ee32fc3c87e"
+        ]
+      }
+    },
+    {
+      "id": "unicode-no-final-sigma",
+      "doc": "Σ lowercases to σ without context, even at a word end.",
+      "input": {
+        "accounts": [
+          {
+            "email": "ΟΔΟΣ@example.gr",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_e030816d692b97a96998e3040b2695e0"
+        ]
+      }
+    },
+    {
+      "id": "unicode-canonical-equivalents-differ",
+      "doc": "No normalization: a precomposed ë and e with a combining diaeresis are hashed as written.",
+      "input": {
+        "accounts": [
+          {
+            "email": "zoë@x.de",
+            "scope": "personal"
+          },
+          {
+            "email": "zoë@x.de",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_bdac8c2c7377297c4b443356a431b4cb",
+          "acc2_c9cd9b6399ddd1f729460a4f9dee84e8"
+        ]
+      }
+    },
+    {
+      "id": "unicode-cjk",
+      "doc": "Ideographs are kept.",
+      "input": {
+        "accounts": [
+          {
+            "email": "山田@例え.jp",
+            "scope": "personal"
+          }
+        ]
+      },
+      "expect": {
+        "accountIDs": [
+          "acc2_c92c1cae3967982ca26fffbaaf6181c3"
+        ]
+      }
+    }
+  ]
+}

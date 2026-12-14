@@ -25,15 +25,47 @@ public enum MailActionRefusal: Int, Sendable, CaseIterable {
     case copyNotInMailbox = 3
     case noPermanentDeleteWithSyncNode = 4
     case noSourceMailboxWithSyncNode = 5
+    /// A send a hosted Sync Node refused for its recipient cap (`SendingLimitRefusal`).
+    case sendingLimitReached = 6
+    /// A Microsoft account with SMTP AUTH off sent a message too large for Graph (the core's Graph send).
+    case microsoftSMTPDisabledMessageTooLarge = 7
+    /// The kinds of `MailActionFailure` (the error behind it was logged where it happened).
+    case listOutOfDate = 8
+    case accountSourceChanged = 9
+    case offline = 10
+    case nodeUnreachable = 11
+    case nodeFailed = 12
+    case serverUnreachable = 13
+    case serverFailed = 14
+    case timedOut = 15
+    case signInNeeded = 16
+    case mayHaveGoneThrough = 17
+    case storageUnavailable = 18
+    case tooLargeToLoad = 19
 
     public var message: String {
         switch self {
         case .noTrash: TrashDelete.noTrashMessage
         case .permanentOutsideTrash: TrashDelete.permanentOutsideTrashMessage
         case .copyNotInMailbox: "This message is no longer in that mailbox. Refresh, then try again."
-        case .noPermanentDeleteWithSyncNode: "Delete Permanently isn't available while the Sync Node handles this account."
+        case .noPermanentDeleteWithSyncNode: "Delete Permanently isn't available while \(PlainpostNodeWording.process.theName) handles this account."
         case .noSourceMailboxWithSyncNode:
-            "A source mailbox can't be chosen while the Sync Node handles this account. Leave it out; the Sync Node picks the copy."
+            "A source mailbox can't be chosen while \(PlainpostNodeWording.process.theName) handles this account. Leave it out; \(PlainpostNodeWording.process.theName) picks the copy."
+        case .sendingLimitReached: SendingLimitRefusal.sendingMessage
+        case .microsoftSMTPDisabledMessageTooLarge:
+            "Your Microsoft account doesn't allow sending from mail apps over SMTP, and this message is too large to send another way. Remove an attachment and try again."
+        case .listOutOfDate: MailActionFailureKind.listOutOfDate.message
+        case .accountSourceChanged: MailActionFailureKind.accountSourceChanged.message
+        case .offline: MailActionFailureKind.offline.message
+        case .nodeUnreachable: MailActionFailureKind.nodeUnreachable.message
+        case .nodeFailed: MailActionFailureKind.nodeFailed.message
+        case .serverUnreachable: MailActionFailureKind.serverUnreachable.message
+        case .serverFailed: MailActionFailureKind.serverFailed.message
+        case .timedOut: MailActionFailureKind.timedOut.message
+        case .signInNeeded: MailActionFailureKind.signInNeeded.message
+        case .mayHaveGoneThrough: MailActionFailureKind.mayHaveGoneThrough.message
+        case .storageUnavailable: MailActionFailureKind.storageUnavailable.message
+        case .tooLargeToLoad: MailActionFailureKind.tooLargeToLoad.message
         }
     }
 
@@ -57,6 +89,9 @@ public enum MailActionRefusal: Int, Sendable, CaseIterable {
 public enum TrashDelete {
     public static let noTrashMessage = "This account has no Trash mailbox, so the message wasn't deleted."
     public static let permanentOutsideTrashMessage = "Only a message in Trash can be deleted permanently."
+    /// The `plainpost` CLI and its MCP tools never erase (issue #19): erasing is the app's alone.
+    public static let agentEraseRefusedMessage =
+        "Plainpost's command line and MCP tools never erase mail. Delete moves a message to Trash; erase it in the Plainpost app."
 
     /// The provider-side result of a Delete.
     public enum Step: Equatable, Sendable {
@@ -86,49 +121,5 @@ public enum TrashDelete {
     /// server step is needed.
     public static func precheck(sourceMailbox: String, cachedMailboxes: [Mailbox], permanent: Bool) -> Step? {
         !permanent && isInTrash(sourceMailbox, cachedMailboxes: cachedMailboxes) ? .alreadyInTrash : nil
-    }
-
-    /// What a Delete will do on the server.
-    public enum Plan: Equatable, Sendable {
-        case move(to: String)
-        case alreadyInTrash
-        case erase
-    }
-
-    /// Decides the step for a message in `sourceMailbox`. Trash comes from the
-    /// cached folder list, else from the server's LIST. Throws, before any
-    /// change, when there is no Trash or a permanent Delete is outside Trash.
-    public static func plan(
-        client: IMAPClientProtocol,
-        sourceMailbox: String,
-        cachedMailboxes: [Mailbox],
-        permanent: Bool
-    ) async throws -> Plan {
-        var mailboxes = cachedMailboxes
-        var trash = TrashMailbox.path(in: mailboxes)
-        if trash == nil {
-            // The cached list may predate the Trash folder.
-            mailboxes = try await client.listMailboxes()
-            trash = TrashMailbox.path(in: mailboxes)
-        }
-        let inTrash = sourceMailbox == trash || isInTrash(sourceMailbox, cachedMailboxes: mailboxes)
-        if permanent {
-            guard inTrash else { throw PlainpostError.validationFailed(permanentOutsideTrashMessage) }
-            return .erase
-        }
-        if inTrash { return .alreadyInTrash }
-        guard let trash else { throw PlainpostError.validationFailed(noTrashMessage) }
-        return .move(to: trash)
-    }
-
-    /// Carries out `plan` on `client`, which has the message's mailbox selected.
-    public static func execute(_ plan: Plan, client: IMAPClientProtocol, uid: Int) async throws -> Step {
-        switch plan {
-        case .move(let trash): return .moved(try await client.move(uid: uid, to: trash))
-        case .alreadyInTrash: return .alreadyInTrash
-        case .erase:
-            try await client.delete(uid: uid)
-            return .erased
-        }
     }
 }

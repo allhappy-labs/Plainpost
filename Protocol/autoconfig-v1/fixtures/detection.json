@@ -1,0 +1,2384 @@
+{
+  "kind": "autoconfig-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Provider detection (MailProviderDetector + MailAutoconfigClient ↔ autoconfig.Detect) against a scripted DNS and HTTP world. Times are abstract seconds; readers scale them and the 8 s / 3 s budgets alike. Readers: Tests/PlainpostAccountsTests/AutoconfigVectorTests.swift, Services/PlainpostGo/core/provider/autoconfig/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "catalog-gmail-com",
+      "doc": "Catalog domain gmail.com: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@gmail.com",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "google",
+          "provider": "gmail",
+          "workspace": false,
+          "settings": {
+            "imap": {
+              "host": "imap.gmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmail.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "[Gmail]/Sent Mail"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-googlemail-com",
+      "doc": "Catalog domain googlemail.com, any case: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@GoogleMail.com",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "google",
+          "provider": "gmail",
+          "workspace": false,
+          "settings": {
+            "imap": {
+              "host": "imap.gmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmail.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "[Gmail]/Sent Mail"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-hotmail-co-uk",
+      "doc": "Catalog domain hotmail.co.uk: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@hotmail.co.uk",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "microsoft",
+          "provider": "microsoft",
+          "business": false,
+          "settings": {
+            "imap": {
+              "host": "outlook.office365.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.office365.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Items"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-outlook-fr",
+      "doc": "Catalog domain outlook.fr: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@outlook.fr",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "microsoft",
+          "provider": "microsoft",
+          "business": false,
+          "settings": {
+            "imap": {
+              "host": "outlook.office365.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.office365.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Items"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-live-com",
+      "doc": "Catalog domain live.com: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@live.com",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "microsoft",
+          "provider": "microsoft",
+          "business": false,
+          "settings": {
+            "imap": {
+              "host": "outlook.office365.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.office365.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Items"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-msn-com",
+      "doc": "Catalog domain msn.com: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@msn.com",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "microsoft",
+          "provider": "microsoft",
+          "business": false,
+          "settings": {
+            "imap": {
+              "host": "outlook.office365.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.office365.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Items"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-me-com",
+      "doc": "Catalog domain me.com: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@me.com",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "icloud",
+          "asksForICloudAddress": false,
+          "providerName": "iCloud",
+          "settings": {
+            "imap": {
+              "host": "imap.mail.me.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.mail.me.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Messages"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-yahoo-fr",
+      "doc": "Catalog domain yahoo.fr: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@yahoo.fr",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "yahoo",
+          "asksForICloudAddress": false,
+          "providerName": "Yahoo",
+          "settings": {
+            "imap": {
+              "host": "imap.mail.yahoo.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.mail.yahoo.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-fastmail-fm",
+      "doc": "Catalog domain fastmail.fm: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@fastmail.fm",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "fastmail",
+          "asksForICloudAddress": false,
+          "providerName": "Fastmail",
+          "settings": {
+            "imap": {
+              "host": "imap.fastmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.fastmail.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-aol-com",
+      "doc": "Catalog domain aol.com: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@aol.com",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "aol",
+          "asksForICloudAddress": false,
+          "providerName": "AOL",
+          "settings": {
+            "imap": {
+              "host": "imap.aol.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.aol.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-aim-com",
+      "doc": "Catalog domain aim.com: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@aim.com",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "aol",
+          "asksForICloudAddress": false,
+          "providerName": "AOL",
+          "settings": {
+            "imap": {
+              "host": "imap.aol.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.aol.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-verizon-net",
+      "doc": "Catalog domain verizon.net: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@verizon.net",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "aol",
+          "asksForICloudAddress": false,
+          "providerName": "AOL",
+          "settings": {
+            "imap": {
+              "host": "imap.aol.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.aol.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-proton-me",
+      "doc": "Catalog domain proton.me (Proton Mail Bridge on this device): routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@proton.me",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "serverSettings",
+          "provider": "proton",
+          "settings": {
+            "imap": {
+              "host": "127.0.0.1",
+              "port": 1143,
+              "security": "onThisMac"
+            },
+            "smtp": {
+              "host": "127.0.0.1",
+              "port": 1025,
+              "security": "onThisMac"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-pm-me",
+      "doc": "Catalog domain pm.me: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@pm.me",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "serverSettings",
+          "provider": "proton",
+          "settings": {
+            "imap": {
+              "host": "127.0.0.1",
+              "port": 1143,
+              "security": "onThisMac"
+            },
+            "smtp": {
+              "host": "127.0.0.1",
+              "port": 1025,
+              "security": "onThisMac"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "catalog-gmail-com-trailing-dot",
+      "doc": "Catalog domain a trailing dot on the domain: routed without DNS or HTTP.",
+      "input": {
+        "email": "ada@gmail.com.",
+        "world": {}
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "google",
+          "provider": "gmail",
+          "workspace": false,
+          "settings": {
+            "imap": {
+              "host": "imap.gmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmail.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "[Gmail]/Sent Mail"
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "lookalike-domain-not-in-catalog",
+      "doc": "gmail.com.evil.net isn't Gmail: it goes to the network and, finding nothing, falls back to the guess.",
+      "input": {
+        "email": "ada@gmail.com.evil.net",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.gmail.com.evil.net",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmail.com.evil.net",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "yahoo-japan-not-yahoo",
+      "doc": "yahoo.co.jp is a different service from Yahoo Mail.",
+      "input": {
+        "email": "ada@yahoo.co.jp",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.yahoo.co.jp",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.yahoo.co.jp",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "mx-google-workspace",
+      "doc": "MX hosts at google.com mean Google Workspace; the lowest preference decides and nothing else is asked.",
+      "input": {
+        "email": "ada@acme.dev",
+        "world": {
+          "mx": {
+            "acme.dev": {
+              "records": [
+                {
+                  "preference": 5,
+                  "host": "alt1.aspmx.l.google.com."
+                },
+                {
+                  "preference": 1,
+                  "host": "ASPMX.L.GOOGLE.COM."
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "google",
+          "provider": "gmail",
+          "workspace": true,
+          "settings": {
+            "imap": {
+              "host": "imap.gmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmail.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "[Gmail]/Sent Mail"
+        },
+        "dnsQueries": [
+          "acme.dev"
+        ],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "mx-microsoft-365",
+      "doc": "MX at mail.protection.outlook.com means Microsoft 365.",
+      "input": {
+        "email": "ada@contoso.com",
+        "world": {
+          "mx": {
+            "contoso.com": {
+              "records": [
+                {
+                  "preference": 0,
+                  "host": "contoso-com.mail.protection.outlook.com"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "microsoft",
+          "provider": "microsoft",
+          "business": true,
+          "settings": {
+            "imap": {
+              "host": "outlook.office365.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.office365.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Items"
+        },
+        "dnsQueries": [
+          "contoso.com"
+        ],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "mx-microsoft-new-host",
+      "doc": "Microsoft's newer mx.microsoft hosts.",
+      "input": {
+        "email": "ada@contoso.org",
+        "world": {
+          "mx": {
+            "contoso.org": {
+              "records": [
+                {
+                  "preference": 0,
+                  "host": "contoso-org.l-v1.mx.microsoft."
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "microsoft",
+          "provider": "microsoft",
+          "business": true,
+          "settings": {
+            "imap": {
+              "host": "outlook.office365.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.office365.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Items"
+        }
+      }
+    },
+    {
+      "id": "mx-icloud-custom-domain",
+      "doc": "An iCloud custom domain signs in with the iCloud address.",
+      "input": {
+        "email": "ada@lovelace.family",
+        "world": {
+          "mx": {
+            "lovelace.family": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mx01.mail.icloud.com."
+                },
+                {
+                  "preference": 10,
+                  "host": "mx02.mail.icloud.com."
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "icloud",
+          "asksForICloudAddress": true,
+          "providerName": "iCloud",
+          "settings": {
+            "imap": {
+              "host": "imap.mail.me.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.mail.me.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent Messages"
+        }
+      }
+    },
+    {
+      "id": "mx-fastmail",
+      "doc": "messagingengine.com MX is Fastmail.",
+      "input": {
+        "email": "ada@fm.example",
+        "world": {
+          "mx": {
+            "fm.example": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "in1-smtp.messagingengine.com"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "fastmail",
+          "asksForICloudAddress": false,
+          "providerName": "Fastmail",
+          "settings": {
+            "imap": {
+              "host": "imap.fastmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.fastmail.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        }
+      }
+    },
+    {
+      "id": "mx-yahoo",
+      "doc": "yahoodns.net MX is Yahoo.",
+      "input": {
+        "email": "ada@y.example",
+        "world": {
+          "mx": {
+            "y.example": {
+              "records": [
+                {
+                  "preference": 1,
+                  "host": "mta5.am0.yahoodns.net"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "yahoo",
+          "asksForICloudAddress": false,
+          "providerName": "Yahoo",
+          "settings": {
+            "imap": {
+              "host": "imap.mail.yahoo.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.mail.yahoo.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        }
+      }
+    },
+    {
+      "id": "mx-aol",
+      "doc": "An mx-aol. host on yahoodns.net is AOL.",
+      "input": {
+        "email": "ada@a.example",
+        "world": {
+          "mx": {
+            "a.example": {
+              "records": [
+                {
+                  "preference": 1,
+                  "host": "mx-aol.mail.gm0.yahoodns.net"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "aol",
+          "asksForICloudAddress": false,
+          "providerName": "AOL",
+          "settings": {
+            "imap": {
+              "host": "imap.aol.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.aol.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        }
+      }
+    },
+    {
+      "id": "mx-proton",
+      "doc": "protonmail.ch MX opens Server settings for Proton Mail Bridge.",
+      "input": {
+        "email": "ada@p.example",
+        "world": {
+          "mx": {
+            "p.example": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mail.protonmail.ch."
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "serverSettings",
+          "provider": "proton",
+          "settings": {
+            "imap": {
+              "host": "127.0.0.1",
+              "port": 1143,
+              "security": "onThisMac"
+            },
+            "smtp": {
+              "host": "127.0.0.1",
+              "port": 1025,
+              "security": "onThisMac"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "mx-purelymail",
+      "doc": "Purelymail isn't in ISPDB: its MX gives its known servers and a password.",
+      "input": {
+        "email": "me@olhapi.com",
+        "world": {
+          "mx": {
+            "olhapi.com": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mailserver.purelymail.com."
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.purelymail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.purelymail.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "Purelymail"
+        },
+        "dnsQueries": [
+          "olhapi.com"
+        ],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "mx-first-match-decides",
+      "doc": "The best MX host that a provider owns decides, even when a worse one is another provider's.",
+      "input": {
+        "email": "ada@mixed.example",
+        "world": {
+          "mx": {
+            "mixed.example": {
+              "records": [
+                {
+                  "preference": 20,
+                  "host": "aspmx.l.google.com"
+                },
+                {
+                  "preference": 10,
+                  "host": "unknown.mx.example"
+                },
+                {
+                  "preference": 15,
+                  "host": "in1-smtp.messagingengine.com"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "appPassword",
+          "provider": "fastmail",
+          "asksForICloudAddress": false,
+          "providerName": "Fastmail",
+          "settings": {
+            "imap": {
+              "host": "imap.fastmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.fastmail.com",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "Sent"
+        }
+      }
+    },
+    {
+      "id": "all-miss-not-found",
+      "doc": "Nothing knows the domain: the guess; only the domain is sent, to ISPDB, autoconfig.<domain>, .well-known, MX and SRV.",
+      "input": {
+        "email": "ada.lovelace+mail@Example.ORG",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.example.org",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.example.org",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [
+          "_imap._tcp.example.org",
+          "_imaps._tcp.example.org",
+          "_submission._tcp.example.org",
+          "_submissions._tcp.example.org",
+          "example.org"
+        ],
+        "httpRequests": [
+          "https://autoconfig.example.org/mail/config-v1.1.xml",
+          "https://autoconfig.thunderbird.net/v1.1/example.org",
+          "https://example.org/.well-known/autoconfig/mail/config-v1.1.xml"
+        ]
+      }
+    },
+    {
+      "id": "idn-domain-encoded",
+      "doc": "An IDN domain is IDNA-encoded before it is sent.",
+      "input": {
+        "email": "ada@Bücher.de",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.xn--bcher-kva.de",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.xn--bcher-kva.de",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [
+          "_imap._tcp.xn--bcher-kva.de",
+          "_imaps._tcp.xn--bcher-kva.de",
+          "_submission._tcp.xn--bcher-kva.de",
+          "_submissions._tcp.xn--bcher-kva.de",
+          "xn--bcher-kva.de"
+        ],
+        "httpRequests": [
+          "https://autoconfig.thunderbird.net/v1.1/xn--bcher-kva.de",
+          "https://autoconfig.xn--bcher-kva.de/mail/config-v1.1.xml",
+          "https://xn--bcher-kva.de/.well-known/autoconfig/mail/config-v1.1.xml"
+        ]
+      }
+    },
+    {
+      "id": "malformed-address-no-network",
+      "doc": "An address without an @ isn't looked up.",
+      "input": {
+        "email": "not an address",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "leading-at-no-network",
+      "doc": "Nothing before the @: the typed domain is guessed without a lookup.",
+      "input": {
+        "email": "@Gmail.com",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.gmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmail.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "domain-smuggling-a-path-refused",
+      "doc": "A domain that could smuggle a path or query isn't looked up.",
+      "input": {
+        "email": "ada@evil.example/x?y=1",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.evil.example/x?y=1",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.evil.example/x?y=1",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "single-label-domain-refused",
+      "doc": "A domain needs two labels.",
+      "input": {
+        "email": "ada@localhost",
+        "world": {}
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.localhost",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.localhost",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [],
+        "httpRequests": []
+      }
+    },
+    {
+      "id": "ispdb-hit",
+      "doc": "ISPDB knows the domain: its first supported pair and display name.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "ispdb-wins-over-own-autoconfig",
+      "doc": "ISPDB comes before autoconfig.<domain>.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            },
+            "https://autoconfig.gmx.example/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"tls.example\">\n    <domain>tls.example</domain>\n    <displayName>STARTTLS Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>143</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "own-autoconfig-subdomain",
+      "doc": "autoconfig.<domain> answers when ISPDB doesn't; %EMAILDOMAIN% is the address's domain.",
+      "input": {
+        "email": "ada@tls.example",
+        "world": {
+          "http": {
+            "https://autoconfig.tls.example/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"tls.example\">\n    <domain>tls.example</domain>\n    <displayName>STARTTLS Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>143</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "mail.tls.example",
+              "port": 143,
+              "security": "startTLS"
+            },
+            "smtp": {
+              "host": "mail.tls.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "localPart"
+          },
+          "providerName": "STARTTLS Mail"
+        }
+      }
+    },
+    {
+      "id": "well-known-autoconfig",
+      "doc": "The domain's .well-known file answers after an unknown MX.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "mx": {
+            "gmx.example": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mx00.gmx.example"
+                }
+              ]
+            }
+          },
+          "http": {
+            "https://gmx.example/.well-known/autoconfig/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "plain-only-falls-through",
+      "doc": "A plain-only ISPDB answer falls through to the next source.",
+      "input": {
+        "email": "ada@plain.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/plain.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"plain.example\">\n    <domain>plain.example</domain>\n    <displayName>Plain Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>imap.plain.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.plain.example</hostname>\n      <port>1993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>smtp.plain.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>smtp.plain.example</hostname>\n      <port>2525</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            },
+            "https://autoconfig.plain.example/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"tls.example\">\n    <domain>tls.example</domain>\n    <displayName>STARTTLS Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>143</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "mail.plain.example",
+              "port": 143,
+              "security": "startTLS"
+            },
+            "smtp": {
+              "host": "mail.plain.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "localPart"
+          },
+          "providerName": "STARTTLS Mail"
+        }
+      }
+    },
+    {
+      "id": "mx-provider-ispdb",
+      "doc": "A custom domain whose best MX host is a provider's: ISPDB is asked about that provider's domain too.",
+      "input": {
+        "email": "ada@lovelace.family",
+        "world": {
+          "mx": {
+            "lovelace.family": {
+              "records": [
+                {
+                  "preference": 20,
+                  "host": "backup.other.example."
+                },
+                {
+                  "preference": 10,
+                  "host": "mx00.gmx.example."
+                }
+              ]
+            }
+          },
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        },
+        "httpRequests": [
+          "https://autoconfig.lovelace.family/mail/config-v1.1.xml",
+          "https://autoconfig.thunderbird.net/v1.1/gmx.example",
+          "https://autoconfig.thunderbird.net/v1.1/lovelace.family",
+          "https://lovelace.family/.well-known/autoconfig/mail/config-v1.1.xml"
+        ]
+      }
+    },
+    {
+      "id": "mx-provider-two-label-suffix",
+      "doc": "The MX provider's domain keeps a two-label public suffix (provider.co.uk).",
+      "input": {
+        "email": "ada@a.example",
+        "world": {
+          "mx": {
+            "a.example": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mx1.provider.co.uk"
+                }
+              ]
+            }
+          },
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/provider.co.uk": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "mx-own-domain-not-asked-twice",
+      "doc": "An MX host in the user's own domain doesn't add an ISPDB request.",
+      "input": {
+        "email": "ada@lovelace.family",
+        "world": {
+          "mx": {
+            "lovelace.family": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mx.lovelace.family"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.lovelace.family",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.lovelace.family",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        },
+        "dnsQueries": [
+          "_imap._tcp.lovelace.family",
+          "_imaps._tcp.lovelace.family",
+          "_submission._tcp.lovelace.family",
+          "_submissions._tcp.lovelace.family",
+          "lovelace.family"
+        ],
+        "httpRequests": [
+          "https://autoconfig.lovelace.family/mail/config-v1.1.xml",
+          "https://autoconfig.thunderbird.net/v1.1/lovelace.family",
+          "https://lovelace.family/.well-known/autoconfig/mail/config-v1.1.xml"
+        ]
+      }
+    },
+    {
+      "id": "non-200-ignored",
+      "doc": "A non-200 answer is no answer.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n",
+              "status": 500
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmx.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "http-redirect-refused",
+      "doc": "An answer that ends up on plain HTTP (a redirect off HTTPS) is ignored.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "redirectTo": "http://autoconfig.gmx.example/mail/config-v1.1.xml"
+            },
+            "http://autoconfig.gmx.example/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmx.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "https-redirect-followed",
+      "doc": "A redirect to another HTTPS URL is followed.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "redirectTo": "https://mirror.example/gmx.xml"
+            },
+            "https://mirror.example/gmx.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "oversized-file-ignored",
+      "doc": "A file over 64 KB is refused even though it parses.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n",
+              "padBytes": 70000
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmx.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "malformed-falls-through-to-srv",
+      "doc": "Malformed files everywhere: SRV records give the servers, best first (lowest priority, then highest weight).",
+      "input": {
+        "email": "ada@broken.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/broken.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"broken.example\">\n    <incomingServer type=\"imap\">\n      <hostname>imap.broken.example</hostname>\n      <port>993</port>\n      <socketType>SSL\n    </incomingServer>\n"
+            },
+            "https://autoconfig.broken.example/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"broken.example\">\n    <incomingServer type=\"imap\">\n      <hostname>imap.broken.example</hostname>\n      <port>993</port>\n      <socketType>SSL\n    </incomingServer>\n"
+            },
+            "https://broken.example/.well-known/autoconfig/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"broken.example\">\n    <incomingServer type=\"imap\">\n      <hostname>imap.broken.example</hostname>\n      <port>993</port>\n      <socketType>SSL\n    </incomingServer>\n"
+            }
+          },
+          "srv": {
+            "_imaps._tcp.broken.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 1,
+                  "port": 993,
+                  "target": "imap.broken.example."
+                }
+              ]
+            },
+            "_submission._tcp.broken.example": {
+              "records": [
+                {
+                  "priority": 10,
+                  "weight": 0,
+                  "port": 587,
+                  "target": "backup-smtp.broken.example."
+                },
+                {
+                  "priority": 0,
+                  "weight": 5,
+                  "port": 587,
+                  "target": "smtp.broken.example."
+                },
+                {
+                  "priority": 0,
+                  "weight": 10,
+                  "port": 587,
+                  "target": "smtp1.broken.example."
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.broken.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp1.broken.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "srv-dot-target-not-offered",
+      "doc": "A \".\" target means the service isn't offered; the next one is used.",
+      "input": {
+        "email": "ada@dot.example",
+        "world": {
+          "srv": {
+            "_imaps._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 0,
+                  "target": "."
+                }
+              ]
+            },
+            "_imap._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 143,
+                  "target": "mail.dot.example"
+                }
+              ]
+            },
+            "_submissions._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 465,
+                  "target": "mail.dot.example"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "mail.dot.example",
+              "port": 143,
+              "security": "startTLS"
+            },
+            "smtp": {
+              "host": "mail.dot.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "srv-no-smtp-not-found",
+      "doc": "No SRV service for sending: nothing found.",
+      "input": {
+        "email": "ada@dot.example",
+        "world": {
+          "srv": {
+            "_imaps._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 993,
+                  "target": "mail.dot.example"
+                }
+              ]
+            },
+            "_submissions._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 0,
+                  "target": "."
+                }
+              ]
+            },
+            "_submission._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 0,
+                  "target": "."
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.dot.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.dot.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "srv-unsupported-port-not-found",
+      "doc": "An SRV record on an unsupported port isn't used.",
+      "input": {
+        "email": "ada@dot.example",
+        "world": {
+          "srv": {
+            "_imaps._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 1993,
+                  "target": "mail.dot.example"
+                }
+              ]
+            },
+            "_submissions._tcp.dot.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 465,
+                  "target": "mail.dot.example"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.dot.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.dot.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "srv-spoofed-loopback-refused",
+      "doc": "An SRV target on loopback or an IP literal is refused.",
+      "input": {
+        "email": "ada@spoof.example",
+        "world": {
+          "srv": {
+            "_imaps._tcp.spoof.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 993,
+                  "target": "127.0.0.1."
+                }
+              ]
+            },
+            "_submissions._tcp.spoof.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 465,
+                  "target": "smtp.spoof.example"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.spoof.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.spoof.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "dns-failure-falls-through",
+      "doc": "A failed MX lookup is no answer; autoconfig still runs.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "mx": {
+            "gmx.example": {
+              "records": [],
+              "fail": true
+            }
+          },
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "mx-hangs-stage-budget",
+      "doc": "An MX lookup that never answers is cut at the 3 s stage budget; autoconfig still finds the servers.",
+      "input": {
+        "email": "ada@slow.example",
+        "world": {
+          "mx": {
+            "slow.example": {
+              "records": [],
+              "hang": true
+            }
+          },
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/slow.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "slow-mx-within-budget",
+      "doc": "An MX answer after 1 s is still used.",
+      "input": {
+        "email": "ada@acme.dev",
+        "world": {
+          "mx": {
+            "acme.dev": {
+              "records": [
+                {
+                  "preference": 1,
+                  "host": "aspmx.l.google.com"
+                }
+              ],
+              "delaySeconds": 1
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "google",
+          "provider": "gmail",
+          "workspace": true,
+          "settings": {
+            "imap": {
+              "host": "imap.gmail.com",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.gmail.com",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          },
+          "sentMailbox": "[Gmail]/Sent Mail"
+        }
+      }
+    },
+    {
+      "id": "slow-mx-past-budget",
+      "doc": "An MX answer after 4 s comes too late (3 s stage budget): detection goes on without it.",
+      "input": {
+        "email": "ada@acme.dev",
+        "world": {
+          "mx": {
+            "acme.dev": {
+              "records": [
+                {
+                  "preference": 1,
+                  "host": "aspmx.l.google.com"
+                }
+              ],
+              "delaySeconds": 4
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.acme.dev",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.acme.dev",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "slow-ispdb-past-budget-srv-wins",
+      "doc": "An ISPDB answer after 4 s is cut at the stage budget; SRV answers.",
+      "input": {
+        "email": "ada@hole.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/hole.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n",
+              "delaySeconds": 4
+            }
+          },
+          "srv": {
+            "_imaps._tcp.hole.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 993,
+                  "target": "imap.hole.example"
+                }
+              ]
+            },
+            "_submissions._tcp.hole.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 465,
+                  "target": "smtp.hole.example"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.hole.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.hole.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "black-holed-hosts-do-not-starve-srv",
+      "doc": "Every autoconfig host hangs; each is cut at its own stage budget, in parallel, so SRV still answers inside the overall budget.",
+      "input": {
+        "email": "ada@hole.example",
+        "world": {
+          "mx": {
+            "hole.example": {
+              "records": [],
+              "hang": true
+            }
+          },
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/hole.example": {
+              "hang": true
+            },
+            "https://autoconfig.hole.example/mail/config-v1.1.xml": {
+              "hang": true
+            },
+            "https://hole.example/.well-known/autoconfig/mail/config-v1.1.xml": {
+              "hang": true
+            }
+          },
+          "srv": {
+            "_imaps._tcp.hole.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 993,
+                  "target": "imap.hole.example"
+                }
+              ]
+            },
+            "_submissions._tcp.hole.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 465,
+                  "target": "smtp.hole.example"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.hole.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.hole.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "earlier-source-wins-when-later-answers-first",
+      "doc": "ISPDB answering after 1 s still beats .well-known answering at once.",
+      "input": {
+        "email": "ada@gmx.example",
+        "world": {
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/gmx.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n",
+              "delaySeconds": 1
+            },
+            "https://gmx.example/.well-known/autoconfig/mail/config-v1.1.xml": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"tls.example\">\n    <domain>tls.example</domain>\n    <displayName>STARTTLS Mail</displayName>\n    <incomingServer type=\"imap\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>143</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.%EMAILDOMAIN%</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILLOCALPART%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n"
+            }
+          },
+          "srv": {
+            "_imaps._tcp.gmx.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 993,
+                  "target": "srv.gmx.example"
+                }
+              ]
+            },
+            "_submissions._tcp.gmx.example": {
+              "records": [
+                {
+                  "priority": 0,
+                  "weight": 0,
+                  "port": 465,
+                  "target": "srv.gmx.example"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    },
+    {
+      "id": "overall-budget-returns-guess",
+      "doc": "With a 3 s overall budget, a 2 s MX answer plus a 2 s ISPDB answer finish too late: the guess.",
+      "input": {
+        "email": "ada@late.example",
+        "world": {
+          "mx": {
+            "late.example": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mx.late.example"
+                }
+              ],
+              "delaySeconds": 2
+            }
+          },
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/late.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n",
+              "delaySeconds": 2
+            }
+          }
+        },
+        "budgets": {
+          "overallSeconds": 3,
+          "stageSeconds": 3
+        }
+      },
+      "expect": {
+        "found": false,
+        "profile": {
+          "route": "serverSettings",
+          "settings": {
+            "imap": {
+              "host": "imap.late.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "smtp.late.example",
+              "port": 587,
+              "security": "startTLS"
+            },
+            "username": "emailAddress"
+          }
+        }
+      }
+    },
+    {
+      "id": "overall-budget-default-fits-two-stages",
+      "doc": "With the default budgets, a 2 s MX answer plus a 2 s ISPDB answer fit.",
+      "input": {
+        "email": "ada@late.example",
+        "world": {
+          "mx": {
+            "late.example": {
+              "records": [
+                {
+                  "preference": 10,
+                  "host": "mx.late.example"
+                }
+              ],
+              "delaySeconds": 2
+            }
+          },
+          "http": {
+            "https://autoconfig.thunderbird.net/v1.1/late.example": {
+              "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<clientConfig version=\"1.1\">\n  <emailProvider id=\"gmx.example\">\n    <domain>gmx.example</domain>\n    <displayName>GMX Freemail</displayName>\n    <displayShortName>GMX</displayShortName>\n    <incomingServer type=\"pop3\">\n      <hostname>pop.gmx.example</hostname>\n      <port>995</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>143</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <incomingServer type=\"imap\">\n      <hostname>imap.gmx.example</hostname>\n      <port>993</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </incomingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>25</port>\n      <socketType>plain</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>465</port>\n      <socketType>SSL</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n    <outgoingServer type=\"smtp\">\n      <hostname>mail.gmx.example</hostname>\n      <port>587</port>\n      <socketType>STARTTLS</socketType>\n      <username>%EMAILADDRESS%</username>\n      <authentication>password-cleartext</authentication>\n    </outgoingServer>\n  </emailProvider>\n</clientConfig>\n",
+              "delaySeconds": 2
+            }
+          }
+        }
+      },
+      "expect": {
+        "found": true,
+        "profile": {
+          "route": "password",
+          "settings": {
+            "imap": {
+              "host": "imap.gmx.example",
+              "port": 993,
+              "security": "ssl"
+            },
+            "smtp": {
+              "host": "mail.gmx.example",
+              "port": 465,
+              "security": "ssl"
+            },
+            "username": "emailAddress"
+          },
+          "providerName": "GMX"
+        }
+      }
+    }
+  ]
+}

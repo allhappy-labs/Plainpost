@@ -9,588 +9,10 @@ import PlainpostSecrets
 import PlainpostTestSupport
 
 final class QueuedOperationClientTests: XCTestCase {
-    func testIncrementalSyncReusesActiveDurableJobAcrossStoreRestart() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-sync-restart-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let input = PlainpostInboxSyncInput(
-            accountID: AccountID("account-a"),
-            trigger: .manual,
-            scope: .incremental
-        )
-        let firstStore = try SQLiteMailStore(path: databaseURL.path)
-        try firstStore.migrate()
-        try firstStore.cacheAccounts([syncTestAccount(id: input.accountID)])
-        let first = try enqueueInboxSyncJob(input, store: firstStore)
-
-        let reopenedStore = try SQLiteMailStore(path: databaseURL.path)
-        try reopenedStore.migrate()
-        let reopened = try enqueueInboxSyncJob(input, store: reopenedStore)
-
-        XCTAssertEqual(reopened.id, first.id)
-        XCTAssertEqual(try reopenedStore.jobs(limit: 100).count, 1)
-        XCTAssertEqual(try firstStore.claimNextJob()?.id, first.id)
-        XCTAssertNil(try reopenedStore.claimNextJob())
-    }
-
-    func testQueuedScheduleThenRealtimeCoalescesBackgroundWorkAndRetainsReconciliation() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-schedule-realtime-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-schedule-realtime")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let scheduled = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .schedule, scope: .incremental),
-            store: store
-        )
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-
-        XCTAssertEqual(realtime.id, scheduled.id)
-        XCTAssertEqual(realtime.priority, PlainpostInboxSyncInput(
-            accountID: accountID,
-            trigger: .realTimeSignal,
-            scope: .incremental
-        ).schedulingPriority)
-        let activeSyncs = try store.jobs(limit: 100).filter {
-            ($0.kind == .inboxSync || $0.kind == .historicalSync)
-                && [.queued, .running, .paused].contains($0.state)
-        }
-        XCTAssertEqual(activeSyncs.map(\.id), [scheduled.id])
-        let input = try JSONDecoder().decode(
-            PlainpostInboxSyncInput.self,
-            from: Data((try store.job(id: scheduled.id)).payloadJSON.utf8)
-        )
-        XCTAssertEqual(input.trigger, .schedule)
-    }
-
-    func testQueuedRealtimeThenScheduleCoalescesBackgroundWorkAndRetainsReconciliation() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-realtime-schedule-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-realtime-schedule")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-        let scheduled = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .schedule, scope: .incremental),
-            store: store
-        )
-        let repeatedRealtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-
-        XCTAssertEqual(scheduled.id, realtime.id)
-        XCTAssertEqual(repeatedRealtime.id, realtime.id)
-        XCTAssertEqual(scheduled.priority, PlainpostInboxSyncInput(
-            accountID: accountID,
-            trigger: .realTimeSignal,
-            scope: .incremental
-        ).schedulingPriority)
-        let activeSyncs = try store.jobs(limit: 100).filter {
-            ($0.kind == .inboxSync || $0.kind == .historicalSync)
-                && [.queued, .running, .paused].contains($0.state)
-        }
-        XCTAssertEqual(activeSyncs.map(\.id), [realtime.id])
-        let input = try JSONDecoder().decode(
-            PlainpostInboxSyncInput.self,
-            from: Data((try store.job(id: realtime.id)).payloadJSON.utf8)
-        )
-        XCTAssertEqual(input.trigger, .schedule)
-    }
-
-    func testRunningScheduledSyncCoversRealtimeSignalWithoutSecondBackgroundJob() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("running-operation-schedule-realtime-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-running-schedule")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let scheduled = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .schedule, scope: .incremental),
-            store: store
-        )
-        _ = try XCTUnwrap(store.claimNextJob())
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-
-        XCTAssertEqual(realtime.id, scheduled.id)
-        let activeSyncs = try store.jobs(limit: 100).filter {
-            ($0.kind == .inboxSync || $0.kind == .historicalSync)
-                && [.queued, .running, .paused].contains($0.state)
-        }
-        XCTAssertEqual(activeSyncs.map(\.id), [scheduled.id])
-    }
-
-    func testRunningRealtimeSyncRetainsScheduleReconciliationWithoutSecondBackgroundJob() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("running-operation-realtime-schedule-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-running-realtime")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-        _ = try XCTUnwrap(store.claimNextJob())
-        let scheduled = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .schedule, scope: .incremental),
-            store: store
-        )
-
-        XCTAssertEqual(scheduled.id, realtime.id)
-        let activeSyncs = try store.jobs(limit: 100).filter {
-            ($0.kind == .inboxSync || $0.kind == .historicalSync)
-                && [.queued, .running, .paused].contains($0.state)
-        }
-        XCTAssertEqual(activeSyncs.map(\.id), [realtime.id])
-    }
-
-    func testCancellationRequestedRunningRealtimeCreatesOneCanonicalBackgroundSuccessor() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("running-operation-cancelled-successor-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let firstStore = try SQLiteMailStore(path: databaseURL.path)
-        try firstStore.migrate()
-        let accountID = AccountID("account-cancelled-successor")
-        try firstStore.cacheAccounts([syncTestAccount(id: accountID)])
-        let secondStore = try SQLiteMailStore(path: databaseURL.path)
-        try secondStore.migrate()
-
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: firstStore
-        )
-        let running = try XCTUnwrap(firstStore.claimNextJob())
-        try firstStore.requestJobCancellation(id: running.id)
-
-        async let scheduled = enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(
-                accountID: accountID,
-                trigger: .schedule,
-                scope: .incremental
-            ),
-            store: firstStore
-        )
-        async let repeatedRealtime = enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(
-                accountID: accountID,
-                trigger: .realTimeSignal,
-                scope: .incremental
-            ),
-            store: secondStore
-        )
-        let concurrentSignals = try await [scheduled, repeatedRealtime]
-        let repeatedSchedule = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .schedule, scope: .incremental),
-            store: secondStore
-        )
-
-        let successorIDs = Set(concurrentSignals.map(\.id) + [repeatedSchedule.id])
-        XCTAssertEqual(successorIDs.count, 1)
-        let successorID = try XCTUnwrap(successorIDs.first)
-        XCTAssertNotEqual(successorID, realtime.id)
-        let successor = try firstStore.job(id: successorID)
-        XCTAssertEqual(successor.state, .queued)
-        XCTAssertFalse(successor.cancellationRequested)
-        XCTAssertEqual(
-            successor.priority,
-            PlainpostInboxSyncInput(
-                accountID: accountID,
-                trigger: .realTimeSignal,
-                scope: .incremental
-            ).schedulingPriority
-        )
-        XCTAssertEqual(
-            try JSONDecoder().decode(
-                PlainpostInboxSyncInput.self,
-                from: Data(successor.payloadJSON.utf8)
-            ).trigger,
-            .schedule
-        )
-        XCTAssertEqual(try firstStore.job(id: realtime.id).state, .running)
-        XCTAssertTrue(try firstStore.job(id: realtime.id).cancellationRequested)
-
-        let recovery = try firstStore.recoverBackgroundAgentJobs(
-            allowedKinds: [.inboxSync, .historicalSync]
-        )
-        XCTAssertEqual(recovery.cancelledDuplicateCount, 0)
-        XCTAssertEqual(try firstStore.job(id: successorID).state, .queued)
-
-        try firstStore.acknowledgeJobCancellation(
-            id: realtime.id,
-            leaseToken: try XCTUnwrap(running.leaseToken)
-        )
-        XCTAssertEqual(try firstStore.job(id: realtime.id).state, .cancelled)
-        let claimedSuccessor = try XCTUnwrap(firstStore.claimNextJob())
-        XCTAssertEqual(claimedSuccessor.id, successorID)
-        XCTAssertGreaterThan(
-            try firstStore.inboxSyncReconciliationGeneration(
-                id: successorID,
-                leaseToken: try XCTUnwrap(claimedSuccessor.leaseToken)
-            ),
-            0
-        )
-    }
-
-    func testScheduleBeforeInboxSyncCompletionKeepsTheRunningJobForOneReconciliationPass() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("running-operation-before-completion-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-before-completion")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-        let running = try XCTUnwrap(store.claimNextJob())
-        let observedGeneration = try store.inboxSyncReconciliationGeneration(
-            id: running.id,
-            leaseToken: try XCTUnwrap(running.leaseToken)
-        )
-        let scheduled = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .schedule, scope: .incremental),
-            store: store
-        )
-
-        XCTAssertEqual(scheduled.id, realtime.id)
-        XCTAssertTrue(
-            try store.completeInboxSyncPass(
-                id: running.id,
-                leaseToken: try XCTUnwrap(running.leaseToken),
-                observedReconciliationGeneration: observedGeneration,
-                resultArtifactID: nil
-            )
-        )
-        XCTAssertEqual(try store.job(id: running.id).state, .running)
-
-        let reconciliationGeneration = try store.inboxSyncReconciliationGeneration(
-            id: running.id,
-            leaseToken: try XCTUnwrap(running.leaseToken)
-        )
-        XCTAssertFalse(
-            try store.completeInboxSyncPass(
-                id: running.id,
-                leaseToken: try XCTUnwrap(running.leaseToken),
-                observedReconciliationGeneration: reconciliationGeneration,
-                resultArtifactID: nil
-            )
-        )
-        XCTAssertEqual(try store.job(id: running.id).state, .completed)
-    }
-
-    func testScheduleAfterInboxSyncCompletionCreatesTheNextBackgroundJob() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("running-operation-after-completion-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-after-completion")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-        let running = try XCTUnwrap(store.claimNextJob())
-        let observedGeneration = try store.inboxSyncReconciliationGeneration(
-            id: running.id,
-            leaseToken: try XCTUnwrap(running.leaseToken)
-        )
-        XCTAssertFalse(
-            try store.completeInboxSyncPass(
-                id: running.id,
-                leaseToken: try XCTUnwrap(running.leaseToken),
-                observedReconciliationGeneration: observedGeneration,
-                resultArtifactID: nil
-            )
-        )
-
-        let scheduled = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .schedule, scope: .incremental),
-            store: store
-        )
-        XCTAssertNotEqual(scheduled.id, realtime.id)
-        XCTAssertEqual(scheduled.state, .queued)
-        let activeSyncs = try store.jobs(limit: 100).filter {
-            ($0.kind == .inboxSync || $0.kind == .historicalSync)
-                && [.queued, .running, .paused].contains($0.state)
-        }
-        XCTAssertEqual(activeSyncs.map(\.id), [scheduled.id])
-    }
-
-    func testManualRecentUpgradesQueuedBackgroundWithoutCoalescingCompleteHistory() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-sync-account-singleton-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-a")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let realtime = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-        let manual = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(accountID: accountID, trigger: .manual, scope: .recent),
-            store: store
-        )
-        let historical = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(accountID: accountID, trigger: .manual, scope: .completeHistory),
-            store: store
-        )
-
-        XCTAssertEqual(realtime.id, manual.id)
-        XCTAssertNotEqual(historical.id, manual.id)
-        let upgradedJob = try store.job(id: manual.id)
-        let upgradedInput = try JSONDecoder().decode(
-            PlainpostInboxSyncInput.self,
-            from: Data(upgradedJob.payloadJSON.utf8)
-        )
-        XCTAssertEqual(upgradedJob.kind, .inboxSync)
-        XCTAssertEqual(upgradedInput.trigger, .manual)
-        XCTAssertEqual(upgradedInput.scope, .recent)
-        XCTAssertEqual(
-            try store.jobs(limit: 100).filter { [.queued, .running, .paused].contains($0.state) }.count,
-            2
-        )
-    }
-
-    func testDifferentQueuedSyncRequestsRemainDistinctWithoutDowngradingWork() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-sync-distinct-work-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-distinct-work")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let manual = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .manual, scope: .recent),
-            store: store
-        )
-        let realtime = try enqueueInboxSyncJob(
-            .init(accountID: accountID, trigger: .realTimeSignal, scope: .recent),
-            store: store
-        )
-
-        XCTAssertNotEqual(manual.id, realtime.id)
-        XCTAssertEqual(
-            try JSONDecoder().decode(
-                PlainpostInboxSyncInput.self,
-                from: Data((try store.job(id: manual.id)).payloadJSON.utf8)
-            ),
-            .init(accountID: accountID, trigger: .manual, scope: .recent)
-        )
-        XCTAssertGreaterThan(manual.priority, realtime.priority)
-    }
-
-    func testManualRecentQueuesOneFollowUpBehindRunningBackgroundIncremental() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-sync-running-upgrade-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-running-upgrade")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-
-        let background = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(accountID: accountID, trigger: .realTimeSignal, scope: .incremental),
-            store: store
-        )
-        let runningBackground = try XCTUnwrap(store.claimNextJob())
-        XCTAssertEqual(runningBackground.id, background.id)
-
-        let manual = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(accountID: accountID, trigger: .manual, scope: .recent),
-            store: store
-        )
-        let repeatedManual = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(accountID: accountID, trigger: .manual, scope: .recent),
-            store: store
-        )
-
-        XCTAssertNotEqual(manual.id, background.id)
-        XCTAssertEqual(repeatedManual.id, manual.id)
-        let manualInput = try JSONDecoder().decode(
-            PlainpostInboxSyncInput.self,
-            from: Data(manual.payloadJSON.utf8)
-        )
-        XCTAssertEqual(manualInput.trigger, .manual)
-        XCTAssertEqual(manualInput.scope, .recent)
-        XCTAssertEqual(
-            try store.jobs(limit: 100).filter { [.queued, .running, .paused].contains($0.state) }.count,
-            2
-        )
-        let recovery = try store.recoverBackgroundAgentJobs(
-            allowedKinds: [.inboxSync, .historicalSync]
-        )
-        XCTAssertEqual(recovery.cancelledDuplicateCount, 0)
-        XCTAssertEqual(try store.job(id: background.id).state, .running)
-        XCTAssertEqual(try store.job(id: manual.id).state, .queued)
-
-        try store.completeJob(
-            id: background.id,
-            leaseToken: try XCTUnwrap(runningBackground.leaseToken),
-            resultArtifactID: nil
-        )
-        XCTAssertEqual(try store.claimNextJob()?.id, manual.id)
-    }
-
-    func testInboxSyncSchedulingPriorityFavorsManualOverRealtimeAndScheduleByDefault() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-sync-priority-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let backgroundAccount = AccountID("account-background-priority")
-        let manualAccount = AccountID("account-manual-priority")
-        let scheduledAccount = AccountID("account-scheduled-priority")
-        try store.cacheAccounts([
-            syncTestAccount(id: backgroundAccount),
-            syncTestAccount(id: manualAccount),
-            syncTestAccount(id: scheduledAccount),
-        ])
-
-        let background = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(
-                accountID: backgroundAccount,
-                trigger: .realTimeSignal,
-                scope: .incremental
-            ),
-            store: store
-        )
-        let manual = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(
-                accountID: manualAccount,
-                trigger: .manual,
-                scope: .recent
-            ),
-            store: store
-        )
-        let scheduled = try enqueueInboxSyncJob(
-            PlainpostInboxSyncInput(
-                accountID: scheduledAccount,
-                trigger: .schedule,
-                scope: .incremental
-            ),
-            store: store
-        )
-
-        XCTAssertGreaterThan(manual.priority, background.priority)
-        XCTAssertGreaterThan(background.priority, scheduled.priority)
-        XCTAssertEqual(try store.claimNextJob()?.id, manual.id)
-        XCTAssertEqual(try store.claimNextJob()?.id, background.id)
-        XCTAssertEqual(try store.claimNextJob()?.id, scheduled.id)
-    }
-
-    func testBackgroundRecoveryCancelsOnlyEquivalentLegacyInboxSyncJobs() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-sync-legacy-dedup-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-a")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-        let input = PlainpostInboxSyncInput(accountID: accountID, trigger: .manual, scope: .recent)
-
-        for index in 0..<3 {
-            let payload = try JSONEncoder().encode(input)
-            _ = try store.enqueueJob(PlainpostJobRequest(
-                kind: input.scope == .completeHistory ? .historicalSync : .inboxSync,
-                payloadJSON: String(decoding: payload, as: UTF8.self),
-                idempotencyKey: "legacy-sync-\(index)"
-            ))
-        }
-
-        let summary = try store.recoverBackgroundAgentJobs(
-            allowedKinds: [.inboxSync, .historicalSync]
-        )
-        let active = try store.jobs(limit: 100).filter {
-            ($0.kind == .inboxSync || $0.kind == .historicalSync)
-                && [.queued, .running, .paused].contains($0.state)
-        }
-
-        XCTAssertEqual(summary.cancelledDuplicateCount, 2)
-        XCTAssertEqual(active.count, 1)
-    }
-
-    func testBackgroundRecoveryMergesLegacyScheduleBehindRunningRealtimeWithoutDroppingReconciliation() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-legacy-schedule-realtime-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let accountID = AccountID("account-legacy-schedule-realtime")
-        try store.cacheAccounts([syncTestAccount(id: accountID)])
-        let realtimeInput = PlainpostInboxSyncInput(
-            accountID: accountID,
-            trigger: .realTimeSignal,
-            scope: .incremental
-        )
-        let scheduleInput = PlainpostInboxSyncInput(
-            accountID: accountID,
-            trigger: .schedule,
-            scope: .incremental
-        )
-        let realtime = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: try JSONEncoder().encode(realtimeInput), as: UTF8.self),
-                priority: realtimeInput.schedulingPriority,
-                idempotencyKey: "legacy-realtime"
-            )
-        )
-        let runningRealtime = try XCTUnwrap(store.claimNextJob())
-        let scheduled = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: try JSONEncoder().encode(scheduleInput), as: UTF8.self),
-                priority: scheduleInput.schedulingPriority,
-                idempotencyKey: "legacy-schedule"
-            )
-        )
-
-        let recovery = try store.recoverBackgroundAgentJobs(
-            allowedKinds: [.inboxSync, .historicalSync]
-        )
-
-        XCTAssertEqual(recovery.cancelledDuplicateCount, 1)
-        XCTAssertEqual(try store.job(id: scheduled.id).state, .cancelled)
-        XCTAssertEqual(try store.job(id: realtime.id).state, .running)
-        let observedGeneration = try store.inboxSyncReconciliationGeneration(
-            id: realtime.id,
-            leaseToken: try XCTUnwrap(runningRealtime.leaseToken)
-        )
-        XCTAssertGreaterThan(observedGeneration, 0)
-    }
 
     func testBackgroundRecoveryRetainsManualPauseAndCancelsOnlyCompatibleIncrementalDuplicate() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-manual-pause-recovery-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-manual-pause-recovery")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let baseline = PlainpostAIOperationInput(
@@ -644,9 +66,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testBackgroundRecoveryNeverCancelsManualPauseWhenCompatibleJobIsRunning() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-running-with-manual-pause-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-running-with-manual-pause")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let message = MessageSummary(
@@ -774,9 +195,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testBackgroundRecoveryPreservesLaterManualPauseBesideCompatibleRunningWork() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-running-before-manual-pause-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-running-before-manual-pause")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let input = PlainpostAIOperationInput(
@@ -819,72 +239,9 @@ final class QueuedOperationClientTests: XCTestCase {
         XCTAssertEqual(try store.job(id: manualPause.id).pauseReason, "user-requested")
     }
 
-    func testTerminalIncrementalSyncAllowsExactlyOneFreshJobForConcurrentCallers() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-sync-terminal-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let input = PlainpostInboxSyncInput(
-            accountID: AccountID("account-a"),
-            trigger: .manual,
-            scope: .incremental
-        )
-        try store.cacheAccounts([syncTestAccount(id: input.accountID)])
-        let original = try enqueueInboxSyncJob(input, store: store)
-        let running = try XCTUnwrap(store.claimNextJob())
-        let artifact = DurableOperationArtifact(
-            id: "sync-result",
-            kind: "inbox-sync",
-            recordID: input.accountID.rawValue,
-            payloadJSON: String(decoding: try JSONEncoder().encode(
-                PlainpostInboxSyncResult(
-                    accountID: input.accountID,
-                    syncedMessageCount: 0,
-                    jobID: running.id
-                )
-            ), as: UTF8.self)
-        )
-        try store.saveDurableOperationArtifact(
-            artifact,
-            forJobID: running.id
-        )
-        try store.completeJob(
-            id: running.id,
-            leaseToken: try XCTUnwrap(running.leaseToken),
-            resultArtifactID: artifact.id
-        )
-
-        async let first = enqueueInboxSyncJob(input, store: store)
-        async let second = enqueueInboxSyncJob(input, store: store)
-        let replacements = try await [first, second]
-
-        XCTAssertEqual(Set(replacements.map(\.id)).count, 1)
-        XCTAssertNotEqual(replacements[0].id, original.id)
-        XCTAssertEqual(try store.jobs(limit: 100).filter { $0.state == .queued }.count, 1)
-
-        let replacementRunning = try XCTUnwrap(store.claimNextJob())
-        try store.failJob(
-            id: replacementRunning.id,
-            leaseToken: try XCTUnwrap(replacementRunning.leaseToken),
-            code: "OFFLINE",
-            message: "Offline",
-            retryAt: nil
-        )
-
-        async let afterFailureFirst = enqueueInboxSyncJob(input, store: store)
-        async let afterFailureSecond = enqueueInboxSyncJob(input, store: store)
-        let afterFailure = try await [afterFailureFirst, afterFailureSecond]
-
-        XCTAssertEqual(Set(afterFailure.map(\.id)).count, 1)
-        XCTAssertNotEqual(afterFailure[0].id, replacementRunning.id)
-        XCTAssertEqual(try store.jobs(limit: 100).filter { $0.state == .queued }.count, 1)
-    }
-
     func testIncrementalRequestIdentityChangesAcrossClassifierSelection() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-model-identity-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-model-identity")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -917,9 +274,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testIncrementalRequestIdentityChangesAcrossSchemaAndPromptVersions() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-contract-identity-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-contract-identity")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -975,9 +331,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testFullRerunIdentityCoalescesDifferentActiveRequestIDs() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-rerun-identity-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-rerun-identity")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -1012,9 +367,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testCompletedRerunJobCanBeReplaced() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-completed-rerun-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-completed-rerun")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let request = PlainpostJobRequest(
@@ -1039,9 +393,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testDeliveryUncertainRerunJobCanBeReplaced() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-uncertain-rerun-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-uncertain-rerun")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let request = PlainpostJobRequest(
@@ -1066,9 +419,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testDifferentRerunRequestIDsAttachToQueuedRunningAndPausedJob() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-active-rerun-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-active-rerun")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -1154,10 +506,8 @@ final class QueuedOperationClientTests: XCTestCase {
         ]
 
         for scenario in scenarios {
-            let databaseURL = FileManager.default.temporaryDirectory.appendingPathComponent(
-                "queued-operation-rerun-identity-\(scenario.state.rawValue)-\(UUID().uuidString).sqlite"
-            )
-            defer { try? FileManager.default.removeItem(at: databaseURL) }
+            let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-rerun-identity-\(scenario.state.rawValue)")
+            defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
             let store = try SQLiteMailStore(path: databaseURL.path)
             try store.migrate()
             try store.cacheOwnedTestMessage(
@@ -1238,9 +588,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testActiveFullRerunCoalescesAfterWorkSetChanges() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-changing-rerun-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-changing-rerun")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -1288,9 +637,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testConcurrentTerminalRerunReplacementCreatesOneNewActiveJob() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-terminal-rerun-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-terminal-rerun")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -1331,9 +679,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testEquivalentSmartInboxRequestsCoalesceToOneDurableJob() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-coalescing-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-coalescing")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -1349,7 +696,7 @@ final class QueuedOperationClientTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild]
+            allowedJobKinds: [.aiOperation]
         )
         let signal = RecordingWorkerSignal(runtime: runtime)
         let client = QueuedOperationClient(store: store, workerSignal: signal)
@@ -1376,9 +723,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testAutomaticIncrementalRequestAttachesToManualPauseWithoutWorkerSignal() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-manual-pause-coalescing-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-manual-pause-coalescing")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -1407,7 +753,7 @@ final class QueuedOperationClientTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild]
+            allowedJobKinds: [.aiOperation]
         )
         let signal = RecordingWorkerSignal(runtime: runtime)
         let client = QueuedOperationClient(
@@ -1440,9 +786,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testCompletionAtomicallyPromotesOnePreparedFollowUpAcrossStoreReopen() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-follow-up-demand-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("smart-inbox-follow-up-demand")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let first = MessageSummary(
@@ -1509,9 +854,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testCompletionCancelsPreparedFollowUpWhenOnlyUnchangedFailuresRemain() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-empty-failure-follow-up-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("smart-inbox-empty-failure-follow-up")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let message = MessageSummary(
@@ -1571,9 +915,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testLocalClientContinuesPromotedPreparedFollowUpAfterUserResume() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-local-follow-up-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("smart-inbox-local-follow-up")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let first = MessageSummary(
@@ -1616,7 +959,7 @@ final class QueuedOperationClientTests: XCTestCase {
         let localClient = LocalOperationClient(runtime: LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild]
+            allowedJobKinds: [.aiOperation]
         ))
 
         try await localClient.enqueueIncrementalSmartInbox(input)
@@ -1636,7 +979,7 @@ final class QueuedOperationClientTests: XCTestCase {
         let client = LocalOperationClient(runtime: LocalOperationRuntime(
             store: fixture.store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild]
+            allowedJobKinds: [.aiOperation]
         ))
         try await client.enqueueIncrementalSmartInbox(fixture.input)
 
@@ -1811,7 +1154,7 @@ final class QueuedOperationClientTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: fixture.store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         try fixture.store.resumeUserPausedJob(id: fixture.predecessor.id, now: Date())
@@ -1841,60 +1184,9 @@ final class QueuedOperationClientTests: XCTestCase {
         XCTAssertFalse(try hasPendingFollowUpDemand(at: fixture.url, predecessorID: fixture.predecessor.id))
     }
 
-    func testExpiredSyncCancellationRecoveryFailsReadinessAndResumesSystemPausedOrganizer() throws {
-        let fixture = try makeExpiredSyncCancellationFixture(suffix: "recovery")
-        defer { try? FileManager.default.removeItem(at: fixture.url) }
-        let reopened = try SQLiteMailStore(path: fixture.url.path)
-        try reopened.migrate()
-        let notifications = QueuedOperationsNotificationRecorder()
-        let observer = NotificationCenter.default.addObserver(
-            forName: MailStoreChangeSignal.notificationName,
-            object: nil,
-            queue: nil
-        ) { notifications.record($0) }
-        defer { NotificationCenter.default.removeObserver(observer) }
-
-        let summary = try reopened.recoverBackgroundAgentJobs(
-            allowedKinds: [.inboxSync, .historicalSync, .aiOperation],
-            now: fixture.startedAt.addingTimeInterval(11)
-        )
-
-        XCTAssertEqual(summary.cancelledExpiredCount, 1)
-        XCTAssertEqual(try reopened.job(id: fixture.syncID).state, .cancelled)
-        XCTAssertEqual(try reopened.job(id: fixture.organizerID).state, .queued)
-        XCTAssertEqual(try sqliteText(at: fixture.url, sql: "SELECT state FROM account_sync_readiness LIMIT 1"), "failed")
-        XCTAssertEqual(notifications.scopes, [.operations])
-    }
-
-    func testExpiredSyncCancellationClaimFailsReadinessAndResumesSystemPausedOrganizer() throws {
-        let fixture = try makeExpiredSyncCancellationFixture(suffix: "claim")
-        defer { try? FileManager.default.removeItem(at: fixture.url) }
-        let reopened = try SQLiteMailStore(path: fixture.url.path)
-        try reopened.migrate()
-        let notifications = QueuedOperationsNotificationRecorder()
-        let observer = NotificationCenter.default.addObserver(
-            forName: MailStoreChangeSignal.notificationName,
-            object: nil,
-            queue: nil
-        ) { notifications.record($0) }
-        defer { NotificationCenter.default.removeObserver(observer) }
-
-        XCTAssertNil(try reopened.claimNextJob(
-            now: fixture.startedAt.addingTimeInterval(11),
-            leaseDuration: 10,
-            allowedKinds: [.inboxSync, .historicalSync]
-        ))
-
-        XCTAssertEqual(try reopened.job(id: fixture.syncID).state, .cancelled)
-        XCTAssertEqual(try reopened.job(id: fixture.organizerID).state, .queued)
-        XCTAssertEqual(try sqliteText(at: fixture.url, sql: "SELECT state FROM account_sync_readiness LIMIT 1"), "failed")
-        XCTAssertEqual(notifications.scopes, [.operations])
-    }
-
     func testUpToDateSmartInboxArtifactRetainsConcreteModelIdentity() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-up-to-date-model-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-up-to-date-model")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(
@@ -1910,7 +1202,7 @@ final class QueuedOperationClientTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild]
+            allowedJobKinds: [.aiOperation]
         )
         let client = LocalOperationClient(runtime: runtime)
         let input = PlainpostAIOperationInput(
@@ -1934,9 +1226,8 @@ final class QueuedOperationClientTests: XCTestCase {
     }
 
     func testQueuedClientSignalsWorkerAndReadsCompletedAIArtifact() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("queued-operation-client-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("queued-operation-client")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
 
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
@@ -1994,16 +1285,8 @@ private struct PreparedFollowUpFixture {
     let laterMessageID: MessageID
 }
 
-private struct ExpiredSyncCancellationFixture {
-    let url: URL
-    let syncID: String
-    let organizerID: String
-    let startedAt: Date
-}
-
 private func makePreparedFollowUpFixture(suffix: String) throws -> PreparedFollowUpFixture {
-    let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("smart-inbox-pair-\(suffix)-\(UUID().uuidString).sqlite")
+    let url = SQLiteTestFiles.databaseURL("smart-inbox-pair-\(suffix)")
     let store = try SQLiteMailStore(path: url.path)
     try store.migrate()
     let first = MessageSummary(
@@ -2067,54 +1350,12 @@ private func makePreparedFollowUpFixture(suffix: String) throws -> PreparedFollo
     )
 }
 
-private func makeExpiredSyncCancellationFixture(suffix: String) throws -> ExpiredSyncCancellationFixture {
-    let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("expired-sync-cancellation-\(suffix)-\(UUID().uuidString).sqlite")
-    let store = try SQLiteMailStore(path: url.path)
-    try store.migrate()
-    let account = Account(
-        id: AccountID("account-expired-\(suffix)"),
-        displayName: "Expired Sync",
-        email: EmailAddress("expired-\(suffix)@example.com"),
-        imapHost: "imap.example.com",
-        smtpHost: "smtp.example.com"
-    )
-    try store.cacheAccounts([account])
-    let organizerInput = PlainpostAIOperationInput(
-        operation: .recategorizeInbox,
-        recordID: "",
-        providerID: "deterministic"
-    )
-    let organizerPayload = String(decoding: try JSONEncoder().encode(organizerInput), as: UTF8.self)
-    let organizer = try store.enqueueJob(.init(
-        kind: .aiOperation,
-        payloadJSON: organizerPayload,
-        idempotencyKey: "expired-sync-organizer-\(suffix)"
-    ))
-    let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-    try store.pauseJob(
-        id: organizer.id,
-        leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-        reason: "mail-sync",
-        progress: .init(current: 0, total: 1, phase: "paused", label: "Smart Inbox")
-    )
-    let sync = try enqueueInboxSyncJob(
-        .init(accountID: account.id, trigger: .manual, scope: .incremental),
-        store: store
-    )
-    let startedAt = Date(timeIntervalSince1970: 2_400_000_000)
-    let runningSync = try XCTUnwrap(
-        store.claimNextJob(now: startedAt, leaseDuration: 10, allowedKinds: [.inboxSync])
-    )
-    try store.requestJobCancellation(id: runningSync.id)
-    return .init(url: url, syncID: sync.id, organizerID: organizer.id, startedAt: startedAt)
-}
-
 private func hasPendingFollowUpDemand(at url: URL, predecessorID: String) throws -> Bool {
     var database: OpaquePointer?
     guard sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
         throw PlainpostError.validationFailed("Could not open follow-up test database.")
     }
+    TestCoreStore.attach(database, databasePath: url.path)
     defer { sqlite3_close(database) }
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(
@@ -2140,6 +1381,7 @@ private func sqliteText(at url: URL, sql: String) throws -> String? {
     guard sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
         throw PlainpostError.validationFailed("Could not open SQLite test database.")
     }
+    TestCoreStore.attach(database, databasePath: url.path)
     defer { sqlite3_close(database) }
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {

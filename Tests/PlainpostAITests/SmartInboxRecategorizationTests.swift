@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostAI
 @testable import PlainpostCore
 @testable import PlainpostDB
@@ -14,9 +15,8 @@ final class SmartInboxRecategorizationTests: XCTestCase {
     )
 
     func testSQLiteRecategorizationCommitsOneVisibleStoreChangeForWholeBatch() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-batch-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-batch")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheAccounts([Self.account])

@@ -24,10 +24,4 @@ TEST_POSTGRES_URL="postgres://plainpost:plainpost-test-only@127.0.0.1:${port}/pl
   go test -race ./internal/node/postgres -run 'LiveClientSequenceCAS|Task5(ClientSequenceMigration|A)' -count=1
 TEST_POSTGRES_URL="postgres://plainpost:plainpost-test-only@127.0.0.1:${port}/plainpost?sslmode=disable" \
   PLAINPOST_REQUIRE_LIVE_POSTGRES=1 \
-  go test -race ./internal/node/secrets -run 'TestLiveCurrentAuthorityStateIsEncryptedCASRestartSafeAndRotationSafe' -count=1
-TEST_POSTGRES_URL="postgres://plainpost:plainpost-test-only@127.0.0.1:${port}/plainpost?sslmode=disable" \
-  PLAINPOST_REQUIRE_LIVE_POSTGRES=1 \
-  go test -race ./internal/central/postgres -run 'Test(CurrentAuthorityLive(InitialContinuationAndReplayFence|RejectsNoncurrentAndReplacedAuthority|AcceptedRevocationImmediatelyFencesFormerClient|OverlappingAcceptedRevocationHasOneLockOrderedWinner|RecoveryThenFreshNodeEnrollment)|NodeReplacementLive(RevokesOldSessionsBeforeReturningResult|ImmediatelyFencesOldAuthorityAndAdmitsReplacement|OverlappingCurrentAuthorityHasOneLockOrderedWinner))' -count=1
-TEST_POSTGRES_URL="postgres://plainpost:plainpost-test-only@127.0.0.1:${port}/plainpost?sslmode=disable" \
-  PLAINPOST_REQUIRE_LIVE_POSTGRES=1 \
   go test ./cmd/plainpost-sync-node -run '^(TestAggregateReadiness.*|TestDeferredClientAuth.*|TestProductionRestore.*|TestRunNodeProduction.*|TestRunKeepsConfiguredListenersLive.*)$' -count=1

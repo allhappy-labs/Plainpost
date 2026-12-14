@@ -1,0 +1,12 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["9XN7WN8JN2.com.marynavdovenko.Plainpost.iOS"],
+        "components": [
+          {"/": "/oauth/google*", "comment": "Plainpost Google OAuth HTTPS callback"}
+        ]
+      }
+    ]
+  }
+}

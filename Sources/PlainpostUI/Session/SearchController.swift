@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostCore
 
@@ -15,8 +16,9 @@ final class SearchController: ObservableObject {
     var askMail: @MainActor (String) -> Void
     /// Runs after a hit opens, with its message ID. Settable for the same reason as `askMail`.
     var afterOpen: @MainActor (String) -> Void
+    /// Opens Sync Settings for the given accounts (from a partial-history search footer).
+    var openSyncSettings: @MainActor ([AccountID]) -> Void = { _ in }
 
-    private let rebuild: MailSearchIndexRebuildController
     private let mailbox: MailboxController
     var mailboxForTesting: MailboxController { mailbox }
     private let accounts: @MainActor () -> [MailSearchAccount]
@@ -24,7 +26,6 @@ final class SearchController: ObservableObject {
 
     init(
         search: MailSearchViewModel,
-        rebuild: MailSearchIndexRebuildController,
         mailbox: MailboxController,
         accounts: @escaping @MainActor () -> [MailSearchAccount],
         askMail: @escaping @MainActor (String) -> Void,
@@ -32,7 +33,6 @@ final class SearchController: ObservableObject {
         afterOpen: @escaping @MainActor (String) -> Void
     ) {
         self.search = search
-        self.rebuild = rebuild
         self.mailbox = mailbox
         self.accounts = accounts
         self.askMail = askMail
@@ -60,15 +60,7 @@ final class SearchController: ObservableObject {
     /// Opens a hit. Keeps the query and results unless `closesSearch` (the Mac replaces search with the mailbox).
     func open(_ messageID: MessageID, closesSearch: Bool) {
         let destination = PlainpostDestination.allInboxes
-        let mode = mailbox.mailboxNavigation.rememberedMode(
-            for: destination,
-            fallback: InboxDisplayMode(rawValue: mailbox.selectedInboxMode) ?? .focusedList
-        )
-        let context = mailbox.listContext(
-            destination: destination,
-            mode: mode,
-            preserveActiveBundle: false
-        )
+        let context = mailbox.listContext(destination: destination)
         mailbox.openMessage(messageID.rawValue, destination: destination, from: context)
         if closesSearch {
             close()
@@ -86,15 +78,4 @@ final class SearchController: ObservableObject {
         }
     }
 
-    /// Rebuilds the search index, then reruns the search; nil when rebuilding isn't allowed.
-    var rebuildAction: (() -> Void)? {
-        guard rebuild.allowsRebuild else { return nil }
-        return { [rebuild, search] in
-            Task {
-                await rebuild.rebuild()
-                guard rebuild.state == .ready else { return }
-                search.retry()
-            }
-        }
-    }
 }

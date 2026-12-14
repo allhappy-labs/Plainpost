@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/draft-render-v1/vectors.schema.json",
+  "title": "draft-render-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/draft_render.py, expects captured from Swift). Strings are compared exactly, code point for code point; the message bytes are the UTF-8 of headers + CRLF CRLF + body.",
+  "$defs": {
+    "mailbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address"],
+      "properties": { "address": { "type": "string" }, "name": { "type": "string" } }
+    },
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "filename", "mimeType", "data"],
+      "properties": {
+        "id": { "type": "string" },
+        "filename": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "data": { "$comment": "Standard base64 of the attachment bytes.", "type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$" }
+      }
+    },
+    "draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "from", "to", "subject", "bodyPlain"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "from": { "type": "string" },
+        "to": { "type": "array", "items": { "type": "string" } },
+        "cc": { "type": "array", "items": { "type": "string" } },
+        "bcc": { "type": "array", "items": { "type": "string" } },
+        "subject": { "type": "string" },
+        "bodyPlain": { "type": "string" },
+        "bodyMarkdown": { "$comment": "Absent is a legacy plain-text draft (nil).", "type": "string" },
+        "inReplyTo": { "type": "string" },
+        "references": { "type": "array", "items": { "type": "string" } },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/attachment" } },
+        "recipientNames": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "render-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draft"],
+      "properties": {
+        "draft": { "$ref": "#/$defs/draft" },
+        "dateHeader": { "$comment": "The Date header value as is. Exactly one of dateHeader and now.", "type": "string" },
+        "now": { "$comment": "RFC 3339 UTC; the Date header is this time formatted in UTC.", "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" }
+      },
+      "oneOf": [{ "required": ["dateHeader"] }, { "required": ["now"] }]
+    },
+    "render-v1.expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["headers", "body", "envelopeRecipients"],
+          "properties": {
+            "headers": { "type": "string" },
+            "body": { "type": "string" },
+            "envelopeRecipients": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["error"],
+          "properties": { "error": { "type": "string", "minLength": 1 } }
+        }
+      ]
+    },
+    "markdown-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["markdown"],
+      "properties": { "markdown": { "type": "string" } }
+    },
+    "markdown-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonical", "plainText", "html"],
+      "properties": { "canonical": { "type": "string" }, "plainText": { "type": "string" }, "html": { "type": "string" } }
+    },
+    "mailbox-v1.input": { "$ref": "#/$defs/mailbox" },
+    "mailbox-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["displayForm", "headerMailbox"],
+      "properties": {
+        "cleanedName": { "$comment": "Present when the input has a name.", "type": "string" },
+        "quotedIfNeeded": { "$comment": "Of the cleaned name; present when the input has a name.", "type": "string" },
+        "displayForm": { "type": "string" },
+        "headerMailbox": { "type": "string" }
+      }
+    },
+    "parts-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": { "value": { "type": "string" } }
+    },
+    "parts-v1.expect": { "$ref": "#/$defs/mailbox" },
+    "address-list-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["header", "mailboxes"],
+      "properties": {
+        "header": { "type": "string" },
+        "mailboxes": { "type": "array", "items": { "$ref": "#/$defs/mailbox" } }
+      }
+    },
+    "address-list-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lines"],
+      "properties": { "lines": { "type": "array", "items": { "type": "string" } } }
+    }
+  }
+}

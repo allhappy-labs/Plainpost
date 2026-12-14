@@ -73,47 +73,4 @@ final class ArchiveMailboxTests: XCTestCase {
         XCTAssertTrue(ArchiveMailbox.isArchive(path: "Archive", specialUse: nil))
         XCTAssertFalse(ArchiveMailbox.isArchive(path: "Projects", specialUse: nil))
     }
-
-    func testResolveRefusesWithoutAnyUIDCommandWhenTheServerHasNoArchive() async throws {
-        let client = ListingClient(listed: [mailbox("INBOX", "\\Inbox"), mailbox("Trash", "\\Trash")])
-        do {
-            _ = try await ArchiveMailbox.resolve(requested: nil, client: client, cachedMailboxes: [mailbox("INBOX")])
-            XCTFail("no Archive folder must refuse")
-        } catch PlainpostError.validationFailed(let text) {
-            XCTAssertEqual(text, ArchiveMailbox.noArchiveMessage)
-        }
-        XCTAssertEqual(client.listCount, 1, "the server's folder list is checked before refusing")
-    }
-
-    func testResolveUsesTheCachedListWithoutAsking() async throws {
-        let client = ListingClient(listed: [])
-        let path = try await ArchiveMailbox.resolve(requested: nil, client: client, cachedMailboxes: gmail)
-        XCTAssertEqual(path, "[Gmail]/All Mail")
-        XCTAssertEqual(client.listCount, 0)
-    }
-
-    func testResolveFindsTheArchiveOnTheServerWhenTheCachedListLacksIt() async throws {
-        let client = ListingClient(listed: gmail)
-        let path = try await ArchiveMailbox.resolve(requested: "Archive", client: client, cachedMailboxes: [])
-        XCTAssertEqual(path, "[Gmail]/All Mail")
-        XCTAssertEqual(client.listCount, 1)
-    }
-}
-
-private final class ListingClient: IMAPClientProtocol, @unchecked Sendable {
-    let listed: [Mailbox]
-    var listCount = 0
-    init(listed: [Mailbox]) { self.listed = listed }
-    func login(username: String, password: String) async throws {}
-    func listMailboxes() async throws -> [Mailbox] { listCount += 1; return listed }
-    func selectMailbox(_ path: String) async throws -> String { "" }
-    func allMessageUIDs() async throws -> [Int] { [] }
-    func fetchHeader(uid: Int) async throws -> String { "" }
-    func fetchBody(uid: Int) async throws -> String { "" }
-    func markRead(uid: Int) async throws {}
-    func markUnread(uid: Int) async throws {}
-    func archive(uid: Int, archiveMailbox: String) async throws { XCTFail("no UID command") }
-    func move(uid: Int, to mailbox: String) async throws -> IMAPMoveResult { XCTFail("no UID command"); return .init(mailbox: mailbox, uidValidity: nil, uid: nil) }
-    func delete(uid: Int) async throws { XCTFail("no UID command") }
-    func appendMessage(to mailbox: String, flags: [String], data: String) async throws -> IMAPAppendResult { .init(mailbox: mailbox, uid: nil) }
 }

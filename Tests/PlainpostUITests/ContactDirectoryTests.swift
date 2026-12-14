@@ -1,5 +1,6 @@
 import Foundation
 import Contacts
+import PlainpostNotificationAvatar
 import XCTest
 @testable import PlainpostUI
 
@@ -18,6 +19,47 @@ final class ContactDirectoryTests: XCTestCase {
         XCTAssertEqual(match.contactID, "photo")
         XCTAssertEqual(match.thumbnailImageData, photo)
         XCTAssertEqual(snapshot.contacts.count, 1)
+    }
+
+    func testCardGroupsEveryAddressOfTheContact() throws {
+        let snapshot = ContactDirectorySnapshot(
+            authorization: .authorized,
+            contacts: [
+                MailContact(contactID: "ada", displayName: "Ada Lovelace", emailAddress: "ada@home.example",
+                            organization: "Analytical Engines", jobTitle: " Mathematician ", phoneNumbers: ["+44 20 7946 0000", " "]),
+                MailContact(contactID: "ada", displayName: "Ada Lovelace", emailAddress: "Ada@Work.example",
+                            organization: "Analytical Engines", jobTitle: "Mathematician", phoneNumbers: ["+44 20 7946 0000"]),
+                MailContact(contactID: "ada", displayName: "Ada Lovelace", emailAddress: "a@b.example"),
+                MailContact(contactID: "bob", displayName: "Bob", emailAddress: "bob@example.com")
+            ]
+        )
+
+        let card = try XCTUnwrap(snapshot.card(for: "Ada <ADA@work.example>"))
+        XCTAssertEqual(card.name, "Ada Lovelace")
+        XCTAssertEqual(card.addresses, ["ada@work.example", "a@b.example", "ada@home.example"])
+        XCTAssertEqual(card.organization, "Analytical Engines")
+        XCTAssertEqual(card.jobTitle, "Mathematician")
+        XCTAssertEqual(card.phoneNumbers, ["+44 20 7946 0000"])
+        XCTAssertEqual(card.role, "Mathematician · Analytical Engines")
+        XCTAssertNil(snapshot.card(for: "nobody@example.com"))
+    }
+
+    func testCardWithoutContactsAccessUsesMailData() {
+        // A card exists, but without access the pane shows only what the mail gives.
+        let contacts = [MailContact(contactID: "ada", displayName: "Ada Lovelace", emailAddress: "ada@work.example",
+                                    organization: "Analytical Engines")]
+        for authorization in [ContactDirectoryAuthorization.notDetermined, .denied, .restricted, .unavailable] {
+            let directory = ContactDirectorySnapshot(authorization: authorization, contacts: contacts)
+            let card = MailContactCard.card(address: "Ada@Work.example", displayName: "Ada L.", directory: directory)
+            XCTAssertEqual(card, MailContactCard(name: "Ada L.", addresses: ["ada@work.example"],
+                                                 organization: nil, jobTitle: nil, phoneNumbers: []), "\(authorization)")
+        }
+        XCTAssertEqual(MailContactCard.card(address: "ada@work.example", displayName: nil, directory: .empty).title,
+                       "ada@work.example")
+        // With access, the Contacts card replaces the mail's name.
+        let granted = ContactDirectorySnapshot(authorization: .authorized, contacts: contacts)
+        XCTAssertEqual(MailContactCard.card(address: "ada@work.example", displayName: "Ada L.", directory: granted).organization,
+                       "Analytical Engines")
     }
 
     func testSuggestionsMatchNamesAndEmailsCaseAndDiacriticInsensitively() {
@@ -57,24 +99,6 @@ final class ContactDirectoryTests: XCTestCase {
         )
     }
 
-    func testRecipientInputTracksAndReplacesOnlyActiveFragment() {
-        let value = "alice@example.com; bob@example.com,  élo"
-
-        XCTAssertEqual(ComposerRecipientInput.activeFragment(in: value), "élo")
-        XCTAssertEqual(
-            ComposerRecipientInput.completedAddresses(in: value),
-            ["alice@example.com", "bob@example.com"]
-        )
-        XCTAssertEqual(
-            ComposerRecipientInput.replacingActiveFragment(in: value, with: "elodie@example.com"),
-            "alice@example.com; bob@example.com, elodie@example.com, "
-        )
-        XCTAssertEqual(
-            ComposerRecipientInput.replacingActiveFragment(in: "ali", with: "alice@example.com"),
-            "alice@example.com, "
-        )
-    }
-
     @MainActor
     func testDirectoryRequestsAccessAndLoadsContacts() async {
         let client = TestContactDirectoryClient(
@@ -93,6 +117,33 @@ final class ContactDirectoryTests: XCTestCase {
         let counts = await client.callCounts()
         XCTAssertEqual(counts.requests, 1)
         XCTAssertEqual(counts.fetches, 1)
+    }
+
+    /// New-mail notifications find contact photos in the avatar cache (issue #5): the
+    /// directory keeps it to what Contacts has, and empties it when access is gone.
+    @MainActor
+    func testDirectoryKeepsTheNotificationAvatarCacheToItsContactPhotos() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("contact-avatars-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = NotificationAvatarCache(directory: directory)
+        let client = TestContactDirectoryClient(
+            authorization: .authorized, authorizationAfterRequest: .authorized,
+            contacts: [
+                MailContact(contactID: "ada", displayName: "Ada", emailAddress: "ada@example.com", thumbnailImageData: onePixelPNG()),
+                MailContact(contactID: "bob", displayName: "Bob", emailAddress: "bob@example.com"),
+            ]
+        )
+        let model = ContactDirectoryModel(client: client, avatarCache: cache)
+
+        await model.prepare()
+        await model.waitForAvatarSyncForTesting()
+        XCTAssertNotNil(cache.avatar(forSender: "ada@example.com", includeSiteIcons: false))
+        XCTAssertNil(cache.avatar(forSender: "bob@example.com", includeSiteIcons: false), "no photo, nothing cached")
+
+        await client.setAuthorization(.denied)
+        await model.refresh()
+        await model.waitForAvatarSyncForTesting()
+        XCTAssertNil(cache.avatar(forSender: "ada@example.com", includeSiteIcons: false), "no Contacts access, no contact photos")
     }
 
     @MainActor

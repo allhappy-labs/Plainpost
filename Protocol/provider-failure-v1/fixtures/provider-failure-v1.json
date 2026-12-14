@@ -1,0 +1,718 @@
+{
+  "kind": "provider-failure-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The core's ProviderFailure (Spec A phase 3, core-api-v1): one provider outcome (an SMTP transcript of Protocol/provider-fixtures/smtp-transcripts.json, a condition with no transcript, a Graph sendMail without an answer, an OAuth/profile/me answer) -> the failure's kind and facts -> the Swift error the apps' adapter must produce, as today's Swift code throws for the same outcome (SMTPClient.swift, MicrosoftGraphMailSender.swift, GoogleOAuth.swift, MicrosoftMailOAuthTokenClient.swift), so LocalOperationFailurePolicy, DirectMailDispatchErrors and the copy don't change. Go reads input -> failure (Services/PlainpostGo/core/provider/provider_failure_vector_test.go). Swift reads failure -> swift through ProviderFailureAdapter (Tests/PlainpostAccountsTests/ProviderFailureVectorTests.swift).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "xoauth2-challenge-then-535-5-7-8",
+      "doc": "535 5.7.8 after the 334 challenge is the token's refusal: it drives refresh, then reauthorization.",
+      "input": {
+        "transcript": "xoauth2-challenge-then-535-5-7-8"
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.8",
+          "message": "535-5.7.8 Username and Password not accepted.\r\n535 5.7.8 https://support.google.com/mail/?p=BadCredentials fixture"
+        },
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "xoauth2-challenge-then-535-without-enhanced-code",
+      "doc": "A bare 535 after the challenge is still the token's refusal.",
+      "input": {
+        "transcript": "xoauth2-challenge-then-535-without-enhanced-code"
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "auth",
+          "smtpCode": 535,
+          "message": "535 Authentication failed"
+        },
+        "swift": "MailAuthenticationError.rejected"
+      }
+    },
+    {
+      "id": "xoauth2-challenge-then-454-is-temporary",
+      "doc": "454 after the challenge is temporary: no refresh, no reauthorization.",
+      "input": {
+        "transcript": "xoauth2-challenge-then-454-is-temporary"
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "phase": "auth",
+          "smtpCode": 454,
+          "enhancedCode": "4.7.0",
+          "message": "454 4.7.0 Too many login attempts, please try again later."
+        },
+        "swift": "MailAuthenticationError.temporarilyRefused"
+      }
+    },
+    {
+      "id": "xoauth2-535-without-enhanced-code",
+      "doc": "A bare 535 with no challenge isn't a credential refusal the apps act on: a refusal before DATA (smtpXOAUTH2Refusal's unexpectedResponse, inside smtpBeforeData).",
+      "input": {
+        "transcript": "xoauth2-535-without-enhanced-code"
+      },
+      "expect": {
+        "failure": {
+          "kind": "rejected",
+          "phase": "auth",
+          "smtpCode": 535,
+          "message": "535 Authentication failed"
+        },
+        "swift": "SMTPClientError.refusedBeforeData"
+      }
+    },
+    {
+      "id": "xoauth2-535-5-7-139-client-auth-disabled",
+      "doc": "Exchange's SMTP AUTH off: authDisabled; the apps keep it a refusal before DATA whose text MicrosoftGraphMailSender.isSMTPAuthenticationDisabled recognises.",
+      "input": {
+        "transcript": "xoauth2-535-5-7-139-client-auth-disabled"
+      },
+      "expect": {
+        "failure": {
+          "kind": "authDisabled",
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.139",
+          "message": "535 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Mailbox."
+        },
+        "swift": "SMTPClientError.refusedBeforeData"
+      }
+    },
+    {
+      "id": "plain-535-is-auth-failed",
+      "doc": "A refused password.",
+      "input": {
+        "transcript": "plain-535-is-auth-failed"
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.8",
+          "message": "535 5.7.8 Authentication credentials invalid"
+        },
+        "swift": "SMTPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "plain-535-5-7-139-is-auth-failed",
+      "doc": "Exchange's 535 5.7.139 over AUTH PLAIN: authDisabled in the core, but the apps' PLAIN client read any 5xx at AUTH as the password's refusal (only XOAUTH2 keeps it the refusal before DATA that MicrosoftGraphMailSender recognises).",
+      "input": {
+        "transcript": "plain-535-5-7-139-is-auth-failed"
+      },
+      "expect": {
+        "failure": {
+          "kind": "authDisabled",
+          "phase": "auth",
+          "smtpCode": 535,
+          "enhancedCode": "5.7.139",
+          "message": "535 5.7.139 Authentication unsuccessful, SmtpClientAuthentication is disabled for the Mailbox."
+        },
+        "swift": "SMTPClientError.authenticationFailed"
+      }
+    },
+    {
+      "id": "auth-plain-not-advertised",
+      "doc": "No AUTH PLAIN offered: mechanismUnavailable, no reauth prompt (the recorded change: the apps sent PLAIN anyway).",
+      "input": {
+        "transcript": "auth-plain-not-advertised-is-mechanism-unavailable"
+      },
+      "expect": {
+        "failure": {
+          "kind": "mechanismUnavailable",
+          "phase": "auth"
+        },
+        "swift": "MailAuthenticationError.mechanismUnavailable"
+      }
+    },
+    {
+      "id": "starttls-not-advertised",
+      "doc": "No STARTTLS on 587: refused before anything is sent (Go's no-downgrade); the adapter's unexpectedResponse before DATA is a refusal before DATA.",
+      "input": {
+        "transcript": "starttls-not-advertised-on-587-is-refused"
+      },
+      "expect": {
+        "failure": {
+          "kind": "rejected",
+          "phase": "ehlo",
+          "smtpCode": 250,
+          "message": "250-fixture\r\n250 AUTH PLAIN"
+        },
+        "swift": "SMTPClientError.refusedBeforeData"
+      }
+    },
+    {
+      "id": "size-too-large",
+      "doc": "Over the advertised SIZE: never offered, nothing sent; the apps have no SMTP too-large error, so it is a refusal before DATA.",
+      "input": {
+        "transcript": "size-too-large-is-never-offered"
+      },
+      "expect": {
+        "failure": {
+          "kind": "tooLarge",
+          "phase": "mail"
+        },
+        "swift": "SMTPClientError.refusedBeforeData"
+      }
+    },
+    {
+      "id": "rcpt-550",
+      "doc": "RCPT 550: the apps' recipientRejected, naming the address.",
+      "input": {
+        "transcript": "rcpt-550-is-recipient-rejected"
+      },
+      "expect": {
+        "failure": {
+          "kind": "recipientRejected",
+          "phase": "rcpt",
+          "smtpCode": 550,
+          "enhancedCode": "5.1.1",
+          "address": "recipient@example.invalid",
+          "message": "550 5.1.1 No such user"
+        },
+        "swift": "SMTPClientError.recipientRejected"
+      }
+    },
+    {
+      "id": "rcpt-451",
+      "doc": "RCPT 451: a recipient refusal in the facts; the apps keep only 550 a recipientRejected, any other code is a refusal before DATA.",
+      "input": {
+        "transcript": "rcpt-451-is-a-temporary-refusal"
+      },
+      "expect": {
+        "failure": {
+          "kind": "recipientRejected",
+          "phase": "rcpt",
+          "smtpCode": 451,
+          "enhancedCode": "4.3.0",
+          "address": "recipient@example.invalid",
+          "message": "451 4.3.0 Try again later"
+        },
+        "swift": "SMTPClientError.refusedBeforeData"
+      }
+    },
+    {
+      "id": "final-554",
+      "doc": "A refusal of the message after it was on the wire: phase final; the apps keep it ambiguous (unexpectedResponse, never resent), the Node a definite rejection.",
+      "input": {
+        "transcript": "final-554-after-data"
+      },
+      "expect": {
+        "failure": {
+          "kind": "rejected",
+          "phase": "final",
+          "smtpCode": 554,
+          "enhancedCode": "5.6.0",
+          "message": "554 5.6.0 Message rejected"
+        },
+        "swift": "SMTPClientError.unexpectedResponse"
+      }
+    },
+    {
+      "id": "drop-before-final-reply",
+      "doc": "The connection dropped after the message: it may have been sent.",
+      "input": {
+        "transcript": "drop-before-final-reply-is-delivery-uncertain"
+      },
+      "expect": {
+        "failure": {
+          "kind": "uncertain",
+          "phase": "final"
+        },
+        "swift": "SMTPClientError.deliveryUncertain"
+      }
+    },
+    {
+      "id": "smtputf8-missing",
+      "doc": "The message needs SMTPUTF8 and the server lacks it: nothing sent.",
+      "input": {
+        "transcript": "smtputf8-required-but-missing-rejects-before-data"
+      },
+      "expect": {
+        "failure": {
+          "kind": "smtpUTF8Unavailable",
+          "phase": "mail"
+        },
+        "swift": "SMTPClientError.smtpUTF8Unavailable"
+      }
+    },
+    {
+      "id": "oversized-reply",
+      "doc": "A reply line over the framing bound.",
+      "input": {
+        "transcript": "oversized-response-and-message-fail-bounded"
+      },
+      "expect": {
+        "failure": {
+          "kind": "resourceLimit",
+          "phase": "ehlo"
+        },
+        "swift": "SMTPClientError.resourceLimit"
+      }
+    },
+    {
+      "id": "connect-refused",
+      "doc": "No connection: nothing sent.",
+      "input": {
+        "smtp": {
+          "condition": "connectRefused",
+          "mechanism": "plain"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "phase": "connect"
+        },
+        "swift": "SMTPClientError.unreachableBeforeData"
+      }
+    },
+    {
+      "id": "tls-untrusted",
+      "doc": "A certificate the request doesn't trust.",
+      "input": {
+        "smtp": {
+          "condition": "tlsUntrusted",
+          "mechanism": "plain"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "tls",
+          "phase": "tls"
+        },
+        "swift": "SMTPClientError.tlsFailed"
+      }
+    },
+    {
+      "id": "greeting-timeout",
+      "doc": "No greeting within the command timeout: nothing sent.",
+      "input": {
+        "smtp": {
+          "condition": "greetingTimeout",
+          "mechanism": "plain"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "timeout",
+          "phase": "connect"
+        },
+        "swift": "SMTPClientError.unreachableBeforeData"
+      }
+    },
+    {
+      "id": "cancelled-before-data",
+      "doc": "The caller cancelled before DATA.",
+      "input": {
+        "smtp": {
+          "condition": "cancelledBeforeData",
+          "mechanism": "plain"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "cancelled",
+          "phase": "connect"
+        },
+        "swift": "CancellationError"
+      }
+    },
+    {
+      "id": "invalid-credential-characters",
+      "doc": "A token with a space can't be framed: refused before connecting.",
+      "input": {
+        "smtp": {
+          "condition": "invalidCredentialCharacters",
+          "mechanism": "xoauth2"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "invalidCredentialCharacters",
+          "phase": "auth"
+        },
+        "swift": "MailAuthenticationError.invalidCredentialCharacters"
+      }
+    },
+    {
+      "id": "invalid-credential-characters-plain",
+      "doc": "A password with NUL (AUTH PLAIN's separator) can't be framed: refused before connecting. Any other password is sent.",
+      "input": {
+        "smtp": {
+          "condition": "invalidCredentialCharacters",
+          "mechanism": "plain"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "invalidCredentialCharacters",
+          "phase": "auth"
+        },
+        "swift": "MailAuthenticationError.invalidCredentialCharacters"
+      }
+    },
+    {
+      "id": "graph-refused",
+      "doc": "Graph unreachable: the request never left.",
+      "input": {
+        "graph": {
+          "transport": "refused"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "phase": "http"
+        },
+        "swift": "SMTPClientError.unreachableBeforeData"
+      }
+    },
+    {
+      "id": "graph-drop-after-request",
+      "doc": "Graph dropped the connection after the request: may have been sent.",
+      "input": {
+        "graph": {
+          "transport": "dropAfterRequest"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "uncertain",
+          "phase": "http",
+          "requestWritten": true
+        },
+        "swift": "SMTPClientError.deliveryUncertain"
+      }
+    },
+    {
+      "id": "google-token-invalid-grant",
+      "doc": "A revoked or expired grant.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "refresh",
+          "status": 400,
+          "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 400,
+          "requestWritten": true,
+          "message": "invalid_grant"
+        },
+        "swift": "GoogleOAuthError.invalidGrant"
+      }
+    },
+    {
+      "id": "google-token-invalid-client",
+      "doc": "Google refuses the client.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "exchange",
+          "status": 401,
+          "body": "{\"error\":\"invalid_client\"}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 401,
+          "requestWritten": true,
+          "message": "invalid_client"
+        },
+        "swift": "GoogleOAuthError.notConfigured"
+      }
+    },
+    {
+      "id": "google-token-503",
+      "doc": "A Google server error.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "refresh",
+          "status": 503
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "phase": "http",
+          "httpStatus": 503,
+          "requestWritten": true
+        },
+        "swift": "GoogleOAuthError.unavailable"
+      }
+    },
+    {
+      "id": "google-token-429-retry-after",
+      "doc": "Throttled, with Retry-After.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "refresh",
+          "status": 429,
+          "retryAfter": "60"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "phase": "http",
+          "httpStatus": 429,
+          "requestWritten": true,
+          "retryAfterSeconds": 60
+        },
+        "swift": "GoogleOAuthError.unavailable"
+      }
+    },
+    {
+      "id": "google-token-refused",
+      "doc": "Google unreachable.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "refresh",
+          "transport": "refused"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "phase": "http"
+        },
+        "swift": "GoogleOAuthError.unavailable"
+      }
+    },
+    {
+      "id": "google-token-malformed",
+      "doc": "A 200 that isn't a token answer.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "exchange",
+          "status": 200,
+          "body": "{\"access_token\":\"x\"}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "rejected",
+          "phase": "http",
+          "httpStatus": 200,
+          "requestWritten": true,
+          "message": "invalid_response"
+        },
+        "swift": "GoogleOAuthError.invalidResponse"
+      }
+    },
+    {
+      "id": "google-profile-401",
+      "doc": "The profile refuses the token.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "profile",
+          "status": 401,
+          "body": "{\"error\":{\"code\":401,\"status\":\"UNAUTHENTICATED\"}}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 401,
+          "requestWritten": true,
+          "message": "UNAUTHENTICATED"
+        },
+        "swift": "GoogleOAuthError.invalidGrant"
+      }
+    },
+    {
+      "id": "google-profile-403-rate-limit",
+      "doc": "Gmail's quota 403: temporary.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "profile",
+          "status": 403,
+          "body": "{\"error\":{\"code\":403,\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "unavailable",
+          "phase": "http",
+          "httpStatus": 403,
+          "requestWritten": true,
+          "message": "rateLimitExceeded"
+        },
+        "swift": "GoogleOAuthError.unavailable"
+      }
+    },
+    {
+      "id": "google-profile-403-service-disabled",
+      "doc": "The Cloud project hasn't enabled the Gmail API.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "profile",
+          "status": 403,
+          "body": "{\"error\":{\"code\":403,\"status\":\"PERMISSION_DENIED\",\"details\":[{\"reason\":\"SERVICE_DISABLED\"}]}}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 403,
+          "requestWritten": true,
+          "message": "SERVICE_DISABLED"
+        },
+        "swift": "GoogleOAuthError.gmailAPIUnavailable"
+      }
+    },
+    {
+      "id": "google-profile-403-unreadable-body",
+      "doc": "A Gmail profile 403 whose body isn't Google's JSON: no documented reason, so gmailAccessDenied, as the apps read it before the core.",
+      "input": {
+        "oauth": {
+          "provider": "google",
+          "call": "profile",
+          "status": 403,
+          "body": "<html>Forbidden</html>"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 403,
+          "requestWritten": true
+        },
+        "swift": "GoogleOAuthError.gmailAccessDenied"
+      }
+    },
+    {
+      "id": "microsoft-token-invalid-grant",
+      "doc": "A refused Microsoft grant.",
+      "input": {
+        "oauth": {
+          "provider": "microsoft",
+          "call": "refresh",
+          "status": 400,
+          "body": "{\"error\":\"invalid_grant\"}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 400,
+          "requestWritten": true,
+          "message": "invalid_grant"
+        },
+        "swift": "MicrosoftOAuthError.invalidGrant"
+      }
+    },
+    {
+      "id": "microsoft-token-consent-required",
+      "doc": "Consent missing for a scope.",
+      "input": {
+        "oauth": {
+          "provider": "microsoft",
+          "call": "refresh",
+          "status": 400,
+          "body": "{\"error\":\"consent_required\"}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 400,
+          "requestWritten": true,
+          "message": "consent_required"
+        },
+        "swift": "MicrosoftOAuthError.scopeMissing"
+      }
+    },
+    {
+      "id": "microsoft-token-temporarily-unavailable",
+      "doc": "Entra's temporarily_unavailable on a 400: the core's kind is the status's; the apps keep today's invalidResponse (read from the message), the Node retries it.",
+      "input": {
+        "oauth": {
+          "provider": "microsoft",
+          "call": "refresh",
+          "status": 400,
+          "body": "{\"error\":\"temporarily_unavailable\"}"
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 400,
+          "requestWritten": true,
+          "message": "temporarily_unavailable"
+        },
+        "swift": "MicrosoftOAuthError.invalidResponse"
+      }
+    },
+    {
+      "id": "microsoft-verify-403",
+      "doc": "Graph /me refuses the token's scope.",
+      "input": {
+        "oauth": {
+          "provider": "microsoft",
+          "call": "verify",
+          "status": 403
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 403,
+          "requestWritten": true
+        },
+        "swift": "MicrosoftOAuthError.scopeMissing"
+      }
+    },
+    {
+      "id": "microsoft-verify-401",
+      "doc": "Graph /me refuses the token.",
+      "input": {
+        "oauth": {
+          "provider": "microsoft",
+          "call": "verify",
+          "status": 401
+        }
+      },
+      "expect": {
+        "failure": {
+          "kind": "authFailed",
+          "phase": "http",
+          "httpStatus": 401,
+          "requestWritten": true
+        },
+        "swift": "MicrosoftOAuthError.invalidGrant"
+      }
+    }
+  ]
+}

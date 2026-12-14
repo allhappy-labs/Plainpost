@@ -1,0 +1,121 @@
+{
+  "kind": "node-notification-v1.mail-filter-vectors",
+  "notes": "The iPhone's new-mail alert filter (NotificationMailFilter.shouldAlert, SmartCategoryClassifier) and the mail core's Go copy (core/policy/notifyfilter, which the Sync Node runs) both run these. records holds notification_filter.v1 payloads as the iPhone uploads them; a record that doesn't decode is no record, and no record alerts.",
+  "records": {
+    "main": {
+      "accounts": {
+        "me@example.test": {
+          "policy": "important",
+          "claimingCategories": ["newsletter", "notification", "receipt", "unknown"],
+          "pinnedImportant": ["news@list.example.test", "jdoe@gmail.com"],
+          "pinnedElsewhere": ["ada@example.test"]
+        },
+        "quiet@example.test": {"policy": "none", "claimingCategories": [], "pinnedImportant": [], "pinnedElsewhere": []},
+        "loud@example.test": {"policy": "all", "claimingCategories": [], "pinnedImportant": [], "pinnedElsewhere": []},
+        "home@example.test": {"policy": "important", "claimingCategories": [], "pinnedImportant": [], "pinnedElsewhere": []},
+        "janedoe@gmail.com": {"policy": "none", "claimingCategories": [], "pinnedImportant": [], "pinnedElsewhere": []}
+      }
+    },
+    "unknownPolicy": {
+      "accounts": {
+        "me@example.test": {"policy": "loud", "claimingCategories": [], "pinnedImportant": [], "pinnedElsewhere": []}
+      }
+    },
+    "missingField": {
+      "accounts": {
+        "me@example.test": {"policy": "none", "claimingCategories": [], "pinnedImportant": []}
+      }
+    },
+    "nullAccounts": {"accounts": null},
+    "notAnObject": [1, 2, 3],
+    "extraFields": {
+      "version": 2,
+      "accounts": {
+        "me@example.test": {"policy": "none", "claimingCategories": [], "pinnedImportant": [], "pinnedElsewhere": [], "future": true}
+      }
+    }
+  },
+  "canonical": [
+    {"input": "me@example.test", "output": "me@example.test"},
+    {"input": "  Me@Example.TEST \n", "output": "me@example.test"},
+    {"input": "Ada Lovelace <Ada@Example.test>", "output": "ada@example.test"},
+    {"input": "\"A <b>\" < c@d.test >", "output": "c@d.test"},
+    {"input": "J.Doe+x@Gmail.com", "output": "jdoe@gmail.com"},
+    {"input": "Jane.Doe+work@googlemail.com", "output": "janedoe@gmail.com"},
+    {"input": "First.Last+tag@example.test", "output": "first.last+tag@example.test"},
+    {"input": "no-at-sign", "output": "no-at-sign"},
+    {"input": "<unterminated@example.test", "output": "<unterminated@example.test"},
+    {"input": "", "output": ""},
+    {"input": "ÄNNE@Example.test", "output": "änne@example.test"},
+    {"input": " spaced@example.test ", "output": "spaced@example.test"},
+    {"input": "\u200bme@example.test\u200b", "output": "me@example.test"},
+    {"input": "Ada <\u200b Ada@Example.test\u200b>", "output": "ada@example.test"}
+  ],
+  "replyOrForward": [
+    {"subject": "Re: lunch", "output": true},
+    {"subject": "  FWD: notes", "output": true},
+    {"subject": "\u200bRe: lunch", "output": true},
+    {"subject": "\u200b\u00a0\u3000Fwd: notes", "output": true},
+    {"subject": "Fw: notes", "output": true},
+    {"subject": "AW: Termin", "output": true},
+    {"subject": "WG: Termin", "output": true},
+    {"subject": "SV: möte", "output": true},
+    {"subject": "VS: kokous", "output": true},
+    {"subject": "Regarding lunch", "output": false},
+    {"subject": "re lunch", "output": false},
+    {"subject": "", "output": false}
+  ],
+  "classify": [
+    {"from": "weekly@digest.example.test", "subject": "This week", "preview": "", "listUnsubscribe": true, "category": "newsletter"},
+    {"from": "no-reply@shop.example.test", "subject": "Your order", "preview": "", "listUnsubscribe": true, "category": "notification"},
+    {"from": "NoReply@bank.example.test", "subject": "Statement", "preview": "", "category": "notification"},
+    {"from": "notifications@github.com", "subject": "PR merged", "preview": "", "category": "notification"},
+    {"from": "alert@monitor.example.test", "subject": "Down", "preview": "", "category": "notification"},
+    {"from": "alerts@monitor.example.test", "subject": "Down", "preview": "", "category": "notification"},
+    {"from": "billing@shop.example.test", "subject": "Your Receipt", "preview": "", "listUnsubscribe": true, "category": "receipt"},
+    {"from": "billing@shop.example.test", "subject": "INVOICE 42", "preview": "", "category": "receipt"},
+    {"from": "shop@shop.example.test", "subject": "Thanks", "preview": "Your Order Confirmation is attached", "category": "receipt"},
+    {"from": "shop@shop.example.test", "subject": "Hello", "preview": "", "precedenceBulk": true, "category": "newsletter"},
+    {"from": "grace.hopper@example.test", "subject": "Hello", "preview": "", "category": "personal"},
+    {"from": "grace_hopper@example.test", "subject": "Hello", "preview": "", "category": "personal"},
+    {"from": "grace@example.test", "subject": "Hello", "preview": "", "category": "personal"},
+    {"from": "zoë@example.test", "subject": "Hello", "preview": "", "category": "personal"},
+    {"from": "Ζωή@example.test", "subject": "Hello", "preview": "", "category": "personal"},
+    {"from": "jo@example.test", "subject": "Hello", "preview": "", "category": "unknown"},
+    {"from": "john1985@example.test", "subject": "Hello", "preview": "", "category": "unknown"},
+    {"from": "support@help.example.test", "subject": "Ticket", "preview": "", "category": "unknown"},
+    {"from": "mysystemadmin@example.test", "subject": "Hello", "preview": "", "category": "unknown"},
+    {"from": "abcdefghijklmnopqrstuvwxyzabcdefg@example.test", "subject": "Hello", "preview": "", "category": "unknown"},
+    {"from": "abcdefghijklmnopqrstuvwxyzabcdef@example.test", "subject": "Hello", "preview": "", "category": "personal"},
+    {"from": "", "subject": "", "preview": "", "category": "unknown"},
+    {"from": "@@", "subject": "", "preview": "", "category": "unknown"},
+    {"from": "@grace@example.test", "subject": "", "preview": "", "category": "personal"},
+    {"from": "Grace Hopper <grace@example.test>", "subject": "", "preview": "", "category": "unknown"},
+    {"from": "person@example.test", "subject": "Hi", "preview": "", "autoSubmitted": true, "category": "notification"}
+  ],
+  "alert": [
+    {"name": "newsletter is silent under Important", "record": "main", "account": "me@example.test", "from": "weekly@digest.example.test", "subject": "This week", "listUnsubscribe": true, "alert": false},
+    {"name": "a person alerts under Important", "record": "main", "account": "me@example.test", "from": "grace.hopper@example.test", "subject": "Hello", "alert": true},
+    {"name": "a pinned sender alerts", "record": "main", "account": "me@example.test", "from": "News@List.example.test", "subject": "Issue 4", "listUnsubscribe": true, "alert": true},
+    {"name": "a Gmail pin matches its canonical form", "record": "main", "account": "me@example.test", "from": "j.doe+shop@gmail.com", "subject": "Hi", "listUnsubscribe": true, "alert": true},
+    {"name": "pinned elsewhere is silent", "record": "main", "account": "me@example.test", "from": "Ada <ada@example.test>", "subject": "Hello", "alert": false},
+    {"name": "pinned elsewhere beats the reply rule", "record": "main", "account": "me@example.test", "from": "ada@example.test", "subject": "Re: Hello", "alert": false},
+    {"name": "a reply alerts though its category is claimed", "record": "main", "account": "me@example.test", "from": "weekly@digest.example.test", "subject": "Re: This week", "listUnsubscribe": true, "alert": true},
+    {"name": "a receipt is silent when claimed", "record": "main", "account": "me@example.test", "from": "shop@shop.example.test", "subject": "Your receipt", "alert": false},
+    {"name": "a no-reply sender is silent when notifications are claimed", "record": "main", "account": "me@example.test", "from": "no-reply@service.example.test", "subject": "Update", "alert": false},
+    {"name": "unknown mail alerts though a split claims unknown", "record": "main", "account": "me@example.test", "from": "john1985@example.test", "subject": "Hello", "alert": true},
+    {"name": "None is silent", "record": "main", "account": "quiet@example.test", "from": "grace.hopper@example.test", "subject": "Hello", "alert": false},
+    {"name": "All alerts", "record": "main", "account": "loud@example.test", "from": "weekly@digest.example.test", "subject": "This week", "listUnsubscribe": true, "alert": true},
+    {"name": "categories are per account", "record": "main", "account": "home@example.test", "from": "weekly@digest.example.test", "subject": "This week", "listUnsubscribe": true, "alert": true},
+    {"name": "account addresses compare canonically", "record": "main", "account": "Jane.Doe+work@googlemail.com", "from": "grace.hopper@example.test", "subject": "Hello", "alert": false},
+    {"name": "account address case does not matter", "record": "main", "account": "QUIET@example.test", "from": "grace.hopper@example.test", "subject": "Hello", "alert": false},
+    {"name": "an account the record doesn't name alerts", "record": "main", "account": "other@example.test", "from": "weekly@digest.example.test", "subject": "This week", "listUnsubscribe": true, "alert": true},
+    {"name": "a push without an account alerts", "record": "main", "account": "", "from": "", "subject": "New mail is available.", "alert": true},
+    {"name": "no record alerts", "record": null, "account": "quiet@example.test", "from": "weekly@digest.example.test", "subject": "This week", "listUnsubscribe": true, "alert": true},
+    {"name": "an unknown policy is no record", "record": "unknownPolicy", "account": "me@example.test", "from": "weekly@digest.example.test", "subject": "This week", "listUnsubscribe": true, "alert": true},
+    {"name": "a missing field is no record", "record": "missingField", "account": "me@example.test", "from": "grace.hopper@example.test", "subject": "Hello", "alert": true},
+    {"name": "null accounts is no record", "record": "nullAccounts", "account": "me@example.test", "from": "grace.hopper@example.test", "subject": "Hello", "alert": true},
+    {"name": "a non-object payload is no record", "record": "notAnObject", "account": "me@example.test", "from": "grace.hopper@example.test", "subject": "Hello", "alert": true},
+    {"name": "unknown fields are ignored", "record": "extraFields", "account": "me@example.test", "from": "grace.hopper@example.test", "subject": "Hello", "alert": false}
+  ]
+}

@@ -1,0 +1,482 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The account registry calls (core-account-registry design §2.4, CR-5): Accounts (with loaded), AddAccount, UpdateAccount and DeleteAccount. These pin the entry points, roles, bounds, the test-only security override and the order of AddAccount's check; adding, signing in again and deleting against fake servers and a fake vault (secrets never reaching logs, events, errors or the store; a resumed deletion; the switcher's release with an unreadable SecretProbe) run in core/ffi's accounts_calls_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "accounts-fresh-writer",
+      "doc": "A writer's registry is its store's: open and empty on a fresh core, loaded true.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Accounts"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AccountsResult",
+          "loaded": true,
+          "accounts": []
+        }
+      }
+    },
+    {
+      "id": "accounts-fresh-writer-submit",
+      "doc": "Accounts is call or submit.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Accounts"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AccountsResult",
+          "loaded": true,
+          "accounts": []
+        }
+      }
+    },
+    {
+      "id": "accounts-reader-before-the-store",
+      "doc": "A reader whose writer hasn't made the file yet answers loaded false, with no accounts, rather than an error: a host must not read it as no accounts.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Accounts"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AccountsResult",
+          "loaded": false,
+          "accounts": []
+        }
+      }
+    },
+    {
+      "id": "add-account-call-unsupported",
+      "doc": "AddAccount checks the servers and waits on the host's vault: pp_core_call answers it unsupported_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              }
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-imap-password"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "add-account-reader-forbidden",
+      "doc": "The registry is the writer's: a reader refuses AddAccount.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              }
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-imap-password"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "add-account-security-needs-test-anchors",
+      "doc": "A server's security overrides the core's transport rule only with Config.allowTestAnchors (the DEBUG mail fixture's TLS on loopback ports); otherwise it is forbidden.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1,
+                  "security": "ssl"
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              }
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-imap-password"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "add-account-google-mail-sign-in-refused",
+      "doc": "There is no Google mail sign-in (Gmail mail uses an app password, #50): a googleOAuth credential is no accountCredentials variant.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              }
+            },
+            "credentials": {
+              "kind": "googleOAuth",
+              "refreshToken": "synthetic"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "add-account-email-bound",
+      "doc": "The profile's email is at most 320 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              }
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-imap-password"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "add-account-scope-bound",
+      "doc": "The profile's scope is at most 256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              },
+              "scope": "ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt"
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-imap-password"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "add-account-check-fails-stores-nothing",
+      "doc": "The IMAP check comes first: a server that refuses the connection fails the add as provider_failure before any secret or row is written, and nothing is announced.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AddAccount",
+            "profile": {
+              "email": "pat@example.com",
+              "username": "pat@example.com",
+              "servers": {
+                "imap": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                },
+                "smtp": {
+                  "host": "127.0.0.1",
+                  "port": 1
+                }
+              }
+            },
+            "credentials": {
+              "kind": "password",
+              "imapPassword": "synthetic-imap-password"
+            },
+            "timeoutSeconds": 5
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "provider_failure"
+      }
+    },
+    {
+      "id": "update-account-call-unsupported",
+      "doc": "UpdateAccount may check servers and waits on the vault: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UpdateAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef",
+            "displayName": "Pat"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "update-account-reader-forbidden",
+      "doc": "A reader refuses UpdateAccount.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "UpdateAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef",
+            "displayName": "Pat"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "update-account-unknown",
+      "doc": "An account the registry doesn't have is unknown_account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "UpdateAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef",
+            "displayName": "Pat"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unknown_account"
+      }
+    },
+    {
+      "id": "update-account-id-bound",
+      "doc": "accountID is at most 256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "UpdateAccount",
+            "accountID": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "delete-account-call-unsupported",
+      "doc": "DeleteAccount waits on the host's vault: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DeleteAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "delete-account-reader-forbidden",
+      "doc": "A reader refuses DeleteAccount.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DeleteAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "delete-account-unknown",
+      "doc": "An account the registry doesn't have, with no deletion under way, is unknown_account.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DeleteAccount",
+            "accountID": "acc2_0123456789abcdef0123456789abcdef"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unknown_account"
+      }
+    }
+  ]
+}

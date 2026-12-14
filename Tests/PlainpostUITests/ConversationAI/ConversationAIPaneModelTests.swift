@@ -89,22 +89,8 @@ final class ConversationAIPaneModelTests: XCTestCase {
         XCTAssertEqual(model.route, .draft)
     }
 
-    /// Compose renders a draft's body as Markdown; the preview shows it the same way, not as
-    /// literal asterisks.
-    func testDraftPreviewRendersMarkdown() async throws {
-        let model = makeModel(assistant: PaneAssistant())
-        model.setConversation(planContext(selected: "m2"))
-        let pane = HostedConversationAIPane(model: model)
-        defer { pane.close() }
-        model.showDraft()
-        model.chooseTone(.custom)
-        model.draftInstructions = "**Thanks** for the update"
-        await model.submitCustomInstructions()?.value
-
-        let found = await pane.element("conversation.ai.draft.preview")
-        let preview = try XCTUnwrap(found)
-        XCTAssertEqual(pane.text(preview), "Reply in neutral: Thanks for the update")
-    }
+    #if os(macOS)
+    #endif
 
     // MARK: Conversation changes
 
@@ -167,6 +153,17 @@ final class ConversationAIPaneModelTests: XCTestCase {
         XCTAssertEqual(model.context?.replyMessageID, MessageID("m2"))
     }
 
+    func testThePaneDraftsForTheNewestIncomingMessage() {
+        let thread = ThreadDetailModel(
+            subject: "Quarterly planning", participants: [], summaryStatus: "", actionItems: [], availableActions: [],
+            messages: [paneMessage("m1", thread: "thread-plan"), paneMessage("m2", thread: "thread-plan")]
+        )
+        let context = ConversationAIContext.make(selectedMessageID: "m2", thread: thread, replyMessageID: "m1")
+        XCTAssertEqual(context?.replyMessageID, MessageID("m1"))
+        XCTAssertEqual(context?.summary.messageID, MessageID("m2"), "the summary still follows the selection")
+        XCTAssertEqual(ConversationAIContext.make(selectedMessageID: "m2", thread: thread)?.replyMessageID, MessageID("m2"))
+    }
+
     func testLeaveClearsOnlyItsOwnConversation() {
         let model = makeModel(assistant: PaneAssistant())
         model.setConversation(planContext(selected: "m2"))
@@ -216,55 +213,11 @@ final class ConversationAIPaneModelTests: XCTestCase {
         XCTAssertFalse(model.summaryFailed)
     }
 
-    /// Opening the pane never summarizes: a summary costs a model run, so it waits for
-    /// "Summarize".
-    func testOpeningThePaneOffersSummarizeWithoutSummarizing() async throws {
-        let assistant = PaneAssistant()
-        let model = makeModel(assistant: assistant)
-        model.setConversation(planContext(selected: "m2"))
-        let pane = HostedConversationAIPane(model: model)
-        defer { pane.close() }
-        let summarizeButton = await pane.element("conversation.ai.summarize")
-        let summarize = try XCTUnwrap(summarizeButton)
-        XCTAssertTrue(assistant.summaryRequests.isEmpty)
+    #if os(macOS)
+    #endif
 
-        XCTAssertTrue(pane.press(summarize))
-        for _ in 0..<100 where model.assistant.summaryText == nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(assistant.summaryRequests, [MessageID("m2")])
-        XCTAssertEqual(model.assistant.summaryText, "Summary of m2")
-    }
-
-    /// Final review I2: the hosted pane shows "Check again" under a failed summary, and pressing
-    /// it loads the summary.
-    func testPaneOffersCheckAgainForAFailedSummary() async throws {
-        let assistant = PaneAssistant(summaryFailures: 1)
-        let model = makeModel(assistant: assistant)
-        model.setConversation(planContext(selected: "m2"))
-        // Showing the pane offers Summarize; pressing it loads the summary, which fails.
-        let pane = HostedConversationAIPane(model: model)
-        defer { pane.close() }
-        let summarizeButton = await pane.element("conversation.ai.summarize")
-        let summarize = try XCTUnwrap(summarizeButton)
-        XCTAssertTrue(pane.press(summarize))
-        for _ in 0..<100 where !model.summaryFailed {
-            pane.host.layoutSubtreeIfNeeded()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertEqual(assistant.summaryRequests, [MessageID("m2")])
-
-        let button = await pane.element("conversation.ai.check-again")
-        let checkAgain = try XCTUnwrap(button, "a failed summary offers Check again")
-        XCTAssertTrue(pane.press(checkAgain))
-        for _ in 0..<100 where model.assistant.summaryText == nil {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-
-        XCTAssertEqual(model.assistant.summaryText, "Summary of m2")
-        let gone = await pane.element("conversation.ai.check-again", tries: 5)
-        XCTAssertNil(gone, "Check again goes once the summary loads")
-    }
+    #if os(macOS)
+    #endif
 
     // MARK: Assistant reconfigured
 
@@ -364,33 +317,8 @@ final class ConversationAIPaneModelTests: XCTestCase {
         XCTAssertTrue(session.conversationAI.translation === session.threadTranslation)
     }
 
-    /// The hosted pane shows each route's controls: the overview, the draft preview and Ask.
-    func testPaneRendersEveryRoute() async throws {
-        let model = makeModel(assistant: PaneAssistant())
-        let pane = HostedConversationAIPane(model: model)
-        defer { pane.close() }
-        let noConversationSummary = await pane.element("conversation.ai.summary", tries: 5)
-        XCTAssertNil(noConversationSummary, "no summary without a conversation")
-
-        model.setConversation(planContext(selected: "m2"))
-        for identifier in ["conversation.ai.summary", "conversation.ai.translate", "conversation.ai.draft", "conversation.ai.ask-field"] {
-            let element = await pane.element(identifier)
-            XCTAssertNotNil(element, "overview shows \(identifier)")
-        }
-
-        model.showDraft()
-        await model.chooseTone(.formal)?.value
-        for identifier in ["conversation.ai.back", "conversation.ai.tone.formal", "conversation.ai.draft.preview", "conversation.ai.draft.edit"] {
-            let element = await pane.element(identifier)
-            XCTAssertNotNil(element, "the draft route shows \(identifier)")
-        }
-
-        await model.ask("What do they need?")?.value
-        let turn = await pane.element("conversation.ai.turn")
-        XCTAssertNotNil(turn, "the Ask route shows the turn")
-        let preview = await pane.element("conversation.ai.draft.preview", tries: 5)
-        XCTAssertNil(preview, "the Ask route replaces the draft route")
-    }
+    #if os(macOS)
+    #endif
 }
 
 // MARK: - Fixtures

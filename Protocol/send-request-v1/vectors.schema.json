@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/send-request-v1/vectors.schema.json",
+  "title": "send-request-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/send_request.py, expects captured from Swift).",
+  "$defs": {
+    "attachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "filename", "mimeType", "data"],
+      "properties": {
+        "id": { "type": "string" },
+        "filename": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "data": { "$comment": "Standard base64.", "type": "string", "pattern": "^[A-Za-z0-9+/]*={0,2}$" }
+      }
+    },
+    "draft": {
+      "$comment": "Swift's Draft encoding (Sources/PlainpostCore/Drafts.swift).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "accountID", "from", "to", "cc", "bcc", "subject", "bodyPlain", "createdBy", "aiGenerated", "attachments"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "accountID": { "type": "string", "minLength": 1 },
+        "from": { "type": "string" },
+        "to": { "type": "array", "items": { "type": "string" } },
+        "cc": { "type": "array", "items": { "type": "string" } },
+        "bcc": { "type": "array", "items": { "type": "string" } },
+        "subject": { "type": "string" },
+        "bodyPlain": { "type": "string" },
+        "bodyMarkdown": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "aiGenerated": { "type": "boolean" },
+        "sourceThreadID": { "type": "string" },
+        "inReplyTo": { "type": "string" },
+        "references": { "type": "array", "items": { "type": "string" } },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/attachment" } },
+        "recipientNames": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["draft", "actor"],
+      "properties": {
+        "draft": { "$ref": "#/$defs/draft" },
+        "actor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "kind", "requestSend"],
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "kind": { "enum": ["user", "cli", "mcpAgent", "system"] },
+            "requestSend": { "type": "boolean" }
+          }
+        },
+        "reason": { "type": "string" }
+      }
+    },
+    "expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["refused"],
+          "properties": { "refused": { "const": "permission_denied" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "draftID", "requestedBy", "status", "requestedDraftHash", "riskScore", "riskFlags", "expiresAfterSeconds", "payloadKeys"],
+          "properties": {
+            "id": { "type": "string" },
+            "draftID": { "type": "string" },
+            "requestedBy": { "type": "string" },
+            "status": { "const": "pending" },
+            "requestedDraftHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "riskScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "riskFlags": {
+              "type": "array",
+              "items": { "enum": ["agent_requested_send", "ai_generated_body", "bcc_present", "empty_subject", "many_recipients", "attachment_present", "suspicious_link"] }
+            },
+            "reason": { "type": "string" },
+            "expiresAfterSeconds": { "type": "integer" },
+            "payloadKeys": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      ]
+    }
+  }
+}

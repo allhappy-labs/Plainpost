@@ -1,0 +1,332 @@
+{
+  "kind": "hosted-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The gate on the warning address (/v1/hosted/email*) and the billing portal (#100): a strong session always; within SignInChangeWindow (600 s) when the request's handshake declares hosted_step_up.v1 or the global switch (hosted.AccountSettingsNeedRecentSignIn, everyClient) is on. A request with no readable declaration keeps the strong-session-of-any-age rule, so an app from before the declaration never meets a refusal it can't answer. Central-only: Go TestVectorHostedAccountSettingsGate (hosted.DeclaresStepUp and the gate both Service checks and the held-session recheck use); the apps' side is client-headers.json.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "gate-old-app-strong-any-age",
+      "doc": "An app that sends no handshake (before #100) keeps the strong-session-of-any-age rule.",
+      "input": {
+        "headers": {},
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-old-app-standard",
+      "doc": "An app that sends no handshake still needs a strong session.",
+      "input": {
+        "headers": {},
+        "session": "standard",
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-old-app-every-client",
+      "doc": "The global switch applies the recency rule to an app that declares nothing.",
+      "input": {
+        "headers": {},
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": true
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-old-app-every-client-recent",
+      "doc": "Under the global switch a recent strong sign-in passes.",
+      "input": {
+        "headers": {},
+        "session": "strong",
+        "strongSignInAgeSeconds": 60,
+        "everyClient": true
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-step-up-stale",
+      "doc": "An app that declares step-up needs a recent strong sign-in: an old one is refused, and the app steps up.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-step-up-mac-stale",
+      "doc": "The Mac's declaration reads the same.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "macos/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-step-up-at-window",
+      "doc": "A strong sign-in exactly SignInChangeWindow (600 s) old still passes.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 600,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-step-up-past-window",
+      "doc": "One second past the window is refused.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 601,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-step-up-fresh",
+      "doc": "A strong sign-in just now passes.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 0,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-step-up-standard",
+      "doc": "A standard session is refused whatever the client.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "standard",
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-step-up-every-client",
+      "doc": "The global switch changes nothing for a client that steps up.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": true
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-step-up-among-features",
+      "doc": "Step-up named among other features counts.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1 mutation_recorded.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-later-level-and-params",
+      "doc": "A later protocol level and extra client words still read; the level is the Node's, not Central's.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "macos/3.0.0 protocol=2 build=812",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": true,
+        "answer": "recent_sign_in_required"
+      }
+    },
+    {
+      "id": "gate-client-without-features",
+      "doc": "A client header without features declares no step-up: the old rule.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-other-features-only",
+      "doc": "Features without step-up declare none.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "mutation_recorded.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-later-step-up-version",
+      "doc": "A later step-up version is a different feature.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v2"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-features-without-client",
+      "doc": "Features without a client header declare nothing.",
+      "input": {
+        "headers": {
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-malformed-client",
+      "doc": "A client value Central can't read declares nothing: Central never refused on these headers, and the old rule is what such a client met before.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios",
+          "Plainpost-Features": "hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-unsorted-features",
+      "doc": "Features out of order are malformed and declare nothing.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "mutation_recorded.v1 hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    },
+    {
+      "id": "gate-duplicate-features",
+      "doc": "A feature named twice is malformed.",
+      "input": {
+        "headers": {
+          "Plainpost-Client": "ios/1.5.0 protocol=1",
+          "Plainpost-Features": "hosted_step_up.v1 hosted_step_up.v1"
+        },
+        "session": "strong",
+        "strongSignInAgeSeconds": 2592000,
+        "everyClient": false
+      },
+      "expect": {
+        "stepsUp": false,
+        "answer": "allowed"
+      }
+    }
+  ]
+}

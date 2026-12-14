@@ -21,14 +21,48 @@ public struct MailAttachment: Equatable, Codable, Sendable {
     public let disposition: String
     public let byteCount: Int
     public let contentDigest: String?
+    /// The file isn't on this device yet (issue #60): a Direct account's part over 1 MiB downloads when it is
+    /// opened. `byteCount` is then the size the server declares, and `contentDigest` is empty.
+    public let awaitsDownload: Bool
 
-    public init(id: String, filename: String, mimeType: String, disposition: String, byteCount: Int, contentDigest: String?) {
+    public init(
+        id: String, filename: String, mimeType: String, disposition: String, byteCount: Int, contentDigest: String?,
+        awaitsDownload: Bool = false
+    ) {
         self.id = id
         self.filename = filename
         self.mimeType = mimeType
         self.disposition = disposition
         self.byteCount = byteCount
         self.contentDigest = contentDigest
+        self.awaitsDownload = awaitsDownload
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, filename, mimeType, disposition, byteCount, contentDigest, awaitsDownload
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        filename = try container.decode(String.self, forKey: .filename)
+        mimeType = try container.decode(String.self, forKey: .mimeType)
+        disposition = try container.decode(String.self, forKey: .disposition)
+        byteCount = try container.decode(Int.self, forKey: .byteCount)
+        contentDigest = try container.decodeIfPresent(String.self, forKey: .contentDigest)
+        awaitsDownload = try container.decodeIfPresent(Bool.self, forKey: .awaitsDownload) ?? false
+    }
+
+    /// Writes `awaitsDownload` only when it is true, so a file on the device encodes as it did before #60.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(filename, forKey: .filename)
+        try container.encode(mimeType, forKey: .mimeType)
+        try container.encode(disposition, forKey: .disposition)
+        try container.encode(byteCount, forKey: .byteCount)
+        try container.encodeIfPresent(contentDigest, forKey: .contentDigest)
+        if awaitsDownload { try container.encode(true, forKey: .awaitsDownload) }
     }
 }
 

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/body-text-v1/vectors.schema.json",
+  "title": "body-text-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own input/expect shape (per-file $defs). Strings are compared exactly, code point for code point.",
+  "$defs": {
+    "preview-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string" },
+        "limit": { "$comment": "Grapheme clusters; absent means the default, 500.", "type": "integer", "minimum": 0, "maximum": 100000 }
+      }
+    },
+    "preview-v1.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preview"],
+      "properties": { "preview": { "type": "string" } }
+    },
+    "html-text-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["html"],
+      "properties": { "html": { "type": "string" } }
+    },
+    "html-text-v1.expect": { "$ref": "#/$defs/text" },
+    "plain-text-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": { "text": { "type": "string" } }
+    },
+    "plain-text-v1.expect": { "$ref": "#/$defs/text" },
+    "searchable-v1.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bodyText"],
+      "properties": {
+        "bodyText": { "type": "string" },
+        "bodyHTML": { "$comment": "Absent or null: the message has no HTML part.", "type": ["string", "null"] }
+      }
+    },
+    "searchable-v1.expect": { "$ref": "#/$defs/text" },
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": { "text": { "type": "string" } }
+    }
+  }
+}

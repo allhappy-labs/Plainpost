@@ -1,4 +1,4 @@
-import { PlainpostAPIError } from '../api/client';
+import { PlainpostAPIError, parsePairingCode } from '../api/client';
 import type { LocalAPIErrorCode } from '../api/contracts';
 import type { PopupState } from '../state/popup-controller';
 import { PopupController } from '../state/popup-controller';
@@ -87,7 +87,7 @@ export class RuntimePopupLifecycleClient implements PopupRecoveryStore {
     if (!isRecord(error) || typeof error.code !== 'string' || typeof error.message !== 'string') {
       throw new PlainpostAPIError('UNAVAILABLE', 'Plainpost is unavailable.');
     }
-    throw new PlainpostAPIError(error.code as LocalAPIErrorCode, error.message);
+    throw new PlainpostAPIError(error.code as LocalAPIErrorCode, error.message, parsePairingCode(error.pairing));
   }
 }
 

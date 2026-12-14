@@ -1,0 +1,378 @@
+{
+  "kind": "body-text-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The text a person reads in an HTML body: EmailBodyRenderer.render(.html(html)).safeText (Sources/PlainpostCore/EmailBodyRenderer.swift), which search indexes for HTML-only mail. Comments and merge-tag lines go, unsafe markup (script, iframe, object, embed, meta refresh, base, link, on* handlers, javascript: URLs) goes, style elements and images go, block ends become line breaks, remaining tags go, the minimal entity set decodes and whitespace normalises per line. Captured from Swift; the Go port is bodytext.HTMLText. Readers: Tests/PlainpostCoreTests/BodyTextVectorTests.swift (Swift), Services/PlainpostGo/core/mail/bodytext/vector_test.go (Go, package bodytext).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "paragraphs-and-breaks",
+      "doc": "</p> is a blank line, <br> variants a line break.",
+      "input": {
+        "html": "<p>Hello</p><p>World<br>again<br/>and<BR />more</p>"
+      },
+      "expect": {
+        "text": "Hello\n\nWorld\nagain\nand\nmore"
+      }
+    },
+    {
+      "id": "block-ends",
+      "doc": "</div>, </li> and </tr> end a line.",
+      "input": {
+        "html": "<div>a</div><div>b</div><ul><li>one</li><li>two</li></ul><table><tr><td>x</td><td>y</td></tr><tr><td>z</td></tr></table>"
+      },
+      "expect": {
+        "text": "a\nb\none\ntwo\nxy\nz"
+      }
+    },
+    {
+      "id": "closing-tags-with-whitespace",
+      "doc": "Closing tags may hold whitespace before >.",
+      "input": {
+        "html": "a</p >b</DIV\n>c</li\t>d</tr\u00a0>e"
+      },
+      "expect": {
+        "text": "a\n\nb\nc\nd\ne"
+      }
+    },
+    {
+      "id": "uppercase-tags",
+      "doc": "Tags match case-insensitively.",
+      "input": {
+        "html": "<P>One</P><DIV>Two</DIV><BR>Three"
+      },
+      "expect": {
+        "text": "One\n\nTwo\n\nThree"
+      }
+    },
+    {
+      "id": "minimal-entities",
+      "doc": "Only &nbsp; &amp; &lt; &gt; &quot; &#39; decode; others stay.",
+      "input": {
+        "html": "&nbsp;&amp;&lt;&gt;&quot;&#39; &copy; &#169; &#x27; &apos; &euro;"
+      },
+      "expect": {
+        "text": "&<>\"' &copy; &#169; &#x27; &apos; &euro;"
+      }
+    },
+    {
+      "id": "entities-decode-in-order",
+      "doc": "Entities decode one after another, so &amp;lt; becomes <.",
+      "input": {
+        "html": "&amp;lt; &amp;amp; &amp;nbsp;x"
+      },
+      "expect": {
+        "text": "< &amp; &nbsp;x"
+      }
+    },
+    {
+      "id": "entity-before-combining-mark",
+      "doc": "An entity followed by a combining mark stays undecoded.",
+      "input": {
+        "html": "a&amp;\u0301b &lt;c"
+      },
+      "expect": {
+        "text": "a&amp;\u0301b <c"
+      }
+    },
+    {
+      "id": "escaped-markup-is-text",
+      "doc": "Escaped markup decodes after tags go, so it shows.",
+      "input": {
+        "html": "&lt;script&gt;alert(1)&lt;/script&gt;"
+      },
+      "expect": {
+        "text": "<script>alert(1)</script>"
+      }
+    },
+    {
+      "id": "comments",
+      "doc": "Comments go; an unterminated one stays, and without a > it is not stripped as a tag.",
+      "input": {
+        "html": "Hello<!-- hidden -->World <!-- unterminated"
+      },
+      "expect": {
+        "text": "HelloWorld <!-- unterminated"
+      }
+    },
+    {
+      "id": "outlook-comment-wrapped-style",
+      "doc": "A stylesheet wrapped in a comment goes with its style element.",
+      "input": {
+        "html": "<style type=\"text/css\">\n<!--\n.a { color: red; }\n-->\n</style><p>Hi <!-- note --> there</p>"
+      },
+      "expect": {
+        "text": "Hi there"
+      }
+    },
+    {
+      "id": "comment-wrapped-style-close-with-space",
+      "doc": "Only the comment markers go, so a style closed by </style > shows its CSS.",
+      "input": {
+        "html": "<style><!-- .a{} --></style >Hi"
+      },
+      "expect": {
+        "text": ".a{} Hi"
+      }
+    },
+    {
+      "id": "comment-hiding-style-end",
+      "doc": "A comment that hides the style's end is a comment like any other.",
+      "input": {
+        "html": "<style><!-- a </style> Visible --> after"
+      },
+      "expect": {
+        "text": "after"
+      }
+    },
+    {
+      "id": "merge-tag-lines",
+      "doc": "A line holding a merge tag goes whole.",
+      "input": {
+        "html": "Hi *|FNAME|*,\nWelcome\nUnsubscribe: *|UNSUB|* now\nBye"
+      },
+      "expect": {
+        "text": "Welcome\n\nBye"
+      }
+    },
+    {
+      "id": "merge-tag-across-lines",
+      "doc": "A merge tag spanning lines takes both lines.",
+      "input": {
+        "html": "A *|FIRST\nNAME|* B\nC"
+      },
+      "expect": {
+        "text": "C"
+      }
+    },
+    {
+      "id": "merge-tag-other-line-ends",
+      "doc": "CR and NEL end a merge tag's line too.",
+      "input": {
+        "html": "Hi\r*|X|*\rBye\u0085*|Y|* there\u0085End"
+      },
+      "expect": {
+        "text": "Hi\r\rBye\u0085\u0085End"
+      }
+    },
+    {
+      "id": "not-merge-tags",
+      "doc": "*||* and an unclosed *| are not merge tags.",
+      "input": {
+        "html": "a *||* b *|c"
+      },
+      "expect": {
+        "text": "a *||* b *|c"
+      }
+    },
+    {
+      "id": "script-removed",
+      "doc": "Script elements go with their content.",
+      "input": {
+        "html": "<p>Hi</p><script type=\"x\">alert('<p>x</p>')</script><SCRIPT>b</SCRIPT>tail"
+      },
+      "expect": {
+        "text": "Hi\n\ntail"
+      }
+    },
+    {
+      "id": "script-unclosed",
+      "doc": "An unclosed script is not removed; its tag is stripped.",
+      "input": {
+        "html": "<script>alert(1)<p>Hi</p>"
+      },
+      "expect": {
+        "text": "alert(1)Hi"
+      }
+    },
+    {
+      "id": "script-word-boundary",
+      "doc": "<scripts> or a letter after <script is not a script tag.",
+      "input": {
+        "html": "<scripts>keep</scripts> <scriptä>secret</script>"
+      },
+      "expect": {
+        "text": "keep secret"
+      }
+    },
+    {
+      "id": "frames-objects-embeds",
+      "doc": "iframe and object elements go with their content; embed tags go.",
+      "input": {
+        "html": "<iframe src=x>frame text</iframe>A<object data=y><param>obj</object>B<embed src=z>C"
+      },
+      "expect": {
+        "text": "ABC"
+      }
+    },
+    {
+      "id": "meta-refresh",
+      "doc": "A meta refresh tag goes up to its first >.",
+      "input": {
+        "html": "<meta http-equiv=\"refresh\" content=\"0;url=a>b\">Hi <meta HTTP-EQUIV = refresh>x"
+      },
+      "expect": {
+        "text": "b\">Hi x"
+      }
+    },
+    {
+      "id": "base-and-link",
+      "doc": "Base and link tags go.",
+      "input": {
+        "html": "<base href=\"https://x\"><LINK rel=stylesheet href=\"a>b\">Hi"
+      },
+      "expect": {
+        "text": "b\">Hi"
+      }
+    },
+    {
+      "id": "quoted-handlers",
+      "doc": "Quoted event handlers go, even with > inside.",
+      "input": {
+        "html": "<p onclick=\"if(a>b)\">Text</p><a\tONMOUSEOVER = 'x>y'>Link</a>"
+      },
+      "expect": {
+        "text": "Text\n\nLink"
+      }
+    },
+    {
+      "id": "unquoted-handlers",
+      "doc": "Unquoted event handlers go.",
+      "input": {
+        "html": "<img src=x onerror=alert(1)><a onclick=go()>Go</a>"
+      },
+      "expect": {
+        "text": "Go"
+      }
+    },
+    {
+      "id": "handler-pattern-in-text",
+      "doc": "The handler pattern also matches ordinary text like \"online = yes\".",
+      "input": {
+        "html": "Status: online = yes, really"
+      },
+      "expect": {
+        "text": "Status: really"
+      }
+    },
+    {
+      "id": "javascript-urls",
+      "doc": "javascript: hrefs and srcs become #, so a > inside them no longer shows.",
+      "input": {
+        "html": "<a href='javascript:a>b'>Go</a> <a HREF = \" javascript:x\">Two</a>"
+      },
+      "expect": {
+        "text": "Go Two"
+      }
+    },
+    {
+      "id": "styles-and-images",
+      "doc": "Style elements and images go.",
+      "input": {
+        "html": "<img src=\"https://x/a.png\" alt=\"A\">Hi<STYLE media=all>p{}</STYLE> there"
+      },
+      "expect": {
+        "text": "Hi there"
+      }
+    },
+    {
+      "id": "style-full-case-folding",
+      "doc": "Tag names fold case fully (ICU): a st-ligature spells style.",
+      "input": {
+        "html": "<ﬅyle>x</style>Hi"
+      },
+      "expect": {
+        "text": "Hi"
+      }
+    },
+    {
+      "id": "whitespace-and-blank-lines",
+      "doc": "Spaces and tabs collapse per line; blank lines collapse to one; edges trim.",
+      "input": {
+        "html": "  a \t b  \n\n\n\n c \r\n\r\n d\n \n"
+      },
+      "expect": {
+        "text": "a b\n\nc\n\nd"
+      }
+    },
+    {
+      "id": "nbsp-kept-entity-collapsed",
+      "doc": "A literal NBSP stays; &nbsp; becomes a space that collapses.",
+      "input": {
+        "html": "a&nbsp;&nbsp;b\u00a0c"
+      },
+      "expect": {
+        "text": "a b\u00a0c"
+      }
+    },
+    {
+      "id": "lone-cr-kept",
+      "doc": "A lone CR is not a line break.",
+      "input": {
+        "html": "a\rb"
+      },
+      "expect": {
+        "text": "a\rb"
+      }
+    },
+    {
+      "id": "space-with-combining-mark",
+      "doc": "A space carrying a combining mark is not a space.",
+      "input": {
+        "html": "a  \u0301b"
+      },
+      "expect": {
+        "text": "a  \u0301b"
+      }
+    },
+    {
+      "id": "unclosed-tag-at-end",
+      "doc": "A tag without > stays.",
+      "input": {
+        "html": "Hi <b"
+      },
+      "expect": {
+        "text": "Hi <b"
+      }
+    },
+    {
+      "id": "tag-across-lines",
+      "doc": "A tag may span lines.",
+      "input": {
+        "html": "<a\nhref=x>Link</a>"
+      },
+      "expect": {
+        "text": "Link"
+      }
+    },
+    {
+      "id": "empty-html",
+      "doc": "Empty HTML gives empty text.",
+      "input": {
+        "html": ""
+      },
+      "expect": {
+        "text": ""
+      }
+    },
+    {
+      "id": "entity-before-emoji-modifier",
+      "doc": "An emoji skin-tone modifier also joins the entity's last character, so the entity stays.",
+      "input": {
+        "html": "&amp;\ud83c\udffb &amp;\u200dx"
+      },
+      "expect": {
+        "text": "&amp;\ud83c\udffb &\u200dx"
+      }
+    },
+    {
+      "id": "gmail-subject-only",
+      "doc": "Gmail's body for a message with only a subject has no text.",
+      "input": {
+        "html": "<div dir=\"ltr\"><br></div>"
+      },
+      "expect": {
+        "text": ""
+      }
+    }
+  ]
+}

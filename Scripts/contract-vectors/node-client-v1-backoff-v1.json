@@ -1,0 +1,888 @@
+{
+  "family": "node-client-v1",
+  "file": "backoff-v1.json",
+  "description": "Back-off schedules of the Node client, captured from Swift (P6-v1). Kinds: directDeferral {attempt} -> {seconds} (MailIntentRouter.directDeferralBackoff); mirrorBackoff {failures, random} -> {delayMs} (NodeMailMirrorBackoff, random is the jitter draw, clamped to [0.5, 1]); constants -> the deferral limits and the mirror loop's timing; scenario (router-v1's vocabulary: setup.accounts, setup.zeroBackoff, steps seedMessage, perform, dispatchPending, directUnreachable, flip, advance; observations result, requests, direct, intents with deferrals, deferralReason and nextAttemptAt in seconds from the scenario's start); mirrorLoop {setup.random; steps pass {outcome: fail (no session: the Node is unreachable) | ok}} -> per pass {outcome, reportsUnreachable, statusChanged, waitMs} (NodeMailMirrorLoop: one pass, then the wait it asks for; statusChanged: the loop posted its rows' status signal during the pass, a .mailbox store change, observed, not derived). The loop runs with changeWaitMilliseconds 0 (no long-poll: the scripted Node offers none), so an ok pass waits the 60 s tick (mirrorTickMs), the fallback when a Node can't long-poll, not the 25 s long-poll (mirrorChangeWaitMs). Readers: NodeClientVectorCaptureTests (Swift, macOS), core/nodeclient/router and core/nodeclient/mirror TestVectorBackoff (Go, P6-r1, P6-m). No case is pending.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "direct-deferral-attempt-0",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 0): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 0
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-1",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 1): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 1
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-2",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 2): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 2
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-3",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 3): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 3
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-4",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 4): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 4
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-5",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 5): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 5
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-6",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 6): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 6
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-7",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 7): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 7
+      }
+    },
+    {
+      "id": "direct-deferral-attempt-10",
+      "doc": "MailIntentRouter.directDeferralBackoff(attempt: 10): min(30 * 2^(n-1), 300) s, attempt 0 counts as 1.",
+      "input": {
+        "kind": "directDeferral",
+        "attempt": 10
+      }
+    },
+    {
+      "id": "mirror-backoff-0-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 0) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 0,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-1-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 1) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 1,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-2-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 2) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 2,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-3-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 3) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 3,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-4-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 4) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 4,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-5-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 5) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 5,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-6-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 6) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 6,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-7-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 7) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 7,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-8-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 8) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 8,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-9-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 9) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 9,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-31-failures-random-1",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 31) with the draw 1: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 31,
+        "random": 1
+      }
+    },
+    {
+      "id": "mirror-backoff-1-failures-random-0p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 1) with the draw 0.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 1,
+        "random": 0.5
+      }
+    },
+    {
+      "id": "mirror-backoff-3-failures-random-0p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 3) with the draw 0.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 3,
+        "random": 0.5
+      }
+    },
+    {
+      "id": "mirror-backoff-9-failures-random-0p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 9) with the draw 0.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 9,
+        "random": 0.5
+      }
+    },
+    {
+      "id": "mirror-backoff-2-failures-random-0p75",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 2) with the draw 0.75: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 2,
+        "random": 0.75
+      }
+    },
+    {
+      "id": "mirror-backoff-4-failures-random-0p25",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 4) with the draw 0.25: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 4,
+        "random": 0.25
+      }
+    },
+    {
+      "id": "mirror-backoff-4-failures-random-1p5",
+      "doc": "NodeMailMirrorBackoff.delay(afterFailures: 4) with the draw 1.5: 2 s * 2^(n-1), capped at 300 s, times the draw clamped to [0.5, 1] (NodeMailMirrorLoop.swift:22-39).",
+      "input": {
+        "kind": "mirrorBackoff",
+        "failures": 4,
+        "random": 1.5
+      }
+    },
+    {
+      "id": "backoff-constants",
+      "doc": "The deferral limits (MailIntentRouter.swift:150-170) and the mirror loop's timing (NodeMailMirrorLoop.swift:65-75, :136).",
+      "input": {
+        "kind": "constants"
+      }
+    },
+    {
+      "id": "ed5b8178a-one-failed-pass-is-not-unreachable",
+      "doc": "2026-10-23 (ed5b8178a): one failed pass, a phone's network waking up, doesn't report the Node unreachable; NodeMailMirrorTests.testOneFailedPassIsNotUnreachable.",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ed5b8178a-two-failed-passes-are-not-unreachable",
+      "doc": "2026-10-23 (ed5b8178a): two failed passes in a row still aren't unreachable (unreachableAfterFailures = 3).",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ed5b8178a-three-failed-passes-are-unreachable-until-a-pass-succeeds",
+      "doc": "2026-10-23 (ed5b8178a): the third failed pass in a row reports unreachable; the next one that reaches the Node clears it and signals the rows (NodeMailMirrorTests, the unreachable streak test above :859).",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ed5b8178a-a-restarted-mirror-that-reaches-the-node-signals-the-rows",
+      "doc": "2026-10-23 (ed5b8178a): a new loop's first pass changes what it reports (nil to reachable), so it signals the rows; DeviceNodeMailBridgeFastOpenTests.testARestartedMirrorThatReachesTheNodeTellsTheRowsTheNodeIsBack.",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "ok"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mirror-loop-failures-back-off-to-the-cap",
+      "doc": "Failed passes wait 2, 4, 8 … s, capped at 300 s (draw 1); a caught-up pass waits the 60 s tick when the Node can't hold delta reads (NodeMailMirrorLoop.run).",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 1
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mirror-loop-failures-back-off-with-jitter",
+      "doc": "The same streak with the draw 0.5: every wait is halved.",
+      "input": {
+        "kind": "mirrorLoop",
+        "setup": {
+          "random": 0.5
+        },
+        "steps": [
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          },
+          {
+            "op": "pass",
+            "outcome": "ok"
+          },
+          {
+            "op": "pass",
+            "outcome": "fail"
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-schedule",
+      "doc": "A transiently deferred Direct row waits 30, 60, 120, 240, 300 s between attempts; a pass before its time skips it (MailIntentRouterDeferralTests.testADeferredRowStopsThePassAndLaterPassesSkipItWhileItBacksOff).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ]
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 31
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 61
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 121
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 241
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 299
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 2
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-fails-after-ten-attempts",
+      "doc": "A permanently unreachable server gets 10 attempts, then the row fails with its reason (MailIntentRouterDeferralTests.testAPermanentlyUnreachableServerGetsBoundedAttemptsThenFailsWithANotice).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-sleep-gap-starts-a-new-run",
+      "doc": "A gap longer than 600 s since the last deferral starts a new run: one error after it isn't the last straw (MailIntentRouterDeferralTests.testASleepGapStartsANewRunSoOneErrorDoesNotFailTheRow).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 1
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 3600
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-window-ends-the-run",
+      "doc": "Deferrals that keep coming within 600 s of each other fail the row once the run spans 1,800 s (MailIntentRouter.directDeferralWindow).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          },
+          {
+            "op": "advance",
+            "seconds": 300
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-row-older-than-a-day-fails",
+      "doc": "A row journaled more than 86,400 s ago fails at its next transient deferral, whatever its run (MailIntentRouterDeferralTests.testARowOlderThanADayFailsAtItsNextTransientDeferral).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ],
+          "zeroBackoff": true
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 86401
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-success-clears-the-state",
+      "doc": "A deferred row that then reaches its server is confirmed and keeps no deferral (MailIntentRouterDeferralTests.testASuccessClearsTheDeferralState).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "fallback"
+          ]
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": false
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "directUnreachable",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 31
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-deferral-reconnect-sends-through-the-node-at-once",
+      "doc": "A row backing off in fallback goes through the Node at once when the account returns to it (MailIntentRouterDeferralTests.testAReconnectSendsABackingOffRowThroughTheNodeAtOnce).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "accounts": [
+            "node"
+          ]
+        },
+        "steps": [
+          {
+            "op": "seedMessage",
+            "ref": "m1",
+            "linked": true
+          },
+          {
+            "op": "flip",
+            "mode": "fallback"
+          },
+          {
+            "op": "directUnreachable",
+            "value": true
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "flip",
+            "mode": "node"
+          },
+          {
+            "op": "dispatchPending"
+          }
+        ]
+      }
+    }
+  ]
+}

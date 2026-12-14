@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import PlainpostAI
 @testable import PlainpostCore
@@ -6,6 +7,7 @@ import XCTest
 import PlainpostOperations
 import PlainpostTestSupport
 @testable import PlainpostUI
+import PlainpostNodeSeeding
 
 @MainActor
 final class TemporalUIAdapterTests: XCTestCase {
@@ -47,9 +49,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testRetainedDirectThreadAssistantRefusesAIAfterNodeHandoff() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-thread-source-fence-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-thread-source-fence")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = PlainpostFixtures.personalAccount
@@ -101,9 +102,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testRetainedDirectAskMailRefusesAIAfterNodeHandoff() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ask-source-fence-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-ask-source-fence")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = PlainpostFixtures.personalAccount
@@ -140,9 +140,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testInFlightThreadAndAskMailRefuseResultsAfterDirectNodeDirectTransition() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-inflight-source-fence-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-inflight-source-fence")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = PlainpostFixtures.personalAccount
@@ -233,9 +232,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testThreadAssistantScopesRequestsContextArtifactsAndDraftsToSelectedAccount() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-thread-account-scope-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-thread-account-scope")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let selected = PlainpostFixtures.personalAccount
@@ -384,9 +382,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testLocalOperationSummaryReadsGeneratedTextFromLocalArtifactStore() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-local-operation-ui-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-local-operation-ui")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -477,9 +474,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testThreadAssistantUsesMessageReferenceForUnthreadedConversation() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-unthreaded-operation-ui-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-unthreaded-operation-ui")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = PlainpostFixtures.personalAccount
@@ -582,9 +578,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testAskMailAdapterReadsStructuredSourcesAndForwardsScope() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ask-mail-adapter-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-ask-mail-adapter")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let selectedAccountID = AccountID("ask_selected")
@@ -772,9 +767,8 @@ final class TemporalUIAdapterTests: XCTestCase {
     }
 
     func testForeignRowIDsAreRejected() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ask-mail-foreign-rows-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-ask-mail-foreign-rows")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let selectedAccountID = AccountID("ask_rows_selected")
@@ -1013,6 +1007,76 @@ final class TemporalUIAdapterTests: XCTestCase {
         XCTAssertEqual(client.lastAIInput?.targetLanguageName, "French")
     }
 
+    func testTranslationAdapterReadsAnIncompleteTranslationFromTheArtifactSinceNothingWasCached() async throws {
+        let fixture = try TranslationAdapterFixture()
+        defer { fixture.removeStore() }
+        let client = TranslationOperationClient(
+            store: fixture.store,
+            artifactPayloadJSON: fixture.artifactPayloadJSON(translatedBody: "Bonjour Welt", incomplete: true)
+        )
+        let service = LocalOperationThreadTranslationService(
+            client: client,
+            store: fixture.store,
+            provider: fixture.provider
+        )
+
+        let result = try await service.translate(
+            messageID: fixture.message.id,
+            targetLanguageID: "fr",
+            targetLanguageName: "French"
+        )
+
+        XCTAssertEqual(result.renderedBody.safeText, "Bonjour Welt")
+        XCTAssertEqual(result.renderedBody.kind, .plainText)
+        XCTAssertFalse(result.isComplete)
+        XCTAssertFalse(result.wasCached)
+        XCTAssertEqual(result.sourceFingerprint, MailTranslationFingerprint.message(fixture.message))
+        XCTAssertEqual(result.modelID, fixture.provider.chatModelID)
+        XCTAssertNil(try service.cachedTranslation(messageID: fixture.message.id, targetLanguageID: "fr"))
+    }
+
+    func testTranslationAdapterPassesOnProgressPublishedInThisProcessForItsMessageAndLanguage() async throws {
+        let fixture = try TranslationAdapterFixture()
+        defer { fixture.removeStore() }
+        let hub = MailTranslationProgressHub()
+        let progress: @Sendable (MessageID, Int) -> MailTranslationProgress = { messageID, count in
+            MailTranslationProgress(
+                messageID: messageID, targetLanguageID: "fr", sourceFingerprint: "source",
+                renderedBody: RenderedEmailBody(kind: .plainText, safeText: "partial \(count)", blockedRemoteImageURLs: []),
+                translatedSegmentCount: count, totalSegmentCount: 4
+            )
+        }
+        let messageID = fixture.message.id
+        let client = TranslationOperationClient(
+            store: fixture.store,
+            cachedTranslation: fixture.cachedTranslation(translatedBody: "Bonjour"),
+            artifactPayloadJSON: fixture.artifactPayloadJSON(translatedBody: "Bonjour"),
+            whileExecuting: {
+                hub.publish(progress(messageID, 1))
+                hub.publish(progress(MessageID("another-message"), 2))
+                hub.publish(progress(messageID, 3))
+            }
+        )
+        let service = LocalOperationThreadTranslationService(
+            client: client,
+            store: fixture.store,
+            provider: fixture.provider,
+            progressHub: hub
+        )
+        let heard = OSAllocatedUnfairLock(initialState: [MailTranslationProgress]())
+
+        let result = try await service.translate(
+            messageID: messageID,
+            targetLanguageID: "fr",
+            targetLanguageName: "French",
+            onProgress: { update in heard.withLock { $0.append(update) } }
+        )
+        hub.publish(progress(messageID, 4))
+
+        XCTAssertEqual(result.renderedBody.safeText, "Bonjour")
+        XCTAssertEqual(heard.withLock { $0 }, [progress(messageID, 1), progress(messageID, 3)])
+    }
+
     func testTranslationAdapterRejectsMalformedOperationArtifactBeforeReturningCache() async throws {
         let fixture = try TranslationAdapterFixture()
         defer { fixture.removeStore() }
@@ -1037,6 +1101,43 @@ final class TemporalUIAdapterTests: XCTestCase {
         } catch {
             XCTAssertTrue(error is PlainpostError)
         }
+    }
+}
+
+/// The line under the subject asks for the one-line style; the reader's summary stays as it was.
+final class ThreadSummaryLineAdapterTests: XCTestCase {
+    @MainActor
+    func testOneLineStyleReachesTheJob() async throws {
+        let url = SQLiteTestFiles.databaseURL("summary-line")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let account = PlainpostFixtures.personalAccount
+        try store.cacheAccounts([account])
+        let message = MessageSummary(
+            id: MessageID("line_source"), threadID: ThreadID("line_thread"),
+            from: account.email, subject: "S", preview: "P", smartCategory: .personal
+        )
+        _ = try store.commitIncomingMessage(
+            message, metadata: .init(to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+            accountID: account.id, mailboxPath: "INBOX", uidValidity: 1, uid: 1, notificationEligible: false
+        )
+        _ = try store.replaceMailSource(
+            AccountMailSource(
+                accountID: account.id, kind: .direct, mode: nil,
+                nodeID: nil, logicalMailboxID: nil, providerIdentity: nil, generation: 1
+            ), expectedGeneration: 0
+        )
+        let client = FakeOperationClient()
+        let assistant = LocalOperationThreadAIAssistantService(
+            client: client, store: store, providerID: "deterministic", providerName: "Deterministic Local",
+            selectedAccountID: account.id, requiresAccountScope: true
+        )
+        _ = try? await assistant.summarize(messageID: message.id, style: .oneLine)
+        XCTAssertEqual(client.lastAIInput?.operation, .summarizeThread)
+        XCTAssertEqual(client.lastAIInput?.summaryStyle, "one_line")
+        _ = try? await assistant.summarize(messageID: message.id)
+        XCTAssertNil(client.lastAIInput?.summaryStyle)
     }
 }
 
@@ -1101,17 +1202,20 @@ private final class TranslationOperationClient: PlainpostOperationClientProtocol
     private let store: SQLiteMailStore
     private let cachedTranslation: CachedMessageTranslation?
     private let artifactPayloadJSON: String?
+    private let whileExecuting: @Sendable () -> Void
     private(set) var executeAICallCount = 0
     private(set) var lastAIInput: PlainpostAIOperationInput?
 
     init(
         store: SQLiteMailStore,
         cachedTranslation: CachedMessageTranslation? = nil,
-        artifactPayloadJSON: String? = nil
+        artifactPayloadJSON: String? = nil,
+        whileExecuting: @escaping @Sendable () -> Void = {}
     ) {
         self.store = store
         self.cachedTranslation = cachedTranslation
         self.artifactPayloadJSON = artifactPayloadJSON
+        self.whileExecuting = whileExecuting
     }
 
     func executeInboxSync(_ input: PlainpostInboxSyncInput) async throws -> PlainpostInboxSyncResult {
@@ -1121,6 +1225,7 @@ private final class TranslationOperationClient: PlainpostOperationClientProtocol
     func executeAI(_ input: PlainpostAIOperationInput) async throws -> PlainpostAIOperationResult {
         executeAICallCount += 1
         lastAIInput = input
+        whileExecuting()
         if let cachedTranslation {
             _ = try store.compareAndSaveCachedTranslation(
                 cachedTranslation,
@@ -1157,8 +1262,7 @@ private final class TranslationAdapterFixture {
     let message: MessageSummary
 
     init() throws {
-        url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-translation-adapter-\(UUID().uuidString).sqlite")
+        url = SQLiteTestFiles.databaseURL("plainpost-translation-adapter")
         store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -1195,18 +1299,19 @@ private final class TranslationAdapterFixture {
         )
     }
 
-    func artifactPayloadJSON(translatedBody: String) -> String {
+    func artifactPayloadJSON(translatedBody: String, incomplete: Bool = false) -> String {
         let payload = PlainpostLocalAIArtifactPayload(
             modelID: provider.chatModelID,
             resultRecordID: message.id.rawValue,
             translatedBodyKind: EmailBodyKind.plainText.rawValue,
             translatedBody: translatedBody,
-            sourceFingerprint: MailTranslationFingerprint.message(message)
+            sourceFingerprint: MailTranslationFingerprint.message(message),
+            translationIncomplete: incomplete ? true : nil
         )
         return String(decoding: try! JSONEncoder().encode(payload), as: UTF8.self)
     }
 
     func removeStore() {
-        try? FileManager.default.removeItem(at: url)
+        FileManager.default.removeSQLiteDatabase(at: url)
     }
 }

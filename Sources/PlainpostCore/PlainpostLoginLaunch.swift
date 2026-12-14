@@ -351,6 +351,25 @@ public final class PlainpostServiceBusyTracker: @unchecked Sendable {
     }
 }
 
+/// How busy the Mac is, for telling a starved service from a hung one.
+public enum PlainpostSystemLoad {
+    /// More than this many runnable tasks per core (one-minute load average) is overloaded.
+    public static let overloadPerCore = 2.0
+
+    public static func isOverloaded(
+        loadAverage: Double? = currentLoadAverage(),
+        cores: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) -> Bool {
+        guard let loadAverage, cores > 0 else { return false }
+        return loadAverage > Double(cores) * overloadPerCore
+    }
+
+    public static func currentLoadAverage() -> Double? {
+        var samples = [Double](repeating: 0, count: 1)
+        return getloadavg(&samples, 1) == 1 ? samples[0] : nil
+    }
+}
+
 /// Who runs the background service the app is talking to.
 public enum PlainpostServiceOwnership: Equatable, Sendable {
     case unknown
@@ -400,12 +419,16 @@ public enum PlainpostBundledServiceRefreshPolicy {
     public static let busyCheckLimit = 3
     public static let busyDurationLimit: TimeInterval = 300
 
+    /// `systemOverloaded`: the Mac has far more work queued than cores (a big build). A busy
+    /// service there is starved, not hung: restarting it throws away a warm start for a cold
+    /// one that is just as starved, and the next checks restart that one too.
     public static func decide(
         isRegistered: Bool,
         reported: Reported,
         expected: PlainpostServiceBuildIdentity?,
         consecutiveBusyChecks: Int = 1,
         busyDuration: TimeInterval = 0,
+        systemOverloaded: Bool = false,
         bundleIsGone: (String) -> Bool = { PlainpostBundlePresence.isGone(path: $0) }
     ) -> Decision {
         if case .identity(let identity) = reported,
@@ -416,7 +439,8 @@ public enum PlainpostBundledServiceRefreshPolicy {
             return bundleIsGone(identity.bundlePath) ? .refresh : .foreign(bundlePath: identity.bundlePath)
         }
         if case .busy = reported, isRegistered {
-            let hung = consecutiveBusyChecks >= busyCheckLimit || busyDuration >= busyDurationLimit
+            let hung = !systemOverloaded
+                && (consecutiveBusyChecks >= busyCheckLimit || busyDuration >= busyDurationLimit)
             return hung ? .refresh : .keepRunning
         }
         guard isRegistered, let expected else { return .refresh }

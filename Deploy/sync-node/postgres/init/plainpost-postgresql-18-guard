@@ -1,0 +1,65 @@
+#!/bin/sh
+set -eu
+
+expected_pgdata=${PGDATA:-/var/lib/postgresql/18/docker}
+if [ ! -d /var/lib/postgresql ] || [ ! -x /var/lib/postgresql ]; then
+  echo "refusing PostgreSQL data root because PG_VERSION traversal failed" >&2
+  exit 1
+fi
+if ! pg_version_files=$(find /var/lib/postgresql -name PG_VERSION -type f -print 2>/dev/null); then
+  echo "refusing PostgreSQL data root because PG_VERSION traversal failed" >&2
+  exit 1
+fi
+cluster_version_valid=0
+cluster_version_file=$expected_pgdata/PG_VERSION
+if [ -e "$cluster_version_file" ] || [ -L "$cluster_version_file" ]; then
+  if [ ! -f "$cluster_version_file" ] || [ -L "$cluster_version_file" ]; then
+    echo "refusing PostgreSQL data root with unexpected PG_VERSION path=$cluster_version_file" >&2
+    exit 1
+  fi
+  if ! cluster_version=$(cat "$cluster_version_file" 2>/dev/null); then
+    echo "refusing PostgreSQL data root because PG_VERSION is unreadable" >&2
+    exit 1
+  fi
+  if [ "$cluster_version" != "18" ]; then
+    echo "refusing PostgreSQL data root with unexpected PG_VERSION=$cluster_version" >&2
+    exit 1
+  fi
+  cluster_version_valid=1
+fi
+while IFS= read -r pg_version_file; do
+  [ -n "$pg_version_file" ] || continue
+  case "$pg_version_file" in
+    "$expected_pgdata/PG_VERSION") ;;
+    "$expected_pgdata"/base/*/PG_VERSION)
+      database_oid=${pg_version_file#"$expected_pgdata/base/"}
+      database_oid=${database_oid%/PG_VERSION}
+      case "$database_oid" in
+        ''|*[!0-9]*)
+          echo "refusing PostgreSQL data root with unexpected PG_VERSION path=$pg_version_file" >&2
+          exit 1
+          ;;
+      esac
+      if [ "$cluster_version_valid" != "1" ]; then
+        echo "refusing PostgreSQL data root with unanchored per-database PG_VERSION path=$pg_version_file" >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "refusing PostgreSQL data root with unexpected PG_VERSION path=$pg_version_file" >&2
+      exit 1
+      ;;
+  esac
+  if ! pg_version=$(cat "$pg_version_file" 2>/dev/null); then
+    echo "refusing PostgreSQL data root because PG_VERSION is unreadable" >&2
+    exit 1
+  fi
+  if [ "$pg_version" != "18" ]; then
+    echo "refusing PostgreSQL data root with unexpected PG_VERSION=$pg_version" >&2
+    exit 1
+  fi
+done <<EOF
+$pg_version_files
+EOF
+
+exec docker-entrypoint.sh "$@"

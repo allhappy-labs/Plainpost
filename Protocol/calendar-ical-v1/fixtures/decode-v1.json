@@ -1,0 +1,1072 @@
+{
+  "kind": "calendar-ical-v1.vectors",
+  "schemaVersion": 1,
+  "description": "iCalendar decoding (P7-v2): core/calendar/ical.Decode's limits and refusals, then the preserving encoder over the decoded tree (sorted properties and parameters, RFC 6868 parameter encoding, 75-octet folding at UTF-8 boundaries, vendor properties and components kept), UID and the named properties' text values. expect is {error} or {uid, encoded, values}. Reader TestVectorCalendarICalDecode. Captured from Go with PLAINPOST_VECTOR_CAPTURE=1 (TestCaptureCalendarICal, core/calendar/ical/vector_ical_test.go). Go only: Swift parses and writes no iCalendar. Calendars are content lines joined with CRLF; an emitted calendar is its physical lines (folding kept), or {count, head, sha256} above 160 lines; a wall-clock DTSTAMP is written DTSTAMP:(now).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "decode-minimal-event",
+      "doc": "A minimal event round-trips; the encoder writes properties sorted by name.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:simple@example.test",
+          "DTSTAMP:20260910T080000Z",
+          "DTSTART:20260914T070000Z",
+          "DTEND:20260914T080000Z",
+          "SUMMARY:Simple",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "values": [
+          "SUMMARY"
+        ]
+      },
+      "expect": {
+        "uid": "simple@example.test",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTEND:20260914T080000Z",
+            "DTSTAMP:20260910T080000Z",
+            "DTSTART:20260914T070000Z",
+            "SUMMARY:Simple",
+            "UID:simple@example.test",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "values": {
+          "SUMMARY": [
+            "Simple"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-empty-payload",
+      "doc": "An empty payload is refused before decoding.",
+      "input": {
+        "raw": ""
+      },
+      "expect": {
+        "error": "calendar_payload_limit"
+      }
+    },
+    {
+      "id": "decode-payload-over-two-mib",
+      "doc": "A payload over 2 MiB is refused before decoding.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "lines",
+          "count": 36,
+          "length": 60000
+        }
+      },
+      "expect": {
+        "error": "calendar_payload_limit"
+      }
+    },
+    {
+      "id": "decode-payload-1-8-mib",
+      "doc": "30 lines of 60,000 bytes decode and re-encode folded.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "lines",
+          "count": 30,
+          "length": 60000
+        }
+      },
+      "expect": {
+        "uid": "big",
+        "encoded": {
+          "count": 24338,
+          "head": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "X-PAD:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "sha256": "ae7d4c651f1f30a2f02f1f5c7073ecadd13cae31a16b347e1bf0f046b3ae5541"
+        }
+      }
+    },
+    {
+      "id": "decode-payload-just-under-two-mib-refolded-over",
+      "doc": "34 lines of 60,000 bytes (just under 2 MiB) decode, but folding grows the output past 2 MiB and the encoder refuses its own output: such a resource can be read, not rewritten.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "lines",
+          "count": 34,
+          "length": 60000
+        }
+      },
+      "expect": {
+        "error": "encode_calendar_payload_limit"
+      }
+    },
+    {
+      "id": "decode-line-over-64-kib",
+      "doc": "A content line of 65,537 bytes is refused.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "line",
+          "count": 0,
+          "length": 65537
+        }
+      },
+      "expect": {
+        "error": "calendar_line_limit"
+      }
+    },
+    {
+      "id": "decode-folded-line-over-64-kib",
+      "doc": "The line limit counts the unfolded line: 65,537 bytes over many physical lines is refused.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "foldedLine",
+          "count": 0,
+          "length": 65537
+        }
+      },
+      "expect": {
+        "error": "calendar_line_limit"
+      }
+    },
+    {
+      "id": "decode-line-exactly-64-kib",
+      "doc": "A content line of exactly 65,536 bytes is accepted and re-encoded folded.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "line",
+          "count": 0,
+          "length": 65536
+        }
+      },
+      "expect": {
+        "uid": "big",
+        "encoded": {
+          "count": 894,
+          "head": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "X-PAD:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "sha256": "a15e5b316a9bcd76c601f04bedaa8dc84023a9674add52d98ba5ba0f8f939c1c"
+        }
+      }
+    },
+    {
+      "id": "decode-depth-64",
+      "doc": "64 open components (VCALENDAR and 63 nested) are accepted.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "nest",
+          "count": 63,
+          "length": 0
+        }
+      },
+      "expect": {
+        "uid": "big",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "UID:big",
+            "END:VEVENT",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "BEGIN:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:X-NEST",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-depth-65",
+      "doc": "65 open components are refused.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "nest",
+          "count": 64,
+          "length": 0
+        }
+      },
+      "expect": {
+        "error": "calendar_depth_limit"
+      }
+    },
+    {
+      "id": "decode-components-2000",
+      "doc": "2,000 components (VCALENDAR, one VEVENT and 1,998 vendor siblings) are accepted.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "components",
+          "count": 1998,
+          "length": 0
+        }
+      },
+      "expect": {
+        "uid": "big",
+        "encoded": {
+          "count": 6002,
+          "head": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "UID:big",
+            "END:VEVENT",
+            "BEGIN:X-C",
+            "X-N:1",
+            "END:X-C",
+            "BEGIN:X-C",
+            "X-N:1"
+          ],
+          "sha256": "3f98d31fc4e69321b016a6cc832dd8396642ca05970793f672e2715dddaa83a7"
+        }
+      }
+    },
+    {
+      "id": "decode-components-2001",
+      "doc": "2,001 components are refused.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:big",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "generated": {
+          "kind": "components",
+          "count": 1999,
+          "length": 0
+        }
+      },
+      "expect": {
+        "error": "calendar_component_limit"
+      }
+    },
+    {
+      "id": "decode-begin-with-parameter",
+      "doc": "BEGIN with a parameter is refused (the library would accept it uncounted).",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN;X-A=1:VEVENT",
+          "UID:x",
+          "DTSTAMP:20260910T080000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-end-with-parameter",
+      "doc": "END with a parameter is refused.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:x",
+          "DTSTAMP:20260910T080000Z",
+          "END;X-A=1:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-mismatched-end",
+      "doc": "An END that doesn't close the open component is refused.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:x",
+          "END:VTODO",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-missing-end-vcalendar",
+      "doc": "A calendar that never closes is refused.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTAMP:20260910T080000Z\r\nEND:VEVENT\r\n"
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-second-calendar",
+      "doc": "A second VCALENDAR after the first is refused.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nEND:VCALENDAR\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-property-after-end",
+      "doc": "A property after END:VCALENDAR is refused.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTAMP:20260910T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\nX-TRAILER:1\r\n"
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-property-before-begin",
+      "doc": "A property before BEGIN:VCALENDAR is refused.",
+      "input": {
+        "raw": "X-LEADER:1\r\nBEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nEND:VCALENDAR\r\n"
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-lf-line-endings",
+      "doc": "Bare LF line endings decode; the encoder writes CRLF.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//x//EN\nBEGIN:VEVENT\nUID:lf\nDTSTAMP:20260910T080000Z\nSUMMARY:LF only\nEND:VEVENT\nEND:VCALENDAR\n"
+      },
+      "expect": {
+        "uid": "lf",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//x//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "SUMMARY:LF only",
+            "UID:lf",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-no-final-line-break",
+      "doc": "A calendar without a final line break decodes.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nBEGIN:VEVENT\r\nUID:nofinal\r\nDTSTAMP:20260910T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR"
+      },
+      "expect": {
+        "uid": "nofinal",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//x//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "UID:nofinal",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-lowercase-delimiters",
+      "doc": "Component delimiters are matched case-insensitively.",
+      "input": {
+        "raw": "begin:vcalendar\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nbegin:vevent\r\nUID:lower\r\nDTSTAMP:20260910T080000Z\r\nend:vevent\r\nend:vcalendar\r\n"
+      },
+      "expect": {
+        "uid": "lower",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//x//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "UID:lower",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-blank-line-inside",
+      "doc": "An empty line inside the calendar is skipped by the preflight.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\n\r\nBEGIN:VEVENT\r\nUID:blank\r\nDTSTAMP:20260910T080000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+      },
+      "expect": {
+        "uid": "blank",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//x//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "UID:blank",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-unfold-space-and-tab",
+      "doc": "A continuation line may start with a space or a tab; both are removed when unfolding.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nBEGIN:VEVENT\r\nUID:fold\r\nDTSTAMP:20260910T080000Z\r\nSUMMARY:Quarterly plan\r\n ning with\r\n\t the team\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+      },
+      "expect": {
+        "uid": "fold",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//x//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "SUMMARY:Quarterly planning with the team",
+            "UID:fold",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-fold-utf8-boundary",
+      "doc": "A long UTF-8 summary is folded at 75 octets (74 after the first line) without splitting a character.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:utf8",
+          "DTSTAMP:20260910T080000Z",
+          "SUMMARY:Réunion d'équipe — planification trimestrielle: ébauche\\, révision\\, décision ✓✓✓ 会議",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "values": [
+          "SUMMARY"
+        ]
+      },
+      "expect": {
+        "uid": "utf8",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "SUMMARY:Réunion d'équipe — planification trimestrielle: ébauche\\, rév",
+            " ision\\, décision ✓✓✓ 会議",
+            "UID:utf8",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "values": {
+          "SUMMARY": [
+            "Réunion d'équipe — planification trimestrielle: ébauche, révision, décision ✓✓✓ 会議"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-text-escapes",
+      "doc": "TEXT escapes (\\\\, \\;, \\,, \\n, \\N) are kept raw in the encoding and unescaped in the value.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:escapes",
+          "DTSTAMP:20260910T080000Z",
+          "SUMMARY:a\\\\b\\;c\\,d\\ne\\Nf",
+          "LOCATION:Room 1\\, Floor 2",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "values": [
+          "SUMMARY",
+          "LOCATION"
+        ]
+      },
+      "expect": {
+        "uid": "escapes",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "LOCATION:Room 1\\, Floor 2",
+            "SUMMARY:a\\\\b\\;c\\,d\\ne\\Nf",
+            "UID:escapes",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "values": {
+          "LOCATION": [
+            "Room 1, Floor 2"
+          ],
+          "SUMMARY": [
+            "a\\b;c,d\ne\nf"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-rfc6868-parameters",
+      "doc": "RFC 6868 parameter escapes (^n, ^', ^^) decode and re-encode; a value with ; : or , is quoted.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:params",
+          "DTSTAMP:20260910T080000Z",
+          "ORGANIZER;CN=Jo^'s^nTeam ^^1:mailto:host@example.test",
+          "ATTENDEE;CN=\"Doe, Jane\";PARTSTAT=ACCEPTED:mailto:me@example.test",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "uid": "params",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE;CN=\"Doe, Jane\";PARTSTAT=ACCEPTED:mailto:me@example.test",
+            "DTSTAMP:20260910T080000Z",
+            "ORGANIZER;CN=Jo^'s^nTeam ^^1:mailto:host@example.test",
+            "UID:params",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-vendor-properties-kept",
+      "doc": "X- properties keep their parameters and values, on the calendar and the event.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "X-WR-CALNAME:Team",
+          "X-WR-TIMEZONE:Europe/Berlin",
+          "BEGIN:VEVENT",
+          "UID:vendor",
+          "DTSTAMP:20260910T080000Z",
+          "X-MICROSOFT-CDO-BUSYSTATUS:BUSY",
+          "X-APPLE-TRAVEL-ADVISORY-BEHAVIOR;X-FLAG=1:AUTOMATIC",
+          "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "values": [
+          "X-GOOGLE-CONFERENCE"
+        ]
+      },
+      "expect": {
+        "uid": "vendor",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "X-WR-CALNAME:Team",
+            "X-WR-TIMEZONE:Europe/Berlin",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "UID:vendor",
+            "X-APPLE-TRAVEL-ADVISORY-BEHAVIOR;X-FLAG=1:AUTOMATIC",
+            "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij",
+            "X-MICROSOFT-CDO-BUSYSTATUS:BUSY",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "values": {
+          "X-GOOGLE-CONFERENCE": [
+            "https://meet.google.com/abc-defg-hij"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-vendor-component-kept",
+      "doc": "A vendor component inside a VEVENT and a VALARM survive; the library encoder would refuse the vendor component.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:nested",
+          "DTSTAMP:20260910T080000Z",
+          "BEGIN:VALARM",
+          "ACTION:DISPLAY",
+          "TRIGGER:-PT15M",
+          "DESCRIPTION:Soon",
+          "END:VALARM",
+          "BEGIN:X-VENDOR-DATA",
+          "X-KEY:value",
+          "END:X-VENDOR-DATA",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "uid": "nested",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "UID:nested",
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            "DESCRIPTION:Soon",
+            "TRIGGER:-PT15M",
+            "END:VALARM",
+            "BEGIN:X-VENDOR-DATA",
+            "X-KEY:value",
+            "END:X-VENDOR-DATA",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-repeated-properties-order",
+      "doc": "Repeated properties keep their document order (ATTENDEE, CATEGORIES).",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:repeat",
+          "DTSTAMP:20260910T080000Z",
+          "ATTENDEE:mailto:b@example.test",
+          "CATEGORIES:Work",
+          "ATTENDEE:mailto:a@example.test",
+          "CATEGORIES:Plans",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ],
+        "values": [
+          "ATTENDEE",
+          "CATEGORIES"
+        ]
+      },
+      "expect": {
+        "uid": "repeat",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "ATTENDEE:mailto:b@example.test",
+            "ATTENDEE:mailto:a@example.test",
+            "CATEGORIES:Work",
+            "CATEGORIES:Plans",
+            "DTSTAMP:20260910T080000Z",
+            "UID:repeat",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        },
+        "values": {
+          "ATTENDEE": [
+            "mailto:b@example.test",
+            "mailto:a@example.test"
+          ],
+          "CATEGORIES": [
+            "Work",
+            "Plans"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-uid-is-the-master",
+      "doc": "UID names the master even when an override comes first.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:override-uid",
+          "DTSTAMP:20260910T080000Z",
+          "RECURRENCE-ID:20260915T070000Z",
+          "END:VEVENT",
+          "BEGIN:VEVENT",
+          "UID:master-uid",
+          "DTSTAMP:20260910T080000Z",
+          "RRULE:FREQ=DAILY",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "uid": "master-uid",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "RECURRENCE-ID:20260915T070000Z",
+            "UID:override-uid",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "RRULE:FREQ=DAILY",
+            "UID:master-uid",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-uid-overrides-only",
+      "doc": "A resource of overrides only has no UID.",
+      "input": {
+        "calendar": [
+          "BEGIN:VCALENDAR",
+          "VERSION:2.0",
+          "PRODID:-//Plainpost//iCal vectors//EN",
+          "BEGIN:VEVENT",
+          "UID:only-override",
+          "DTSTAMP:20260910T080000Z",
+          "RECURRENCE-ID:20260915T070000Z",
+          "END:VEVENT",
+          "END:VCALENDAR"
+        ]
+      },
+      "expect": {
+        "uid": "",
+        "encoded": {
+          "lines": [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Plainpost//iCal vectors//EN",
+            "VERSION:2.0",
+            "BEGIN:VEVENT",
+            "DTSTAMP:20260910T080000Z",
+            "RECURRENCE-ID:20260915T070000Z",
+            "UID:only-override",
+            "END:VEVENT",
+            "END:VCALENDAR"
+          ]
+        }
+      }
+    },
+    {
+      "id": "decode-unterminated-quoted-parameter",
+      "doc": "An unterminated quoted parameter is refused (the library errors or panics; both are invalid_calendar).",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nBEGIN:VEVENT\r\nUID:q\r\nDTSTAMP:20260910T080000Z\r\nATTENDEE;CN=\"Doe:mailto:a@example.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    },
+    {
+      "id": "decode-property-without-colon",
+      "doc": "A content line without a colon is refused.",
+      "input": {
+        "raw": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//x//EN\r\nBEGIN:VEVENT\r\nUID:nocolon\r\nSUMMARY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+      },
+      "expect": {
+        "error": "invalid_calendar"
+      }
+    }
+  ]
+}

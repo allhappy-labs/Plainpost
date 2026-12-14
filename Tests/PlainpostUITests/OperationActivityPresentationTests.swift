@@ -6,16 +6,16 @@ final class OperationActivityPresentationTests: XCTestCase {
     private func row(state: PlainpostOperationState, active: Bool) -> OperationActivityRowModel {
         OperationActivityRowModel(
             id: "job_1", title: "Sorting mail", state: state, phase: "Classifying", detail: "Smart Inbox",
-            providerID: "ollama", modelID: "qwen3:8b", accountEmail: "ada@example.com", resultDetail: nil,
+            providerID: "ollama", modelID: "qwen3:8b", resultDetail: nil,
             current: 1, total: 4, createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 5),
             attempt: 2, maxAttempts: 3,
             terminalOccurrenceAt: active ? nil : Date(timeIntervalSince1970: 60)
         )
     }
 
-    func testMetadataNamesTheAccountAndTimeButNoInternals() {
+    func testMetadataShowsThePhaseButNoInternals() {
         let line = OperationActivityPresentation.metadata(row(state: .failed, active: false), now: Date(timeIntervalSince1970: 120))
-        XCTAssertTrue(line.contains("ada@example.com"))
+        XCTAssertTrue(line.hasPrefix("Classifying"))
         for banned in ["qwen3", "Ollama", "ollama", "Attempt", "job_1"] {
             XCTAssertFalse(line.contains(banned), banned)
         }

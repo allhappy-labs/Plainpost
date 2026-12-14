@@ -11,9 +11,8 @@ import PlainpostTestSupport
 
 final class InteractiveAIPreemptionTests: XCTestCase {
     func testMessageTranslationCancelsInFlightClassificationThenOrganizerRetriesIt() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("immediate-translation-preemption-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("immediate-translation-preemption")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "Erste"))
@@ -23,7 +22,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizerInput = PlainpostAIOperationInput(
@@ -48,7 +47,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             Self.jobRequest(input: translationInput, idempotencyKey: "immediate-translation")
         )
 
-        let paused = try await Self.value(of: firstPass, within: .seconds(2))
+        let paused = try await Self.value(of: firstPass, within: Self.hangGuard)
         XCTAssertEqual(paused?.state, .paused)
         XCTAssertEqual(paused?.pauseReason, "message-translation")
         XCTAssertEqual(paused?.progress?.current, 0)
@@ -73,9 +72,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testCancellingActiveRerunRecordsCanonicalCompletionAudit() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rerun-cancellation-audit-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("rerun-cancellation-audit")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -90,7 +88,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let input = PlainpostAIOperationInput(
@@ -108,7 +106,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         await provider.waitUntilFirstClassificationStarts()
         try store.requestJobCancellation(id: organizer.id)
 
-        let cancelled = try await Self.value(of: running, within: .seconds(2))
+        let cancelled = try await Self.value(of: running, within: Self.hangGuard)
         XCTAssertEqual(cancelled?.state, .cancelled)
         XCTAssertEqual(try store.smartInboxWorkSummary(jobID: organizer.id).categorized, 0)
         XCTAssertEqual(try store.smartInboxWorkSummary(jobID: organizer.id).failed, 0)
@@ -126,9 +124,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testInteractiveEnqueueDiscardsConcurrentProviderFailureThenRunsFirst() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("provider-failure-preemption-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("provider-failure-preemption")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -136,7 +133,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -159,7 +156,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         ))
         await provider.releaseFailure()
 
-        let paused = try await Self.value(of: firstPass, within: .seconds(2))
+        let paused = try await Self.value(of: firstPass, within: Self.hangGuard)
         XCTAssertEqual(paused?.state, .paused)
         XCTAssertEqual(paused?.pauseReason, "message-translation")
         XCTAssertEqual(try store.smartInboxWorkSummary(jobID: organizer.id).failed, 0)
@@ -174,9 +171,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testExternalCancellationDuringClassificationPropagatesWithoutFailingJob() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("external-cancellation-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("external-cancellation")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -184,7 +180,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -199,7 +195,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         await provider.releaseCancellation()
 
         do {
-            _ = try await Self.value(of: running, within: .seconds(2))
+            _ = try await Self.value(of: running, within: Self.hangGuard)
             XCTFail("Expected external cancellation to propagate")
         } catch is CancellationError {
         }
@@ -213,9 +209,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testAutomaticPreemptionPublishesPausingUntilProviderCancellationDrains() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("automatic-pausing-progress-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("automatic-pausing-progress")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -223,7 +218,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -252,7 +247,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         XCTAssertEqual(draining.progress?.phase, "pausing")
         await provider.releaseCancellation()
 
-        let paused = try await Self.value(of: firstPass, within: .seconds(2))
+        let paused = try await Self.value(of: firstPass, within: Self.hangGuard)
         XCTAssertEqual(paused?.state, .paused)
         XCTAssertFalse(paused?.pauseRequested ?? true)
         XCTAssertEqual(paused?.pauseReason, "message-translation")
@@ -260,9 +255,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testExternalCancellationDuringAutomaticPreemptionDrainPropagatesWithoutSchedulerPauseOrFailure() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("external-cancellation-preemption-drain-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("external-cancellation-preemption-drain")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -270,7 +264,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -279,7 +273,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         ))
 
         let running = Task { try await runtime.processNextJob() }
-        try await Self.waitUntil(within: .seconds(2)) {
+        try await Self.waitUntil(within: Self.hangGuard) {
             await provider.hasFirstClassificationStarted()
         }
         let beforeCancellation = try store.job(id: organizer.id)
@@ -295,14 +289,14 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             ),
             idempotencyKey: "external-cancellation-preemption-drain-translation"
         ))
-        try await Self.waitUntil(within: .seconds(2)) {
+        try await Self.waitUntil(within: Self.hangGuard) {
             await provider.hasCancellationStarted()
         }
         running.cancel()
         await provider.releaseCancellation()
 
         do {
-            _ = try await Self.value(of: running, within: .seconds(2))
+            _ = try await Self.value(of: running, within: Self.hangGuard)
             XCTFail("Expected external cancellation to propagate instead of a scheduler pause")
         } catch is CancellationError {
         }
@@ -321,9 +315,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testExternalCancellationWinsConcurrentProviderFailureWithoutFailingJob() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("external-cancellation-provider-failure-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("external-cancellation-provider-failure")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -332,7 +325,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider },
             afterSmartInboxProviderFailureSelected: {
                 await failureSelected.enterAndWait()
@@ -344,13 +337,13 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         ))
 
         let running = Task { try await runtime.processNextJob() }
-        try await Self.waitUntil(within: .seconds(2)) {
+        try await Self.waitUntil(within: Self.hangGuard) {
             await provider.hasClassificationStarted()
         }
         let beforeCancellation = try store.job(id: organizer.id)
         let retainedLease = try XCTUnwrap(beforeCancellation.leaseToken)
         await provider.releaseFailure()
-        try await Self.waitUntil(within: .seconds(2)) {
+        try await Self.waitUntil(within: Self.hangGuard) {
             await failureSelected.hasEntered()
         }
         let failureSelectionCount = await failureSelected.entryCount
@@ -359,7 +352,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         await failureSelected.release()
 
         do {
-            _ = try await Self.value(of: running, within: .seconds(2))
+            _ = try await Self.value(of: running, within: Self.hangGuard)
             XCTFail("Expected external cancellation to win the concurrent provider failure")
         } catch is CancellationError {
         }
@@ -395,9 +388,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testOrganizerResumesAfterAllQueuedInteractiveWorkDrains() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("interactive-queue-drain-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("interactive-queue-drain")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -406,7 +398,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -440,7 +432,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             idempotencyKey: "drain-translation"
         ))
 
-        _ = try await Self.value(of: firstPass, within: .seconds(2))
+        _ = try await Self.value(of: firstPass, within: Self.hangGuard)
         let firstInteractiveJob = try await runtime.processNextJob()
         let secondInteractiveJob = try await runtime.processNextJob()
         let resumedOrganizerJob = try await runtime.processNextJob()
@@ -452,9 +444,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testWatcherIgnoresFutureTerminalAndEqualPriorityJobs() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preemption-filter-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("preemption-filter")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let now = Date(timeIntervalSince1970: 2_000_000_000)
@@ -465,7 +456,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             idempotencyKey: "terminal-interactive"
         ))
         let claimedTerminal = try XCTUnwrap(
-            store.claimNextJob(now: now, leaseDuration: 30, allowedKinds: [.aiOperation, .searchRebuild])
+            store.claimNextJob(now: now, leaseDuration: 30, allowedKinds: [.aiOperation])
         )
         try store.completeJob(
             id: terminal.id,
@@ -489,62 +480,29 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             availableAt: now.addingTimeInterval(60)
         ))
         _ = try store.enqueueJob(PlainpostJobRequest(
-            kind: .searchRebuild,
-            payloadJSON: plainpostTestSearchRebuildPayloadJSON,
+            kind: .aiOperation,
+            payloadJSON: plainpostTestAIOperationPayloadJSON,
             priority: PlainpostAIServiceClass.bulk.priority,
             idempotencyKey: "equal-priority-rebuild"
         ))
         let claimedOrganizer = try XCTUnwrap(
-            store.claimNextJob(now: now, allowedKinds: [.aiOperation, .searchRebuild])
+            store.claimNextJob(now: now, allowedKinds: [.aiOperation])
         )
         let watcher = SmartInboxPreemptionWatcher(
             store: store,
             jobID: organizer.id,
             leaseToken: try XCTUnwrap(claimedOrganizer.leaseToken),
             priority: organizer.priority,
-            allowedKinds: [.aiOperation, .searchRebuild],
+            allowedKinds: [.aiOperation],
             pollInterval: .milliseconds(25)
         )
 
         XCTAssertNil(try watcher.directive(now: now))
     }
 
-    func testInFlightWatcherDoesNotPreemptForMailReadiness() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preemption-readiness-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        try store.cacheAccounts([PlainpostFixtures.personalAccount])
-        try Self.completeSuccessfulSync(in: store, key: "preemption-ready-sync")
-        let organizer = try store.enqueueJob(Self.jobRequest(
-            input: PlainpostAIOperationInput(
-                operation: .recategorizeInbox,
-                recordID: "",
-                providerID: "deterministic"
-            ),
-            idempotencyKey: "readiness-organizer"
-        ))
-        let claimed = try XCTUnwrap(
-            store.claimNextJob(allowedKinds: [.aiOperation, .searchRebuild])
-        )
-        _ = try store.enqueueJob(try Self.syncRequest(key: "readiness-active-sync"))
-        let watcher = SmartInboxPreemptionWatcher(
-            store: store,
-            jobID: organizer.id,
-            leaseToken: try XCTUnwrap(claimed.leaseToken),
-            priority: organizer.priority,
-            allowedKinds: [.aiOperation, .searchRebuild],
-            pollInterval: .milliseconds(25)
-        )
-
-        XCTAssertNil(try watcher.directive())
-    }
-
     func testInFlightWatcherReportsLeaseLoss() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preemption-lease-loss-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("preemption-lease-loss")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -556,7 +514,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             idempotencyKey: "lease-loss-organizer"
         ))
         let claimed = try XCTUnwrap(
-            store.claimNextJob(allowedKinds: [.aiOperation, .searchRebuild])
+            store.claimNextJob(allowedKinds: [.aiOperation])
         )
         let leaseToken = try XCTUnwrap(claimed.leaseToken)
         try store.pauseJob(
@@ -570,7 +528,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             jobID: organizer.id,
             leaseToken: leaseToken,
             priority: organizer.priority,
-            allowedKinds: [.aiOperation, .searchRebuild],
+            allowedKinds: [.aiOperation],
             pollInterval: .milliseconds(25)
         )
 
@@ -578,9 +536,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testDisappearedInteractiveTriggerRetriesTheInterruptedClassification() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preemption-disappeared-trigger-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("preemption-disappeared-trigger")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -588,7 +545,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -616,7 +573,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         try store.requestJobCancellation(id: interactive.id)
         await provider.releaseCancellation()
 
-        let completed = try await Self.value(of: firstPass, within: .seconds(2))
+        let completed = try await Self.value(of: firstPass, within: Self.hangGuard)
         let events = await provider.events()
         XCTAssertEqual(completed?.id, organizer.id)
         XCTAssertEqual(completed?.state, .completed)
@@ -628,9 +585,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testManualPauseCancelsInFlightClassificationImmediately() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("preemption-manual-pause-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("preemption-manual-pause")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
@@ -638,7 +594,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizer = try store.enqueueJob(Self.jobRequest(
@@ -653,7 +609,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         await provider.waitUntilFirstClassificationStarts()
         try store.requestJobPause(id: organizer.id)
 
-        let paused = try await Self.value(of: firstPass, within: .seconds(2))
+        let paused = try await Self.value(of: firstPass, within: Self.hangGuard)
         let events = await provider.events()
         XCTAssertEqual(paused?.state, .paused)
         XCTAssertEqual(paused?.pauseReason, "user-requested")
@@ -662,9 +618,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testSummaryPreemptionDiscardsResponseWhenBoundaryWins() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("interactive-ai-preemption-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("interactive-ai-preemption")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheAccounts([PlainpostFixtures.personalAccount])
@@ -681,7 +636,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizerInput = PlainpostAIOperationInput(
@@ -735,9 +690,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testDraftReplyPreemptionDiscardsResponseWhenBoundaryWins() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("interactive-draft-preemption-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("interactive-draft-preemption")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -748,7 +702,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
             smtpHost: "127.0.0.1"
         )
         try store.cacheAccounts([account])
-        try Self.completeSuccessfulSync(in: store, key: "draft-initial-sync", accountID: account.id)
+        try seedSyncReadiness(store: store, databaseURL: databaseURL, accountID: account.id)
         try store.cacheThread(
             MailThread(
                 id: ThreadID("thr_shared"),
@@ -764,7 +718,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let organizerInput = PlainpostAIOperationInput(
@@ -802,9 +756,8 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     }
 
     func testChangedSnapshotItemsCompleteAsSkippedInsteadOfProviderFailure() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("interactive-skip-stale-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("interactive-skip-stale")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "Original first"))
@@ -813,7 +766,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let input = PlainpostAIOperationInput(
@@ -851,530 +804,6 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         XCTAssertEqual(completed?.id, organizer.id)
         XCTAssertEqual(completed?.state, .completed)
         XCTAssertEqual(events, ["classify:msg_1"])
-    }
-
-    func testOrganizerDiscardsResponseWhenMailReadinessChangesMidRun() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-sync-pause-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        try store.cacheAccounts([PlainpostFixtures.personalAccount])
-        try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
-        try store.cacheOwnedTestMessage(Self.message(id: "msg_2", preview: "Second"))
-        try Self.completeSuccessfulSync(in: store, key: "initial-sync")
-        let provider = ControlledAIProvider()
-        let runtime = LocalOperationRuntime(
-            store: store,
-            credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
-            aiProviderResolver: { _ in provider }
-        )
-        let input = PlainpostAIOperationInput(
-            operation: .recategorizeInbox,
-            recordID: "",
-            providerID: provider.id
-        )
-        let organizer = try store.enqueueJob(Self.jobRequest(input: input, idempotencyKey: "sync-pause"))
-
-        let work = Task { try await runtime.processNextJob() }
-        await provider.waitUntilFirstClassificationStarts()
-        _ = try store.enqueueJob(try Self.syncRequest(key: "mid-run-sync"))
-        await provider.releaseFirstClassification()
-
-        let paused = try await work.value
-        XCTAssertEqual(paused?.id, organizer.id)
-        XCTAssertEqual(paused?.state, .paused)
-        XCTAssertEqual(paused?.pauseReason, "mail-sync")
-        XCTAssertEqual(paused?.progress?.current, 0)
-        XCTAssertEqual(
-            try Self.smartInboxWorkState(databaseURL: databaseURL, jobID: organizer.id, ordinal: 0),
-            "pending"
-        )
-    }
-
-    func testActiveSyncPrecedesTerminalFailedReadinessAtBoundary() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-failed-sync-precedence-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let secondAccount = Account(
-            id: AccountID("acc_second"),
-            displayName: "Second",
-            email: EmailAddress("second@example.com"),
-            imapHost: "imap.example.com",
-            smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([PlainpostFixtures.personalAccount, secondAccount])
-        try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "First"))
-        try store.cacheOwnedTestMessage(Self.message(id: "msg_2", preview: "Second"))
-        try Self.completeSuccessfulSync(in: store, key: "personal-initial-sync")
-        try Self.completeSuccessfulSync(
-            in: store,
-            key: "second-initial-sync",
-            accountID: secondAccount.id
-        )
-        let provider = ControlledAIProvider()
-        let runtime = LocalOperationRuntime(
-            store: store,
-            credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
-            aiProviderResolver: { _ in provider }
-        )
-        let input = PlainpostAIOperationInput(
-            operation: .recategorizeInbox,
-            recordID: "",
-            providerID: provider.id
-        )
-        _ = try store.enqueueJob(Self.jobRequest(input: input, idempotencyKey: "failed-sync-pause"))
-
-        let work = Task { try await runtime.processNextJob() }
-        await provider.waitUntilFirstClassificationStarts()
-        _ = try store.enqueueJob(try Self.syncRequest(key: "personal-failed-sync"))
-        let failedSync = try XCTUnwrap(
-            store.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        )
-        try store.failJob(
-            id: failedSync.id,
-            leaseToken: try XCTUnwrap(failedSync.leaseToken),
-            code: "TEST",
-            message: "failed",
-            retryAt: nil
-        )
-        _ = try store.enqueueJob(
-            try Self.syncRequest(key: "second-active-sync", accountID: secondAccount.id)
-        )
-
-        XCTAssertEqual(try store.smartInboxReadiness(), .waitingForSuccessfulSync)
-        await provider.releaseFirstClassification()
-
-        let paused = try await work.value
-        XCTAssertEqual(paused?.state, .paused)
-        XCTAssertEqual(paused?.pauseReason, "mail-sync")
-    }
-
-    func testTerminalFailedSyncRequeuesCheckpointedOrganizerWhenNoSyncRemains() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-terminal-failure-recovery-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        try store.cacheAccounts([PlainpostFixtures.personalAccount])
-        try Self.completeSuccessfulSync(in: store, key: "terminal-failure-initial-sync")
-        let organizer = try store.enqueueJob(Self.jobRequest(
-            input: .init(operation: .recategorizeInbox, recordID: "", providerID: "deterministic"),
-            idempotencyKey: "terminal-failure-organizer"
-        ))
-        let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        try store.pauseJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-            reason: "mail-sync",
-            progress: .init(current: 149, total: 191, phase: "paused", label: "Smart Inbox")
-        )
-        let pausedBeforeFailure = try store.job(id: organizer.id)
-        let sync = try store.enqueueJob(try Self.syncRequest(key: "terminal-failure-sync"))
-        let runningSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.failJob(
-            id: sync.id,
-            leaseToken: try XCTUnwrap(runningSync.leaseToken),
-            code: "TEST",
-            message: "failed",
-            retryAt: nil
-        )
-
-        XCTAssertEqual(try store.smartInboxReadiness(), .waitingForSuccessfulSync)
-        let resumed = try store.job(id: organizer.id)
-        XCTAssertEqual(resumed.state, .queued)
-        XCTAssertNil(resumed.pauseReason)
-        XCTAssertEqual(resumed.progress?.current, 149)
-        XCTAssertEqual(resumed.progress?.total, 191)
-        XCTAssertEqual(resumed.attempt, max(0, pausedBeforeFailure.attempt - 1))
-        XCTAssertEqual(try store.claimNextJob(allowedKinds: [.aiOperation])?.id, organizer.id)
-    }
-
-    func testTerminalFailureContinuesRemainingPreparedSmartInboxWork() async throws {
-        let messages = (0..<191).map { index in
-            Self.message(id: "msg_\(index)", preview: "Message \(index)")
-        }
-        let context = try SmartInboxRuntimeContext(messages: messages)
-        try context.store.cacheAccounts([PlainpostFixtures.personalAccount])
-        try context.completeSuccessfulSync(key: "checkpoint-initial-sync")
-        let organizer = try context.enqueue(mode: .incremental, providerID: context.provider.id)
-        let runningOrganizer = try XCTUnwrap(
-            context.store.claimNextJob(allowedKinds: [.aiOperation, .searchRebuild])
-        )
-        let organizerLease = try XCTUnwrap(runningOrganizer.leaseToken)
-        let input = PlainpostAIOperationInput(
-            operation: .recategorizeInbox,
-            recordID: "",
-            providerID: context.provider.id
-        ).resolvingSmartInboxClassifierIdentity()
-        let classifierDiscriminator = input.resolvedSmartInboxClassifierIdentity.discriminator
-        let classificationInputs = try context.store.smartInboxClassificationInputs(scope: .allAccounts)
-            .sorted { $0.message.id.rawValue < $1.message.id.rawValue }
-        try context.store.prepareSmartInboxWork(
-            jobID: organizer.id,
-            leaseToken: organizerLease,
-            seeds: classificationInputs.enumerated().map { ordinal, classificationInput in
-                .init(
-                    ordinal: ordinal,
-                    messageID: classificationInput.message.id.rawValue,
-                    sourceFingerprint: SmartInboxClassificationFingerprint.message(
-                        classificationInput,
-                        classifierDiscriminator: classifierDiscriminator
-                    )
-                )
-            }
-        )
-        for ordinal in 0..<149 {
-            let classificationInput = classificationInputs[ordinal]
-            _ = try context.store.recordSmartInboxClassification(
-                jobID: organizer.id,
-                leaseToken: organizerLease,
-                ordinal: ordinal,
-                classification: .init(
-                    messageID: classificationInput.message.id,
-                    category: .newsletter,
-                    priority: .high,
-                    requiresAction: true,
-                    confidence: 0.9
-                ),
-                providerID: context.provider.id,
-                modelID: input.resolvedSmartInboxClassifierIdentity.modelID,
-                classifierDiscriminator: classifierDiscriminator,
-                actor: PlainpostFixtures.guiUser
-            )
-        }
-        _ = try context.store.applySmartInboxWork(
-            jobID: organizer.id,
-            leaseToken: organizerLease,
-            actor: PlainpostFixtures.guiUser
-        )
-        let completedCache = try context.store.smartInboxClassificationCache()
-        XCTAssertEqual(completedCache.count, 149)
-
-        let before = try context.store.job(id: organizer.id)
-        XCTAssertEqual(before.progress?.current, 149)
-        XCTAssertEqual(before.progress?.total, 191)
-        try context.store.pauseJob(
-            id: organizer.id,
-            leaseToken: organizerLease,
-            reason: "mail-sync",
-            progress: try XCTUnwrap(before.progress)
-        )
-        let sync = try context.store.enqueueJob(try Self.syncRequest(key: "checkpoint-terminal-failure"))
-        let runningSync = try XCTUnwrap(
-            context.store.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        )
-        try context.store.failJob(
-            id: sync.id,
-            leaseToken: try XCTUnwrap(runningSync.leaseToken),
-            code: "TEST",
-            message: "failed",
-            retryAt: nil
-        )
-
-        _ = try await context.runtime.processNextJob()
-
-        let classificationCallCount = await context.provider.classificationCallCount()
-        XCTAssertEqual(classificationCallCount, 42)
-        let completed = try context.store.job(id: organizer.id)
-        XCTAssertEqual(completed.state, .completed)
-        XCTAssertEqual(completed.progress?.current, 191)
-        XCTAssertEqual(completed.progress?.total, 191)
-        let finalCache = try context.store.smartInboxClassificationCache()
-        XCTAssertEqual(finalCache.count, 191)
-        for ordinal in 0..<149 {
-            let messageID = classificationInputs[ordinal].message.id
-            XCTAssertEqual(finalCache[messageID], completedCache[messageID])
-        }
-    }
-
-    func testTerminalFailedSyncDoesNotReleaseOrganizerWhileAnotherSyncIsActive() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-active-sync-recovery-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let firstAccount = PlainpostFixtures.personalAccount
-        let secondAccount = Account(
-            id: AccountID("acc_active_sync"),
-            displayName: "Active Sync",
-            email: EmailAddress("active-sync@example.com"),
-            imapHost: "imap.example.com",
-            smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([firstAccount, secondAccount])
-        try Self.completeSuccessfulSync(in: store, key: "active-sync-first-initial", accountID: firstAccount.id)
-        try Self.completeSuccessfulSync(in: store, key: "active-sync-second-initial", accountID: secondAccount.id)
-        let organizer = try store.enqueueJob(Self.jobRequest(
-            input: .init(operation: .recategorizeInbox, recordID: "", providerID: "deterministic"),
-            idempotencyKey: "active-sync-organizer"
-        ))
-        let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        try store.pauseJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-            reason: "mail-sync",
-            progress: .init(current: 149, total: 191, phase: "paused", label: "Smart Inbox")
-        )
-        let failedSync = try store.enqueueJob(
-            try Self.syncRequest(key: "active-sync-terminal-failure", accountID: firstAccount.id)
-        )
-        let runningFailedSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        let activeSync = try store.enqueueJob(
-            try Self.syncRequest(key: "active-sync-running", accountID: secondAccount.id)
-        )
-        let runningActiveSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.failJob(
-            id: failedSync.id,
-            leaseToken: try XCTUnwrap(runningFailedSync.leaseToken),
-            code: "TEST",
-            message: "failed",
-            retryAt: nil
-        )
-
-        let paused = try store.job(id: organizer.id)
-        XCTAssertEqual(paused.state, .paused)
-        XCTAssertEqual(paused.pauseReason, "mail-sync")
-        XCTAssertEqual(try store.smartInboxReadiness(), .waitingForSuccessfulSync)
-
-        try store.completeJob(
-            id: activeSync.id,
-            leaseToken: try XCTUnwrap(runningActiveSync.leaseToken),
-            resultArtifactID: nil
-        )
-
-        XCTAssertEqual(try store.job(id: organizer.id).state, .queued)
-    }
-
-    func testCancellationRequestedRunningSyncBlocksOrganizerUntilAcknowledged() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-cancelling-sync-barrier-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let firstAccount = PlainpostFixtures.personalAccount
-        let secondAccount = Account(
-            id: AccountID("acc_cancelling_sync"),
-            displayName: "Cancelling Sync",
-            email: EmailAddress("cancelling-sync@example.com"),
-            imapHost: "imap.example.com",
-            smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([firstAccount, secondAccount])
-        try Self.completeSuccessfulSync(in: store, key: "cancelling-first-initial", accountID: firstAccount.id)
-        try Self.completeSuccessfulSync(in: store, key: "cancelling-second-initial", accountID: secondAccount.id)
-        let organizer = try store.enqueueJob(Self.jobRequest(
-            input: .init(operation: .recategorizeInbox, recordID: "", providerID: "deterministic"),
-            idempotencyKey: "cancelling-sync-organizer"
-        ))
-        let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        try store.pauseJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-            reason: "mail-sync",
-            progress: .init(current: 149, total: 191, phase: "paused", label: "Smart Inbox")
-        )
-        let terminalSync = try store.enqueueJob(
-            try Self.syncRequest(key: "cancelling-terminal-failure", accountID: firstAccount.id)
-        )
-        let runningTerminalSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        let cancellingSync = try store.enqueueJob(
-            try Self.syncRequest(key: "cancelling-running", accountID: secondAccount.id)
-        )
-        let runningCancellingSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.requestJobCancellation(id: cancellingSync.id)
-        try store.failJob(
-            id: terminalSync.id,
-            leaseToken: try XCTUnwrap(runningTerminalSync.leaseToken),
-            code: "TEST",
-            message: "failed",
-            retryAt: nil
-        )
-
-        XCTAssertEqual(try store.job(id: organizer.id).state, .paused)
-        try store.acknowledgeJobCancellation(
-            id: cancellingSync.id,
-            leaseToken: try XCTUnwrap(runningCancellingSync.leaseToken)
-        )
-        XCTAssertEqual(try store.job(id: organizer.id).state, .queued)
-    }
-
-    func testRetryableSyncFailureKeepsPausedOrganizerUnclaimable() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-retryable-sync-barrier-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        try store.cacheAccounts([PlainpostFixtures.personalAccount])
-        try Self.completeSuccessfulSync(in: store, key: "retryable-sync-initial")
-        let organizer = try store.enqueueJob(Self.jobRequest(
-            input: .init(operation: .recategorizeInbox, recordID: "", providerID: "deterministic"),
-            idempotencyKey: "retryable-sync-organizer"
-        ))
-        let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        try store.pauseJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-            reason: "mail-sync",
-            progress: .init(current: 149, total: 191, phase: "paused", label: "Smart Inbox")
-        )
-        let paused = try store.job(id: organizer.id)
-        let sync = try store.enqueueJob(try Self.syncRequest(key: "retryable-sync"))
-        let runningSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.failJob(
-            id: sync.id,
-            leaseToken: try XCTUnwrap(runningSync.leaseToken),
-            code: "TEMPORARY",
-            message: "retry later",
-            retryAt: Date().addingTimeInterval(60)
-        )
-
-        XCTAssertEqual(try store.job(id: sync.id).state, .queued)
-        let stillPaused = try store.job(id: organizer.id)
-        XCTAssertEqual(stillPaused.state, .paused)
-        XCTAssertEqual(stillPaused.pauseReason, "mail-sync")
-        XCTAssertEqual(stillPaused.progress, paused.progress)
-        XCTAssertEqual(stillPaused.attempt, paused.attempt)
-        XCTAssertNil(try store.claimNextJob(allowedKinds: [.aiOperation]))
-    }
-
-    func testSuccessfulSyncAutomaticallyResumesMailSyncFailedOrganizer() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-sync-recovery-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let account = PlainpostFixtures.personalAccount
-        try store.cacheAccounts([account])
-        try store.cacheOwnedTestMessage(Self.message(id: "msg_unrelated", preview: "Unrelated"))
-        try Self.completeSuccessfulSync(in: store, key: "sync-recovery-initial", accountID: account.id)
-        let organizer = try store.enqueueJob(Self.jobRequest(
-            input: .init(operation: .recategorizeInbox, recordID: "", providerID: "deterministic"),
-            idempotencyKey: "sync-recovery-organizer"
-        ))
-        let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        try store.pauseJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-            reason: "mail-sync-failed",
-            progress: .init(current: 3, total: 7, phase: "paused", label: "Smart Inbox")
-        )
-        let pausedBeforeRecovery = try store.job(id: organizer.id)
-        XCTAssertEqual(pausedBeforeRecovery.pauseReason, "mail-sync-failed")
-        let attemptBeforeRecovery = pausedBeforeRecovery.attempt
-        let unrelatedInput = PlainpostAIOperationInput(
-            operation: .translateMessage,
-            recordID: "msg_unrelated",
-            accountID: account.id,
-            providerID: "deterministic",
-            targetLanguageIdentifier: "en",
-            targetLanguageName: "English"
-        )
-        let unrelatedAvailableAt = Date().addingTimeInterval(60)
-        let unrelated = try store.enqueueJob(PlainpostJobRequest(
-            kind: .aiOperation,
-            payloadJSON: String(
-                decoding: try JSONEncoder().encode(unrelatedInput),
-                as: UTF8.self
-            ),
-            priority: unrelatedInput.operation.priority,
-            idempotencyKey: "sync-recovery-unrelated",
-            availableAt: unrelatedAvailableAt
-        ))
-        let runningUnrelated = try XCTUnwrap(
-            store.claimNextJob(now: unrelatedAvailableAt, allowedKinds: [.aiOperation])
-        )
-        try store.pauseJob(
-            id: unrelated.id,
-            leaseToken: try XCTUnwrap(runningUnrelated.leaseToken),
-            reason: "mail-sync-failed",
-            progress: .init(current: 0, total: 1, phase: "paused", label: "Translation")
-        )
-
-        let recovery = try store.enqueueCoalescedInboxSyncJob(
-            .init(accountID: account.id, trigger: .manual, scope: .recent)
-        )
-        let runningRecovery = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.completeJob(
-            id: recovery.id,
-            leaseToken: try XCTUnwrap(runningRecovery.leaseToken),
-            resultArtifactID: nil
-        )
-
-        let resumed = try store.job(id: organizer.id)
-        XCTAssertEqual(resumed.state, .queued)
-        XCTAssertNil(resumed.pauseReason)
-        XCTAssertEqual(resumed.attempt, max(0, attemptBeforeRecovery - 1))
-        XCTAssertEqual(resumed.progress?.current, pausedBeforeRecovery.progress?.current)
-        XCTAssertEqual(try store.job(id: unrelated.id).state, .paused)
-        XCTAssertEqual(try store.claimNextJob(allowedKinds: [.aiOperation])?.id, organizer.id)
-    }
-
-    func testTerminalFailedAccountReadinessDoesNotBlockOrganizer() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-multi-account-recovery-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
-        let store = try SQLiteMailStore(path: databaseURL.path)
-        try store.migrate()
-        let firstAccount = PlainpostFixtures.personalAccount
-        let secondAccount = Account(
-            id: AccountID("acc_blocked"),
-            displayName: "Blocked",
-            email: EmailAddress("blocked@example.com"),
-            imapHost: "imap.example.com",
-            smtpHost: "smtp.example.com"
-        )
-        try store.cacheAccounts([firstAccount, secondAccount])
-        try Self.completeSuccessfulSync(in: store, key: "multi-first-initial", accountID: firstAccount.id)
-        try Self.completeSuccessfulSync(in: store, key: "multi-second-initial", accountID: secondAccount.id)
-        let organizer = try store.enqueueJob(Self.jobRequest(
-            input: .init(operation: .recategorizeInbox, recordID: "", providerID: "deterministic"),
-            idempotencyKey: "multi-account-organizer"
-        ))
-        let runningOrganizer = try XCTUnwrap(store.claimNextJob(allowedKinds: [.aiOperation]))
-        try store.pauseJob(
-            id: organizer.id,
-            leaseToken: try XCTUnwrap(runningOrganizer.leaseToken),
-            reason: "mail-sync-failed",
-            progress: .init(current: 4, total: 9, phase: "paused", label: "Smart Inbox")
-        )
-        let failedSync = try store.enqueueCoalescedInboxSyncJob(
-            .init(accountID: secondAccount.id, trigger: .manual, scope: .recent)
-        )
-        let runningFailedSync = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.failJob(
-            id: failedSync.id,
-            leaseToken: try XCTUnwrap(runningFailedSync.leaseToken),
-            code: "TEST",
-            message: "failed",
-            retryAt: nil
-        )
-
-        let recovery = try store.enqueueCoalescedInboxSyncJob(
-            .init(accountID: firstAccount.id, trigger: .manual, scope: .recent)
-        )
-        let runningRecovery = try XCTUnwrap(store.claimNextJob(allowedKinds: [.inboxSync]))
-        try store.completeJob(
-            id: recovery.id,
-            leaseToken: try XCTUnwrap(runningRecovery.leaseToken),
-            resultArtifactID: nil
-        )
-
-        let resumed = try store.job(id: organizer.id)
-        XCTAssertEqual(resumed.state, .queued)
-        XCTAssertNil(resumed.pauseReason)
-        XCTAssertEqual(
-            try store.smartInboxSyncBlockers(),
-            [.init(
-                accountID: secondAccount.id,
-                accountEmail: secondAccount.email.rawValue,
-                state: .waitingForSuccessfulSync
-            )]
-        )
     }
 
     func testIncrementalOrganizerInvalidatesCachedMessagesAcrossProviders() async throws {
@@ -1431,7 +860,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         let context = try SmartInboxRuntimeContext(messages: [])
         let organizer = try context.enqueue(mode: .incremental, providerID: "provider-a")
         let claimed = try XCTUnwrap(
-            context.store.claimNextJob(allowedKinds: [.aiOperation, .searchRebuild])
+            context.store.claimNextJob(allowedKinds: [.aiOperation])
         )
         let firstLease = try XCTUnwrap(claimed.leaseToken)
         try context.store.prepareSmartInboxWork(jobID: organizer.id, leaseToken: firstLease, seeds: [])
@@ -1463,43 +892,10 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     ) throws -> PlainpostJobRequest {
         let data = try JSONEncoder().encode(input)
         return PlainpostJobRequest(
-            kind: input.operation == .rebuildIndex ? .searchRebuild : .aiOperation,
+            kind: .aiOperation,
             payloadJSON: String(decoding: data, as: UTF8.self),
             priority: input.operation.priority,
             idempotencyKey: idempotencyKey
-        )
-    }
-
-    private static func syncRequest(
-        key: String,
-        accountID: AccountID = PlainpostFixtures.personalAccount.id
-    ) throws -> PlainpostJobRequest {
-        let input = PlainpostInboxSyncInput(
-            accountID: accountID,
-            trigger: .manual
-        )
-        let data = try JSONEncoder().encode(input)
-        return PlainpostJobRequest(
-            kind: .inboxSync,
-            payloadJSON: String(decoding: data, as: UTF8.self),
-            priority: 100,
-            idempotencyKey: key
-        )
-    }
-
-    private static func completeSuccessfulSync(
-        in store: SQLiteMailStore,
-        key: String,
-        accountID: AccountID = PlainpostFixtures.personalAccount.id
-    ) throws {
-        _ = try store.enqueueJob(try syncRequest(key: key, accountID: accountID))
-        let sync = try XCTUnwrap(
-            store.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        )
-        try store.completeJob(
-            id: sync.id,
-            leaseToken: try XCTUnwrap(sync.leaseToken),
-            resultArtifactID: nil
         )
     }
 
@@ -1523,6 +919,7 @@ final class InteractiveAIPreemptionTests: XCTestCase {
         guard sqlite3_open_v2(databaseURL.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: databaseURL.path)
         defer { sqlite3_close(database) }
         var statement: OpaquePointer?
         let sql = "SELECT state FROM smart_inbox_work_items WHERE job_id = ? AND ordinal = ?"
@@ -1543,6 +940,12 @@ final class InteractiveAIPreemptionTests: XCTestCase {
     private enum AsyncTestTimeout: Error {
         case exceeded
     }
+
+    /// How long a wait may take before the test calls it a hang. Every wait here is on state
+    /// (the provider's events, the job's row); this bound only stops a wedged test. It is not
+    /// a timing budget: on a loaded machine a store write takes seconds (2 s timed out a
+    /// run whose release-to-completion takes ~25 ms when idle).
+    private static let hangGuard: Duration = .seconds(30)
 
     private static func waitUntil(
         within duration: Duration,
@@ -1967,8 +1370,7 @@ private final class SmartInboxRuntimeContext {
     private let databaseURL: URL
 
     init(messages: [MessageSummary]) throws {
-        databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smart-inbox-cache-\(UUID().uuidString).sqlite")
+        databaseURL = SQLiteTestFiles.databaseURL("smart-inbox-cache")
         store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         for message in messages {
@@ -1978,13 +1380,13 @@ private final class SmartInboxRuntimeContext {
         runtime = LocalOperationRuntime(
             store: store,
             credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
     }
 
     deinit {
-        try? FileManager.default.removeItem(at: databaseURL)
+        FileManager.default.removeSQLiteDatabase(at: databaseURL)
     }
 
     func enqueue(mode: PlainpostSmartInboxRunMode, providerID: String) throws -> PlainpostDurableJob {
@@ -2011,29 +1413,6 @@ private final class SmartInboxRuntimeContext {
         return try await runtime.processNextJob()
     }
 
-    func completeSuccessfulSync(key: String) throws {
-        let input = PlainpostInboxSyncInput(
-            accountID: PlainpostFixtures.personalAccount.id,
-            trigger: .manual
-        )
-        let data = try JSONEncoder().encode(input)
-        _ = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: data, as: UTF8.self),
-                priority: 100,
-                idempotencyKey: key
-            )
-        )
-        let sync = try XCTUnwrap(
-            store.claimNextJob(allowedKinds: [.inboxSync, .historicalSync])
-        )
-        try store.completeJob(
-            id: sync.id,
-            leaseToken: try XCTUnwrap(sync.leaseToken),
-            resultArtifactID: nil
-        )
-    }
 }
 
 private final class RecordingClassificationProvider: AIProvider, @unchecked Sendable {
@@ -2087,9 +1466,8 @@ extension InteractiveAIPreemptionTests {
     /// A person waiting on a translation runs only that translation, not an older one another
     /// screen queued and then abandoned (it sat ahead and the new request waited on it).
     func testAWaitingTranslationRunsOnlyItsOwnJob() async throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("own-job-only-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("own-job-only")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "Erste"))
@@ -2097,7 +1475,7 @@ extension InteractiveAIPreemptionTests {
         let provider = CancellableClassificationProvider()
         let runtime = LocalOperationRuntime(
             store: store, credentials: InMemoryCredentialVault(),
-            allowedJobKinds: [.aiOperation, .searchRebuild],
+            allowedJobKinds: [.aiOperation],
             aiProviderResolver: { _ in provider }
         )
         let abandoned = try store.enqueueJob(Self.jobRequest(
@@ -2114,9 +1492,8 @@ extension InteractiveAIPreemptionTests {
 
     /// After a relaunch no one waits for an old question or translation; a Smart Inbox run keeps going.
     func testAbandonedInteractiveJobsAreCancelledAndSmartInboxIsKept() throws {
-        let databaseURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("abandoned-interactive-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: databaseURL) }
+        let databaseURL = SQLiteTestFiles.databaseURL("abandoned-interactive")
+        defer { FileManager.default.removeSQLiteDatabase(at: databaseURL) }
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         try store.cacheOwnedTestMessage(Self.message(id: "msg_1", preview: "Erste"))

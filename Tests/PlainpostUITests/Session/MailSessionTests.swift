@@ -1,9 +1,12 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import XCTest
 import PlainpostCore
 import PlainpostDB
 @testable import PlainpostUI
+import Combine
 
 @MainActor
 final class MailSessionTests: XCTestCase {
@@ -11,6 +14,20 @@ final class MailSessionTests: XCTestCase {
         let session = MailSession.preview()
         XCTAssertTrue(session.actions.mailboxForTesting === session.mailbox)
         XCTAssertTrue(session.search.mailboxForTesting === session.mailbox)
+    }
+
+    /// A deleted row stays hidden until the list has read the mail again, not just until the
+    /// backend answers: the list's rows are from before the delete.
+    func testADeletedRowStaysHiddenUntilTheListReadsTheMailAgain() async throws {
+        let session = MailSession.preview()
+        let rowID = try XCTUnwrap(session.inboxSnapshot.model.classicRows.first?.id)
+
+        let deleted = await session.actions.performReturningOutcome(.delete, messageID: rowID)
+
+        XCTAssertTrue(deleted)
+        XCTAssertFalse(session.inboxSnapshot.model.classicRows.contains { $0.id == rowID }, "no flash back")
+        await session.inboxSnapshot.refresh(selectedMessageID: nil)
+        XCTAssertNil(session.actions.overlayState.overlays[rowID], "the fresh read leads from here")
     }
 
     func testAskMailOpenSourceOpensTheMessage() {
@@ -60,11 +77,11 @@ final class MailSessionTests: XCTestCase {
         session.attachAskMailHost()
 
         XCTAssertFalse(session.askMail.host.allowsMutations())
-        let performed = await session.askMail.host.mailAction(.archive, MessageID("m1"))
+        let performed = await session.askMail.host.mailAction(.archive, [MessageID("m1")])
         session.askMail.host.reply(MessageID("m1"))
         await Task.yield()
 
-        XCTAssertFalse(performed)
+        XCTAssertEqual(performed, 0)
         XCTAssertFalse(windowOpened)
         XCTAssertNil(session.mailbox.selectedMessageID)
     }
@@ -79,6 +96,7 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(invalidations, 1)
     }
 
+    #if os(macOS)
     func testRootBuildsItsSessionOnceWhenInstalledAndNeverOnReinit() {
         var builds = 0
         func countedSession() -> MailSession {
@@ -102,6 +120,7 @@ final class MailSessionTests: XCTestCase {
         hostingView.layoutSubtreeIfNeeded()
         XCTAssertEqual(builds, 1)
     }
+    #endif
 
     func testSnapshotRefreshesKeepTheDirectoryCurrentOnceAHostLoadsIt() async {
         var loads = 0
@@ -159,7 +178,7 @@ final class MailSessionTests: XCTestCase {
         var loads = 0
         let session = MailSession.make(loadCorrespondents: {
             loads += 1
-            return [Correspondent(address: "ivy@example.com", displayName: "Ivy", lastSeen: nil)]
+            return CorrespondentHistory(correspondents: [Correspondent(address: "ivy@example.com", displayName: "Ivy", lastSeen: nil)])
         })
 
         await session.activity.didRefreshSnapshot()
@@ -280,7 +299,7 @@ final class MailSessionTests: XCTestCase {
         )
         session.connectLifecycle(MailSessionLifecycleHooks(reportFailure: { _ in }, presentAskMail: { _ in },
                                           didRefreshApprovals: {}, allowsSmartInboxRefreshOnAppear: { true },
-                                          markReadFailed: {}, attachmentEvent: { _ in }),
+                                          markReadFailed: { _ in }, attachmentEvent: { _ in }),
                                  locale: .current)
         let subscription = session.directory.$sections.sink { if $0.first?.title == "folders" { loaded.record() } }
         let attached = Task { await session.activity.attach() }
@@ -319,7 +338,7 @@ final class MailSessionTests: XCTestCase {
         )
         session.connectLifecycle(MailSessionLifecycleHooks(reportFailure: { _ in }, presentAskMail: { _ in },
                                           didRefreshApprovals: {}, allowsSmartInboxRefreshOnAppear: { true },
-                                          markReadFailed: {}, attachmentEvent: { _ in }),
+                                          markReadFailed: { _ in }, attachmentEvent: { _ in }),
                                  locale: .current)
         let subscription = session.inboxSnapshot.$model.sink { if !$0.classicRows.isEmpty { loaded.record() } }
         let attached = Task { await session.activity.attach() }
@@ -356,7 +375,7 @@ final class MailSessionTests: XCTestCase {
         )
         session.connectLifecycle(MailSessionLifecycleHooks(reportFailure: { _ in }, presentAskMail: { _ in },
                                           didRefreshApprovals: {}, allowsSmartInboxRefreshOnAppear: { true },
-                                          markReadFailed: {}, attachmentEvent: { _ in }),
+                                          markReadFailed: { _ in }, attachmentEvent: { _ in }),
                                  locale: .current)
         let subscription = session.directory.$sections.sink { if $0.first?.title == "folders" { loaded.record() } }
         let attached = Task { await session.activity.attach() }
@@ -392,7 +411,7 @@ final class MailSessionTests: XCTestCase {
         )
         session.connectLifecycle(MailSessionLifecycleHooks(reportFailure: { _ in }, presentAskMail: { _ in },
                                           didRefreshApprovals: {}, allowsSmartInboxRefreshOnAppear: { true },
-                                          markReadFailed: {}, attachmentEvent: { _ in }),
+                                          markReadFailed: { _ in }, attachmentEvent: { _ in }),
                                  locale: .current)
         let attached = Task { await session.activity.attach() }
         await smartInbox.arrived.wait(for: 1)
@@ -425,7 +444,7 @@ final class MailSessionTests: XCTestCase {
         })
         session.connectLifecycle(MailSessionLifecycleHooks(reportFailure: { _ in }, presentAskMail: { _ in },
                                           didRefreshApprovals: {}, allowsSmartInboxRefreshOnAppear: { true },
-                                          markReadFailed: {}, attachmentEvent: { _ in }),
+                                          markReadFailed: { _ in }, attachmentEvent: { _ in }),
                                  locale: .current)
         let attached = Task { await session.activity.attach() }
         await gate.arrived.wait(for: 1)
@@ -475,7 +494,7 @@ final class MailSessionTests: XCTestCase {
         XCTAssertNil(weakActivity)
     }
 
-    func testSessionIsReleasedOnceItsPendingGraceActionCommits() async {
+    func testSessionIsReleasedOnceItsActionReachedTheBackend() async {
         weak var weakSession: MailSession?
         weak var weakActions: MessageActionController?
         do {
@@ -486,14 +505,56 @@ final class MailSessionTests: XCTestCase {
             session.connectLifecycle(
                 MailSessionLifecycleHooks(reportFailure: { _ in }, presentAskMail: { _ in },
                                           didRefreshApprovals: {}, allowsSmartInboxRefreshOnAppear: { true },
-                                          markReadFailed: {}, attachmentEvent: { _ in }),
+                                          markReadFailed: { _ in }, attachmentEvent: { _ in }),
                 locale: .current
             )
             session.actions.perform(.archive, messageID: "m1")
-            await session.actions.commitPendingAndWait()
+            await session.actions.waitForStartedActions()
         }
         XCTAssertNil(weakSession, "a MailSession must not outlive its owner")
         XCTAssertNil(weakActions)
+    }
+
+    func testQuickReplyListsTemplatesMostRecentlyUsedFirst() {
+        let templates = SnippetsViewModel.preview(templates: [
+            MailTemplate(id: "a", name: "Alpha", createdAt: Date(timeIntervalSince1970: 0)),
+            MailTemplate(id: "b", name: "Beta", createdAt: Date(timeIntervalSince1970: 0), lastUsedAt: Date(timeIntervalSince1970: 50)),
+        ])
+        let session = MailSession.make(mailTemplates: templates)
+        XCTAssertEqual(session.messageMenuExtensions.templates().map(\.name), ["Beta", "Alpha"])
+        XCTAssertNotNil(session.messageMenuExtensions.quickReply)
+        XCTAssertTrue(session.composer.templates === templates)
+    }
+
+    func testQuickReplyListsNothingWithoutTemplates() {
+        let session = MailSession.make(mailTemplates: .preview())
+        XCTAssertEqual(session.messageMenuExtensions.templates(), [])
+    }
+
+    func testQuickReplyInRuntimeWindowHandsTheWindowToTheHost() async {
+        let session = MailSession.make(composerPresentationPolicy: .runtimeWindow)
+        let opened = expectation(description: "composer window")
+        var requests: [PlainpostComposerWindowRequest] = []
+        session.openComposerWindow = {
+            requests.append($0)
+            opened.fulfill()
+        }
+
+        session.messageMenuExtensions.quickReply?("m9", "tpl_thanks")
+
+        await fulfillment(of: [opened], timeout: 2)
+        XCTAssertEqual(requests, [.quickReply(sourceMessageID: "m9", templateID: "tpl_thanks")])
+    }
+
+    func testQuickReplyIsRefusedWhileTheMailboxIsReadOnly() async throws {
+        let session = MailSession.make(composerPresentationPolicy: .runtimeWindow, allowsMailboxMutations: { false })
+        var requests: [PlainpostComposerWindowRequest] = []
+        session.openComposerWindow = { requests.append($0) }
+
+        session.messageMenuExtensions.quickReply?("m9", "tpl_thanks")
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        XCTAssertTrue(requests.isEmpty)
     }
 }
 

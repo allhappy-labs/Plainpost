@@ -6,8 +6,8 @@ struct CalendarEventEditorView: View {
     @ObservedObject var model: CalendarEventEditorViewModel
     @State private var scope: NodeCalendarScope = .occurrence
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Edit event").font(.title2.weight(.semibold))
+        VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.l) {
+            SheetHeader(title: "Edit event")
             if !model.readOnlyReason.isEmpty {
                 Text(model.readOnlyReason).foregroundStyle(.secondary)
             }
@@ -40,12 +40,8 @@ struct CalendarEventEditorView: View {
             }
             .disabled(model.saving || model.awaitingConfirmation || !model.readOnlyReason.isEmpty)
             if model.event.recurring {
-                Picker("Apply changes to", selection: $scope) {
-                    Text("This occurrence").tag(NodeCalendarScope.occurrence).disabled(
-                        !model.event.canEditOccurrence)
-                    Text("Entire series").tag(NodeCalendarScope.series).disabled(
-                        !model.event.canEditSeries || timingChanged)
-                }.pickerStyle(.segmented).disabled(model.saving || model.awaitingConfirmation)
+                scopePicker
+                    .disabled(model.saving || model.awaitingConfirmation)
                 if timingChanged {
                     Text(
                         "Series time changes are unavailable because existing exceptions must be preserved."
@@ -68,7 +64,7 @@ struct CalendarEventEditorView: View {
                     horizontal: false, vertical: true)
             }
             if model.conflict, let latest = model.latestEvent {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.s) {
                     Text("Latest event").font(.headline)
                     Text(latest.title)
                     Text(CalendarEventPopover.timeLabel(event: latest, calendar: displayCalendar))
@@ -77,19 +73,31 @@ struct CalendarEventEditorView: View {
                     if !latest.location.isEmpty { Text(latest.location).font(.caption) }
                     if !latest.notes.isEmpty { Text(latest.notes).font(.caption).lineLimit(4) }
                     Button("Review and reapply my draft") { model.reviewAndReapply() }
-                }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                }.padding(PlainpostTokens.Spacing.m).background(.quaternary, in: RoundedRectangle(cornerRadius: PlainpostTokens.Radius.control))
             }
-            HStack {
+            // Cancel … Save on the Mac; on an iPhone Save above Cancel, each the full width.
+            ActionButtonRow {
                 Button("Cancel") { model.cancel() }.keyboardShortcut(.cancelAction).disabled(
                     model.saving)
-                Spacer()
+                    #if os(iOS)
+                    .buttonStyle(.plainpost(.secondary))
+                    #endif
                 if model.saving { ProgressView().controlSize(.small) }
+            } primary: {
                 Button(model.awaitingConfirmation ? "Check save" : "Save") {
                     Task { await model.save(scope: scope) }
                 }
                 .keyboardShortcut(.defaultAction).disabled(!model.canSave(scope: scope))
+                #if os(iOS)
+                .buttonStyle(.plainpost(.primary))
+                #endif
             }
-        }.padding(24).frame(width: 520).background(MailDesign.workArea)
+        }.padding(PlainpostTokens.Spacing.xxl)
+            #if os(macOS)
+            // The Mac's sheet is as wide as the editor; an iPhone's sheet sets the width.
+            .frame(width: 520)
+            #endif
+            .background(PlainpostTokens.Palette.canvas)
             .environment(\.timeZone, displayCalendar.timeZone)
             .interactiveDismissDisabled(true)
             .confirmationDialog(
@@ -108,6 +116,40 @@ struct CalendarEventEditorView: View {
                 if !model.event.canEditOccurrence && model.event.canEditSeries { scope = .series }
             }
     }
+    private static let scopes: [NodeCalendarScope] = [.occurrence, .series]
+    private static func scopeTitle(_ scope: NodeCalendarScope) -> String {
+        scope == .occurrence ? "This occurrence" : "Entire series"
+    }
+    private func scopeIsDisabled(_ scope: NodeCalendarScope) -> Bool {
+        scope == .occurrence ? !model.event.canEditOccurrence : (!model.event.canEditSeries || timingChanged)
+    }
+    private var segmentedScopePicker: some View {
+        PlainpostSegmentedPicker(
+            label: "Apply changes to", options: Self.scopes, selection: $scope,
+            title: Self.scopeTitle, isDisabled: scopeIsDisabled
+        )
+    }
+    /// Segments where both titles fit whole; on a phone at large text, the label and a menu of the
+    /// two under it rather than segments cut to "This occ…".
+    @ViewBuilder private var scopePicker: some View {
+        #if os(iOS)
+        ViewThatFits(in: .horizontal) {
+            segmentedScopePicker
+            VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xs) {
+                Text("Apply changes to").foregroundStyle(.secondary)
+                Picker("Apply changes to", selection: $scope) {
+                    ForEach(Self.scopes, id: \.self) { option in
+                        Text(Self.scopeTitle(option)).tag(option).disabled(scopeIsDisabled(option))
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+            }
+        }
+        #else
+        segmentedScopePicker
+        #endif
+    }
     private var timingChanged: Bool {
         model.draft.start != model.event.start || model.draft.end != model.event.end
     }
@@ -119,7 +161,7 @@ struct CalendarEventEditorView: View {
     private func dateBinding(start: Bool) -> Binding<Date> {
         Binding(
             get: {
-                CalendarWeekLayout.date(
+                CalendarTimes.instant(
                     start ? model.draft.start : model.draft.end, calendar: displayCalendar)
                     ?? Date()
             },

@@ -1,0 +1,111 @@
+{
+  "accept": [
+    {
+      "input": "https://abc.eu.sync.plainpost.dev:443",
+      "canonical": "https://abc.eu.sync.plainpost.dev:443"
+    },
+    {
+      "input": "https://node.tail1234.ts.net:18443",
+      "canonical": "https://node.tail1234.ts.net:18443"
+    },
+    {
+      "input": "https://mail.example.org:8443",
+      "canonical": "https://mail.example.org:8443"
+    },
+    {
+      "input": "https://mail.example.org:443",
+      "canonical": "https://mail.example.org:443"
+    },
+    {
+      "input": "https://plainpost.dev:443",
+      "canonical": "https://plainpost.dev:443"
+    },
+    {
+      "input": "https://a.b:1",
+      "canonical": "https://a.b:1"
+    },
+    {
+      "input": "https://x-1.example.org:65535",
+      "canonical": "https://x-1.example.org:65535"
+    },
+    {
+      "input": "https://1password.example.com:443",
+      "canonical": "https://1password.example.com:443"
+    },
+    {
+      "input": "https://xn--bcher-kva.example:443",
+      "canonical": "https://xn--bcher-kva.example:443"
+    },
+    {
+      "input": "https://mail.example.co1:443",
+      "canonical": "https://mail.example.co1:443"
+    },
+    {
+      "input": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.org:443",
+      "canonical": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.org:443"
+    },
+    {
+      "input": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.org:443",
+      "canonical": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.org:443"
+    }
+  ],
+  "reject": [
+    "https://localhost:443",
+    "https://10.0.0.5:443",
+    "https://mail.local:443",
+    "https://box.home.arpa:443",
+    "https://[::1]:443",
+    "https://mailhost:443",
+    "https://Mail.example.org:443",
+    "https://mail.example.org",
+    "https://mail.example.org:0443",
+    "http://mail.example.org:443",
+    "https://mail.example.org:443/",
+    "https://app.localhost:443",
+    "https://localhost.:443",
+    "https://home.arpa:443",
+    "https://svc.internal:443",
+    "https://nas.lan:443",
+    "https://mail.test:443",
+    "https://local:443",
+    "https://127.0.0.1:443",
+    "https://192.168.1.10:8443",
+    "https://8.8.8.8:443",
+    "https://1.2.3.0x4:443",
+    "https://example.0x7f:443",
+    "https://example.123:443",
+    "https://[2001:db8::1]:443",
+    "https://[::ffff:127.0.0.1]:443",
+    "https://mail.example.org:0",
+    "https://mail.example.org:65536",
+    "https://mail.example.org:",
+    "https://mail.example.org:+443",
+    "https://mail.example.org:44 3",
+    "https://mail.example.org:443?x=1",
+    "https://mail.example.org:443?",
+    "https://mail.example.org:443#f",
+    "https://mail.example.org:443#",
+    "https://mail.example.org:443/v1",
+    "https://user@mail.example.org:443",
+    "https://user:pw@mail.example.org:443",
+    "https://mail.example.org.:443",
+    "https://.mail.example.org:443",
+    "https://mail..example.org:443",
+    "https://-mail.example.org:443",
+    "https://mail-.example.org:443",
+    "https://mail_box.example.org:443",
+    "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.org:443",
+    "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.org:443",
+    "HTTPS://mail.example.org:443",
+    "https://mail.EXAMPLE.org:443",
+    "https://mäil.example.org:443",
+    "https://mail%2eexample.org:443",
+    " https://mail.example.org:443",
+    "https://mail.example.org:443 ",
+    "https://mail.example.org:443\n",
+    "https:mail.example.org:443",
+    "https:/mail.example.org:443",
+    "//mail.example.org:443",
+    ""
+  ]
+}

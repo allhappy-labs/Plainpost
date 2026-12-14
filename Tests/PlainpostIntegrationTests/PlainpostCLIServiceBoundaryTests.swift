@@ -35,7 +35,7 @@ final class PlainpostCLIServiceBoundaryTests: XCTestCase {
             decoding: output.fileHandleForReading.readDataToEndOfFile(),
             as: UTF8.self
         )
-        process.waitUntilExit()
+        try process.waitForExit()
 
         XCTAssertEqual(process.terminationStatus, 0, completeOutput)
     }
@@ -75,17 +75,6 @@ final class PlainpostCLIServiceBoundaryTests: XCTestCase {
             ],
             ["account", "sync", "account-1", "--json"],
             ["draft", "sync", "draft-1", "--to-server", "--json"],
-            ["mail", "mark-read", "message-1", "--json"],
-            ["mail", "mark-unread", "message-1", "--json"],
-            ["mail", "archive", "message-1", "--json"],
-            ["mail", "delete", "message-1", "--json"],
-            [
-                "smart-inbox", "batch", "seen",
-                "--action", "archive-read",
-                "--account", "account-1",
-                "--archive-mailbox", "Archive",
-                "--json",
-            ],
         ]
 
         for command in commands {
@@ -104,24 +93,9 @@ final class PlainpostCLIServiceBoundaryTests: XCTestCase {
                 .accountTest,
                 .accountAdd,
                 .inboxSync,
-                .markRead,
-                .markUnread,
-                .archive,
-                .delete,
             ]
         )
         XCTAssertEqual(snapshot.syncedDraftIDs, ["draft-1"])
-        XCTAssertEqual(
-            snapshot.smartInboxBatchRequests,
-            [
-                PlainpostSmartInboxBatchRequest(
-                    accountID: "account-1",
-                    category: "seen",
-                    action: "archive_read",
-                    archiveMailbox: "Archive"
-                ),
-            ]
-        )
         XCTAssertEqual(snapshot.unlockReasons, [])
         XCTAssertTrue(output.stderr.isEmpty)
         XCTAssertFalse(output.stdout.joined().contains("account-test-secret"))
@@ -137,13 +111,15 @@ final class PlainpostCLIServiceBoundaryTests: XCTestCase {
             stderr: output.writeError
         )
 
+        // The CLI's mail changes are the person's PerformActions on the core channel (agent-actions slice 8): this
+        // client has none, so the change fails closed and no typed operation runs instead.
         let status = try await cli.run([
             "mail", "mark-read", "msg_alice_1", "--json",
         ])
 
         XCTAssertEqual(status, 1)
         let snapshot = await client.snapshot()
-        XCTAssertEqual(snapshot.operationKinds, [.markRead])
+        XCTAssertEqual(snapshot.operationKinds, [])
         XCTAssertTrue(
             output.stdout.joined().contains(
                 #""code":"SERVICE_UNAVAILABLE""#
@@ -241,7 +217,7 @@ final class PlainpostCLIServiceBoundaryTests: XCTestCase {
     }
 
     func testDefaultCLIAndMCPSearchUseNormalApplicationSupportDatabase()
-        throws
+        async throws
     {
         let homeURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(
@@ -296,6 +272,7 @@ final class PlainpostCLIServiceBoundaryTests: XCTestCase {
             "PLAINPOST_SERVICE_EXECUTABLE":
                 "/missing/PlainpostService",
         ]
+        try await MCPTestPairing.pair(databaseURL: applicationSupportURL.appendingPathComponent("Plainpost.sqlite"))
 
         let result = try PlainpostProductProcess.run(
             ["mail", "search", "workspace default sentinel", "--json"],
@@ -408,16 +385,12 @@ private actor HarnessServiceClient: PlainpostServiceClientProtocol {
     struct Snapshot: Sendable {
         let operationKinds: [PlainpostForegroundOperationKind]
         let syncedDraftIDs: [String]
-        let smartInboxBatchRequests:
-            [PlainpostSmartInboxBatchRequest]
         let unlockReasons: [String]
     }
 
     private let performError: PlainpostServiceClientError?
     private var operationKinds: [PlainpostForegroundOperationKind] = []
     private var syncedDraftIDs: [String] = []
-    private var smartInboxBatchRequests:
-        [PlainpostSmartInboxBatchRequest] = []
     private var unlockReasons: [String] = []
 
     init(performError: PlainpostServiceClientError? = nil) {
@@ -428,7 +401,6 @@ private actor HarnessServiceClient: PlainpostServiceClientProtocol {
         Snapshot(
             operationKinds: operationKinds,
             syncedDraftIDs: syncedDraftIDs,
-            smartInboxBatchRequests: smartInboxBatchRequests,
             unlockReasons: unlockReasons
         )
     }
@@ -458,22 +430,6 @@ private actor HarnessServiceClient: PlainpostServiceClientProtocol {
             draftID: draftID,
             mailbox: mailbox,
             serverDraftUID: 41
-        )
-    }
-
-    func performSmartInboxBatch(
-        _ request: PlainpostSmartInboxBatchRequest
-    ) async throws -> PlainpostSmartInboxBatchResult {
-        if let performError {
-            throw performError
-        }
-        smartInboxBatchRequests.append(request)
-        return PlainpostSmartInboxBatchResult(
-            accountID: request.accountID,
-            category: request.category,
-            action: request.action,
-            affectedMessageIDs: ["message-1"],
-            archiveMailbox: request.archiveMailbox
         )
     }
 
@@ -508,37 +464,6 @@ private actor HarnessServiceClient: PlainpostServiceClientProtocol {
                     accountID: input.accountID,
                     syncedMessageCount: 1,
                     jobID: "job-1"
-                )
-            )
-        case .markRead(let input):
-            return .markRead(
-                PlainpostMailActionSemanticResult(
-                    messageID: input.messageID,
-                    seen: true,
-                    isDeleted: false
-                )
-            )
-        case .markUnread(let input):
-            return .markUnread(
-                PlainpostMailActionSemanticResult(
-                    messageID: input.messageID,
-                    seen: false,
-                    isDeleted: false
-                )
-            )
-        case .archive(let input):
-            return .archive(
-                PlainpostMailActionSemanticResult(
-                    messageID: input.messageID,
-                    mailboxPath: "Archive",
-                    isDeleted: false
-                )
-            )
-        case .delete(let input):
-            return .delete(
-                PlainpostMailActionSemanticResult(
-                    messageID: input.messageID,
-                    isDeleted: true
                 )
             )
         default:
@@ -596,10 +521,10 @@ private enum PlainpostProductProcess {
 
         try process.run()
         if let standardInput, let input {
-            input.fileHandleForWriting.write(Data(standardInput.utf8))
+            try? input.fileHandleForWriting.write(contentsOf: Data(standardInput.utf8)) // a child that exits first: its status says why
             try input.fileHandleForWriting.close()
         }
-        process.waitUntilExit()
+        try process.waitForExit()
 
         return Result(
             status: process.terminationStatus,
@@ -681,9 +606,9 @@ enum PlainpostServiceBoundaryProcess {
         process.standardError = output
 
         try process.run()
-        standardInput.fileHandleForWriting.write(Data(input.utf8))
+        try? standardInput.fileHandleForWriting.write(contentsOf: Data(input.utf8)) // a child that exits first: its status says why
         try standardInput.fileHandleForWriting.close()
-        process.waitUntilExit()
+        try process.waitForExit()
         return String(
             decoding: output.fileHandleForReading.readDataToEndOfFile(),
             as: UTF8.self

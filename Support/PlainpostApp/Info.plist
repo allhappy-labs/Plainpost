@@ -22,8 +22,48 @@
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
     <string>2</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Plainpost Sync Node join code</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>plainpost-join</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Plainpost alert</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>plainpost-alert</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>Email address</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>mailto</string>
+            </array>
+        </dict>
+    </array>
+    <key>PlainpostCentralOrigin</key>
+    <string>$(PLAINPOST_CENTRAL_ORIGIN)</string>
+    <key>PlainpostPasskeyRelyingPartyID</key>
+    <string>$(PLAINPOST_PASSKEY_RP_ID)</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoadsInWebContent</key>
+        <true/>
+    </dict>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Plainpost uses the microphone when you dictate an email.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Plainpost turns what you say into text on this Mac.</string>
     <key>NSContactsUsageDescription</key>
     <string>Plainpost uses your contacts locally to suggest email recipients and show sender photos.</string>
     <key>NSCalendarsWriteOnlyAccessUsageDescription</key>
@@ -35,6 +75,10 @@
     <key>NSBonjourServices</key>
     <array>
         <string>_plainpost._tcp</string>
+    </array>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>INSendMessageIntent</string>
     </array>
     <key>NSHighResolutionCapable</key>
     <true/>

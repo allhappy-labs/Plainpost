@@ -1,5 +1,7 @@
 import SwiftUI
 import PlainpostCore
+import PlainpostNotificationAvatar
+import PlainpostOperations
 #if os(macOS)
 import AppKit
 #elseif canImport(UIKit)
@@ -14,9 +16,12 @@ private let localDeviceName = "Mac"
 private let localKeychainName = "macOS Keychain"
 #endif
 
+/// ⌘K: the field first, then the commands as flat rows grouped under quiet titles. ↑↓ move the
+/// one selected row, Return runs it, Esc or a click outside closes.
 struct CommandCenterPanel: View {
     @ObservedObject var viewModel: CommandCenterViewModel
     let onExecute: (CommandCenterCommand) -> Void
+    @FocusState private var searchFocused: Bool
 
     init(
         viewModel: CommandCenterViewModel,
@@ -26,76 +31,78 @@ struct CommandCenterPanel: View {
         self.onExecute = onExecute
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CommandCenterHeader(
-                commandCount: viewModel.commands.count,
-                onClose: viewModel.close
-            )
-            CommandCenterSearchField(
-                query: $viewModel.query,
-                resultCount: viewModel.filteredCommands.count,
-                onSubmit: submitSelectedCommand
-            )
+    /// The most the list takes: about 10 rows with their group titles. It shows whole rows
+    /// only (`PlainpostPaletteMetrics.listHeight`), so it is often a little shorter.
+    static let listHeight: CGFloat = 404
+    static let width: CGFloat = 600
+    /// The list's height while nothing matches: room for the one quiet line.
+    static let emptyListHeight: CGFloat = 96
+    /// The footer's key hints, as the window's hint strip shows its own.
+    static let footerHints: [PlainpostPaletteHint] = [
+        PlainpostPaletteHint(key: "↩", title: "Run"), .select, .close,
+    ]
 
-            ScrollView {
-                if viewModel.filteredCommands.isEmpty {
-                    EmptyState(
-                        title: "No commands found",
-                        detail: "Try a different search term or clear the command query."
-                    )
-                    .frame(height: 320)
-                } else {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(CommandCenterCategory.allCases, id: \.self) { category in
-                            let commands = viewModel.filteredCommands.filter { $0.category == category }
-                            if !commands.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    CommandCenterCategoryHeader(category: category, count: commands.count)
-                                    ForEach(commands) { command in
-                                        CommandCenterRow(
-                                            command: command,
-                                            highlighted: command.id == viewModel.selectedCommandID
-                                        ) {
-                                            execute(command)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.bottom, 8)
-                }
-            }
-            #if os(iOS)
-            .frame(maxHeight: 240)
-            #else
-            .frame(height: 394)
-            #endif
+    /// The list's height for `sections`: whole rows up to `listHeight`.
+    static func listHeight(for sections: [CommandCenterSection]) -> CGFloat {
+        let items = CommandCenterSection.listItems(sections)
+        guard items.contains(.row) else { return emptyListHeight }
+        return PlainpostPaletteMetrics.listHeight(for: items, maxHeight: listHeight)
+    }
 
-            #if os(macOS)
-            CommandCenterFooter()
-            #endif
-        }
-        .padding(16)
+    private var searchPrompt: String {
         #if os(iOS)
-        .frame(maxWidth: 560)
+        "Search commands"
         #else
-        .frame(width: 560)
+        "Search mail, folders, settings, or commands"
         #endif
-        .liquidGlassPanel(cornerRadius: MailDesign.Radius.window)
+    }
+
+    var body: some View {
+        PlainpostPaletteSurface(width: Self.width) {
+            VStack(spacing: 0) {
+                SearchField(
+                    searchPrompt,
+                    text: $viewModel.query,
+                    isFocused: $searchFocused,
+                    accessibilityIdentifier: "command-center.search",
+                    onSubmit: submitSelectedCommand
+                )
+                results
+                    #if os(iOS)
+                    .frame(maxHeight: 240)
+                    #else
+                    .frame(height: Self.listHeight(for: viewModel.sections))
+                    #endif
+                #if os(macOS)
+                PlainpostPaletteCaption(text: "", hints: Self.footerHints)
+                #endif
+            }
+        }
         #if os(iOS)
         .padding(.horizontal, 16)
+        #else
+        // The field stays put while the list grows and shrinks with the matches: the panel
+        // hangs from the top of a frame its tallest list fills.
+        .frame(height: PlainpostPaletteMetrics.fieldHeight + Self.listHeight + PlainpostPaletteCaption.height,
+               alignment: .top)
         #endif
-        .shadow(color: Color.black.opacity(0.20), radius: 28, x: 0, y: 14)
-        .foregroundStyle(MailDesign.primaryText)
-        #if os(macOS)
-        .onMoveCommand { direction in
-            switch direction {
+        .paletteKeys { key in
+            switch key {
             case .up: viewModel.moveSelection(.up)
             case .down: viewModel.moveSelection(.down)
-            default: break
+            case .submit: submitSelectedCommand()
+            case .close: viewModel.close()
             }
+            return true
+        }
+        #if os(iOS)
+        .onKeyPress(.upArrow) {
+            viewModel.moveSelection(.up)
+            return .handled
+        }
+        .onKeyPress(.downArrow) {
+            viewModel.moveSelection(.down)
+            return .handled
         }
         #endif
         .onKeyPress(.escape) {
@@ -108,6 +115,45 @@ struct CommandCenterPanel: View {
         #endif
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+        .accessibilityLabel(Text("Command Center"))
+        .onAppear {
+            DispatchQueue.main.async { searchFocused = true }
+        }
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        if viewModel.filteredCommands.isEmpty {
+            PlainpostPaletteEmpty(title: "No matching commands")
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(viewModel.sections) { section in
+                            if !section.commands.isEmpty {
+                                PlainpostPaletteSectionHeader(title: section.title)
+                                ForEach(section.commands) { command in
+                                    CommandCenterRow(
+                                        command: command,
+                                        subtitle: section.subtitle(for: command),
+                                        highlighted: command.id == viewModel.selectedCommandID
+                                    ) {
+                                        execute(command)
+                                    }
+                                    .id(command.id)
+                                }
+                            }
+                        }
+                    }
+                    // Every list here opens with a group title.
+                    .padding(PlainpostPaletteMetrics.listPadding(startsWithHeader: true))
+                }
+                .onChange(of: viewModel.selectedCommandID) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id)
+                }
+            }
+        }
     }
 
     private func submitSelectedCommand() {
@@ -128,263 +174,42 @@ struct CommandCenterPanel: View {
     }
 }
 
-struct CommandCenterHeader: View {
-    let commandCount: Int
-    let onClose: () -> Void
-
-    init(commandCount: Int, onClose: @escaping () -> Void = {}) {
-        self.commandCount = commandCount
-        self.onClose = onClose
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "command")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(MailDesign.accentBlue)
-                .frame(width: 34, height: 34)
-                .background(MailDesign.accentBlue.opacity(0.13), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(MailDesign.accentBlue.opacity(0.24)))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Command Center")
-                    .font(.system(size: 16, weight: .semibold))
-                Text("\(commandCount) local commands")
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-            }
-
-            Spacer()
-
-            HStack(spacing: 4) {
-                #if os(macOS)
-                CommandCenterKeycap("⌘")
-                CommandCenterKeycap("K")
-                #endif
-
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .background(MailDesign.control.opacity(0.78), in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(MailDesign.stroke))
-                .help("Close Command Center (Esc)")
-                .accessibilityLabel(Text("Close Command Center"))
-            }
-        }
-        .padding(.horizontal, 2)
-    }
-}
-
-struct CommandCenterSearchField: View {
-    @Binding var query: String
-    let resultCount: Int
-    let onSubmit: () -> Void
-    @FocusState private var isFocused: Bool
-
-    init(
-        query: Binding<String>,
-        resultCount: Int,
-        onSubmit: @escaping () -> Void = {}
-    ) {
-        self._query = query
-        self.resultCount = resultCount
-        self.onSubmit = onSubmit
-    }
-
-    private var resultLabel: String {
-        resultCount == 1 ? "1 result" : "\(resultCount) results"
-    }
-
-    private var searchPrompt: String {
-        #if os(iOS)
-        "Search commands"
-        #else
-        "Search mail, folders, settings, or commands"
-        #endif
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(MailDesign.secondaryText)
-
-            TextField(searchPrompt, text: $query)
-                .textFieldStyle(.plain)
-                .font(.system(size: 17, weight: .medium))
-                .focused($isFocused)
-                .onSubmit(onSubmit)
-                .accessibilityIdentifier("command-center.search")
-
-            Spacer(minLength: 12)
-
-            #if os(macOS)
-            Text(resultLabel)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(MailDesign.secondaryText)
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(MailDesign.control.opacity(0.78), in: Capsule())
-                .overlay(Capsule().stroke(MailDesign.stroke))
-            #endif
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 50)
-        .background(MailDesign.controlHover.opacity(0.76), in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(MailDesign.accentBlue.opacity(0.26)))
-        .onAppear {
-            DispatchQueue.main.async {
-                isFocused = true
-            }
-        }
-    }
-}
-
-struct CommandCenterCategoryHeader: View {
-    let category: CommandCenterCategory
-    let count: Int
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(category.commandTint)
-                .frame(width: 5, height: 5)
-            Text(category.displayName.uppercased())
-                .font(.system(size: 11, weight: .semibold))
-            Text("\(count)")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(MailDesign.tertiaryText)
-                .padding(.horizontal, 6)
-                .frame(height: 18)
-                .background(MailDesign.control.opacity(0.52), in: Capsule())
-        }
-        .foregroundStyle(MailDesign.tertiaryText)
-        .padding(.horizontal, 8)
-        .padding(.top, 2)
-    }
-}
-
+/// One ⌘K command: its glyph, title, the group where the section doesn't name it, and its
+/// shortcut (↩ on the selected row when it has none).
 struct CommandCenterRow: View {
     let command: CommandCenterCommand
+    let subtitle: String?
     let highlighted: Bool
     let action: () -> Void
 
-    init(command: CommandCenterCommand, highlighted: Bool = false, action: @escaping () -> Void) {
+    init(
+        command: CommandCenterCommand, subtitle: String? = nil, highlighted: Bool = false,
+        action: @escaping () -> Void
+    ) {
         self.command = command
+        self.subtitle = subtitle
         self.highlighted = highlighted
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: command.systemImage)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(highlighted ? Color.white : command.category.commandTint)
-                    .frame(width: 32, height: 32)
-                    .background(highlighted ? command.category.commandTint : command.category.commandTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(command.category.commandTint.opacity(highlighted ? 0.34 : 0.22)))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(command.title)
-                        .font(.system(size: 14, weight: highlighted ? .semibold : .medium))
-                    Text(command.category.displayName)
-                        .font(.caption)
-                        .foregroundStyle(MailDesign.secondaryText)
-                }
-
-                Spacer()
-
+            PlainpostRow(
+                systemImage: command.systemImage, title: command.title, subtitle: subtitle, style: .palette, isSelected: highlighted
+            ) {
                 #if os(macOS)
                 if let shortcut = command.keyboardShortcut {
-                    CommandCenterKeycap(shortcut, highlighted: highlighted)
+                    Keycap(shortcut, on: .overlay)
                 } else if highlighted {
-                    CommandCenterKeycap("Return", highlighted: true)
+                    Keycap("↩", on: .overlay)
                 }
                 #endif
             }
-            .padding(.horizontal, 10)
-            .frame(height: 54)
-            .background(highlighted ? MailDesign.controlHover.opacity(0.76) : MailDesign.control.opacity(0.16), in: RoundedRectangle(cornerRadius: MailDesign.Radius.row))
-            .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.row).stroke(highlighted ? command.category.commandTint.opacity(0.28) : MailDesign.stroke.opacity(0.50)))
-            .overlay(alignment: .leading) {
-                if highlighted {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(command.category.commandTint)
-                        .frame(width: 3, height: 32)
-                        .offset(x: 1)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: MailDesign.Radius.row))
         }
         .buttonStyle(.plain)
-        .background(Color.white.opacity(0.001), in: RoundedRectangle(cornerRadius: MailDesign.Radius.row))
         .accessibilityValue(highlighted ? "Selected" : "Not selected")
         .accessibilityIdentifier("command-center.\(command.id)")
         .accessibilityAddTraits(highlighted ? .isSelected : [])
-    }
-}
-
-struct CommandCenterKeycap: View {
-    let label: String
-    let highlighted: Bool
-
-    init(_ label: String, highlighted: Bool = false) {
-        self.label = label
-        self.highlighted = highlighted
-    }
-
-    var body: some View {
-        Text(label)
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(highlighted ? MailDesign.primaryText : MailDesign.secondaryText)
-            .padding(.horizontal, label.count > 1 ? 8 : 7)
-            .frame(height: 24)
-            .background(MailDesign.control.opacity(highlighted ? 0.92 : 0.68), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(highlighted ? MailDesign.strokeStrong : MailDesign.stroke))
-    }
-}
-
-struct CommandCenterFooter: View {
-    var body: some View {
-        HStack(spacing: 8) {
-            CommandCenterKeycap("Return")
-            Text("run selected")
-            Circle().fill(MailDesign.strokeStrong).frame(width: 3, height: 3)
-            CommandCenterKeycap("Esc")
-            Text("close")
-            Spacer()
-            Text("Local actions only")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(MailDesign.accentTeal)
-        }
-        .font(.caption)
-        .foregroundStyle(MailDesign.secondaryText)
-        .padding(.horizontal, 2)
-    }
-}
-
-private extension CommandCenterCategory {
-    var commandTint: Color {
-        switch self {
-        case .search:
-            MailDesign.accentBlue
-        case .navigation:
-            MailDesign.accentBlue
-        case .ai:
-            MailDesign.accentTeal
-        case .mailAction:
-            Color.orange
-        case .label:
-            Color(hex: 0xFFD166)
-        case .compose:
-            MailDesign.accentTeal
-        case .maintenance:
-            Color(hex: 0xB197FC)
-        }
     }
 }
 
@@ -392,123 +217,26 @@ private extension CommandCenterCategory {
 struct MacNotificationEnablementCallout: View {
     @ObservedObject var model: NotificationPermissionModel
 
+    /// An inline strip under the list header, like the list's other notices: it pushes the
+    /// rows down rather than floating over the tabs.
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "bell.badge")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(MailDesign.accentBlue)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Enable new-mail notifications")
-                    .font(.callout.weight(.semibold))
-                Text("Plainpost can alert you when new mail arrives. Permission is requested only if you choose Enable.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 16)
-
+        PlainpostNotice(
+            .info,
+            title: "Enable new-mail notifications",
+            message: "Plainpost asks for permission only if you choose Enable.",
+            systemImage: "bell.badge",
+            style: .strip,
+            actionsPlacement: .trailing
+        ) {
             Button("Not Now") { model.dismissCallout() }
+                .buttonStyle(.plainpost(.quiet, size: .small))
             Button("Enable") { Task { await model.enable() } }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plainpost(.primary, size: .small))
         }
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.separator.opacity(0.45)))
-        .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
-        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mailbox.notificationCallout")
     }
 }
 #endif
-
-struct OperationActivityRow: View {
-    let operation: OperationActivityRowModel
-
-    var showsIndeterminateProgress: Bool {
-        operation.isActive && operation.state != .paused && operation.progressFraction == nil
-    }
-
-    @ViewBuilder
-    var body: some View {
-        if operation.isActive {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                content(elapsedAt: context.date)
-            }
-        } else {
-            content(elapsedAt: operation.updatedAt)
-        }
-    }
-
-    private func content(elapsedAt date: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: operation.state == .paused ? "pause.circle.fill" : (operation.isActive ? "gearshape.2" : stateSymbol))
-                    .foregroundStyle(operation.state == .paused ? Color.orange : (operation.isActive ? MailDesign.accentBlue : stateTint))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(operation.title)
-                        .font(.callout.weight(.semibold))
-                    Text(OperationActivityPresentation.metadata(operation, now: date))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer()
-
-                Text(operation.statusLabel)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(stateTint)
-            }
-
-            if operation.isActive {
-                if let fraction = operation.progressFraction {
-                    ProgressView(value: fraction)
-                    Text("\(operation.current) of \(operation.total ?? 0) · \(Int(fraction * 100))%")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if showsIndeterminateProgress {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
-
-            if let resultDetail = operation.resultDetail {
-                Text(resultDetail)
-                    .font(.caption)
-                    .foregroundStyle(
-                        operation.state == .failed || operation.isPartialFailure
-                            ? Color.orange
-                            : Color.secondary
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityIdentifier("DiagnosticsOperationRow-\(operation.id)")
-    }
-
-    private var stateSymbol: String {
-        switch operation.state {
-        case .completed: "checkmark.circle.fill"
-        case .failed, .deliveryUncertain: "exclamationmark.triangle.fill"
-        case .cancelled: "xmark.circle.fill"
-        case .queued, .running: "gearshape.2"
-        case .paused: "pause.circle.fill"
-        }
-    }
-
-    private var stateTint: Color {
-        if operation.isPartialFailure { return .orange }
-        return switch operation.state {
-        case .completed: MailDesign.accentTeal
-        case .failed, .deliveryUncertain: .orange
-        case .cancelled: .secondary
-        case .queued, .running: MailDesign.accentBlue
-        case .paused: .orange
-        }
-    }
-
-}
 
 public enum PlainpostPrivacyPreference {
     public static let blockRemoteImagesKey = "Plainpost.privacy.blockRemoteImages"
@@ -522,303 +250,116 @@ public enum PlainpostPrivacyPreference {
     }
 }
 
-struct SettingsToggleRow: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    @Binding var isOn: Bool
-    var showsSeparator = true
-
-    var body: some View {
-        HStack(spacing: 12) {
-            SettingsRowIcon(symbol: symbol, tint: isOn ? MailDesign.accentBlue : MailDesign.secondaryText)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.callout.weight(.medium))
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityHidden(true)
-
-            Spacer()
-
-            Toggle(title, isOn: $isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .accessibilityLabel(Text(title))
-                .accessibilityHint(Text(detail))
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 50)
-        .overlay(alignment: .bottom) {
-            if showsSeparator {
-                SystemSettingsInsetSeparator()
-            }
-        }
-    }
-}
-
-struct SettingsRowIcon: View {
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: 28, height: 28)
-            .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
-    }
-}
-
-struct EmptyState: View {
-    let title: String
-    let detail: String
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "tray")
-                .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(MailDesign.tertiaryText)
-            Text(title)
-                .font(.headline)
-            Text(detail)
-                .font(.callout)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(MailDesign.secondaryText)
-                .frame(maxWidth: 360)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundStyle(MailDesign.primaryText)
-    }
-}
-
-struct WorkflowStateBanner: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(MailDesign.secondaryText)
-            }
-            Spacer()
-        }
-        .padding(12)
-        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-        .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.control).stroke(tint.opacity(0.24)))
-        .foregroundStyle(MailDesign.primaryText)
-    }
-}
-
-struct MailAvatar: View {
-    let text: String
-    let category: SmartCategory?
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            Circle().fill(fill)
-            Text(text.uppercased())
-                .font(.system(size: max(10, size * 0.32), weight: .bold))
-                .foregroundStyle(.white)
-        }
-        .frame(width: size, height: size)
-    }
-
-    private var fill: LinearGradient {
-        let colors: [Color]
-        switch category {
-        case .personal:
-            colors = [Color(hex: 0x3A86FF), Color(hex: 0x335CFF)]
-        case .notification:
-            colors = [Color(hex: 0x20C997), Color(hex: 0x087F5B)]
-        case .newsletter:
-            colors = [Color(hex: 0xFF922B), Color(hex: 0xF03E3E)]
-        case .receipt, .finance:
-            colors = [Color(hex: 0x22B8CF), Color(hex: 0x1971C2)]
-        case .security:
-            colors = [Color(hex: 0xFA5252), Color(hex: 0xE67700)]
-        case .travel:
-            colors = [Color(hex: 0x15AABF), Color(hex: 0x4DABF7)]
-        case .invitation:
-            colors = [Color(hex: 0x5F3DC4), Color(hex: 0x845EF7)]
-        case .invitationResponse:
-            colors = [Color(hex: 0x2B8A3E), Color(hex: 0x40C057)]
-        case .support, .social:
-            colors = [Color(hex: 0x845EF7), Color(hex: 0xE64980)]
-        case .system, .unknown, nil:
-            colors = [Color(hex: 0x5C6470), Color(hex: 0x343A40)]
-        }
-        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-}
-
 /// A local-only identity treatment for message senders. It deliberately never
-/// resolves Gravatar, favicons, or other remote identity sources.
+/// resolves Gravatar, favicons, or other remote identity sources. The identity itself
+/// (initials, brand, hue) is `SenderMonogram`, shared with the notifications, which draw the
+/// same monogram when a sender has no photo; this adds its SwiftUI colours.
 struct MailSenderIdentity: Equatable, Sendable {
-    enum Brand: Equatable, Sendable {
-        case homegate
-        case github
-        case slack
-        case linear
-        case none
+    typealias Brand = SenderMonogram.Brand
 
-        init(domain: String, candidate: String) {
-            let identity = "\(domain) \(candidate)".lowercased()
-            let normalizedCandidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if domain == "homegate.ch" || domain.hasSuffix(".homegate.ch") || identity.contains("homegate") {
-                self = .homegate
-            } else if domain == "github.com" || domain.hasSuffix(".github.com") || normalizedCandidate == "github" {
-                self = .github
-            } else if domain == "slack.com" || domain.hasSuffix(".slack.com") || normalizedCandidate == "slack" {
-                self = .slack
-            } else if domain == "linear.app" || domain.hasSuffix(".linear.app") || normalizedCandidate == "linear" {
-                self = .linear
-            } else {
-                self = .none
-            }
-        }
-
-        var label: String? {
-            switch self {
-            case .homegate: "Homegate"
-            case .github: "GitHub"
-            case .slack: "Slack"
-            case .linear: "Linear"
-            case .none: nil
-            }
-        }
-
-        var symbol: String? {
-            switch self {
-            case .homegate: "house.fill"
-            case .github: "chevron.left.forwardslash.chevron.right"
-            case .slack: "bubble.left.and.bubble.right.fill"
-            case .linear: "line.3.horizontal.decrease.circle.fill"
-            case .none: nil
-            }
-        }
-    }
-
-    let address: String
-    let displayName: String
-    let initials: String
-    let brand: Brand
-    let paletteIndex: Int
+    let monogram: SenderMonogram
+    var address: String { monogram.address }
+    var displayName: String { monogram.displayName }
+    var initials: String { monogram.initials }
+    var brand: Brand { monogram.brand }
+    var paletteIndex: Int { monogram.paletteIndex }
 
     init(sender: String, displayName: String? = nil) {
-        let parsedAddress = Self.address(from: sender)
-        let domain = Self.domain(from: parsedAddress)
-        let suppliedName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedBrand = Brand(domain: domain, candidate: suppliedName ?? parsedAddress)
-        let localPart = parsedAddress.split(separator: "@", maxSplits: 1).first.map(String.init) ?? parsedAddress
-        let isAutomated = ["noreply", "no-reply", "notifications", "notification", "mailer-daemon"].contains(localPart.lowercased())
-        let fallback = resolvedBrand.label
-            ?? (isAutomated ? Self.domainLabel(domain) : Self.humanized(localPart))
-
-        self.address = parsedAddress
-        self.displayName = (suppliedName?.isEmpty == false ? suppliedName! : fallback)
-        self.initials = Self.initials(from: self.displayName)
-        self.brand = resolvedBrand
-        let seed = Self.stableHash(domain.isEmpty ? parsedAddress : domain)
-        self.paletteIndex = Int(UInt(bitPattern: seed) % UInt(Self.palettes.count))
+        monogram = SenderMonogram(sender: sender, displayName: displayName)
     }
 
-    private static let palettes: [(Color, Color)] = [
-        (Color(hex: 0x1D9BD1), Color(hex: 0x1769E0)),
-        (Color(hex: 0x845EF7), Color(hex: 0x5F3DC4)),
-        (Color(hex: 0xF76707), Color(hex: 0xE03131)),
-        (Color(hex: 0x12B886), Color(hex: 0x087F5B)),
-        (Color(hex: 0x228BE6), Color(hex: 0x364FC7)),
-        (Color(hex: 0xE64980), Color(hex: 0xA61E4D))
-    ]
+    /// The sender's hue: by the whole address, else by the name (`SenderMonogram`).
+    static func paletteIndex(address: String, displayName: String) -> Int {
+        SenderMonogram.paletteIndex(address: address, displayName: displayName)
+    }
+
+    /// `SenderMonogram.palettes` as (lighter, deeper) colours.
+    static let palettes: [(Color, Color)] = SenderMonogram.palettes.map {
+        (Color(hex: UInt($0.light)), Color(hex: UInt($0.deep)))
+    }
+
+    /// The letters an avatar of `size` shows: two don't fit a small one ("NW" came out "N…"
+    /// at 18 pt), so it shows the first.
+    func avatarInitials(size: CGFloat) -> String {
+        monogram.avatarInitials(size: Double(size))
+    }
+
+    /// The muted avatar's disc (`MailSenderAvatar.Style.muted`): on a dark list the brand or
+    /// palette's lighter colour at 35%, on a light one its deeper colour at 80%, so the
+    /// near-white letter on it reads in both (the old 20% disc with a tinted letter was ~2:1).
+    func mutedFill(dark: Bool) -> Color {
+        dark ? colors.0.opacity(MailSenderAvatar.Style.mutedFillOpacityDark)
+            : colors.1.opacity(MailSenderAvatar.Style.mutedFillOpacityLight)
+    }
+
+    /// The tinted avatar's disc (`MailSenderAvatar.Style.tinted`): the deeper colour at 16% in
+    /// light, the lighter at 26% in dark.
+    func tintFill(dark: Bool) -> Color {
+        dark ? colors.0.opacity(MailSenderAvatar.Style.tintFillOpacityDark)
+            : colors.1.opacity(MailSenderAvatar.Style.tintFillOpacityLight)
+    }
+
+    /// The tinted avatar's letter: the deeper colour in light, the lighter in dark.
+    func tintGlyph(dark: Bool) -> Color { dark ? colors.0 : colors.1 }
 
     var colors: (Color, Color) {
-        switch brand {
-        case .homegate:
-            (Color(hex: 0x16A3D6), Color(hex: 0x1769E0))
-        case .github:
-            (Color(hex: 0x4B5563), Color(hex: 0x1F2937))
-        case .slack:
-            (Color(hex: 0x7C3AED), Color(hex: 0x4C1D95))
-        case .linear:
-            (Color(hex: 0x64748B), Color(hex: 0x334155))
-        case .none:
-            Self.palettes[paletteIndex]
-        }
-    }
-
-    private static func address(from value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let start = trimmed.lastIndex(of: "<"),
-           let end = trimmed[trimmed.index(after: start)...].firstIndex(of: ">") {
-            return String(trimmed[trimmed.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return trimmed
-    }
-
-    private static func domain(from address: String) -> String {
-        address.split(separator: "@", maxSplits: 1).dropFirst().first.map { String($0).lowercased() } ?? ""
-    }
-
-    private static func domainLabel(_ domain: String) -> String {
-        let parts = domain.split(separator: ".").map(String.init)
-        let ignored = Set(["mail", "email", "notifications", "notification", "updates", "news"])
-        let candidate = parts.first(where: { !ignored.contains($0.lowercased()) }) ?? parts.first ?? "Sender"
-        return humanized(candidate)
-    }
-
-    private static func humanized(_ value: String) -> String {
-        let words = value.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        guard !words.isEmpty else { return "Sender" }
-        return words.map { word in
-            word.count <= 4 && word == word.uppercased() ? word : word.prefix(1).uppercased() + word.dropFirst()
-        }.joined(separator: " ")
-    }
-
-    private static func initials(from value: String) -> String {
-        let words = value.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        if words.count >= 2 {
-            return String(words[0].prefix(1) + words[1].prefix(1)).uppercased()
-        }
-        return String(value.prefix(2)).uppercased()
-    }
-
-    private static func stableHash(_ value: String) -> Int {
-        value.utf8.reduce(5381) { ($0 &* 33) &+ Int($1) } & Int.max
+        let colors = monogram.colors
+        return (Color(hex: UInt(colors.light)), Color(hex: UInt(colors.deep)))
     }
 }
 
 struct MailSenderAvatar: View {
+    /// How the avatar without a picture looks: a solid gradient disc with white initials, or
+    /// (the Mac list's rows, search, the reader) a quieter disc of the sender's hue with one
+    /// near-white letter in it (`MailSenderIdentity.mutedFill`).
+    enum Style: Equatable, Sendable {
+        case solid
+        case muted
+        /// The reader cards' name for `muted`: the same treatment.
+        case legible
+        /// A large avatar that must not shout (the Mac contact column's 40 pt one): a light tint
+        /// of the sender's hue with the letter in that hue (`MailSenderIdentity.tintFill`,
+        /// `tintGlyph`), not a saturated disc (r6 panel: the 56 pt red disc was the loudest
+        /// thing on screen).
+        case tinted
+
+        /// The tinted disc's opacity of the sender's hue, per appearance.
+        static let tintFillOpacityLight: Double = 0.16
+        static let tintFillOpacityDark: Double = 0.26
+
+        /// The muted disc's opacity of the sender's hue, per appearance.
+        static let mutedFillOpacityDark: Double = 0.35
+        static let mutedFillOpacityLight: Double = 0.8
+
+        /// The muted letter (or brand glyph): #E8E8E8 on a dark list, white on a light one.
+        static func mutedGlyph(dark: Bool) -> Color {
+            dark ? Color(.sRGB, red: 0xE8 / 255, green: 0xE8 / 255, blue: 0xE8 / 255) : .white
+        }
+
+        /// The muted letter's (or brand glyph's) point size in an avatar of `size`: 11 pt in
+        /// the list's 24 pt avatar.
+        static func mutedGlyphSize(for size: CGFloat) -> CGFloat {
+            max(9, (size * 0.46).rounded())
+        }
+    }
+
     @AppStorage(SiteIconPreference.fetchEnabledKey) private var fetchSiteIcons = true
     @Environment(\.mailContactDirectorySnapshot) private var contactDirectory
     @Environment(\.mailSiteIconDirectory) private var siteIconDirectory
     private let identity: MailSenderIdentity
     let size: CGFloat
+    var style: Style = .solid
 
-    init(sender: String, displayName: String? = nil, size: CGFloat) {
+    init(sender: String, displayName: String? = nil, size: CGFloat, style: Style = .solid) {
         identity = MailSenderIdentity(sender: sender, displayName: displayName)
         self.size = size
+        self.style = style
     }
 
-    init(identity: MailSenderIdentity, size: CGFloat) {
+    init(identity: MailSenderIdentity, size: CGFloat, style: Style = .solid) {
         self.identity = identity
         self.size = size
+        self.style = style
     }
 
     var body: some View {
@@ -827,9 +368,9 @@ struct MailSenderAvatar: View {
                contact.thumbnailImageData != nil {
                 MailContactPhoto(contact: contact, size: size)
             } else if let siteIconDirectory {
-                ObservedSiteIconAvatar(directory: siteIconDirectory, identity: identity, size: size)
+                ObservedSiteIconAvatar(directory: siteIconDirectory, identity: identity, size: size, style: style)
             } else {
-                SenderAvatarFallback(identity: identity, size: size)
+                SenderAvatarFallback(identity: identity, size: size, style: style)
             }
         }
         .task(id: fetchSiteIcons) {
@@ -844,12 +385,13 @@ private struct ObservedSiteIconAvatar: View {
     @ObservedObject var directory: SiteIconDirectoryModel
     let identity: MailSenderIdentity
     let size: CGFloat
+    let style: MailSenderAvatar.Style
 
     var body: some View {
         if let data = directory.data(for: identity.address) {
             SiteIconAvatar(data: data, size: size)
         } else {
-            SenderAvatarFallback(identity: identity, size: size)
+            SenderAvatarFallback(identity: identity, size: size, style: style)
         }
     }
 }
@@ -857,17 +399,72 @@ private struct ObservedSiteIconAvatar: View {
 private struct SenderAvatarFallback: View {
     let identity: MailSenderIdentity
     let size: CGFloat
+    var style: MailSenderAvatar.Style = .solid
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        switch style {
+        case .solid: solid
+        case .muted: muted
+        case .legible: legible
+        case .tinted: tinted
+        }
+    }
+
+    /// The sender's hue as a light tint, the letter (or brand glyph) in the hue itself.
+    private var tinted: some View {
+        let dark = colorScheme == .dark
+        let glyphSize = MailSenderAvatar.Style.mutedGlyphSize(for: size)
+        let glyph = identity.tintGlyph(dark: dark)
+        return ZStack {
+            Circle().fill(identity.tintFill(dark: dark))
+            if let symbol = identity.brand.symbol {
+                Image(systemName: symbol)
+                    .font(PlainpostTokens.Typography.glyph(glyphSize, weight: .medium))
+                    .foregroundStyle(glyph)
+            } else {
+                Text(String(identity.initials.prefix(1)))
+                    .font(PlainpostTokens.Typography.glyph(glyphSize, weight: .medium))
+                    .foregroundStyle(glyph)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    /// `legible` is the reader's name for the list's muted style: one treatment everywhere.
+    private var legible: some View { muted }
+
+    /// The sender's hue, quieted, with one near-white letter (or brand glyph): identity that
+    /// reads without a saturated dot in every row.
+    private var muted: some View {
+        let dark = colorScheme == .dark
+        let glyphSize = MailSenderAvatar.Style.mutedGlyphSize(for: size)
+        let glyph = MailSenderAvatar.Style.mutedGlyph(dark: dark)
+        return ZStack {
+            Circle().fill(identity.mutedFill(dark: dark))
+            if let symbol = identity.brand.symbol {
+                Image(systemName: symbol)
+                    .font(PlainpostTokens.Typography.glyph(glyphSize, weight: .semibold))
+                    .foregroundStyle(glyph)
+            } else {
+                Text(String(identity.initials.prefix(1)))
+                    .font(PlainpostTokens.Typography.glyph(glyphSize, weight: .semibold))
+                    .foregroundStyle(glyph)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private var solid: some View {
         ZStack {
             Circle().fill(LinearGradient(colors: [identity.colors.0, identity.colors.1], startPoint: .topLeading, endPoint: .bottomTrailing))
             if let symbol = identity.brand.symbol {
                 Image(systemName: symbol)
-                    .font(.system(size: max(11, size * 0.36), weight: .semibold))
+                    .font(PlainpostTokens.Typography.glyph(max(11, size * 0.36), weight: .semibold))
                     .foregroundStyle(.white)
             } else {
-                Text(identity.initials)
-                    .font(.system(size: max(10, size * 0.32), weight: .bold))
+                Text(identity.avatarInitials(size: size))
+                    .font(PlainpostTokens.Typography.glyph(max(10, size * 0.32), weight: .bold))
                     .foregroundStyle(.white)
             }
         }
@@ -893,32 +490,6 @@ private struct SiteIconAvatar: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
-    }
-}
-
-struct MailField: View {
-    let placeholder: String
-    @Binding var text: String
-    let width: CGFloat?
-
-    init(_ placeholder: String, text: Binding<String>, width: CGFloat? = nil) {
-        self.placeholder = placeholder
-        self._text = text
-        self.width = width
-    }
-
-    var body: some View {
-        TextField(placeholder, text: $text)
-            .textFieldStyle(.roundedBorder)
-            .frame(width: width)
-    }
-}
-
-struct MailDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(MailDesign.stroke)
-            .frame(width: 1)
     }
 }
 
@@ -976,99 +547,6 @@ public extension View {
     }
 }
 
-enum MailDesign {
-    enum Radius {
-        static let control: CGFloat = 10
-        static let row: CGFloat = 12
-        static let panel: CGFloat = 16
-        static let window: CGFloat = 22
-    }
-
-    static var background: Color {
-#if os(macOS)
-        Color(nsColor: .windowBackgroundColor)
-#else
-        Color(uiColor: .systemBackground)
-#endif
-    }
-
-    static var rail: Color { Color.clear }
-
-    static var column: Color {
-#if os(macOS)
-        Color(nsColor: .windowBackgroundColor)
-#else
-        Color(uiColor: .secondarySystemBackground)
-#endif
-    }
-
-    static var workArea: Color {
-#if os(macOS)
-        Color(nsColor: .textBackgroundColor)
-#else
-        Color(uiColor: .systemBackground)
-#endif
-    }
-
-    static var panel: Color {
-#if os(macOS)
-        Color(nsColor: .controlBackgroundColor)
-#else
-        Color(uiColor: .secondarySystemBackground)
-#endif
-    }
-
-    static var panelElevated: Color {
-#if os(macOS)
-        Color(nsColor: .windowBackgroundColor)
-#else
-        Color(uiColor: .tertiarySystemBackground)
-#endif
-    }
-
-    static var control: Color {
-#if os(macOS)
-        Color(nsColor: .controlColor)
-#else
-        Color(uiColor: .tertiarySystemFill)
-#endif
-    }
-
-    static var controlHover: Color { Color.accentColor.opacity(0.16) }
-    static var selection: Color { Color.accentColor.opacity(0.30) }
-    static var selectionSoft: Color { Color.accentColor.opacity(0.14) }
-    static var accentBlue: Color { Color.accentColor }
-
-    static var accentTeal: Color {
-#if os(macOS)
-        Color(nsColor: .systemTeal)
-#else
-        Color(uiColor: .systemTeal)
-#endif
-    }
-
-    static var unread: Color { Color.accentColor }
-    static var primaryText: Color { Color.primary }
-    static var secondaryText: Color { Color.secondary }
-    static var tertiaryText: Color { Color.secondary.opacity(0.74) }
-
-    static var stroke: Color {
-#if os(macOS)
-        Color(nsColor: .separatorColor).opacity(0.72)
-#else
-        Color(uiColor: .separator).opacity(0.72)
-#endif
-    }
-
-    static var strokeStrong: Color {
-#if os(macOS)
-        Color(nsColor: .separatorColor)
-#else
-        Color(uiColor: .separator)
-#endif
-    }
-}
-
 extension View {
     @ViewBuilder
     func mailGlassButtonStyle() -> some View {
@@ -1088,106 +566,14 @@ extension View {
 #endif
     }
 
-    func mailPanel(cornerRadius: CGFloat = MailDesign.Radius.panel) -> some View {
-        self
-            .background(MailDesign.panel, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(MailDesign.stroke))
-    }
-
-    func mailControlBackground(cornerRadius: CGFloat = MailDesign.Radius.control) -> some View {
-        self
-            .background(MailDesign.control, in: RoundedRectangle(cornerRadius: cornerRadius))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius).stroke(MailDesign.stroke))
-    }
-
+    /// The glass level under `plainpostSurface(.glass)`.
     @ViewBuilder
-    func liquidGlassPanel(cornerRadius: CGFloat = MailDesign.Radius.window) -> some View {
+    func liquidGlassPanel(cornerRadius: CGFloat = PlainpostTokens.Radius.sheet) -> some View {
 #if os(macOS)
         modifier(MailLiquidGlassPanelModifier(cornerRadius: cornerRadius))
 #else
         self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
 #endif
-    }
-
-    func iconButton(help: String) -> some View {
-        self
-            .buttonStyle(.plain)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(MailDesign.secondaryText)
-            .frame(width: 32, height: 32)
-            .help(help)
-            .accessibilityLabel(Text(help))
-    }
-
-    func railIcon(selected: Bool, badge: Int?, help: String) -> some View {
-        self
-            .buttonStyle(.plain)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(selected ? .white : MailDesign.secondaryText)
-            .frame(width: 40, height: 40)
-            .background(selected ? MailDesign.controlHover : Color.clear, in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-            .overlay(alignment: .leading) {
-                if selected {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(MailDesign.accentBlue)
-                        .frame(width: 3, height: 18)
-                        .offset(x: -6)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if let badge, badge > 0 {
-                    Text("\(badge)")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 16, height: 16)
-                        .background(.orange, in: Circle())
-                        .offset(x: 5, y: -4)
-                }
-            }
-            .help(help)
-            .accessibilityLabel(Text(help))
-            .accessibilityValue(Text(selected ? "Selected" : "Not selected"))
-    }
-
-    func pillButton() -> some View {
-        self
-            .buttonStyle(.bordered)
-            .font(.callout.weight(.medium))
-            .controlSize(.regular)
-    }
-
-    func destructiveActionButton() -> some View {
-        self
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .font(.headline.weight(.semibold))
-            .frame(width: 176, height: 46)
-    }
-
-    func approveActionButton() -> some View {
-        self
-            .buttonStyle(.borderedProminent)
-            .tint(.green)
-            .font(.headline.weight(.semibold))
-            .frame(width: 176, height: 46)
-    }
-
-    func approvalSecondaryButton() -> some View {
-        self
-            .buttonStyle(.bordered)
-            .font(.callout.weight(.semibold))
-            .controlSize(.regular)
-    }
-
-    func approvalTintButton(tint: Color) -> some View {
-        self
-            .buttonStyle(.plain)
-            .font(.callout.weight(.semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 14)
-            .frame(minWidth: 104, minHeight: 34)
-            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: MailDesign.Radius.control))
-            .overlay(RoundedRectangle(cornerRadius: MailDesign.Radius.control).stroke(tint.opacity(0.28)))
     }
 }
 
@@ -1211,12 +597,12 @@ private struct MailLiquidGlassPanelModifier: ViewModifier {
         if reduceTransparency {
             content
                 .background(
-                    MailDesign.panelElevated,
+                    PlainpostTokens.Palette.elevatedFill,
                     in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(MailDesign.strokeStrong, lineWidth: increasedContrast ? 2 : 1)
+                        .stroke(PlainpostTokens.Palette.strongHairline, lineWidth: increasedContrast ? 2 : 1)
                 }
         } else {
             content
@@ -1228,7 +614,7 @@ private struct MailLiquidGlassPanelModifier: ViewModifier {
                 .overlay {
                     if increasedContrast {
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .stroke(MailDesign.primaryText.opacity(0.46), lineWidth: 2)
+                            .stroke(PlainpostTokens.Palette.primaryText.opacity(0.46), lineWidth: 2)
                     }
                 }
         }
@@ -1245,44 +631,11 @@ struct MailCategoryBadge: View {
         previewOverrides.increasedContrast ?? (systemContrast == .increased)
     }
 
-    private var tint: Color {
-#if os(macOS)
-        switch label.lowercased() {
-        case "notifications":
-            Color(nsColor: .systemPurple)
-        case "newsletters":
-            Color(nsColor: .systemTeal)
-        case "support":
-            Color(nsColor: .systemBlue)
-        default:
-            Color(nsColor: .systemOrange)
-        }
-#else
-        switch label.lowercased() {
-        case "notifications": .purple
-        case "newsletters": .teal
-        case "support": .blue
-        default: .orange
-        }
-#endif
-    }
-
+    /// Every category is a neutral grey tag, People included: blue means "interactive" (the r5
+    /// panel read the blue People chip as a link and the loudest thing above the fold).
     var body: some View {
-        Text(label)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(MailDesign.primaryText)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                tint.opacity(increasedContrast ? 0.30 : 0.18),
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(tint.opacity(increasedContrast ? 0.90 : 0.48), lineWidth: increasedContrast ? 2 : 1)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("Category: \(label)")
+        PlainpostChip(text: label, tint: nil, increasedContrast: increasedContrast)
+        .accessibilityLabel("Category: \(label)")
     }
 }
 
@@ -1344,3 +697,4 @@ extension Color {
 #Preview {
     PlainpostRootView()
 }
+

@@ -154,6 +154,8 @@ final class ThreadAIAssistantViewModelTests: XCTestCase {
         )
         XCTAssertEqual(ThreadAIAssistantViewModel.localityLabel(providerID: "disabled"), "AI off")
         XCTAssertEqual(ThreadAIAssistantViewModel.localityLabel(providerID: "openrouter"), "OpenRouter")
+        XCTAssertEqual(ThreadAIAssistantViewModel.localityLabel(providerID: "anthropic"), "Anthropic")
+        XCTAssertEqual(ThreadAIAssistantViewModel.localityLabel(providerID: "openai"), "OpenAI")
         let viewModel = ThreadAIAssistantViewModel(assistant: RecordingThreadAIAssistant())
         viewModel.configure(assistant: RecordingThreadAIAssistant(), providerID: "ollama")
         XCTAssertEqual(viewModel.localityLabel, "Ollama")

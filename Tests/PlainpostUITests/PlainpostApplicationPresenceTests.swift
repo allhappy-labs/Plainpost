@@ -2,6 +2,7 @@ import XCTest
 @testable import PlainpostUI
 
 final class PlainpostApplicationPresenceTests: XCTestCase {
+    #if os(macOS)
     func testVisibleMainCapableWindowCountsAsUserFacing() {
         XCTAssertTrue(
             PlainpostApplicationPresence.isUserFacingWindow(
@@ -9,7 +10,9 @@ final class PlainpostApplicationPresenceTests: XCTestCase {
             )
         )
     }
+    #endif
 
+    #if os(macOS)
     func testMiniaturizedMainCapableWindowCountsAsUserFacing() {
         XCTAssertTrue(
             PlainpostApplicationPresence.isUserFacingWindow(
@@ -17,7 +20,9 @@ final class PlainpostApplicationPresenceTests: XCTestCase {
             )
         )
     }
+    #endif
 
+    #if os(macOS)
     func testHiddenMainCapableWindowDoesNotCountAsUserFacing() {
         XCTAssertFalse(
             PlainpostApplicationPresence.isUserFacingWindow(
@@ -25,7 +30,9 @@ final class PlainpostApplicationPresenceTests: XCTestCase {
             )
         )
     }
+    #endif
 
+    #if os(macOS)
     func testVisibleInternalWindowDoesNotCountAsUserFacing() {
         XCTAssertFalse(
             PlainpostApplicationPresence.isUserFacingWindow(
@@ -33,7 +40,9 @@ final class PlainpostApplicationPresenceTests: XCTestCase {
             )
         )
     }
+    #endif
 
+    #if os(macOS)
     func testAnyUserFacingWindowKeepsApplicationPresent() {
         XCTAssertTrue(
             PlainpostApplicationPresence.hasUserFacingWindow(
@@ -45,7 +54,9 @@ final class PlainpostApplicationPresenceTests: XCTestCase {
             )
         )
     }
+    #endif
 
+    #if os(macOS)
     func testEmptyAndHiddenWindowCollectionsDoNotKeepApplicationPresent() {
         XCTAssertFalse(
             PlainpostApplicationPresence.hasUserFacingWindow(
@@ -61,7 +72,9 @@ final class PlainpostApplicationPresenceTests: XCTestCase {
             )
         )
     }
+    #endif
 
+    #if os(macOS)
     private func presence(
         canBecomeMain: Bool,
         isVisible: Bool = false,
@@ -73,4 +86,5 @@ final class PlainpostApplicationPresenceTests: XCTestCase {
             isMiniaturized: isMiniaturized
         )
     }
+    #endif
 }

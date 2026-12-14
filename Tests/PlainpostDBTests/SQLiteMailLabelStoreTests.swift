@@ -1,6 +1,8 @@
 import CryptoKit
+import GRDB
 import SQLite3
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostCore
 @testable import PlainpostDB
 
@@ -270,6 +272,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
     }
 
     func testDefinitionMutationRollsBackWhenStructuredAuditFails() throws {
+        // Its failing trigger is on the app DB's audit table; the labels are read through the core (P5-r3).
         let fixture = try SQLiteMailLabelFixture.seeded()
         try fixture.execute(
             """
@@ -297,6 +300,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
     }
 
     func testDefinitionDeleteRollsBackCleanupWhenStructuredAuditFails() throws {
+        // Its failing trigger is on the app DB's audit table; the labels are read through the core (P5-r3).
         let fixture = try SQLiteMailLabelFixture.seeded()
         try fixture.store.addUserLabel(
             labelID: "travel",
@@ -322,7 +326,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
             [.user]
         )
         XCTAssertEqual(
-            try XCTUnwrap(fixture.store.messages.first { $0.id == MessageID("m1") }).labels,
+            try XCTUnwrap(fixture.store.unsplitMessage(id: MessageID("m1"))).labels,
             ["Travel"]
         )
     }
@@ -635,6 +639,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
     }
 
     func testAssignmentMutationRollsBackProjectionAndOwnershipWhenAuditFails() throws {
+        // Its failing trigger is on the app DB's audit table; the labels are read through the core (P5-r3).
         let fixture = try SQLiteMailLabelFixture.seeded()
         try fixture.execute(
             """
@@ -655,7 +660,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
 
         XCTAssertEqual(try fixture.store.labelAssignments(for: MessageID("m1")), [])
         XCTAssertEqual(
-            try XCTUnwrap(fixture.store.messages.first { $0.id == MessageID("m1") }).labels,
+            try XCTUnwrap(fixture.store.unsplitMessage(id: MessageID("m1"))).labels,
             []
         )
         XCTAssertEqual(
@@ -715,6 +720,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
     }
 
     func testEstablishUserLabelRollsBackAllOwnershipWhenAuditFails() throws {
+        // Its failing trigger is on the app DB's audit table; the labels are read through the core (P5-r3).
         let fixture = try SQLiteMailLabelFixture.seeded()
         try fixture.store.replaceSmartInboxLabels(
             labelIDs: ["travel"],
@@ -755,7 +761,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
             ["travel"]
         )
         XCTAssertEqual(
-            try XCTUnwrap(fixture.store.messages.first { $0.id == MessageID("m1") }).labels,
+            try XCTUnwrap(fixture.store.unsplitMessage(id: MessageID("m1"))).labels,
             ["Travel"]
         )
         XCTAssertEqual(
@@ -790,7 +796,8 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
 
         try fixture.migrateToLatest()
 
-        let labels = try fixture.store.mailLabels(effectiveFor: nil)
+        // An unsplit store (the migration's own rows, no core): its labels are read directly.
+        let labels = try fixture.storedLabels(fixture.store)
         XCTAssertEqual(Set(labels.map(\.normalizedTitle)), ["travel", "vip"])
         XCTAssertTrue(labels.allSatisfy {
             !$0.isSmartInboxEnabled && $0.description.isEmpty && $0.scope == .allAccounts
@@ -804,7 +811,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
             legacyLabelID(normalizedTitle: "travel")
         )
         XCTAssertEqual(
-            try XCTUnwrap(fixture.store.messages.first { $0.id == MessageID("m1") }).labels,
+            try XCTUnwrap(fixture.store.unsplitMessage(id: MessageID("m1"))).labels,
             ["Travel", "VIP"]
         )
         XCTAssertEqual(
@@ -824,7 +831,15 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
             ),
             ["Travel VIP"]
         )
-        XCTAssertEqual(try fixture.store.searchMessages("Travel"), [MessageID("m1")])
+        // An unsplit store's own index (the core's `KnowledgeSearch` reads only a core file since P5-S2a).
+        XCTAssertEqual(
+            try fixture.queryStrings("""
+                SELECT documents.message_id FROM mail_search_fts
+                JOIN mail_search_documents documents ON documents.rowid = mail_search_fts.rowid
+                WHERE mail_search_fts MATCH '"Travel"'
+                """),
+            ["m1"]
+        )
         XCTAssertTrue(fixture.store.auditEntries.contains {
             $0.action == "mail_label.legacy_backfill"
                 && $0.targetID == legacyLabelID(normalizedTitle: "travel")
@@ -834,7 +849,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
 
         let idsBeforeReopen = labels.map(\.id).sorted()
         let reopened = try fixture.reopenAndMigrate()
-        XCTAssertEqual(try reopened.mailLabels(effectiveFor: nil).map(\.id).sorted(), idsBeforeReopen)
+        XCTAssertEqual(try fixture.storedLabels(reopened).map(\.id).sorted(), idsBeforeReopen)
         XCTAssertEqual(
             try fixture.queryInteger("SELECT COUNT(*) FROM message_label_assignments"),
             2
@@ -1047,6 +1062,8 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
     }
 
     func testSmartInboxEnablementDoesNotOverwriteRenameAtWriteBoundary() throws {
+        // Its failing trigger goes on the core file's label table (a split store: the labels are read through the
+        // core, P5-r3); the store's test seeding attach writes it, so the trigger fires.
         let fixture = try SQLiteMailLabelFixture()
         try fixture.store.saveMailLabel(try label(
             id: "travel",
@@ -1056,7 +1073,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
         ))
         try fixture.execute(
             """
-            CREATE TRIGGER concurrent_label_rename
+            CREATE TRIGGER core.concurrent_label_rename
             BEFORE UPDATE OF smart_inbox_enabled ON mail_labels
             WHEN OLD.id = 'travel' AND NEW.smart_inbox_enabled = 1
             BEGIN
@@ -1093,19 +1110,15 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
             INSERT INTO message_label_assignments (
                 message_id, label_id, source_kind, source_id, created_at
             ) VALUES ('m1', 'travel', 'user', '', 100);
-            INSERT INTO mail_rules (
-                id, name, is_enabled, scope_account_id, created_at, updated_at
-            ) VALUES
-                ('label-only', 'Label only', 1, NULL, 100, 100),
-                ('mixed', 'Mixed', 1, NULL, 100, 100);
-            INSERT INTO mail_rule_actions (rule_id, action)
-            VALUES ('mixed', 'markAsRead');
-            INSERT INTO mail_rule_label_actions (rule_id, label_id, ordinal)
-            VALUES
-                ('label-only', 'travel', 0),
-                ('mixed', 'travel', 0);
             """
         )
+        // The rules are the core's (P6-u3).
+        for (id, actions) in [("label-only", Set<MailRuleAction>()), ("mixed", [.markAsRead])] {
+            try fixture.store.saveMailRule(try MailRule.validated(
+                id: id, name: id, scope: .allAccounts,
+                conditions: [.init(field: .subject, operator: .contains, value: "Trip")], actions: actions, labelIDs: ["travel"]
+            ))
+        }
 
         XCTAssertEqual(
             try fixture.store.previewMailLabelDeletion(id: "travel"),
@@ -1121,15 +1134,9 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
 
         XCTAssertNil(try fixture.store.mailLabel(id: "travel"))
         XCTAssertEqual(try fixture.queryInteger("SELECT COUNT(*) FROM message_label_assignments"), 0)
-        XCTAssertEqual(try fixture.queryInteger("SELECT COUNT(*) FROM mail_rule_label_actions"), 0)
-        XCTAssertEqual(
-            try fixture.queryInteger("SELECT is_enabled FROM mail_rules WHERE id = 'label-only'"),
-            0
-        )
-        XCTAssertEqual(
-            try fixture.queryInteger("SELECT is_enabled FROM mail_rules WHERE id = 'mixed'"),
-            1
-        )
+        XCTAssertEqual(try fixture.store.mailRulesNamingEveryLabel().map(\.labelIDs), [[], []])
+        XCTAssertEqual(try fixture.store.mailRule(id: "label-only")?.isEnabled, false)
+        XCTAssertEqual(try fixture.store.mailRule(id: "mixed")?.isEnabled, true)
         XCTAssertEqual(
             try XCTUnwrap(fixture.store.messages.first { $0.id == MessageID("m1") }).labels,
             []
@@ -1149,6 +1156,8 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
     }
 
     func testDeletionRollsBackAllCleanupWhenDefinitionDeleteFails() throws {
+        // Its failing trigger goes on the core file's label table (a split store: the labels are read through the
+        // core, P5-r3); the store's test seeding attach writes it, so the trigger fires.
         let fixture = try SQLiteMailLabelFixture()
         try fixture.store.saveMailLabel(try label(
             id: "travel",
@@ -1161,12 +1170,7 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
             INSERT INTO message_label_assignments (
                 message_id, label_id, source_kind, source_id, created_at
             ) VALUES ('m1', 'travel', 'user', '', 100);
-            INSERT INTO mail_rules (
-                id, name, is_enabled, scope_account_id, created_at, updated_at
-            ) VALUES ('label-only', 'Label only', 1, NULL, 100, 100);
-            INSERT INTO mail_rule_label_actions (rule_id, label_id, ordinal)
-            VALUES ('label-only', 'travel', 0);
-            CREATE TRIGGER reject_travel_delete
+            CREATE TRIGGER core.reject_travel_delete
             BEFORE DELETE ON mail_labels
             WHEN OLD.id = 'travel'
             BEGIN
@@ -1178,14 +1182,10 @@ final class SQLiteMailLabelStoreTests: XCTestCase {
         XCTAssertThrowsError(try fixture.store.deleteMailLabel(id: "travel"))
 
         XCTAssertNotNil(try fixture.store.mailLabel(id: "travel"))
+        // The app DB's rule tables went with v117 (CR-10): the rules are the core's definitions.
         XCTAssertEqual(try fixture.queryInteger("SELECT COUNT(*) FROM message_label_assignments"), 1)
-        XCTAssertEqual(try fixture.queryInteger("SELECT COUNT(*) FROM mail_rule_label_actions"), 1)
         XCTAssertEqual(
-            try fixture.queryInteger("SELECT is_enabled FROM mail_rules WHERE id = 'label-only'"),
-            1
-        )
-        XCTAssertEqual(
-            try XCTUnwrap(fixture.store.messages.first { $0.id == MessageID("m1") }).labels,
+            try XCTUnwrap(fixture.store.unsplitMessage(id: MessageID("m1"))).labels,
             ["Travel"]
         )
     }
@@ -1303,11 +1303,12 @@ private final class SQLiteMailLabelFixture {
         smtpHost: "smtp.personal.example"
     )
 
-    init(openAtMigrationBeforeV27: Bool = false) throws {
-        url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mail-labels-\(UUID().uuidString).sqlite")
-        store = try SQLiteMailStore(path: url.path)
+    init(openAtMigrationBeforeV27: Bool = false, coreStore: SQLiteMailStore.CoreStoreAttachment = .automatic) throws {
+        url = SQLiteTestFiles.databaseURL("plainpost-mail-labels")
+        // v27 runs again: before the store split (P4-f0), on the app DB's own tables.
+        store = try SQLiteMailStore(path: url.path, coreStore: openAtMigrationBeforeV27 ? .none : coreStore)
         try store.migrate()
+        try execute("DELETE FROM mail_labels WHERE id LIKE 'builtin.%'")
         try store.cacheAccounts([work, personal])
         if openAtMigrationBeforeV27 {
             try execute(
@@ -1327,8 +1328,8 @@ private final class SQLiteMailLabelFixture {
         }
     }
 
-    static func seeded() throws -> SQLiteMailLabelFixture {
-        let fixture = try SQLiteMailLabelFixture()
+    static func seeded(coreStore: SQLiteMailStore.CoreStoreAttachment = .automatic) throws -> SQLiteMailLabelFixture {
+        let fixture = try SQLiteMailLabelFixture(coreStore: coreStore)
         try fixture.store.saveMailLabel(try MailLabelDefinition.validated(
             id: "travel",
             title: "Travel",
@@ -1365,7 +1366,7 @@ private final class SQLiteMailLabelFixture {
 
     deinit {
         let auditLogURL = store.auditLogURL
-        try? FileManager.default.removeItem(at: url)
+        FileManager.default.removeSQLiteDatabase(at: url)
         try? FileManager.default.removeItem(at: auditLogURL)
         for index in 1...4 {
             try? FileManager.default.removeItem(
@@ -1379,12 +1380,39 @@ private final class SQLiteMailLabelFixture {
         try? FileManager.default.removeItem(at: lockURL)
     }
 
+    /// The labels of a store without a core (an unsplit app DB), read directly.
+    func storedLabels(_ store: SQLiteMailStore) throws -> [MailLabelDefinition] {
+        try store.databasePool.read { database in
+            try Row.fetchAll(database, sql: """
+                SELECT id, title, description, smart_inbox_enabled, auto_done, scope_account_id, created_at, updated_at
+                FROM mail_labels ORDER BY id
+                """).map { row in
+                let accountID: String? = row["scope_account_id"]
+                return MailLabelDefinition(
+                    id: row["id"], title: row["title"], description: row["description"],
+                    isSmartInboxEnabled: row["smart_inbox_enabled"], autoDone: row["auto_done"],
+                    scope: accountID.map { .account(AccountID($0)) } ?? .allAccounts,
+                    createdAt: Date(timeIntervalSince1970: row["created_at"]),
+                    updatedAt: Date(timeIntervalSince1970: row["updated_at"])
+                )
+            }
+        }
+    }
+
     func migrateToLatest() throws {
         try store.migrate()
+        // v27 made `mail_labels` again; v102's columns came after it and don't run twice.
+        if try !store.databasePool.read({ try $0.columns(in: "mail_labels").contains { $0.name == "auto_done" } }) {
+            try execute("""
+                ALTER TABLE mail_labels ADD COLUMN auto_done INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE mail_labels ADD COLUMN auto_done_since REAL;
+                """)
+        }
     }
 
     func reopenAndMigrate() throws -> SQLiteMailStore {
-        let reopened = try SQLiteMailStore(path: url.path)
+        // As this fixture opened it: split or not (P4-f0).
+        let reopened = try SQLiteMailStore(path: url.path, coreStore: store.coreStorePath == nil ? .none : .automatic)
         try reopened.migrate()
         return reopened
     }
@@ -1423,8 +1451,16 @@ private final class SQLiteMailLabelFixture {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
         defer { sqlite3_close(database) }
+        // The split store's moved tables are in its core file (P4-f0).
+        if let core = store.coreStorePath {
+            let quoted = core.replacingOccurrences(of: "'", with: "''")
+            guard sqlite3_exec(database, "ATTACH DATABASE '\(quoted)' AS core", nil, nil, nil) == SQLITE_OK else {
+                throw PlainpostError.validationFailed("Could not attach the core file.")
+            }
+        }
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
-            throw PlainpostError.validationFailed("Could not execute SQLite statement.")
+            let message = sqlite3_errmsg(database).map { String(cString: $0) } ?? "unknown"
+            throw PlainpostError.validationFailed("Could not execute SQLite statement: \(message)")
         }
     }
 
@@ -1434,6 +1470,12 @@ private final class SQLiteMailLabelFixture {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
         defer { sqlite3_close(database) }
+        if let core = store.coreStorePath {
+            let quoted = core.replacingOccurrences(of: "'", with: "''")
+            guard sqlite3_exec(database, "ATTACH DATABASE '\(quoted)' AS core", nil, nil, nil) == SQLITE_OK else {
+                throw PlainpostError.validationFailed("Could not attach the core file.")
+            }
+        }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not prepare SQLite query.")
@@ -1451,6 +1493,12 @@ private final class SQLiteMailLabelFixture {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
         defer { sqlite3_close(database) }
+        if let core = store.coreStorePath {
+            let quoted = core.replacingOccurrences(of: "'", with: "''")
+            guard sqlite3_exec(database, "ATTACH DATABASE '\(quoted)' AS core", nil, nil, nil) == SQLITE_OK else {
+                throw PlainpostError.validationFailed("Could not attach the core file.")
+            }
+        }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not prepare SQLite query.")

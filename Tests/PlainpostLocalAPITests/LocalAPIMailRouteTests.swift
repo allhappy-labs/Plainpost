@@ -136,10 +136,7 @@ final class LocalAPIMailRouteTests: XCTestCase, @unchecked Sendable {
                 participantEmails: []
             )]
         )
-        let scheduler = RecordingMailboxFlagScheduler()
-        let route = OpenMessageRoute(
-            opening: MessageOpeningService(store: store, scheduler: scheduler)
-        )
+        let route = OpenMessageRoute(opening: markingReadOpening(store))
 
         let result: LocalAPIMessageDetail = try await invoke(
             route,
@@ -153,7 +150,6 @@ final class LocalAPIMailRouteTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(result.senderName, "Alice")
         XCTAssertTrue(result.isSeen)
         XCTAssertTrue(store.messages[0].isSeen)
-        XCTAssertEqual(scheduler.inputs.map(\.messageID), [MessageID("m-1")])
     }
 
     func testOpenRouteTruncatesBodyAtValidUTF8Boundary() async throws {
@@ -172,9 +168,7 @@ final class LocalAPIMailRouteTests: XCTestCase, @unchecked Sendable {
                 participantEmails: []
             )]
         )
-        let route = OpenMessageRoute(
-            opening: MessageOpeningService(store: store, scheduler: RecordingMailboxFlagScheduler())
-        )
+        let route = OpenMessageRoute(opening: markingReadOpening(store))
 
         let result: LocalAPIMessageDetail = try await invoke(
             route,
@@ -186,12 +180,7 @@ final class LocalAPIMailRouteTests: XCTestCase, @unchecked Sendable {
     }
 
     func testOpenRouteMapsMissingMessageToSafeNotFoundError() async throws {
-        let route = OpenMessageRoute(
-            opening: MessageOpeningService(
-                store: InMemoryMailStore(),
-                scheduler: RecordingMailboxFlagScheduler()
-            )
-        )
+        let route = OpenMessageRoute(opening: markingReadOpening(InMemoryMailStore()))
         let router = LocalAPIRouter(routes: [route])
         let request = LocalAPIRequest(
             requestID: "req-missing",
@@ -210,12 +199,7 @@ final class LocalAPIMailRouteTests: XCTestCase, @unchecked Sendable {
     }
 
     func testOpenRouteMapsInvalidParametersToSafeInvalidRequestError() async throws {
-        let route = OpenMessageRoute(
-            opening: MessageOpeningService(
-                store: InMemoryMailStore(),
-                scheduler: RecordingMailboxFlagScheduler()
-            )
-        )
+        let route = OpenMessageRoute(opening: markingReadOpening(InMemoryMailStore()))
         let router = LocalAPIRouter(routes: [route])
         let raw = #"{"apiVersion":1,"requestID":"req-invalid","method":"mail.open","parameters":{}}"#
 
@@ -529,14 +513,15 @@ private func waitForActiveWaiterCount(
     return await coordinator.activeWaiterCount == expected
 }
 
-private final class RecordingMailboxFlagScheduler: MailboxFlagScheduling, @unchecked Sendable {
-    private(set) var inputs: [PlainpostMailboxFlagInput] = []
+/// An open that marks the message read in the store, as the core's Mark as Read does.
+private func markingReadOpening(_ store: InMemoryMailStore) -> MessageOpeningService {
+    let actor = Actor(id: "local-user", kind: .user, displayName: "Local User", permissions: .guiUser)
+    let box = UncheckedStore(store: store)
+    return MessageOpeningService(open: { try box.store.markSeen($0, seen: true, actor: actor) })
+}
 
-    func schedule(_ input: PlainpostMailboxFlagInput) throws {
-        inputs.append(input)
-    }
-
-    func signalWork() async throws {}
+private struct UncheckedStore: @unchecked Sendable {
+    let store: InMemoryMailStore
 }
 
 private actor RecordingAccountSyncer: PlainpostOperationClientProtocol {

@@ -7,7 +7,7 @@ final class SharedCorePortabilityTests: XCTestCase {
         XCTAssertTrue(package.contains(".iOS("))
     }
 
-    func testSharedModulesAvoidAppleUIAndLimitSecurityToMailTLS() throws {
+    func testSharedModulesAvoidAppleUIAndSecurity() throws {
         let sharedModulePaths = [
             "Sources/PlainpostCore",
             "Sources/PlainpostAI",
@@ -29,12 +29,9 @@ final class SharedCorePortabilityTests: XCTestCase {
                 for forbiddenImport in forbiddenUIImports {
                     XCTAssertFalse(contents.contains(forbiddenImport), "\(modulePath)/\(file) imports \(forbiddenImport)")
                 }
-                // Certificate trust evaluation is shared by the macOS and
-                // iOS mail transports; keep Security out of every other
-                // shared source file.
-                if "\(modulePath)/\(file)" != "Sources/PlainpostCore/MailTLSSettings.swift" {
-                    XCTAssertFalse(contents.contains("import Security"), "\(modulePath)/\(file) imports Security")
-                }
+                // The mail transports (and their certificate trust) run in the Go core:
+                // no shared source file needs Security.
+                XCTAssertFalse(contents.contains("import Security"), "\(modulePath)/\(file) imports Security")
             }
         }
     }

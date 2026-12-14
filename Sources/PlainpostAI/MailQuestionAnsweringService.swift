@@ -125,7 +125,11 @@ public final class LocalMailQuestionAnsweringService<Store: LocalAIStore & MailK
                     semanticRanks = semantic
                     retrievalMode = .hybrid
                     let existingIDs = Set(ranked.map(\.message.id))
-                    let messagesByID = Dictionary(uniqueKeysWithValues: store.messages.map { ($0.id, $0) })
+                    // Only the semantic hits not already ranked, read whole by id: never the mailbox's every body.
+                    let missing = semantic.keys.filter { !existingIDs.contains($0) }
+                    let messagesByID = Dictionary(
+                        try store.wholeMessages(ids: missing).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+                    )
                     for (messageID, semantic) in semantic where !existingIDs.contains(messageID) {
                         if let allowedMessageIDs, !allowedMessageIDs.contains(messageID) { continue }
                         guard let message = messagesByID[messageID], !message.isDeleted else { continue }
@@ -149,10 +153,11 @@ public final class LocalMailQuestionAnsweringService<Store: LocalAIStore & MailK
 
         if let activeKey = input.activeConversationKey,
            input.scope == .activeConversation || Self.questionReferencesActiveContext(question) {
-            let activeMessages = store.messages.filter {
-                !$0.isDeleted && MailThreading.conversationKey(for: $0) == activeKey
+            // The active conversation's messages, read whole by id after a pick over the headers (by id, as before).
+            let activeMessages = try store.wholeMessagePage(store.messagesWithoutBodies.filter {
+                !$0.isDeleted && MailThreading.listGroupKey(for: $0) == activeKey
                     && (allowedMessageIDs?.contains($0.id) ?? true)
-            }
+            }[...])
             let existingIDs = Set(ranked.map(\.message.id))
             let ambient = activeMessages.filter { !existingIDs.contains($0.id) }.map { message in
                 RankedMailKnowledgeCandidate(
@@ -166,12 +171,12 @@ public final class LocalMailQuestionAnsweringService<Store: LocalAIStore & MailK
         }
 
         if input.scope == .activeConversation, let activeKey = input.activeConversationKey {
-            ranked = ranked.filter { MailThreading.conversationKey(for: $0.message) == activeKey }
+            ranked = ranked.filter { MailThreading.listGroupKey(for: $0.message) == activeKey }
         }
 
         ranked.sort { lhs, rhs in
-            let lhsActive = input.activeConversationKey == MailThreading.conversationKey(for: lhs.message)
-            let rhsActive = input.activeConversationKey == MailThreading.conversationKey(for: rhs.message)
+            let lhsActive = input.activeConversationKey == MailThreading.listGroupKey(for: lhs.message)
+            let rhsActive = input.activeConversationKey == MailThreading.listGroupKey(for: rhs.message)
             let lhsScore = fusedScore(
                 lexicalRank: lhs.lexicalRank,
                 semanticRank: semanticRanks[lhs.message.id]?.rank,
@@ -203,7 +208,7 @@ public final class LocalMailQuestionAnsweringService<Store: LocalAIStore & MailK
             MailKnowledgeSource(
                 id: "S\(offset + 1)",
                 messageID: candidate.message.id,
-                conversationKey: MailThreading.conversationKey(for: candidate.message),
+                conversationKey: MailThreading.listGroupKey(for: candidate.message),
                 mailboxPath: candidate.message.mailboxPath,
                 subject: candidate.message.subject,
                 sender: candidate.message.fromDisplayName ?? candidate.message.from.rawValue,
@@ -212,7 +217,7 @@ public final class LocalMailQuestionAnsweringService<Store: LocalAIStore & MailK
             )
         }
         let prompt = Self.prompt(question: question, priorTurns: input.priorTurns, evidence: evidence)
-        let generation = try await provider.generate(AIGenerationRequest(prompt: prompt))
+        let generation = try await provider.generate(AIGenerationRequest(prompt: prompt, feature: .askMail, accountID: input.accountID))
         let citedIDs = Self.citedSourceIDs(in: generation.text)
         let suppliedIDs = Set(sources.map(\.id))
         if !citedIDs.subtracting(suppliedIDs).isEmpty {
@@ -259,11 +264,20 @@ public final class LocalMailQuestionAnsweringService<Store: LocalAIStore & MailK
         let queryEmbedding = try await provider.embed(AIEmbeddingRequest(text: question))
         let modelID = queryEmbedding.modelID
         var records = try store.storedMailEmbeddingChunks(providerID: provider.id, modelID: modelID)
-        let currentMessages = Dictionary(uniqueKeysWithValues: store.messages.filter { !$0.isDeleted }.map { ($0.id, $0) })
+        // Each indexed message's current fingerprint (its body is in it), read a page at a time: the index may cover
+        // the whole mailbox, whose every body is never read at once.
+        let indexed = Set(records.map(\.messageID))
+        let headers = store.messagesWithoutBodies.filter {
+            !$0.isDeleted && indexed.contains($0.id) && (allowedMessageIDs?.contains($0.id) ?? true)
+        }
+        var fingerprints: [MessageID: String] = [:]
+        try store.forEachWholeMessagePageSync(of: headers) { page in
+            for message in page { fingerprints[message.id] = MailEmbeddingContent.fingerprint(for: message) }
+        }
         records = records.filter { record in
             if let allowedMessageIDs, !allowedMessageIDs.contains(record.messageID) { return false }
-            guard let message = currentMessages[record.messageID] else { return false }
-            return record.contentFingerprint == MailEmbeddingContent.fingerprint(for: message)
+            guard let fingerprint = fingerprints[record.messageID] else { return false }
+            return record.contentFingerprint == fingerprint
         }
         let scored = records.compactMap { record -> (StoredMailEmbeddingChunk, Double)? in
             let score = cosine(queryEmbedding.vector, record.vector)
@@ -296,7 +310,7 @@ public final class LocalMailQuestionAnsweringService<Store: LocalAIStore & MailK
         var perConversation: [String: Int] = [:]
         var selected: [RankedMailKnowledgeCandidate] = []
         for candidate in candidates {
-            let key = MailThreading.conversationKey(for: candidate.message)
+            let key = MailThreading.listGroupKey(for: candidate.message)
             guard perConversation[key, default: 0] < 3 else { continue }
             selected.append(candidate)
             perConversation[key, default: 0] += 1

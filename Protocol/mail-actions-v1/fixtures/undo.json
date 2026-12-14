@@ -1,0 +1,1247 @@
+{
+  "kind": "mail-actions-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Inverse: an action and the targets' state recorded before it → the inverse actions and when the undo entry expires (now + the entry's undo.windowSeconds), or missing_role. Go reader: core/policy/actionpolicy TestVectorMailActionUndo. Swift reader: MailActionsBridgeVectorTests (PlainpostCoreBridgeTests), through the core (DebugMailActionVector) on macOS and iOS.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "archive-from-inbox",
+      "doc": "Archive's inverse moves the copies back to the folder they left.",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1",
+              "m2"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Archive"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "archive-from-two-folders",
+      "doc": "One move per folder left, in the order of each folder's first target.",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2",
+            "m3"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "Receipts",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m3",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1",
+              "m3"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Archive"
+          },
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m2"
+            ],
+            "destination": "Receipts",
+            "shownIn": "Archive"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "archive-already-archived-left-out",
+      "doc": "A copy already in Archive didn't move, so it has no inverse.",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Archive",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m2"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Archive"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "archive-nothing-to-undo",
+      "doc": "When nothing moved, the inverse is empty.",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Archive",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "archive-not-found-left-out",
+      "doc": "A target with no recorded state (not found) has no inverse.",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Archive"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "archive-gmail",
+      "doc": "On Gmail, Archive is All Mail; moving back to INBOX re-adds \\Inbox.",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "INBOX"
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "[Gmail]/All Mail",
+            "trash": "[Gmail]/Trash",
+            "junk": "[Gmail]/Spam"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "INBOX",
+            "shownIn": "[Gmail]/All Mail"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "unarchive-from-archive",
+      "doc": "Not done's inverse moves back to Archive.",
+      "input": {
+        "action": {
+          "kind": "mail.unarchive",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Archive",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "Archive",
+            "shownIn": "INBOX"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "unarchive-already-in-inbox",
+      "doc": "A copy already in the Inbox has nothing to undo.",
+      "input": {
+        "action": {
+          "kind": "mail.unarchive",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "move-back",
+      "doc": "Move's inverse moves back; a copy already at the destination is left out.",
+      "input": {
+        "action": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ],
+          "destination": "Receipts"
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "Receipts",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Receipts"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "move-unicode-folder",
+      "doc": "Folder paths are kept exactly.",
+      "input": {
+        "action": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": "Quittungen/Ärzte"
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Posteingang/Wichtig",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "Posteingang/Wichtig",
+            "shownIn": "Quittungen/Ärzte"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "trash-back",
+      "doc": "Trash's inverse moves back out of Trash.",
+      "input": {
+        "action": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Trash"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "trash-already-in-trash",
+      "doc": "A copy already in Trash didn't move.",
+      "input": {
+        "action": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Trash",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "trash-gmail",
+      "doc": "Gmail's Trash is its own folder.",
+      "input": {
+        "action": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "[Gmail]/All Mail",
+            "trash": "[Gmail]/Trash",
+            "junk": "[Gmail]/Spam"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Work",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "Work",
+            "shownIn": "[Gmail]/Trash"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "spam-back",
+      "doc": "Junk's inverse moves back out of Junk.",
+      "input": {
+        "action": {
+          "kind": "mail.spam",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Junk"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "not-spam-back",
+      "doc": "Not junk's inverse moves back to Junk.",
+      "input": {
+        "action": {
+          "kind": "mail.not_spam",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Junk",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "Junk",
+            "shownIn": "INBOX"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "mark-read-unread-ones",
+      "doc": "Mark read's inverse marks unread only those that were unread.",
+      "input": {
+        "action": {
+          "kind": "mail.mark_read",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": true,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.mark_unread",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "mark-read-all-read",
+      "doc": "Already read: nothing to undo.",
+      "input": {
+        "action": {
+          "kind": "mail.mark_read",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": true,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "mark-unread-read-ones",
+      "doc": "Mark unread's inverse marks read those that were read.",
+      "input": {
+        "action": {
+          "kind": "mail.mark_unread",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": true,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.mark_read",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "flag-unflagged-ones",
+      "doc": "Flag's inverse unflags those that weren't flagged.",
+      "input": {
+        "action": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": true
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.unflag",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "unflag-flagged-ones",
+      "doc": "Unflag's inverse flags those that were flagged.",
+      "input": {
+        "action": {
+          "kind": "mail.unflag",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": true
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.flag",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "label-add-new-ones",
+      "doc": "Adding a label is undone only where it was new.",
+      "input": {
+        "action": {
+          "kind": "mail.label_add",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ],
+          "labelID": "lbl_work"
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false,
+              "labelIDs": [
+                "lbl_home"
+              ]
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false,
+              "labelIDs": [
+                "lbl_work"
+              ]
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.label_remove",
+            "messageIDs": [
+              "m1"
+            ],
+            "labelID": "lbl_work"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "label-remove-had-ones",
+      "doc": "Removing a label is undone only where it was there.",
+      "input": {
+        "action": {
+          "kind": "mail.label_remove",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ],
+          "labelID": "lbl_work"
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false,
+              "labelIDs": [
+                "lbl_work"
+              ]
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.label_add",
+            "messageIDs": [
+              "m1"
+            ],
+            "labelID": "lbl_work"
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "order-follows-action",
+      "doc": "The inverse lists targets in the action's order, not the state's.",
+      "input": {
+        "action": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "m3",
+            "m1",
+            "m2"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m2",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            },
+            {
+              "id": "m3",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.unflag",
+            "messageIDs": [
+              "m3",
+              "m1",
+              "m2"
+            ]
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "flag-ignores-folder",
+      "doc": "A flag change's inverse doesn't move anything.",
+      "input": {
+        "action": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "Archive",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.unflag",
+            "messageIDs": [
+              "m1"
+            ]
+          }
+        ],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "window-is-ten-minutes",
+      "doc": "The entry is offered for the catalogue's undo window, 600 s (client-runtime O1 b).",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T23:55:30Z"
+      },
+      "expect": {
+        "inverse": [
+          {
+            "kind": "mail.move",
+            "messageIDs": [
+              "m1"
+            ],
+            "destination": "INBOX",
+            "shownIn": "Archive"
+          }
+        ],
+        "expiresAt": "2026-11-20T00:05:30Z"
+      }
+    },
+    {
+      "id": "expires-even-when-empty",
+      "doc": "An empty inverse still has the window.",
+      "input": {
+        "action": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "archive": "Archive",
+            "trash": "Trash",
+            "junk": "Junk"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": true
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "inverse": [],
+        "expiresAt": "2026-11-19T10:10:00Z"
+      }
+    },
+    {
+      "id": "missing-trash-role",
+      "doc": "Trash needs the account's Trash folder.",
+      "input": {
+        "action": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "error": "missing_role"
+      }
+    },
+    {
+      "id": "missing-archive-role",
+      "doc": "Archive needs the account's Archive folder.",
+      "input": {
+        "action": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX",
+            "trash": "Trash"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "error": "missing_role"
+      }
+    },
+    {
+      "id": "missing-junk-role",
+      "doc": "Junk needs the account's Junk folder.",
+      "input": {
+        "action": {
+          "kind": "mail.spam",
+          "messageIDs": [
+            "m1"
+          ]
+        },
+        "before": {
+          "roles": {
+            "inbox": "INBOX"
+          },
+          "messages": [
+            {
+              "id": "m1",
+              "mailbox": "INBOX",
+              "seen": false,
+              "flagged": false
+            }
+          ]
+        },
+        "now": "2026-11-19T10:00:00Z"
+      },
+      "expect": {
+        "error": "missing_role"
+      }
+    }
+  ]
+}

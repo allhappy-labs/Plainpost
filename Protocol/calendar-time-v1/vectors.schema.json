@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/calendar-time-v1/vectors.schema.json",
+  "title": "calendar-time-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Fixtures are written by Scripts/generate-swift-captured-vectors.py (cases in Scripts/contract-vectors/calendar_time.py, expects captured from Swift).",
+  "$defs": {
+    "time": {
+      "$comment": "node-calendar-v1's eventTime as the cases write it; values and zones the wire refuses are cases too.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value", "timezone"],
+      "properties": {
+        "kind": { "enum": ["date", "date_time"] },
+        "value": { "type": "string", "maxLength": 64 },
+        "timezone": { "type": "string", "maxLength": 255 }
+      }
+    },
+    "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "producer.input": {
+      "$comment": "producer-v1.json: a Node producer's zone candidates (see the fixture's description).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["producer", "timezone", "fallbackTimeZone"],
+      "properties": {
+        "producer": { "enum": ["icalendar", "google"] },
+        "timezone": { "type": "string", "maxLength": 255 },
+        "fallbackTimeZone": { "$comment": "The view zone (icalendar; a window's view zone is canonical) or the calendar's zone (google).", "type": "string", "maxLength": 255 }
+      }
+    },
+    "producer.expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timezone"],
+      "properties": { "timezone": { "type": "string", "minLength": 1, "maxLength": 255 } }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "viewTimeZone"],
+      "properties": {
+        "start": { "$ref": "#/$defs/time" },
+        "end": { "$ref": "#/$defs/time" },
+        "viewTimeZone": { "$comment": "An IANA zone both sides accept.", "type": "string", "minLength": 1, "maxLength": 255 }
+      }
+    },
+    "expect": {
+      "$comment": "The instants in Unix ms; startDay and endDay (exclusive) exactly when start is a date, as the view zone's days of those instants. Or the first end that can't be read.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["startInstant", "endInstant"],
+          "properties": {
+            "startInstant": { "type": "integer" },
+            "endInstant": { "type": "integer" },
+            "startDay": { "$ref": "#/$defs/day" },
+            "endDay": { "$ref": "#/$defs/day" }
+          }
+        },
+        { "type": "object", "additionalProperties": false, "required": ["refused"], "properties": { "refused": { "enum": ["start", "end"] } } }
+      ]
+    }
+  }
+}

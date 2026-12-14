@@ -83,12 +83,37 @@ public struct EmailAddress: RawRepresentable, Hashable, Codable, Sendable {
     public init(rawValue: String) {
         self.rawValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    /// An address as Plainpost compares addresses: trimmed, the address inside any
+    /// "Name <...>", lowercased. Contacts, the Contact pane's store queries and sender mutes
+    /// all compare this way.
+    public static func normalized(_ value: String) -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let start = trimmed.lastIndex(of: "<"),
+           let end = trimmed[trimmed.index(after: start)...].firstIndex(of: ">") {
+            return String(trimmed[trimmed.index(after: start)..<end])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+        }
+        return trimmed.lowercased()
+    }
 }
 
 public enum PlainpostError: Error, Equatable, Sendable {
     case permissionDenied(String)
     case validationFailed(String)
     case notFound(String)
+}
+
+/// Its message is what `localizedDescription` reads, so a screen that shows the error says
+/// what went wrong, never "PlainpostCore.PlainpostError error 0" (#103).
+extension PlainpostError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .permissionDenied(let message), .validationFailed(let message), .notFound(let message):
+            message
+        }
+    }
 }
 
 public struct MessageSummary: Equatable, Codable, Sendable {
@@ -130,6 +155,13 @@ public struct MessageSummary: Equatable, Codable, Sendable {
     /// Some copy of the message carries \\Flagged. Read from the store; not part of the
     /// encoded summary.
     public var isFlagged: Bool = false
+    /// Who the message was blind-copied to, when known (the user's own sends and Sent copies
+    /// that kept the header). Read from the store; not part of the encoded summary. Show it
+    /// only on the user's own messages.
+    public var bcc: [EmailAddress] = []
+    /// The message's `List-Unsubscribe` links, when it has any. Read from the store; not part
+    /// of the encoded summary.
+    public var listUnsubscribe: ListUnsubscribe?
     public let mailboxPath: String
     public let isDeleted: Bool
     public let sentAt: Date?
@@ -145,6 +177,20 @@ public struct MessageSummary: Equatable, Codable, Sendable {
     public func flagged(_ flagged: Bool) -> MessageSummary {
         var copy = self
         copy.isFlagged = flagged
+        return copy
+    }
+
+    /// The same summary with `bcc` set.
+    public func withBcc(_ bcc: [EmailAddress]) -> MessageSummary {
+        var copy = self
+        copy.bcc = bcc
+        return copy
+    }
+
+    /// The same summary with `listUnsubscribe` set.
+    public func withListUnsubscribe(_ listUnsubscribe: ListUnsubscribe?) -> MessageSummary {
+        var copy = self
+        copy.listUnsubscribe = listUnsubscribe
         return copy
     }
 
@@ -269,8 +315,9 @@ public struct MessageSummary: Equatable, Codable, Sendable {
         self.fromDisplayName = fromDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmptyModelValue
         self.subject = subject
         self.preview = preview
-        self.body = body.isEmpty ? preview : body
         self.bodyHTML = bodyHTML?.isEmpty == false ? bodyHTML : nil
+        // An HTML-only message's preview is a cut of its HTML's text, never its body.
+        self.body = body.isEmpty && self.bodyHTML == nil ? preview : body
         self.smartCategory = smartCategory
         self.labels = labels
         self.isSeen = isSeen
@@ -311,6 +358,21 @@ public struct MessageSummary: Equatable, Codable, Sendable {
         attachments = try container.decodeIfPresent([MailAttachment].self, forKey: .attachments) ?? []
     }
 
+    /// The same summary without its bodies (the body empty, no HTML), as a read with `bodies: false` answers it: the
+    /// preview stays.
+    public func withoutBodies() -> MessageSummary {
+        var copy = MessageSummary(
+            id: id, threadID: threadID, from: from, fromDisplayName: fromDisplayName, subject: subject, preview: preview,
+            smartCategory: smartCategory, labels: labels, isSeen: isSeen, mailboxPath: mailboxPath, isDeleted: isDeleted,
+            body: "", bodyHTML: nil, sentAt: sentAt, rfcMessageID: rfcMessageID, inReplyTo: inReplyTo,
+            references: references, replyTo: replyTo, to: to, cc: cc, attachments: attachments
+        )
+        copy.isFlagged = isFlagged
+        copy.bcc = bcc
+        copy.listUnsubscribe = listUnsubscribe
+        return copy
+    }
+
     public func withLabels(_ labels: [String]) -> MessageSummary {
         MessageSummary(
             id: id,
@@ -334,7 +396,7 @@ public struct MessageSummary: Equatable, Codable, Sendable {
             to: to,
             cc: cc,
             attachments: attachments
-        )
+        ).withListUnsubscribe(listUnsubscribe)
     }
 
     public func withSmartCategory(_ category: SmartCategory) -> MessageSummary {
@@ -360,7 +422,7 @@ public struct MessageSummary: Equatable, Codable, Sendable {
             to: to,
             cc: cc,
             attachments: attachments
-        )
+        ).withListUnsubscribe(listUnsubscribe)
     }
 
     public func withSeen(_ seen: Bool) -> MessageSummary {
@@ -386,7 +448,7 @@ public struct MessageSummary: Equatable, Codable, Sendable {
             to: to,
             cc: cc,
             attachments: attachments
-        )
+        ).withListUnsubscribe(listUnsubscribe)
     }
 
     public func withMailboxPath(_ mailboxPath: String) -> MessageSummary {
@@ -412,7 +474,7 @@ public struct MessageSummary: Equatable, Codable, Sendable {
             to: to,
             cc: cc,
             attachments: attachments
-        )
+        ).withListUnsubscribe(listUnsubscribe)
     }
 
     public func withDeleted(_ deleted: Bool) -> MessageSummary {
@@ -438,7 +500,7 @@ public struct MessageSummary: Equatable, Codable, Sendable {
             to: to,
             cc: cc,
             attachments: attachments
-        )
+        ).withListUnsubscribe(listUnsubscribe)
     }
 }
 
@@ -709,13 +771,37 @@ public struct Mailbox: Equatable, Codable, Sendable {
     public let name: String
     public let path: String
     public let specialUse: String?
+    /// False for a LIST entry marked `\Noselect` or `\NonExistent` (RFC 3501 §7.2.2, RFC 5258):
+    /// a name in the hierarchy that can't be opened, such as Gmail's `[Gmail]`. Such a mailbox
+    /// never takes a role (Sent, Trash, Junk, Archive), as on the Sync Node.
+    public let isSelectable: Bool
 
-    public init(id: MailboxID, accountID: AccountID, name: String, path: String, specialUse: String?) {
+    public init(id: MailboxID, accountID: AccountID, name: String, path: String, specialUse: String?, isSelectable: Bool = true) {
         self.id = id
         self.accountID = accountID
         self.name = name
         self.path = path
         self.specialUse = specialUse
+        self.isSelectable = isSelectable
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, accountID, name, path, specialUse, isSelectable }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(MailboxID.self, forKey: .id)
+        accountID = try container.decode(AccountID.self, forKey: .accountID)
+        name = try container.decode(String.self, forKey: .name)
+        path = try container.decode(String.self, forKey: .path)
+        specialUse = try container.decodeIfPresent(String.self, forKey: .specialUse)
+        // A peer that doesn't send it lists selectable mailboxes only.
+        isSelectable = try container.decodeIfPresent(Bool.self, forKey: .isSelectable) ?? true
+    }
+
+    /// Whether a LIST entry with these attributes can be selected: neither `\Noselect` nor
+    /// `\NonExistent` (any case), as the Node's LIST parser reads it.
+    public static func isSelectable(listAttributes: [String]) -> Bool {
+        !listAttributes.contains { ["\\noselect", "\\nonexistent"].contains($0.lowercased()) }
     }
 }
 

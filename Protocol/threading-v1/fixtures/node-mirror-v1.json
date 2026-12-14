@@ -1,0 +1,288 @@
+{
+  "kind": "threading-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Device Node-mirror threading (P6-th, decision 12). Raw Gmail thread IDs use the Direct Gmail rule; gm2. IDs stay stored but keep the header rule. Go only; the Node itself is unchanged. The mirror reader checks IDs, projections and moves in every arrival order. P6-m adds the page commit's In-Reply-To chain (decision 20).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "node-raw-thread-id-without-headers",
+      "doc": "A primary logical mailbox uses raw X-GM-THRID exactly as Direct Gmail does. Gmail put two messages in one thread that no header links: the provider thread ID wins.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "providerThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "providerThreadID": "9001"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "node-raw-thread-id-splits-despite-references",
+      "doc": "A primary logical mailbox uses raw X-GM-THRID exactly as Direct Gmail does. Gmail split a reply into its own thread although its References name the first message: the provider thread ID wins.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "providerThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "New topic",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>",
+            "providerThreadID": "9002"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a"
+          ],
+          [
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "node-raw-thread-id-covers-missing-root",
+      "doc": "A primary logical mailbox uses raw X-GM-THRID exactly as Direct Gmail does. Gmail's thread ID keeps a reply naming only its direct parent in the thread.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "providerThreadID": "9001"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>",
+            "providerThreadID": "9001"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>",
+            "providerThreadID": "9001"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b",
+            "c"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "node-scoped-thread-id-without-headers",
+      "doc": "A secondary logical mailbox keeps header grouping despite its namespaced Gmail ID. Gmail put two messages in one thread that no header links: the provider thread ID wins.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "providerThreadID": "gm2.0000000000000000000000000000000000002329"
+          },
+          {
+            "key": "b",
+            "subject": "Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "providerThreadID": "gm2.0000000000000000000000000000000000002329"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a"
+          ],
+          [
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "node-scoped-thread-id-splits-despite-references",
+      "doc": "A secondary logical mailbox keeps header grouping despite its namespaced Gmail ID. Gmail split a reply into its own thread although its References name the first message: the provider thread ID wins.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "providerThreadID": "gm2.0000000000000000000000000000000000002329"
+          },
+          {
+            "key": "b",
+            "subject": "New topic",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>",
+            "providerThreadID": "gm2.000000000000000000000000000000000000232a"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "node-scoped-thread-id-covers-missing-root",
+      "doc": "A secondary logical mailbox keeps header grouping despite its namespaced Gmail ID. Gmail's thread ID keeps a reply naming only its direct parent in the thread.",
+      "input": {
+        "provider": "gmail",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>",
+            "providerThreadID": "gm2.0000000000000000000000000000000000002329"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Lunch on Friday",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>",
+            "references": "<a@mail.example.com>",
+            "providerThreadID": "gm2.0000000000000000000000000000000000002329"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Lunch on Friday",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>",
+            "providerThreadID": "gm2.0000000000000000000000000000000000002329"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b",
+            "c"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "node-in-reply-to-chain-commits-as-one-page",
+      "doc": "Decision 20 (P6-m): the Node mirror commits each page as one op list with one rethread step. A chain linked only by In-Reply-To (no References, no provider thread) groups into one thread whatever order its messages arrive in, one commit per message or the whole page at once.",
+      "input": {
+        "provider": "generic",
+        "messages": [
+          {
+            "key": "a",
+            "subject": "Plans",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:00:00 +0000",
+            "messageID": "<a@mail.example.com>"
+          },
+          {
+            "key": "b",
+            "subject": "Re: Plans",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:01:00 +0000",
+            "messageID": "<b@mail.example.com>",
+            "inReplyTo": "<a@mail.example.com>"
+          },
+          {
+            "key": "c",
+            "subject": "Re: Plans",
+            "from": "Alice <alice@example.com>",
+            "date": "Sat, 07 Nov 2026 09:02:00 +0000",
+            "messageID": "<c@mail.example.com>",
+            "inReplyTo": "<b@mail.example.com>"
+          },
+          {
+            "key": "d",
+            "subject": "Re: Plans",
+            "from": "Bob <bob@example.org>",
+            "date": "Sat, 07 Nov 2026 09:03:00 +0000",
+            "messageID": "<d@mail.example.com>",
+            "inReplyTo": "<c@mail.example.com>"
+          }
+        ]
+      },
+      "expect": {
+        "threads": [
+          [
+            "a",
+            "b",
+            "c",
+            "d"
+          ]
+        ]
+      }
+    }
+  ]
+}

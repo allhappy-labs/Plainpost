@@ -1,0 +1,889 @@
+{
+  "accounts" : [
+    {
+      "accountID" : "acc-a",
+      "address" : "Me@A.example"
+    },
+    {
+      "accountID" : "acc-b",
+      "address" : "b@example.com"
+    },
+    {
+      "accountID" : "acc-c",
+      "address" : "c@example.com"
+    }
+  ],
+  "current" : {
+    "chips" : {
+      "a04" : 1700008000,
+      "a05" : 1700008000,
+      "a23" : 1700009200,
+      "b01" : 1700009000,
+      "b02" : 1700009000,
+      "b04" : 1700009500
+    },
+    "liveInbox" : {
+      "j1" : [
+        {
+          "fromEmail" : "carol@example.com",
+          "messageID" : "b01"
+        }
+      ],
+      "j2" : [
+        {
+          "fromEmail" : "news@paper.example",
+          "messageID" : "b04"
+        }
+      ],
+      "j3" : [
+        {
+          "fromEmail" : "ping@service.example",
+          "messageID" : "b03"
+        }
+      ],
+      "j4" : [
+
+      ],
+      "j5" : [
+        {
+          "fromEmail" : "carol@example.com",
+          "messageID" : "a23"
+        }
+      ],
+      "j6" : [
+        {
+          "fromEmail" : "news@paper.example",
+          "messageID" : "a04"
+        }
+      ]
+    },
+    "messages" : [
+      {
+        "conversationKey" : "thr_t1",
+        "isReturnedReminder" : false,
+        "messageID" : "a01",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t1",
+        "isReturnedReminder" : false,
+        "messageID" : "a02",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t1",
+        "isReturnedReminder" : false,
+        "messageID" : "a03",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t2",
+        "isReturnedReminder" : true,
+        "messageID" : "a04",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j6"
+        ]
+      },
+      {
+        "conversationKey" : "thr_t2",
+        "isReturnedReminder" : true,
+        "messageID" : "a05",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j6"
+        ]
+      },
+      {
+        "conversationKey" : "message_a06",
+        "isReturnedReminder" : false,
+        "messageID" : "a06",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a07",
+        "isReturnedReminder" : false,
+        "messageID" : "a07",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t3",
+        "isReturnedReminder" : false,
+        "messageID" : "a08",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a09",
+        "isReturnedReminder" : false,
+        "messageID" : "a09",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a10",
+        "isReturnedReminder" : false,
+        "messageID" : "a10",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t4",
+        "isReturnedReminder" : false,
+        "messageID" : "a11",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t4",
+        "isReturnedReminder" : false,
+        "messageID" : "a12",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a13",
+        "isReturnedReminder" : false,
+        "messageID" : "a13",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a14",
+        "isReturnedReminder" : false,
+        "messageID" : "a14",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a15",
+        "isReturnedReminder" : false,
+        "messageID" : "a15",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a16",
+        "isReturnedReminder" : false,
+        "messageID" : "a16",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a17",
+        "isReturnedReminder" : false,
+        "messageID" : "a17",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a18",
+        "isReturnedReminder" : false,
+        "messageID" : "a18",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a19",
+        "isReturnedReminder" : false,
+        "messageID" : "a19",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a20",
+        "isReturnedReminder" : false,
+        "messageID" : "a20",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t5",
+        "isReturnedReminder" : false,
+        "messageID" : "a21",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "legacy_subject_lunch plans",
+        "isReturnedReminder" : false,
+        "messageID" : "a22",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "legacy_subject_lunch plans",
+        "isReturnedReminder" : true,
+        "messageID" : "a23",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j5"
+        ]
+      },
+      {
+        "conversationKey" : "message_a24",
+        "isReturnedReminder" : false,
+        "messageID" : "a24",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a25",
+        "isReturnedReminder" : false,
+        "messageID" : "a25",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a26",
+        "isReturnedReminder" : false,
+        "messageID" : "a26",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a27",
+        "isReturnedReminder" : false,
+        "messageID" : "a27",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_b1",
+        "isReturnedReminder" : true,
+        "messageID" : "b01",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j1"
+        ]
+      },
+      {
+        "conversationKey" : "thr_b1",
+        "isReturnedReminder" : true,
+        "messageID" : "b02",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j1"
+        ]
+      },
+      {
+        "conversationKey" : "message_b03",
+        "isReturnedReminder" : false,
+        "messageID" : "b03",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_b04",
+        "isReturnedReminder" : true,
+        "messageID" : "b04",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j2"
+        ]
+      },
+      {
+        "conversationKey" : "thr_b2",
+        "isReturnedReminder" : false,
+        "messageID" : "b05",
+        "newestLiveFromAccount" : true,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_b2",
+        "isReturnedReminder" : false,
+        "messageID" : "b06",
+        "newestLiveFromAccount" : true,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_b07",
+        "isReturnedReminder" : false,
+        "messageID" : "b07",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_b08",
+        "isReturnedReminder" : false,
+        "messageID" : "b08",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j4"
+        ]
+      },
+      {
+        "conversationKey" : "thr_c1",
+        "isReturnedReminder" : false,
+        "messageID" : "c01",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_c02",
+        "isReturnedReminder" : false,
+        "messageID" : "c02",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : null,
+        "isReturnedReminder" : false,
+        "messageID" : "zzz",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      }
+    ],
+    "returnedMessageIDs" : {
+      "acc-a" : [
+        "a04",
+        "a23"
+      ],
+      "acc-b" : [
+        "b01",
+        "b04"
+      ],
+      "acc-c" : [
+
+      ],
+      "all" : [
+        "a04",
+        "a23",
+        "b01",
+        "b04"
+      ]
+    }
+  },
+  "legacy" : {
+    "chips" : {
+      "a04" : 1700008000,
+      "a05" : 1700008000,
+      "a23" : 1700009200,
+      "b01" : 1700009000,
+      "b02" : 1700009000,
+      "b04" : 1700009500
+    },
+    "liveInbox" : {
+      "j1" : [
+        {
+          "fromEmail" : "carol@example.com",
+          "messageID" : "b01"
+        }
+      ],
+      "j2" : [
+        {
+          "fromEmail" : "news@paper.example",
+          "messageID" : "b04"
+        }
+      ],
+      "j3" : [
+        {
+          "fromEmail" : "ping@service.example",
+          "messageID" : "b03"
+        }
+      ],
+      "j4" : [
+
+      ],
+      "j5" : [
+        {
+          "fromEmail" : "carol@example.com",
+          "messageID" : "a23"
+        }
+      ],
+      "j6" : [
+        {
+          "fromEmail" : "news@paper.example",
+          "messageID" : "a04"
+        }
+      ]
+    },
+    "messages" : [
+      {
+        "conversationKey" : "thr_t1",
+        "isReturnedReminder" : false,
+        "messageID" : "a01",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t1",
+        "isReturnedReminder" : false,
+        "messageID" : "a02",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t1",
+        "isReturnedReminder" : false,
+        "messageID" : "a03",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t2",
+        "isReturnedReminder" : true,
+        "messageID" : "a04",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j6"
+        ]
+      },
+      {
+        "conversationKey" : "thr_t2",
+        "isReturnedReminder" : true,
+        "messageID" : "a05",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j6"
+        ]
+      },
+      {
+        "conversationKey" : "message_a06",
+        "isReturnedReminder" : false,
+        "messageID" : "a06",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a07",
+        "isReturnedReminder" : false,
+        "messageID" : "a07",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t3",
+        "isReturnedReminder" : false,
+        "messageID" : "a08",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a09",
+        "isReturnedReminder" : false,
+        "messageID" : "a09",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a10",
+        "isReturnedReminder" : false,
+        "messageID" : "a10",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t4",
+        "isReturnedReminder" : false,
+        "messageID" : "a11",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t4",
+        "isReturnedReminder" : false,
+        "messageID" : "a12",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a13",
+        "isReturnedReminder" : false,
+        "messageID" : "a13",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a14",
+        "isReturnedReminder" : false,
+        "messageID" : "a14",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a15",
+        "isReturnedReminder" : false,
+        "messageID" : "a15",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a16",
+        "isReturnedReminder" : false,
+        "messageID" : "a16",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a17",
+        "isReturnedReminder" : false,
+        "messageID" : "a17",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a18",
+        "isReturnedReminder" : false,
+        "messageID" : "a18",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a19",
+        "isReturnedReminder" : false,
+        "messageID" : "a19",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a20",
+        "isReturnedReminder" : false,
+        "messageID" : "a20",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_t5",
+        "isReturnedReminder" : false,
+        "messageID" : "a21",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "legacy_subject_lunch plans",
+        "isReturnedReminder" : false,
+        "messageID" : "a22",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "legacy_subject_lunch plans",
+        "isReturnedReminder" : true,
+        "messageID" : "a23",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j5"
+        ]
+      },
+      {
+        "conversationKey" : "message_a24",
+        "isReturnedReminder" : false,
+        "messageID" : "a24",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a25",
+        "isReturnedReminder" : false,
+        "messageID" : "a25",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a26",
+        "isReturnedReminder" : false,
+        "messageID" : "a26",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_a27",
+        "isReturnedReminder" : false,
+        "messageID" : "a27",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_b1",
+        "isReturnedReminder" : true,
+        "messageID" : "b01",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j1"
+        ]
+      },
+      {
+        "conversationKey" : "thr_b1",
+        "isReturnedReminder" : true,
+        "messageID" : "b02",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j1"
+        ]
+      },
+      {
+        "conversationKey" : "message_b03",
+        "isReturnedReminder" : false,
+        "messageID" : "b03",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_b04",
+        "isReturnedReminder" : true,
+        "messageID" : "b04",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j2"
+        ]
+      },
+      {
+        "conversationKey" : "thr_b2",
+        "isReturnedReminder" : false,
+        "messageID" : "b05",
+        "newestLiveFromAccount" : true,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "thr_b2",
+        "isReturnedReminder" : false,
+        "messageID" : "b06",
+        "newestLiveFromAccount" : true,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_b07",
+        "isReturnedReminder" : false,
+        "messageID" : "b07",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_b08",
+        "isReturnedReminder" : false,
+        "messageID" : "b08",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+          "j4"
+        ]
+      },
+      {
+        "conversationKey" : "thr_c1",
+        "isReturnedReminder" : false,
+        "messageID" : "c01",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : "message_c02",
+        "isReturnedReminder" : false,
+        "messageID" : "c02",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      },
+      {
+        "conversationKey" : null,
+        "isReturnedReminder" : false,
+        "messageID" : "zzz",
+        "newestLiveFromAccount" : false,
+        "seenJobs" : [
+
+        ]
+      }
+    ],
+    "returnedMessageIDs" : {
+      "acc-a" : [
+        "a04",
+        "a23"
+      ],
+      "acc-b" : [
+        "b01",
+        "b04"
+      ],
+      "acc-c" : [
+
+      ],
+      "all" : [
+        "a04",
+        "a23",
+        "b01",
+        "b04"
+      ]
+    }
+  },
+  "returns" : [
+    {
+      "accountID" : "acc-b",
+      "key" : "j1",
+      "returnedAt" : 1700009000,
+      "rfcMessageIDs" : [
+        "<b01@x>"
+      ],
+      "seen" : false
+    },
+    {
+      "accountID" : "acc-b",
+      "key" : "j2",
+      "returnedAt" : 1700009500,
+      "rfcMessageIDs" : [
+        "<b04@x>"
+      ],
+      "seen" : false
+    },
+    {
+      "accountID" : "acc-b",
+      "key" : "j3",
+      "returnedAt" : 1700009600,
+      "rfcMessageIDs" : [
+        "<b03@x>"
+      ],
+      "seen" : true
+    },
+    {
+      "accountID" : "acc-b",
+      "key" : "j4",
+      "returnedAt" : 1700009900,
+      "rfcMessageIDs" : [
+        "<b08@x>"
+      ],
+      "seen" : false
+    },
+    {
+      "accountID" : "acc-a",
+      "key" : "j5",
+      "returnedAt" : 1700009200,
+      "rfcMessageIDs" : [
+        "<a23@x>"
+      ],
+      "seen" : false
+    },
+    {
+      "accountID" : "acc-a",
+      "key" : "j6",
+      "returnedAt" : 1700008000,
+      "rfcMessageIDs" : [
+        "<a04@x>",
+        "<missing@x>"
+      ],
+      "seen" : false
+    }
+  ]
+}

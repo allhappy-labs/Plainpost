@@ -214,7 +214,6 @@ public enum AccountDeletionFixtures {
         try store.saveMailboxSyncPreference(
             MailboxSyncPreference(accountID: deleted.id, mailboxPath: "INBOX", mode: .complete)
         )
-        _ = try store.recordMailboxGeneration(accountID: deleted.id, mailboxPath: "INBOX", uidValidity: 1)
         try store.recordMailboxSyncProgress(
             accountID: deleted.id,
             mailboxPath: "INBOX",
@@ -249,7 +248,17 @@ public enum AccountDeletionFixtures {
         try store.saveMailLabel(globalLabel)
         try store.saveMailLabel(deletedLabel)
         try store.saveMailLabel(retainedLabel)
+        try store.setSignatureDefaults(accountAddress: deleted.email.rawValue, newMail: "sig-fixture", reply: nil, now: Date(timeIntervalSince1970: 1))
+        try store.setSignatureDefaults(accountAddress: retained.email.rawValue, newMail: "sig-fixture", reply: nil, now: Date(timeIntervalSince1970: 1))
         try store.addUserLabel(labelID: deletedLabel.id, to: deletedMessage.id, actor: PlainpostFixtures.guiUser)
+        try store.saveCalendarEventLink(CalendarEventLink(
+            eventID: "event-delete-target", messageID: "<target@example.com>", accountID: deleted.id.rawValue,
+            subject: "Local account fixture", createdAt: Date(timeIntervalSince1970: 1)
+        ))
+        try store.saveCalendarEventLink(CalendarEventLink(
+            eventID: "event-retained", messageID: "<retained@example.com>", accountID: retained.id.rawValue,
+            subject: "Retained fixture", createdAt: Date(timeIntervalSince1970: 1)
+        ))
 
         let globalRule = try MailRule.validated(
             id: "rule-global",
@@ -268,22 +277,30 @@ public enum AccountDeletionFixtures {
         try store.saveMailRule(globalRule)
         try store.saveMailRule(deletedRule)
 
-        let deletedInput = PlainpostInboxSyncInput(accountID: deleted.id, trigger: .manual)
-        let deletedJob = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: try JSONEncoder().encode(deletedInput), as: UTF8.self),
-                idempotencyKey: "sync-delete-target"
-            )
-        )
-        let retainedInput = PlainpostInboxSyncInput(accountID: retained.id, trigger: .manual)
-        let retainedJob = try store.enqueueJob(
-            PlainpostJobRequest(
-                kind: .inboxSync,
-                payloadJSON: String(decoding: try JSONEncoder().encode(retainedInput), as: UTF8.self),
-                idempotencyKey: "sync-retained"
-            )
-        )
+        // Account-owned jobs: a Smart Inbox run scoped to each account (the Swift inbox-sync jobs these
+        // were are gone, P4-g), inserted as queued rows.
+        func accountJob(_ account: Account, key: String) throws -> PlainpostDurableJob {
+            let input = PlainpostAIOperationInput(
+                operation: .recategorizeInbox, recordID: "", accountID: account.id, providerID: "deterministic",
+                smartInboxRunRequest: .init(mode: .incremental, scope: .account(account.id), requestedLabelID: nil))
+            let id = "job_\(key)"
+            try executeSQL("""
+                INSERT INTO durable_jobs (
+                    id, kind, payload_json, state, priority, available_at, attempt, max_attempts,
+                    cancellation_requested, idempotency_key, created_at, updated_at, owner_account_id, ownership_kind
+                ) VALUES ('\(id)', 'ai-operation', \(sqlLiteral(String(decoding: try JSONEncoder().encode(input), as: UTF8.self))),
+                    'queued', 10, 1, 0, 1, 0, '\(key)', 1, 1, '\(account.id.rawValue)', 'account');
+                """, at: databaseURL)
+            return try store.job(id: id)
+        }
+        let deletedInput = PlainpostAIOperationInput(
+            operation: .recategorizeInbox, recordID: "", accountID: deleted.id, providerID: "deterministic",
+            smartInboxRunRequest: .init(mode: .incremental, scope: .account(deleted.id), requestedLabelID: nil))
+        let retainedInput = PlainpostAIOperationInput(
+            operation: .recategorizeInbox, recordID: "", accountID: retained.id, providerID: "deterministic",
+            smartInboxRunRequest: .init(mode: .incremental, scope: .account(retained.id), requestedLabelID: nil))
+        let deletedJob = try accountJob(deleted, key: "sync-delete-target")
+        let retainedJob = try accountJob(retained, key: "sync-retained")
         let deletedPayloadJSON = String(
             decoding: try JSONEncoder().encode(deletedInput),
             as: UTF8.self
@@ -318,16 +335,14 @@ public enum AccountDeletionFixtures {
                 id, kind, payload_json, interval_seconds, next_run_at, enabled,
                 owner_account_id, ownership_kind
             ) VALUES
-                ('schedule-delete-target', 'inbox-sync', \(sqlLiteral(deletedPayloadJSON)), 300, 10, 1, 'acc-delete-target', 'account'),
-                ('schedule-retained', 'inbox-sync', \(sqlLiteral(retainedPayloadJSON)), 300, 10, 1, 'acc-retained', 'account');
+                ('schedule-delete-target', 'ai-operation', \(sqlLiteral(deletedPayloadJSON)), 300, 10, 1, 'acc-delete-target', 'account'),
+                ('schedule-retained', 'ai-operation', \(sqlLiteral(retainedPayloadJSON)), 300, 10, 1, 'acc-retained', 'account');
             INSERT INTO durable_operation_artifacts (id, kind, record_id, payload_json, created_at, owner_account_id, ownership_kind) VALUES
                 ('artifact-delete-target', 'ai-operation', 'msg-delete-target', '{"accountID":"acc-delete-target"}', 1, 'acc-delete-target', 'account'),
                 ('artifact-retained', 'ai-operation', 'msg-retained', '{"accountID":"acc-retained"}', 1, 'acc-retained', 'account');
             INSERT INTO audit_entries (id, actor_id, action, target_type, target_id, result, occurred_at, owner_account_id, ownership_kind) VALUES
                 ('audit-delete-target', 'local-user', 'fixture.delete', 'account', 'acc-delete-target', '{"accountID":"acc-delete-target"}', 1, 'acc-delete-target', 'account'),
                 ('audit-retained', 'local-user', 'fixture.keep', 'account', 'acc-retained', '{"accountID":"acc-retained"}', 1, 'acc-retained', 'account');
-            INSERT INTO mail_rule_label_actions (rule_id, label_id, ordinal)
-                VALUES ('rule-delete-target', 'label-delete-target', 0);
             INSERT INTO message_label_exclusions (message_id, label_id, created_at)
                 VALUES ('msg-delete-target', 'label-delete-target', 1);
             INSERT INTO smart_inbox_label_catalog_snapshots (job_id, catalog_fingerprint, labels_json, created_at)
@@ -338,8 +353,8 @@ public enum AccountDeletionFixtures {
             ) VALUES ('\(deletedJob.id)', '\(deletedJob.id)', \(sqlLiteral(deletedPayloadJSON)), 1);
             INSERT INTO smart_inbox_promoted_successors (predecessor_job_id, successor_job_id)
                 VALUES ('\(deletedJob.id)', '\(deletedJob.id)');
-            INSERT INTO mail_rule_runs (id, rule_id, created_at, total_items, enqueued_items)
-                VALUES ('run-delete-target', 'rule-delete-target', 1, 1, 1);
+            INSERT INTO core_mail_rule_runs (id, rule_id, rule_revision, state, created_at, total_items, enqueued_items)
+                VALUES ('run-delete-target', 'rule-delete-target', 'revision', 'applied', 1, 1, 1);
             INSERT INTO mail_rule_run_items (
                 run_id, ordinal, message_id, account_id, actions_json, job_ids_json, state,
                 owner_account_id, ownership_kind
@@ -393,11 +408,12 @@ public enum AccountDeletionFixtures {
             throw PlainpostError.validationFailed("Could not inspect account-deletion fixture database.")
         }
         defer { sqlite3_close(database) }
+        try attachTestCoreStore(database, databaseURL: databaseURL)
 
         var tableStatement: OpaquePointer?
         guard sqlite3_prepare_v2(
             database,
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            "SELECT schema || '\".\"' || name FROM pragma_table_list WHERE type = 'table' AND schema IN ('main', 'core') AND name NOT LIKE 'sqlite_%' ORDER BY schema, name",
             -1,
             &tableStatement,
             nil
@@ -409,12 +425,14 @@ public enum AccountDeletionFixtures {
         var references: [String] = []
         while sqlite3_step(tableStatement) == SQLITE_ROW {
             guard let rawTableName = sqlite3_column_text(tableStatement, 0) else { continue }
+            // `schema"."table`: quoted below as "schema"."table".
             let tableName = String(cString: rawTableName)
-            let escapedTableName = tableName.replacingOccurrences(of: "\"", with: "\"\"")
+            let escapedTableName = tableName
+            let parts = tableName.components(separatedBy: "\".\"")
             var columnStatement: OpaquePointer?
             guard sqlite3_prepare_v2(
                 database,
-                "PRAGMA table_info(\"\(escapedTableName)\")",
+                "PRAGMA \"\(parts[0])\".table_info(\"\(parts[1])\")",
                 -1,
                 &columnStatement,
                 nil
@@ -532,6 +550,7 @@ public enum AccountDeletionFixtures {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
         defer { sqlite3_close(database) }
+        try attachTestCoreStore(database, databaseURL: url)
 
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
             let message = sqlite3_errmsg(database).map(String.init(cString:)) ?? "unknown SQLite error"
@@ -539,4 +558,15 @@ public enum AccountDeletionFixtures {
         }
     }
 
+
+    /// A test store's moved tables are in its core file (P4-f0): attach it as `core`, so plain
+    /// connections see them too (unqualified names resolve main, then core).
+    private static func attachTestCoreStore(_ database: OpaquePointer?, databaseURL: URL) throws {
+        let core = SQLiteMailStore.testCoreStorePath(forDatabaseAt: databaseURL.path)
+        guard FileManager.default.fileExists(atPath: core) else { return }
+        let quoted = core.replacingOccurrences(of: "'", with: "''")
+        guard sqlite3_exec(database, "ATTACH DATABASE '\(quoted)' AS core", nil, nil, nil) == SQLITE_OK else {
+            throw PlainpostError.validationFailed("Could not attach the test store's core file.")
+        }
+    }
 }

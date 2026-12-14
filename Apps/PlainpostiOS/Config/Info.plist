@@ -29,16 +29,36 @@
             <key>CFBundleURLSchemes</key>
             <array><string>$(PLAINPOST_MICROSOFT_IOS_OAUTH_CALLBACK_SCHEME)</string></array>
         </dict>
+        <dict>
+            <key>CFBundleURLName</key><string>Email links</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>mailto</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleURLName</key><string>Plainpost Sync Node join code</string>
+            <key>CFBundleURLSchemes</key>
+            <array><string>plainpost-join</string></array>
+        </dict>
     </array>
+    <key>PLAINPOST_MAIL_CLIENT_ENTITLED</key><string>$(PLAINPOST_MAIL_CLIENT_ENTITLED)</string>
     <key>PLAINPOST_NOTIFICATION_KEYCHAIN_GROUP</key><string>$(AppIdentifierPrefix)com.marynavdovenko.Plainpost.notifications</string>
+    <key>PLAINPOST_NOTIFICATION_APP_GROUP</key><string>group.com.marynavdovenko.Plainpost</string>
+    <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
+    <key>PlainpostCommunicationNotifications</key><string>$(PLAINPOST_NOTIFICATION_AVATARS_ENTITLED)</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
+    <key>NSCameraUsageDescription</key><string>Plainpost uses the camera when you take a photo to attach to an email, and to scan a code that adds this device to your Sync Node.</string>
     <key>NSContactsUsageDescription</key><string>Plainpost uses your contacts locally to suggest email recipients and show sender photos.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Plainpost uses the microphone when you dictate an email. What you say is turned into text on this device.</string>
     <key>NSFaceIDUsageDescription</key><string>Plainpost uses Face ID to approve trusted devices and confirm sending reviewed mail.</string>
     <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>Plainpost adds events you choose from Ask Mail, such as a flight or a viewing, to your calendar.</string>
     <key>NSRemindersFullAccessUsageDescription</key><string>Plainpost adds reminders you choose from Ask Mail, such as paying an invoice.</string>
     <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
     <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER).mail-refresh</string></array>
     <key>UIBackgroundModes</key><array><string>fetch</string><string>remote-notification</string></array>
+    <key>PlainpostHostedSyncBeta</key><string>$(PLAINPOST_HOSTED_SYNC_BETA)</string>
+    <key>PlainpostCentralOrigin</key><string>$(PLAINPOST_CENTRAL_ORIGIN)</string>
+    <key>PlainpostPasskeyRelyingPartyID</key><string>$(PLAINPOST_PASSKEY_RP_ID)</string>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
     <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

@@ -8,11 +8,11 @@ import PlainpostOperations
 import PlainpostSecrets
 import PlainpostTestSupport
 @testable import PlainpostUI
+import PlainpostAccounts
 
 final class LocalNotificationSchedulerTests: XCTestCase {
     override func tearDown() {
         for key in [
-            PlainpostNotificationPreference.newMailKey,
             PlainpostNotificationPreference.newMailPreviewKey,
             PlainpostNotificationPreference.notificationSoundsKey,
             PlainpostNotificationPreference.pendingSendApprovalsKey,
@@ -164,7 +164,7 @@ final class LocalNotificationSchedulerTests: XCTestCase {
         XCTAssertEqual(notifications.map(\.categoryIdentifier), ["sync_completed"])
     }
 
-    func testSelectedDirectSyncerCapturesGenerationInQueuedInput() async throws {
+    func testDeviceWideSyncerCapturesTheAccountsGenerationInQueuedInput() async throws {
         let store = try makeStore()
         try store.cacheAccounts([Self.account])
         let client = NotificationSyncClient(
@@ -173,7 +173,7 @@ final class LocalNotificationSchedulerTests: XCTestCase {
         let syncer = LocalOperationAccountInboxSyncer(
             client: client,
             notificationScheduler: RecordingNotificationScheduler(),
-            directSourceProvider: { (Self.account.id, 7) }
+            accountGenerationProvider: { account in account.id == Self.account.id ? 7 : nil }
         )
 
         _ = try await syncer.syncInbox(for: Self.account, reason: .manual)
@@ -189,7 +189,7 @@ final class LocalNotificationSchedulerTests: XCTestCase {
             runtime: LocalOperationRuntime(
                 store: store,
                 credentials: InMemoryCredentialVault(),
-                allowedJobKinds: [.aiOperation, .searchRebuild],
+                allowedJobKinds: [.aiOperation],
                 aiProviderResolver: { _ in provider }
             )
         ))
@@ -279,34 +279,6 @@ final class LocalNotificationSchedulerTests: XCTestCase {
         await aiClient.release()
     }
 
-    func testDirectSyncOrganizerPassesSelectedAccountAndGeneration() async throws {
-        let accountID = AccountID("direct-sync-organizer")
-        let client = SuspendedSmartInboxOperationClient()
-        let organizer = SmartInboxSyncCompletionOrganizer(
-            client: client,
-            selectedAIProviderID: { "deterministic" },
-            scopeProvider: { .account(accountID) },
-            directSourceProvider: { (accountID, 7) }
-        )
-
-        await organizer.requestIncrementalOrganization()
-        let recordedInput = await client.latestInput()
-        let input = try XCTUnwrap(recordedInput)
-        XCTAssertEqual(input.accountID, accountID)
-        XCTAssertEqual(input.expectedDirectSourceGeneration, 7)
-        XCTAssertEqual(input.smartInboxRunRequest.scope, .account(accountID))
-
-        let wrongScope = SmartInboxSyncCompletionOrganizer(
-            client: client,
-            selectedAIProviderID: { "deterministic" },
-            scopeProvider: { .allAccounts },
-            directSourceProvider: { (accountID, 7) }
-        )
-        await wrongScope.requestIncrementalOrganization()
-        let callCount = await client.smartInboxCallCount()
-        XCTAssertEqual(callCount, 1)
-    }
-
     private func waitForSmartInboxCompletion(
         in store: SQLiteMailStore,
         messageID: MessageID,
@@ -375,8 +347,7 @@ final class LocalNotificationSchedulerTests: XCTestCase {
     }
 
     private func makeStore() throws -> SQLiteMailStore {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-notification-tests-\(UUID().uuidString).sqlite")
+        let url = SQLiteTestFiles.databaseURL("plainpost-notification-tests")
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         return store
@@ -408,6 +379,29 @@ final class LocalNotificationSchedulerTests: XCTestCase {
         body: "Body",
         sentAt: Date(timeIntervalSince1970: 100)
     )
+
+    /// A tapped "Mail sync failed" opens its account's Settings page on both apps, once.
+    @MainActor
+    func testSyncFailureTapOpensTheAccountsSettingsOnce() {
+        let notification = PlainpostNotification.syncFailed(account: Self.account)
+        let tapped = expectation(forNotification: PlainpostSyncFailureTap.notification, object: nil)
+        XCTAssertTrue(PlainpostSyncFailureTap.handle(
+            categoryIdentifier: notification.categoryIdentifier, userInfo: notification.userInfo))
+        wait(for: [tapped], timeout: 1)
+        XCTAssertEqual(PlainpostSyncFailureTap.consume(), Self.account.id)
+        XCTAssertNil(PlainpostSyncFailureTap.consume(), "taken once")
+
+        XCTAssertFalse(PlainpostSyncFailureTap.handle(categoryIdentifier: "new_mail", userInfo: ["account_id": "a"]))
+        XCTAssertTrue(PlainpostSyncFailureTap.handle(categoryIdentifier: "sync_failed", userInfo: [:]),
+                      "still a sync failure: nothing else should try to open it as a message")
+        XCTAssertNil(PlainpostSyncFailureTap.consume())
+
+        XCTAssertEqual(PlainpostSyncFailureTap.destination(for: Self.account.id, accounts: [Self.account.id]),
+                       .account(Self.account.id))
+        XCTAssertEqual(PlainpostSyncFailureTap.destination(for: Self.account.id, accounts: []), .section(.accounts),
+                       "an account no longer on this device opens Accounts")
+        XCTAssertFalse(notification.body.contains("Diagnostics"), notification.body)
+    }
 }
 
 private actor RecordingNotificationScheduler: LocalNotificationScheduling {

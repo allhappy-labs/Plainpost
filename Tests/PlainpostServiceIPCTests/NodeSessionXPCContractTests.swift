@@ -6,7 +6,7 @@ import XCTest
 
 final class NodeSessionXPCContractTests: XCTestCase {
     func testNodeSessionDTOsRoundTripWithoutFormattingBodies() throws {
-        let request = try PlainpostNodeSessionRequest(method: "POST", path: "/v1/calendar/connections/configure", body: Data(#"{"password":"caldav-secret"}"#.utf8))
+        let request = try PlainpostNodeSessionRequest(method: "POST", path: "/v1/user-records/push", body: Data(#"{"password":"caldav-secret"}"#.utf8))
         let decoded = try PlainpostNodeSessionRequest(dto: request.dto())
         XCTAssertEqual(decoded, request)
         XCTAssertFalse(String(describing: request).contains("caldav-secret"))
@@ -14,16 +14,36 @@ final class NodeSessionXPCContractTests: XCTestCase {
         XCTAssertFalse(String(describing: try request.dto()).contains("caldav-secret"))
         XCTAssertFalse(PlainpostClientValidator.permits(.performNodeSessionRequest, for: .cli))
         XCTAssertTrue(PlainpostClientValidator.permits(.performNodeSessionRequest, for: .app))
-        XCTAssertFalse(PlainpostClientValidator.permits(.nodeSessionIdentityReadiness, for: .cli))
-        XCTAssertTrue(PlainpostClientValidator.permits(.nodeSessionIdentityReadiness, for: .app))
-        XCTAssertEqual(try PlainpostNodeSessionIdentityReadiness(dtoString: PlainpostNodeSessionIdentityReadiness.needsMigration.rawValue), .needsMigration)
-        XCTAssertThrowsError(try PlainpostNodeSessionIdentityReadiness(dtoString: "unknown"))
+    }
+
+    /// The Central account's session calls are gone from the interface: an older app that
+    /// sends one is refused at the XPC layer, never answered by the service.
+    func testTheCentralSessionCallsAreNotInTheInterface() {
+        for name in ["invalidateNodeSessionWithReply:", "nodeSessionIdentityReadinessWithReply:"] {
+            let selector = NSSelectorFromString(name)
+            for isInstance in [true, false] {
+                XCTAssertNil(protocol_getMethodDescription(PlainpostServiceXPCProtocol.self, selector, true, isInstance).name, name)
+                XCTAssertNil(protocol_getMethodDescription(PlainpostServiceXPCProtocol.self, selector, false, isInstance).name, name)
+            }
+        }
+        XCTAssertNotNil(protocol_getMethodDescription(
+            PlainpostServiceXPCProtocol.self, #selector(PlainpostServiceXPCProtocol.performNodeSessionRequest(_:reply:)), true, true
+        ).name)
+    }
+
+    func testTheScheduledJobPseudoRouteIsAValidSessionPath() throws {
+        let request = try PlainpostNodeSessionRequest(method: "POST", path: "/v1/app/scheduled-jobs/operations", body: Data("{}".utf8))
+        XCTAssertEqual(try PlainpostNodeSessionRequest(dto: request.dto()), request)
     }
 
     func testOnlyTheAppMayCallAnyNodeSessionMethod() {
         for method in PlainpostServiceMethod.allCases {
             for capability in PlainpostClientCapability.allCases {
-                XCTAssertEqual(PlainpostClientValidator.permits(method, for: capability), capability == .app, "\(method) for \(capability)")
+                // The core channel also takes the CLI's writes (P4-f2) and the native host's signed PerformAction (the
+                // Local API grant); every other method is the app's only.
+                let permitted = capability == .app
+                    || (method == .performCoreRequest && (capability == .cli || capability == .browserHost))
+                XCTAssertEqual(PlainpostClientValidator.permits(method, for: capability), permitted, "\(method) for \(capability)")
             }
         }
     }
@@ -85,11 +105,6 @@ final class NodeSessionXPCContractTests: XCTestCase {
             let performed = await perform(service, request)
             XCTAssertNil(performed.response)
             XCTAssertEqual(performed.error?.code, .clientUnauthorized)
-            let invalidated = await invalidate(service)
-            XCTAssertEqual(invalidated?.code, .clientUnauthorized)
-            let readiness = await identityReadiness(service)
-            XCTAssertNil(readiness.value)
-            XCTAssertEqual(readiness.error?.code, .clientUnauthorized)
         }
         let calls = await recorder.calls
         XCTAssertEqual(calls, [], "a rejected caller never reaches the broker")
@@ -102,12 +117,8 @@ final class NodeSessionXPCContractTests: XCTestCase {
         let performed = await perform(app, try PlainpostNodeSessionRequest(method: "GET", path: "/v1/status", body: Data()).dto())
         XCTAssertNil(performed.error)
         XCTAssertEqual(try PlainpostNodeSessionResponse(dto: XCTUnwrap(performed.response)).body, Data("status".utf8))
-        let invalidated = await invalidate(app)
-        XCTAssertNil(invalidated)
-        let readiness = await identityReadiness(app)
-        XCTAssertEqual(readiness.value, "ready")
         let calls = await recorder.calls
-        XCTAssertEqual(calls, ["perform:GET /v1/status", "invalidate", "readiness"])
+        XCTAssertEqual(calls, ["perform:GET /v1/status"])
 
         await recorder.fail(with: PlainpostServiceClientError.nodeSession(.pathNotAllowed))
         let refused = await perform(app, try PlainpostNodeSessionRequest(method: "POST", path: "/v1/mutations", body: Data()).dto())
@@ -119,8 +130,6 @@ final class NodeSessionXPCContractTests: XCTestCase {
         let app = listener.exportedService(for: .app)
         let performed = await perform(app, try PlainpostNodeSessionRequest(method: "GET", path: "/v1/status", body: Data()).dto())
         XCTAssertEqual(performed.error.map(PlainpostServiceClientError.init(dto:)), .nodeSession(.unavailable))
-        let readiness = await identityReadiness(app)
-        XCTAssertEqual(readiness.value, PlainpostNodeSessionIdentityReadiness.noSession.rawValue)
     }
 
     private func makeCoordinator() -> PlainpostServiceLifecycleCoordinator {
@@ -139,17 +148,6 @@ final class NodeSessionXPCContractTests: XCTestCase {
         }
     }
 
-    private func invalidate(_ service: PlainpostServiceXPCProtocol) async -> PlainpostXPCErrorDTO? {
-        await withCheckedContinuation { continuation in
-            service.invalidateNodeSession { continuation.resume(returning: $0) }
-        }
-    }
-
-    private func identityReadiness(_ service: PlainpostServiceXPCProtocol) async -> (value: String?, error: PlainpostXPCErrorDTO?) {
-        await withCheckedContinuation { continuation in
-            service.nodeSessionIdentityReadiness { continuation.resume(returning: ($0, $1)) }
-        }
-    }
 }
 
 private actor NodeSessionHandlerRecorder {
@@ -160,9 +158,7 @@ private actor NodeSessionHandlerRecorder {
 
     nonisolated var handlers: PlainpostNodeSessionHandlers {
         PlainpostNodeSessionHandlers(
-            perform: { request in try await self.perform(request) },
-            invalidate: { await self.record("invalidate") },
-            identityReadiness: { await self.record("readiness"); return .ready }
+            perform: { request in try await self.perform(request) }
         )
     }
 
@@ -171,8 +167,6 @@ private actor NodeSessionHandlerRecorder {
         if let failure { throw failure }
         return try PlainpostNodeSessionResponse(statusCode: 200, headers: [:], body: Data("status".utf8))
     }
-
-    private func record(_ call: String) { calls.append(call) }
 }
 
 private struct LockedVaultKeyProvider: VaultKeyProvider {

@@ -1,0 +1,2199 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The calendar's request surface (Spec A phase 7, P7-a1; phase 7 plan, decisions 3-6, 12 and 16) through pp_core_call / pp_core_submit on a fresh core: which kinds are calls and which submits, the role refusals, the bounds (node-calendar-v1's where a member is a wire member), the routing of an account without a source row (Direct), and what every request answers before the engines register (calendar_failed with calendarProblem.category unavailable; CalendarAccess: state unavailable). The engines' answers are pinned by the batches that register them (P7-e1, P7-n1). Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "calendar-access-unavailable",
+      "doc": "P7-a1: CalendarAccess is a call. An account without a source row is Direct (decision 4); with no engine registered yet the state is unavailable, not a failure.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarAccess",
+            "accountID": "acc_me"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CalendarAccessResult",
+          "accountID": "acc_me",
+          "route": "direct",
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "calendar-access-submit",
+      "doc": "A submitted CalendarAccess answers the same.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarAccess",
+            "accountID": "acc_me"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CalendarAccessResult",
+          "accountID": "acc_me",
+          "route": "direct",
+          "state": "unavailable"
+        }
+      }
+    },
+    {
+      "id": "calendar-access-reader-before-the-writer",
+      "doc": "A reader routes through core-mail.sqlite's sources: before the writer made the file it answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarAccess",
+            "accountID": "acc_me"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "calendar-access-account-empty",
+      "doc": "An empty accountID is refused (1…256).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarAccess",
+            "accountID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-connections-direct-none",
+      "doc": "P7-a1/P7-e1: CalendarConnections answers each account in request order; a Direct account with no calendar connection answers its route and no connections (P7-e1's device engine).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarConnections",
+            "accountIDs": [
+              "acc_b",
+              "acc_a"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CalendarConnectionsResult",
+          "accounts": [
+            {
+              "accountID": "acc_b",
+              "route": "direct",
+              "connections": []
+            },
+            {
+              "accountID": "acc_a",
+              "route": "direct",
+              "connections": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "calendar-connections-no-accounts",
+      "doc": "accountIDs takes 1…16 accounts.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarConnections",
+            "accountIDs": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-connections-too-many-accounts",
+      "doc": "Seventeen accounts are refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarConnections",
+            "accountIDs": [
+              "acc_0",
+              "acc_1",
+              "acc_2",
+              "acc_3",
+              "acc_4",
+              "acc_5",
+              "acc_6",
+              "acc_7",
+              "acc_8",
+              "acc_9",
+              "acc_10",
+              "acc_11",
+              "acc_12",
+              "acc_13",
+              "acc_14",
+              "acc_15",
+              "acc_16"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-connections-duplicate-account",
+      "doc": "An account named twice is refused (uniqueItems).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarConnections",
+            "accountIDs": [
+              "acc_a",
+              "acc_a"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-window-direct-none",
+      "doc": "P7-a1/P7-e1: one merged week (decision 4). A Direct account with no calendar connection has no events and isn't stale (nothing to refresh).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarWindow",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "window": {
+              "start": "2026-11-09T00:00:00+01:00",
+              "end": "2026-11-16T00:00:00+01:00",
+              "timezone": "Europe/Berlin"
+            },
+            "showDeclined": false
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CalendarWindowResult",
+          "events": [],
+          "accounts": [
+            {
+              "accountID": "acc_a",
+              "route": "direct",
+              "stale": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "calendar-window-ends-before-it-starts",
+      "doc": "A window is [start, end): an end not after its start is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarWindow",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "window": {
+              "start": "2026-11-09T00:00:00+01:00",
+              "end": "2026-11-09T00:00:00+01:00",
+              "timezone": "Europe/Berlin"
+            },
+            "showDeclined": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-window-not-rfc3339",
+      "doc": "start and end are RFC 3339 times.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarWindow",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "window": {
+              "start": "2026-11-09",
+              "end": "2026-11-16T00:00:00+01:00",
+              "timezone": "Europe/Berlin"
+            },
+            "showDeclined": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-window-hidden-other-account",
+      "doc": "hidden names calendars of the window's accounts only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarWindow",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "window": {
+              "start": "2026-11-09T00:00:00+01:00",
+              "end": "2026-11-16T00:00:00+01:00",
+              "timezone": "Europe/Berlin"
+            },
+            "showDeclined": false,
+            "hidden": [
+              {
+                "accountID": "acc_b",
+                "calendarID": "cal_1"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-window-zone-empty",
+      "doc": "window.timezone is an IANA name (1…255).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarWindow",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "window": {
+              "start": "2026-11-09T00:00:00+01:00",
+              "end": "2026-11-16T00:00:00+01:00",
+              "timezone": ""
+            },
+            "showDeclined": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-event-unavailable",
+      "doc": "P7-a1: CalendarEvent without an engine answers calendar_failed (calendarProblem.category unavailable).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarEvent",
+            "accountID": "acc_a",
+            "eventID": "evt_1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "calendar_failed"
+      }
+    },
+    {
+      "id": "calendar-invitations-unavailable",
+      "doc": "CalendarInvitations without an engine answers calendar_failed.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarInvitations",
+            "accountID": "acc_a",
+            "messageIDs": [
+              "msg_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "calendar_failed"
+      }
+    },
+    {
+      "id": "calendar-invitations-too-many",
+      "doc": "At most 200 messageIDs (node-calendar-v1's invitation read).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarInvitations",
+            "accountID": "acc_a",
+            "messageIDs": [
+              "msg_0",
+              "msg_1",
+              "msg_2",
+              "msg_3",
+              "msg_4",
+              "msg_5",
+              "msg_6",
+              "msg_7",
+              "msg_8",
+              "msg_9",
+              "msg_10",
+              "msg_11",
+              "msg_12",
+              "msg_13",
+              "msg_14",
+              "msg_15",
+              "msg_16",
+              "msg_17",
+              "msg_18",
+              "msg_19",
+              "msg_20",
+              "msg_21",
+              "msg_22",
+              "msg_23",
+              "msg_24",
+              "msg_25",
+              "msg_26",
+              "msg_27",
+              "msg_28",
+              "msg_29",
+              "msg_30",
+              "msg_31",
+              "msg_32",
+              "msg_33",
+              "msg_34",
+              "msg_35",
+              "msg_36",
+              "msg_37",
+              "msg_38",
+              "msg_39",
+              "msg_40",
+              "msg_41",
+              "msg_42",
+              "msg_43",
+              "msg_44",
+              "msg_45",
+              "msg_46",
+              "msg_47",
+              "msg_48",
+              "msg_49",
+              "msg_50",
+              "msg_51",
+              "msg_52",
+              "msg_53",
+              "msg_54",
+              "msg_55",
+              "msg_56",
+              "msg_57",
+              "msg_58",
+              "msg_59",
+              "msg_60",
+              "msg_61",
+              "msg_62",
+              "msg_63",
+              "msg_64",
+              "msg_65",
+              "msg_66",
+              "msg_67",
+              "msg_68",
+              "msg_69",
+              "msg_70",
+              "msg_71",
+              "msg_72",
+              "msg_73",
+              "msg_74",
+              "msg_75",
+              "msg_76",
+              "msg_77",
+              "msg_78",
+              "msg_79",
+              "msg_80",
+              "msg_81",
+              "msg_82",
+              "msg_83",
+              "msg_84",
+              "msg_85",
+              "msg_86",
+              "msg_87",
+              "msg_88",
+              "msg_89",
+              "msg_90",
+              "msg_91",
+              "msg_92",
+              "msg_93",
+              "msg_94",
+              "msg_95",
+              "msg_96",
+              "msg_97",
+              "msg_98",
+              "msg_99",
+              "msg_100",
+              "msg_101",
+              "msg_102",
+              "msg_103",
+              "msg_104",
+              "msg_105",
+              "msg_106",
+              "msg_107",
+              "msg_108",
+              "msg_109",
+              "msg_110",
+              "msg_111",
+              "msg_112",
+              "msg_113",
+              "msg_114",
+              "msg_115",
+              "msg_116",
+              "msg_117",
+              "msg_118",
+              "msg_119",
+              "msg_120",
+              "msg_121",
+              "msg_122",
+              "msg_123",
+              "msg_124",
+              "msg_125",
+              "msg_126",
+              "msg_127",
+              "msg_128",
+              "msg_129",
+              "msg_130",
+              "msg_131",
+              "msg_132",
+              "msg_133",
+              "msg_134",
+              "msg_135",
+              "msg_136",
+              "msg_137",
+              "msg_138",
+              "msg_139",
+              "msg_140",
+              "msg_141",
+              "msg_142",
+              "msg_143",
+              "msg_144",
+              "msg_145",
+              "msg_146",
+              "msg_147",
+              "msg_148",
+              "msg_149",
+              "msg_150",
+              "msg_151",
+              "msg_152",
+              "msg_153",
+              "msg_154",
+              "msg_155",
+              "msg_156",
+              "msg_157",
+              "msg_158",
+              "msg_159",
+              "msg_160",
+              "msg_161",
+              "msg_162",
+              "msg_163",
+              "msg_164",
+              "msg_165",
+              "msg_166",
+              "msg_167",
+              "msg_168",
+              "msg_169",
+              "msg_170",
+              "msg_171",
+              "msg_172",
+              "msg_173",
+              "msg_174",
+              "msg_175",
+              "msg_176",
+              "msg_177",
+              "msg_178",
+              "msg_179",
+              "msg_180",
+              "msg_181",
+              "msg_182",
+              "msg_183",
+              "msg_184",
+              "msg_185",
+              "msg_186",
+              "msg_187",
+              "msg_188",
+              "msg_189",
+              "msg_190",
+              "msg_191",
+              "msg_192",
+              "msg_193",
+              "msg_194",
+              "msg_195",
+              "msg_196",
+              "msg_197",
+              "msg_198",
+              "msg_199",
+              "msg_200"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-receipts-direct-unknown",
+      "doc": "P7-e1: CalendarReceipts of an operation the device journal doesn't hold lists it as unknown.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarReceipts",
+            "accountID": "acc_a",
+            "operationIDs": [
+              "op_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CalendarReceiptsResult",
+          "receipts": [],
+          "unknownOperationIDs": [
+            "op_1"
+          ],
+          "abandonedOperationIDs": []
+        }
+      }
+    },
+    {
+      "id": "calendar-receipts-duplicate",
+      "doc": "An operation named twice is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarReceipts",
+            "accountID": "acc_a",
+            "operationIDs": [
+              "op_1",
+              "op_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "validate-calendar-draft-reader",
+      "doc": "P7-t1: ValidateCalendarDraft is pure (a reader answers before any file exists): core/calendar/admission's create or first problem (calendar-draft-v1). Without a calendar the draft has none to save to.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ValidateCalendarDraft",
+            "draft": {
+              "title": "Planning",
+              "guests": [],
+              "location": "",
+              "notes": "",
+              "startInstant": 1762938000000,
+              "endInstant": 1762941600000,
+              "allDay": false,
+              "timeZone": "Europe/Berlin",
+              "repeat": "none",
+              "meeting": "none",
+              "calendarID": "cal_1"
+            },
+            "now": 1762930000000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ValidateCalendarDraftResult",
+          "problem": {
+            "code": "noCalendar"
+          }
+        }
+      }
+    },
+    {
+      "id": "resolve-calendar-times-reader",
+      "doc": "P7-t1: ResolveCalendarTimes is pure (a reader answers before any file exists): calendar-time-v1's rule, in request order.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ResolveCalendarTimes",
+            "viewTimeZone": "Europe/Berlin",
+            "spans": [
+              {
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-03-10T09:00:00+01:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-03-10T10:00:00+01:00",
+                  "timezone": "Europe/Berlin"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ResolveCalendarTimesResult",
+          "spans": [
+            {
+              "startInstant": 1773129600000,
+              "endInstant": 1773133200000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "resolve-calendar-times-view-zone",
+      "doc": "The view zone must be a canonical IANA zone.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ResolveCalendarTimes",
+            "viewTimeZone": "UTC+1",
+            "spans": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "validate-calendar-draft-now-negative",
+      "doc": "now is Unix milliseconds, not negative.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ValidateCalendarDraft",
+            "draft": {
+              "title": "Planning",
+              "guests": [],
+              "location": "",
+              "notes": "",
+              "startInstant": 1762938000000,
+              "endInstant": 1762941600000,
+              "allDay": false,
+              "timeZone": "Europe/Berlin",
+              "repeat": "none",
+              "meeting": "none",
+              "calendarID": "cal_1"
+            },
+            "now": -1
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-capabilities-call-unsupported",
+      "doc": "P7-a1: CalendarCapabilities may ask the Node: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarCapabilities",
+            "accountID": "acc_a"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "calendar-capabilities-reader",
+      "doc": "A reader may submit CalendarCapabilities (allow-listed like DetectProvider): unavailable without an engine, not forbidden.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCapabilities",
+            "pairedNode": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "calendar_failed"
+      }
+    },
+    {
+      "id": "calendar-capabilities-neither",
+      "doc": "CalendarCapabilities names exactly one of accountID and pairedNode: true.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCapabilities"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-capabilities-both",
+      "doc": "Both accountID and pairedNode are refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCapabilities",
+            "accountID": "acc_a",
+            "pairedNode": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-capabilities-node-account-without-paired-node",
+      "doc": "#76: nodeAccountID names the membership whose Node answers pairedNode: with accountID it is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCapabilities",
+            "accountID": "acc_a",
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-capabilities-node-account-too-long",
+      "doc": "#76: nodeAccountID is a custody Node account: 1…256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCapabilities",
+            "pairedNode": true,
+            "nodeAccountID": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-capabilities-membership-without-client",
+      "doc": "#76: the paired Node of a membership the core runs no client for is unavailable (calendar_failed), never another Node's answer.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCapabilities",
+            "pairedNode": true,
+            "nodeAccountID": "node-account-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "calendar_failed"
+      }
+    },
+    {
+      "id": "calendar-refresh-call-unsupported",
+      "doc": "P7-a1: CalendarRefresh is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarRefresh",
+            "accountIDs": [
+              "acc_a"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "calendar-refresh-reader",
+      "doc": "CalendarRefresh is the writer's.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarRefresh",
+            "accountIDs": [
+              "acc_a"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "calendar-refresh-direct-none",
+      "doc": "P7-e1: a Direct account with no calendar connection refreshes nothing and answers its route.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarRefresh",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "window": {
+              "start": "2026-11-09T00:00:00+01:00",
+              "end": "2026-11-16T00:00:00+01:00",
+              "timezone": "Europe/Berlin"
+            },
+            "subscribe": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CalendarRefreshResult",
+          "accounts": [
+            {
+              "accountID": "acc_a",
+              "route": "direct",
+              "stale": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "calendar-configure-caldav-unavailable",
+      "doc": "P7-a1: a Direct CalDAV configure (owner decision 5: its own server and password) answers calendar_failed without an engine.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarConfigure",
+            "accountID": "acc_a",
+            "command": {
+              "kind": "caldav",
+              "operationID": "op_1",
+              "expectedGeneration": 0,
+              "caldav": {
+                "endpoint": "https://dav.example.com",
+                "username": "ana",
+                "password": "secret",
+                "approvedRedirectOrigins": []
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "calendar_failed"
+      }
+    },
+    {
+      "id": "calendar-configure-reader",
+      "doc": "CalendarConfigure is the writer's.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarConfigure",
+            "accountID": "acc_a",
+            "command": {
+              "kind": "googleExistingGrant",
+              "operationID": "op_1",
+              "expectedGeneration": 0
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "calendar-configure-google-grant-reader",
+      "doc": "CalendarConfigure's googleGrant (Connect Google Calendar's code, SPEC-H 8.1) reads as a configure command, and is the writer's too.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarConfigure",
+            "accountID": "acc_a",
+            "command": {
+              "kind": "googleGrant",
+              "operationID": "op_1",
+              "expectedGeneration": 0,
+              "authorization": {
+                "authorizationCode": "code",
+                "codeVerifier": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+                "redirectURI": "com.googleusercontent.apps.client:/oauth2redirect"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "calendar-configure-unknown-command",
+      "doc": "An unknown command kind isn't a request this core reads.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarConfigure",
+            "accountID": "acc_a",
+            "command": {
+              "kind": "exchange",
+              "operationID": "op_1"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-configure-caldav-password-too-long",
+      "doc": "The CalDAV password is at most 16384 characters (node-calendar-v1's).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarConfigure",
+            "accountID": "acc_a",
+            "command": {
+              "kind": "caldav",
+              "operationID": "op_1",
+              "expectedGeneration": 0,
+              "caldav": {
+                "endpoint": "https://dav.example.com",
+                "username": "ana",
+                "password": "ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+                "approvedRedirectOrigins": []
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-disconnect-unavailable",
+      "doc": "P7-a1: CalendarDisconnect answers calendar_failed without an engine.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarDisconnect",
+            "accountID": "acc_a",
+            "operationID": "op_1",
+            "connectionID": "conn_1",
+            "expectedGeneration": 2
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "calendar_failed"
+      }
+    },
+    {
+      "id": "calendar-command-call-unsupported",
+      "doc": "P7-a1: CalendarCommand is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarCommand",
+            "accountID": "acc_a",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ana@example.com"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "calendar-command-unavailable",
+      "doc": "A create answers calendar_failed without an engine.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCommand",
+            "accountID": "acc_a",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ana@example.com"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "calendar_failed"
+      }
+    },
+    {
+      "id": "calendar-command-guest-too-short",
+      "doc": "A guest is 3…320 characters (node-calendar-v1's create).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCommand",
+            "accountID": "acc_a",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ab"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-command-generation-past-2-53",
+      "doc": "generation is a counter (≤ 2^53 − 1).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarCommand",
+            "accountID": "acc_a",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 9007199254740992,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ana@example.com"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-follow-operation-direct-unknown",
+      "doc": "P7-a1/P7-e1 (decision 12): CalendarFollowOperation of an operation the device journal doesn't hold answers known false (a Direct account's operations are the device's own).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarFollowOperation",
+            "accountID": "acc_a",
+            "operationID": "op_1",
+            "operation": "create",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ana@example.com"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "CalendarFollowOperationResult",
+          "operationID": "op_1",
+          "known": false
+        }
+      }
+    },
+    {
+      "id": "calendar-follow-operation-other-id",
+      "doc": "P7-a1 review: operationID names the command it follows (command.operationID); another is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarFollowOperation",
+            "accountID": "acc_a",
+            "operationID": "op_2",
+            "operation": "create",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ana@example.com"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-follow-operation-create-without-create",
+      "doc": "P7-a1 review: operation create follows a command with create; one without is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarFollowOperation",
+            "accountID": "acc_a",
+            "operationID": "op_1",
+            "operation": "create",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence"
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-follow-operation-response-without-response",
+      "doc": "P7-a1 review: operation response follows a command with response; a create command is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarFollowOperation",
+            "accountID": "acc_a",
+            "operationID": "op_1",
+            "operation": "response",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ana@example.com"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-follow-operation-reader",
+      "doc": "CalendarFollowOperation is the writer's.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarFollowOperation",
+            "accountID": "acc_a",
+            "operationID": "op_1",
+            "operation": "create",
+            "command": {
+              "operationID": "op_1",
+              "connectionID": "conn_1",
+              "generation": 1,
+              "eventID": "",
+              "invitationID": "",
+              "revision": "",
+              "scope": "occurrence",
+              "create": {
+                "calendarID": "cal_1",
+                "title": "Planning",
+                "location": "",
+                "notes": "",
+                "start": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T10:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "end": {
+                  "kind": "date_time",
+                  "value": "2026-11-12T11:00:00",
+                  "timezone": "Europe/Berlin"
+                },
+                "repeat": "none",
+                "guests": [
+                  "ana@example.com"
+                ],
+                "conference": "none"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "reset-store-force-reader",
+      "doc": "P7-a1: ResetStore takes force (decision 6: carry calendar steps in flight over as uncertain). Forced or not, only the writer resets its store; the writer's forced reset and calendar_busy are core/ffi's TestCalendarFollowsTheStoreLifecycle (a reset emits StoreReset, which this file's events don't name).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ResetStore",
+            "force": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "debug-seed-calendar-without-debug-hooks",
+      "doc": "P7-a1: DebugSeedCalendar needs debugHooks.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugSeedCalendar",
+            "scenario": "seeded",
+            "accounts": [
+              {
+                "accountID": "acc_a",
+                "route": "direct"
+              }
+            ],
+            "now": 1762930000000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "debug-seed-calendar-empty-node",
+      "doc": "P7-seed: DebugSeedCalendar seeds the account's calendar (empty: a fake Node without connections, its cache read once: CalendarChanged) and answers Accepted.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugSeedCalendar",
+            "scenario": "empty",
+            "accounts": [
+              {
+                "accountID": "acc_a",
+                "route": "node"
+              }
+            ],
+            "now": 1762930000000
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        },
+        "events": [
+          "CalendarChanged"
+        ]
+      }
+    },
+    {
+      "id": "debug-seed-calendar-reader",
+      "doc": "DebugSeedCalendar is the writer's.",
+      "input": {
+        "config": {
+          "role": "reader",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugSeedCalendar",
+            "scenario": "connected",
+            "accounts": [
+              {
+                "accountID": "acc_a",
+                "route": "direct"
+              }
+            ],
+            "now": 1762930000000
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "debug-calendar-wire-check-without-debug-hooks",
+      "doc": "P7-a1: DebugCalendarWireCheck needs debugHooks.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugCalendarWireCheck",
+            "family": "receipt",
+            "wire": "{}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "debug_disabled"
+      }
+    },
+    {
+      "id": "debug-calendar-wire-check-refusal",
+      "doc": "P7-b1: core/calendar/wire answers DebugCalendarWireCheck on either role; a message the codec refuses is accepted false, without a digest.",
+      "input": {
+        "config": {
+          "role": "reader",
+          "debugHooks": true
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "DebugCalendarWireCheck",
+            "family": "receipt",
+            "wire": "{}"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DebugCalendarWireCheckResult",
+          "accepted": false
+        }
+      }
+    },
+    {
+      "id": "debug-calendar-wire-check-accepted",
+      "doc": "P7-b1: an accepted message answers the SHA-256 of its canonical bytes (node-calendar-v1's receipt.seed, already canonical).",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugCalendarWireCheck",
+            "family": "receipt",
+            "wire": "{\"calendar\":\"confirmed\",\"code\":\"\",\"delivery\":\"pending\",\"eventID\":\"e1\",\"operationID\":\"op-1\",\"owner\":\"email\",\"revision\":\"r2\"}"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DebugCalendarWireCheckResult",
+          "accepted": true,
+          "canonicalDigest": "76f4693e01505507151fafbbf4a333e427e7a894d7734b376e166edbde0e0c04"
+        }
+      }
+    },
+    {
+      "id": "debug-calendar-wire-check-unknown-family",
+      "doc": "P7-b1: a family without a codec is the caller's mistake (invalid_request), not a refusal.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "debugHooks": true
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DebugCalendarWireCheck",
+            "family": "no-such-family",
+            "wire": "{}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-ingest-direct-writer",
+      "doc": "P7-u3: CalendarIngest (a reader read's ingestPending, forwarded) is the writer's submit and answers Accepted; a message the device doesn't have is skipped.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarIngest",
+            "accountID": "acc_a",
+            "messageIDs": [
+              "msg_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "Accepted"
+        }
+      }
+    },
+    {
+      "id": "calendar-ingest-call",
+      "doc": "P7-u3: CalendarIngest is submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "CalendarIngest",
+            "accountID": "acc_a",
+            "messageIDs": [
+              "msg_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "calendar-ingest-reader",
+      "doc": "P7-u3: CalendarIngest is the writer's (a reader core can't ingest: that is why it forwards).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarIngest",
+            "accountID": "acc_a",
+            "messageIDs": [
+              "msg_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "calendar-ingest-empty",
+      "doc": "P7-u3: CalendarIngest names at least one message.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarIngest",
+            "accountID": "acc_a",
+            "messageIDs": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-ingest-too-many",
+      "doc": "P7-u3: at most 200 messageIDs (the invitation read's bound).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarIngest",
+            "accountID": "acc_a",
+            "messageIDs": [
+              "msg_0",
+              "msg_1",
+              "msg_2",
+              "msg_3",
+              "msg_4",
+              "msg_5",
+              "msg_6",
+              "msg_7",
+              "msg_8",
+              "msg_9",
+              "msg_10",
+              "msg_11",
+              "msg_12",
+              "msg_13",
+              "msg_14",
+              "msg_15",
+              "msg_16",
+              "msg_17",
+              "msg_18",
+              "msg_19",
+              "msg_20",
+              "msg_21",
+              "msg_22",
+              "msg_23",
+              "msg_24",
+              "msg_25",
+              "msg_26",
+              "msg_27",
+              "msg_28",
+              "msg_29",
+              "msg_30",
+              "msg_31",
+              "msg_32",
+              "msg_33",
+              "msg_34",
+              "msg_35",
+              "msg_36",
+              "msg_37",
+              "msg_38",
+              "msg_39",
+              "msg_40",
+              "msg_41",
+              "msg_42",
+              "msg_43",
+              "msg_44",
+              "msg_45",
+              "msg_46",
+              "msg_47",
+              "msg_48",
+              "msg_49",
+              "msg_50",
+              "msg_51",
+              "msg_52",
+              "msg_53",
+              "msg_54",
+              "msg_55",
+              "msg_56",
+              "msg_57",
+              "msg_58",
+              "msg_59",
+              "msg_60",
+              "msg_61",
+              "msg_62",
+              "msg_63",
+              "msg_64",
+              "msg_65",
+              "msg_66",
+              "msg_67",
+              "msg_68",
+              "msg_69",
+              "msg_70",
+              "msg_71",
+              "msg_72",
+              "msg_73",
+              "msg_74",
+              "msg_75",
+              "msg_76",
+              "msg_77",
+              "msg_78",
+              "msg_79",
+              "msg_80",
+              "msg_81",
+              "msg_82",
+              "msg_83",
+              "msg_84",
+              "msg_85",
+              "msg_86",
+              "msg_87",
+              "msg_88",
+              "msg_89",
+              "msg_90",
+              "msg_91",
+              "msg_92",
+              "msg_93",
+              "msg_94",
+              "msg_95",
+              "msg_96",
+              "msg_97",
+              "msg_98",
+              "msg_99",
+              "msg_100",
+              "msg_101",
+              "msg_102",
+              "msg_103",
+              "msg_104",
+              "msg_105",
+              "msg_106",
+              "msg_107",
+              "msg_108",
+              "msg_109",
+              "msg_110",
+              "msg_111",
+              "msg_112",
+              "msg_113",
+              "msg_114",
+              "msg_115",
+              "msg_116",
+              "msg_117",
+              "msg_118",
+              "msg_119",
+              "msg_120",
+              "msg_121",
+              "msg_122",
+              "msg_123",
+              "msg_124",
+              "msg_125",
+              "msg_126",
+              "msg_127",
+              "msg_128",
+              "msg_129",
+              "msg_130",
+              "msg_131",
+              "msg_132",
+              "msg_133",
+              "msg_134",
+              "msg_135",
+              "msg_136",
+              "msg_137",
+              "msg_138",
+              "msg_139",
+              "msg_140",
+              "msg_141",
+              "msg_142",
+              "msg_143",
+              "msg_144",
+              "msg_145",
+              "msg_146",
+              "msg_147",
+              "msg_148",
+              "msg_149",
+              "msg_150",
+              "msg_151",
+              "msg_152",
+              "msg_153",
+              "msg_154",
+              "msg_155",
+              "msg_156",
+              "msg_157",
+              "msg_158",
+              "msg_159",
+              "msg_160",
+              "msg_161",
+              "msg_162",
+              "msg_163",
+              "msg_164",
+              "msg_165",
+              "msg_166",
+              "msg_167",
+              "msg_168",
+              "msg_169",
+              "msg_170",
+              "msg_171",
+              "msg_172",
+              "msg_173",
+              "msg_174",
+              "msg_175",
+              "msg_176",
+              "msg_177",
+              "msg_178",
+              "msg_179",
+              "msg_180",
+              "msg_181",
+              "msg_182",
+              "msg_183",
+              "msg_184",
+              "msg_185",
+              "msg_186",
+              "msg_187",
+              "msg_188",
+              "msg_189",
+              "msg_190",
+              "msg_191",
+              "msg_192",
+              "msg_193",
+              "msg_194",
+              "msg_195",
+              "msg_196",
+              "msg_197",
+              "msg_198",
+              "msg_199",
+              "msg_200"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "calendar-ingest-duplicate",
+      "doc": "P7-u3: messageIDs are unique.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CalendarIngest",
+            "accountID": "acc_a",
+            "messageIDs": [
+              "msg_1",
+              "msg_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    }
+  ]
+}

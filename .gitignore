@@ -32,3 +32,8 @@ __pycache__/
 /Deploy/sync-node/data/
 /Deploy/sync-node/secrets/
 .superpowers/sdd/2026-08-26-sync-node-private-beta-integration/task-4-report.md
+
+.superpowers/
+
+# The Go mail core xcframework and its build stamp (Scripts/build-core.sh).
+/Build/

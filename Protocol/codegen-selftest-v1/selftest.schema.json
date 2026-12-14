@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/codegen-selftest-v1/selftest.schema.json",
+  "title": "protocol-codegen types-mode self-test",
+  "$comment": "Not a wire format. Scripts/protocol-codegen/codegen.py generates full types from it (CodegenSelftest.swift, protocol/gen/codegenselftest), and fixtures/roundtrip.json pins that both sides decode and re-encode the same JSON. It covers every construct types mode supports: nested and inline objects, arrays, optional members, members named like Swift keywords, closed and forward-compatible enums, bounded integers, $defs/$ref, a oneOf discriminated by a kind const (closed, and forward-compatible: notice, which an older reader decodes from a newer writer that added kinds), and a $ref into another family's schema (perform, into actions.schema.json).",
+  "oneOf": [{ "$ref": "#/$defs/envelope" }],
+  "$defs": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 64, "x-plainpost-maxUtf8Bytes": 128 },
+    "status": { "enum": ["draft", "queued", "sent", "delivery_failed"] },
+    "priority": { "enum": ["low", "normal", "high"], "x-plainpost-forwardCompatible": true },
+    "address": {
+      "type": "object", "additionalProperties": false, "required": ["mailbox"],
+      "properties": {
+        "mailbox": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "displayName": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "circle": {
+      "x-plainpost-admission": { "app": "call", "cli": "call" },
+      "type": "object", "additionalProperties": false, "required": ["kind", "radius"],
+      "properties": {
+        "kind": { "const": "circle" },
+        "radius": { "type": "integer", "minimum": 1, "maximum": 1000 }
+      }
+    },
+    "rectangle": {
+      "x-plainpost-admission": { "app": "submit" },
+      "type": "object", "additionalProperties": false, "required": ["kind", "width", "height"],
+      "properties": {
+        "kind": { "const": "rectangle" },
+        "width": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "label": { "$ref": "#/$defs/label" }
+      }
+    },
+    "triangle": {
+      "x-plainpost-admission": { "app": "call" },
+      "type": "object", "additionalProperties": false, "required": ["kind", "side"],
+      "properties": {
+        "kind": { "const": "triangle" },
+        "side": { "type": "integer", "minimum": 1, "maximum": 1000 }
+      }
+    },
+    "shape": { "oneOf": [{ "$ref": "#/$defs/circle" }, { "$ref": "#/$defs/rectangle" }] },
+    "mention": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "by"],
+      "properties": {
+        "kind": { "const": "mention" },
+        "by": { "$ref": "#/$defs/address" }
+      }
+    },
+    "reminder": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "at"],
+      "properties": {
+        "kind": { "const": "reminder" },
+        "at": { "type": "string", "format": "date-time" },
+        "priority": { "$ref": "#/$defs/priority" }
+      }
+    },
+    "notice": {
+      "$comment": "Forward-compatible: a newer writer may add kinds; this build keeps one it doesn't know as unknown and re-encodes it unchanged.",
+      "oneOf": [{ "$ref": "#/$defs/mention" }, { "$ref": "#/$defs/reminder" }],
+      "x-plainpost-forwardCompatible": true
+    },
+    "perform": {
+      "$comment": "Members typed by another family's schema: a cross-family $ref, as a property and as array items.",
+      "type": "object", "additionalProperties": false, "required": ["kind", "action"],
+      "properties": {
+        "kind": { "const": "codegen_selftest.perform" },
+        "action": { "$ref": "actions.schema.json#/$defs/action" },
+        "then": { "type": "array", "maxItems": 4, "items": { "$ref": "actions.schema.json#/$defs/action" } },
+        "messageID": { "$ref": "actions.schema.json#/$defs/messageID" }
+      }
+    },
+    "keywords": {
+      "$comment": "Members named like Swift keywords and members (self, init, Type) must still generate code that compiles and round-trips.",
+      "type": "object", "additionalProperties": false, "required": ["self", "init"],
+      "properties": {
+        "self": { "type": "string" },
+        "init": { "type": "integer" },
+        "operator": { "type": "string" },
+        "default": { "type": "boolean" },
+        "Type": { "type": "string" }
+      }
+    },
+    "envelope": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "id", "status", "to", "retry", "shapes"],
+      "properties": {
+        "kind": { "const": "codegen_selftest.envelope" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "status": { "$ref": "#/$defs/status" },
+        "priority": { "$ref": "#/$defs/priority" },
+        "labels": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "$ref": "#/$defs/label" } },
+        "to": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/address" } },
+        "retry": {
+          "type": "object", "additionalProperties": false, "required": ["attempts"],
+          "properties": {
+            "attempts": { "type": "integer", "minimum": 0, "maximum": 10 },
+            "backoffSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 }
+          }
+        },
+        "shapes": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/shape" } },
+        "notices": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/notice" } },
+        "mode": { "enum": ["plain", "if_no_reply"] },
+        "channel": { "enum": ["push", "email"], "x-plainpost-forwardCompatible": true },
+        "flagged": { "type": "boolean" },
+        "score": { "type": "number" },
+        "tags": {
+          "type": "array", "maxItems": 4,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name"],
+            "properties": { "name": { "type": "string", "maxLength": 32 }, "weight": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "extensions": { "type": "object", "properties": { "note": { "type": "string" } } }
+      }
+    }
+  }
+}

@@ -1,4 +1,6 @@
+import Combine
 import Foundation
+import PlainpostNotificationAvatar
 import SwiftUI
 
 @MainActor
@@ -9,11 +11,21 @@ public final class SiteIconDirectoryModel: ObservableObject {
     private let fetcher: SiteIconFetcher
     private let fetchEnabled: () -> Bool
     private var inFlight: [String: Task<Void, Never>] = [:]
+    /// Where new-mail notifications find site icons (`NotificationAvatarCache`): each icon
+    /// this directory resolves while Load Site Icons is on. Nil outside the apps.
+    private let avatarCache: NotificationAvatarCache?
+    private var avatarWrites: Task<Void, Never>?
 
-    init(cache: SiteIconCache, fetcher: SiteIconFetcher, defaults: UserDefaults = .standard) {
+    init(
+        cache: SiteIconCache, fetcher: SiteIconFetcher, defaults: UserDefaults = .standard,
+        avatarCache: NotificationAvatarCache? = nil
+    ) {
         self.cache = cache
         self.fetcher = fetcher
         self.fetchEnabled = { SiteIconPreference.fetchEnabled(defaults: defaults) }
+        self.avatarCache = avatarCache
+        // At launch: the extension can't read this app's settings, so the cache carries it.
+        avatarCache?.setSiteIconsEnabled(SiteIconPreference.fetchEnabled(defaults: defaults))
     }
 
     private init(
@@ -24,13 +36,14 @@ public final class SiteIconDirectoryModel: ObservableObject {
         self.cache = cache
         self.fetcher = fetcher
         self.fetchEnabled = fetchEnabled
+        self.avatarCache = nil
     }
 
     public static func system() -> SiteIconDirectoryModel {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         let root = base.appendingPathComponent("Plainpost/SiteIcons", isDirectory: true)
-        return try! SiteIconDirectoryModel(cache: SiteIconCache(rootURL: root), fetcher: SiteIconFetcher())
+        return try! SiteIconDirectoryModel(cache: SiteIconCache(rootURL: root), fetcher: SiteIconFetcher(), avatarCache: .app())
     }
 
 #if DEBUG
@@ -69,6 +82,19 @@ public final class SiteIconDirectoryModel: ObservableObject {
     func clear() async {
         try? await cache.clear()
         iconData = [:]
+        // Cleared: notifications drop them too, after any write still under way.
+        await avatarWrites?.value
+        avatarCache?.removeSiteIcons()
+    }
+
+    /// Load Site Icons changed (the Privacy page): mirrored into the notification avatar cache
+    /// before this returns, so the extension stops showing site icons at once when it's off.
+    func siteIconPreferenceChanged(enabled: Bool) {
+        avatarCache?.setSiteIconsEnabled(enabled)
+    }
+
+    func waitForAvatarWritesForTesting() async {
+        await avatarWrites?.value
     }
 
     func waitForIdleForTesting() async {
@@ -78,7 +104,7 @@ public final class SiteIconDirectoryModel: ObservableObject {
     private func resolve(_ domain: SiteIconDomain) async {
         defer { inFlight[domain.host] = nil }
         if let cached = try? await cache.cachedIcon(for: domain) {
-            if let data = cached.pngData { iconData[domain.host] = data; return }
+            if let data = cached.pngData { iconData[domain.host] = data; publishToNotifications(data, for: domain); return }
             if cached.isNegativeCached { return }
         }
         guard fetchEnabled() else { return }
@@ -86,8 +112,22 @@ public final class SiteIconDirectoryModel: ObservableObject {
             let data = try await fetcher.fetchPNG(for: domain)
             try await cache.storeSuccess(domain, pngData: data)
             iconData[domain.host] = data
+            publishToNotifications(data, for: domain)
         } catch {
             try? await cache.storeFailure(domain)
+        }
+    }
+}
+
+extension SiteIconDirectoryModel {
+    /// Gives the notification avatar cache a resolved icon, off the main actor, one after another.
+    fileprivate func publishToNotifications(_ data: Data, for domain: SiteIconDomain) {
+        guard let avatarCache, fetchEnabled() else { return }
+        let host = domain.host
+        let previous = avatarWrites
+        avatarWrites = Task.detached(priority: .utility) {
+            await previous?.value
+            avatarCache.storeSiteIcon(data, forDomain: host)
         }
     }
 }

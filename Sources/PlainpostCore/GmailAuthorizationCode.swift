@@ -3,9 +3,11 @@ import Foundation
 /// A Google authorization code captured on the RFC 8252 loopback redirect,
 /// with the PKCE verifier and the exact redirect URI it was issued for.
 ///
-/// The code and verifier are single-use secrets: they are exchanged once in
-/// the app process and never cross XPC or reach logs, so every textual
-/// rendering is redacted.
+/// The code and verifier are single-use secrets: they are redeemed once and
+/// never reach logs, so every textual rendering is redacted. The Mac's own
+/// Gmail sign-in exchanges them in the app process. A Gmail move to the Sync
+/// Node is the one case where they cross XPC: the app hands the code for the
+/// Node's client to the service, which passes it to the Node to redeem.
 public struct GmailAuthorizationCode: Equatable, Sendable, CustomStringConvertible,
     CustomDebugStringConvertible, CustomReflectable
 {

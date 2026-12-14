@@ -1,0 +1,565 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/mail-actions-v1/mail-actions.schema.json",
+  "title": "mail-actions-v1: the action contract",
+  "$comment": "The public action contract (docs/plans/2026-11-19-agent-actions-design.md, section 2): one $def per action, its parameters as an object whose kind is the action ID, with an x-plainpost-action annotation that codegen turns into the catalogue (Swift MailActionsV1.catalog, Go mailactionsv1.Catalog()). Slice 4 holds the change-class mail actions; later slices add the rest (additive, design section 3.5). Bounds are not checked by the generated decoders: core/policy/actionpolicy.Validate checks them with the generated constants, pinned by fixtures/validate.json. See README.md.",
+  "$defs": {
+    "messageID": {
+      "$comment": "A message ID as core-api-v1 names it (MailboxAction.messageID).",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "mailboxPath": {
+      "$comment": "A folder (mailbox path) of the message's account, as core-api-v1's MailboxAction.destination and shownIn.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024
+    },
+    "labelID": {
+      "$comment": "A user label's ID, as core-api-v1's SetMessageLabel.labelID.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "markRead": {
+      "$comment": "Marks the messages read. Inverse: mail.mark_unread of those that were unread.",
+      "x-plainpost-action": {
+        "id": "mail.mark_read",
+        "toolName": "mark_read",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.mark_read"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        }
+      }
+    },
+    "markUnread": {
+      "$comment": "Marks the messages unread. Inverse: mail.mark_read of those that were read.",
+      "x-plainpost-action": {
+        "id": "mail.mark_unread",
+        "toolName": "mark_unread",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.mark_unread"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        }
+      }
+    },
+    "flag": {
+      "$comment": "Flags (stars) the messages. Inverse: mail.unflag of those that weren't flagged.",
+      "x-plainpost-action": {
+        "id": "mail.flag",
+        "toolName": "flag",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.flag"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        }
+      }
+    },
+    "unflag": {
+      "$comment": "Removes the flag. Inverse: mail.flag of those that were flagged.",
+      "x-plainpost-action": {
+        "id": "mail.unflag",
+        "toolName": "unflag",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.unflag"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        }
+      }
+    },
+    "archive": {
+      "$comment": "Marks the messages Done: to the account's Archive (Gmail drops \\Inbox). shownIn names the folder the copies were shown in. Inverse: mail.move of each copy back to the folder it left.",
+      "x-plainpost-action": {
+        "id": "mail.archive",
+        "toolName": "archive",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.archive"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "shownIn": {
+          "$ref": "#/$defs/mailboxPath"
+        }
+      }
+    },
+    "unarchive": {
+      "$comment": "Not done: moves the messages to the Inbox (Gmail re-adds \\Inbox). Inverse: mail.move of each copy back to the folder it left.",
+      "x-plainpost-action": {
+        "id": "mail.unarchive",
+        "toolName": "unarchive",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.unarchive"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "shownIn": {
+          "$ref": "#/$defs/mailboxPath"
+        }
+      }
+    },
+    "move": {
+      "$comment": "Moves the messages to destination, a folder of their account. Inverse: mail.move of each copy back to the folder it left.",
+      "x-plainpost-action": {
+        "id": "mail.move",
+        "toolName": "move",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs",
+        "destination"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.move"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "destination": {
+          "$ref": "#/$defs/mailboxPath"
+        },
+        "shownIn": {
+          "$ref": "#/$defs/mailboxPath"
+        }
+      }
+    },
+    "trash": {
+      "$comment": "Moves the messages to the account's Trash (recoverable, so change, not erase). Inverse: mail.move of each copy back to the folder it left.",
+      "x-plainpost-action": {
+        "id": "mail.trash",
+        "toolName": "delete",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.trash"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "shownIn": {
+          "$ref": "#/$defs/mailboxPath"
+        }
+      }
+    },
+    "spam": {
+      "$comment": "Moves the messages to the account's Junk. Inverse: mail.move of each copy back to the folder it left.",
+      "x-plainpost-action": {
+        "id": "mail.spam",
+        "toolName": "mark_spam",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.spam"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "shownIn": {
+          "$ref": "#/$defs/mailboxPath"
+        }
+      }
+    },
+    "notSpam": {
+      "$comment": "Moves the messages out of Junk to the Inbox. Inverse: mail.move of each copy back to the folder it left.",
+      "x-plainpost-action": {
+        "id": "mail.not_spam",
+        "toolName": "mark_not_spam",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.not_spam"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "shownIn": {
+          "$ref": "#/$defs/mailboxPath"
+        }
+      }
+    },
+    "labelAdd": {
+      "$comment": "Adds a user label. Inverse: mail.label_remove from those that didn't have it.",
+      "x-plainpost-action": {
+        "id": "mail.label_add",
+        "toolName": "add_label",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs",
+        "labelID"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.label_add"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "labelID": {
+          "$ref": "#/$defs/labelID"
+        }
+      }
+    },
+    "labelRemove": {
+      "$comment": "Removes a user label. Inverse: mail.label_add to those that had it.",
+      "x-plainpost-action": {
+        "id": "mail.label_remove",
+        "toolName": "remove_label",
+        "capability": "change",
+        "effect": "core",
+        "targets": {
+          "kind": "messages",
+          "max": 500
+        },
+        "confirm": "policy",
+        "undo": {
+          "kind": "inverse",
+          "windowSeconds": 600
+        },
+        "readsUntrusted": false
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "messageIDs",
+        "labelID"
+      ],
+      "properties": {
+        "kind": {
+          "const": "mail.label_remove"
+        },
+        "messageIDs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/messageID"
+          }
+        },
+        "labelID": {
+          "$ref": "#/$defs/labelID"
+        }
+      }
+    },
+    "action": {
+      "$comment": "Every action of this family, by kind. Closed: the core decodes actions, so an unknown kind is refused (an N-1 caller learns what a core offers from ActionCatalog, design section 3.5).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/markRead"
+        },
+        {
+          "$ref": "#/$defs/markUnread"
+        },
+        {
+          "$ref": "#/$defs/flag"
+        },
+        {
+          "$ref": "#/$defs/unflag"
+        },
+        {
+          "$ref": "#/$defs/archive"
+        },
+        {
+          "$ref": "#/$defs/unarchive"
+        },
+        {
+          "$ref": "#/$defs/move"
+        },
+        {
+          "$ref": "#/$defs/trash"
+        },
+        {
+          "$ref": "#/$defs/spam"
+        },
+        {
+          "$ref": "#/$defs/notSpam"
+        },
+        {
+          "$ref": "#/$defs/labelAdd"
+        },
+        {
+          "$ref": "#/$defs/labelRemove"
+        }
+      ]
+    }
+  }
+}

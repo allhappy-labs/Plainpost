@@ -23,7 +23,10 @@ public final class IOSMailOAuthSession {
         self.browser = browser ?? Self.openSystemSession
     }
 
-    public func authorize(client: GoogleOAuthPublicClient, loginHint: String) async throws -> GmailAuthorizationCode {
+    /// `consent`: which Google consent page (decision 15, SPEC-H 8.1): a new sign-in asks mail and calendar, Allow
+    /// calendar access only the calendar scopes and Sign in again the mail scope (both keeping what was granted before),
+    /// Connect Google Calendar the calendar scopes alone, for the calendar's own grant.
+    public func authorize(client: GoogleOAuthPublicClient, loginHint: String, consent: GoogleOAuthConsent) async throws -> GmailAuthorizationCode {
         guard !active else { throw Failure.busy }
         guard loginHint.utf8.count <= 320,
               !loginHint.unicodeScalars.contains(where: {
@@ -38,7 +41,7 @@ public final class IOSMailOAuthSession {
             .init(name: "client_id", value: client.clientID),
             .init(name: "redirect_uri", value: client.redirectURI),
             .init(name: "response_type", value: "code"),
-            .init(name: "scope", value: "https://mail.google.com/"),
+        ] + consent.queryItems + [
             .init(name: "access_type", value: "offline"),
             .init(name: "prompt", value: "consent"),
             .init(name: "state", value: state),
@@ -63,17 +66,20 @@ public final class IOSMailOAuthSession {
         return GmailAuthorizationCode(code: code, verifier: verifier, redirectURI: client.redirectURI)
     }
 
+    /// `scope` defaults to the app's own consent; a sign-in for the Node's client passes the
+    /// Node's scopes. A refusal naming the organization's approval throws
+    /// `MicrosoftConsentBlocked`; any other error Microsoft returns throws
+    /// `MicrosoftAuthorizationRefused`.
     public func authorize(
-        client: MicrosoftOAuthPublicClient, loginHint: String
+        client: MicrosoftOAuthPublicClient, loginHint: String, scope: String? = nil
     ) async throws -> MicrosoftAuthorizationCode {
         guard !active else { throw Failure.busy }
         active = true
         defer { active = false }
         let state = Self.randomURLSafe(), verifier = Self.randomURLSafe()
         let challenge = Self.urlSafe(Data(SHA256.hash(data: Data(verifier.utf8))))
-        let provider = MicrosoftMailOAuthProvider(client: client, http: URLSessionMicrosoftOAuthHTTP())
         let url: URL
-        do { url = try provider.authorizationURL(state: state, codeChallenge: challenge, loginHint: loginHint) }
+        do { url = try MicrosoftMailOAuthProvider.authorizationURL(client: client, state: state, codeChallenge: challenge, loginHint: loginHint, scope: scope) }
         catch { throw Failure.invalidConfiguration }
         let callback: URL
         do { callback = try await browser(url, client.callbackScheme) }
@@ -83,8 +89,21 @@ public final class IOSMailOAuthSession {
             && (error as NSError).code == 1 { throw Failure.cancelled }
         catch { throw Failure.cannotStart }
         try Task.checkCancellation()
-        let code = try Self.validate(callback: callback, redirectURI: client.redirectURI, expectedState: state)
+        let code = try Self.validateMicrosoft(callback: callback, redirectURI: client.redirectURI, expectedState: state)
         return MicrosoftAuthorizationCode(code: code, verifier: verifier, redirectURI: client.redirectURI)
+    }
+
+    /// Microsoft's return to `msauth.<bundle id>://auth`, read by the classifier the Mac's
+    /// loopback receiver shares: the code, or `denied`, `MicrosoftConsentBlocked`,
+    /// `MicrosoftAuthorizationRefused` (Microsoft's own error and AADSTS code) or `invalidCallback`.
+    public static func validateMicrosoft(callback: URL, redirectURI: String, expectedState: String) throws -> String {
+        switch MicrosoftAuthorizationCallback.classify(callback: callback, redirectURI: redirectURI, expectedState: expectedState) {
+        case .code(let code): return code
+        case .denied: throw Failure.denied
+        case .consentBlocked(let blocked): throw blocked
+        case .refused(let refused): throw refused
+        case .invalid: throw Failure.invalidCallback
+        }
     }
 
     public static func validate(callback: URL, redirectURI: String, expectedState: String) throws -> String {

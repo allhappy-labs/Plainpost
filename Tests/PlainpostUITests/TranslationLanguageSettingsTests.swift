@@ -35,4 +35,31 @@ final class TranslationLanguageSettingsTests: XCTestCase {
         viewModel.query = "en"
         XCTAssertEqual(viewModel.filteredOptions.map(\.id), ["en"])
     }
+
+    func testTheChosenAndPreferredLanguagesComeFirstThenEveryOtherOnce() {
+        let viewModel = TranslationLanguageSettingsViewModel(
+            options: [.init(id: "de", localizedName: "German"), .init(id: "en", localizedName: "English"),
+                      .init(id: "fr", localizedName: "French"), .init(id: "uk", localizedName: "Ukrainian")],
+            preferenceStore: nil,
+            preferredLanguageIDs: TranslationLanguageCatalog.preferredLanguageIDs(["uk-UA", "en-GB", "xx", "en-US"])
+        )
+
+        XCTAssertEqual(viewModel.suggestedOptions.map(\.id), ["en", "uk"], "the chosen one, then the device's, each once")
+        XCTAssertEqual(viewModel.otherOptions.map(\.id), ["de", "fr"])
+
+        viewModel.query = "fr"
+        XCTAssertEqual(viewModel.suggestedOptions, [], "a search lists one group")
+        XCTAssertEqual(viewModel.otherOptions.map(\.id), ["fr"])
+    }
+
+    func testSearchFindsALanguageByItsEnglishNameToo() {
+        let viewModel = TranslationLanguageSettingsViewModel(
+            options: [.init(id: "de", localizedName: "Deutsch"), .init(id: "uk", localizedName: "Українська")],
+            preferenceStore: nil, preferredLanguageIDs: []
+        )
+        viewModel.query = "german"
+        XCTAssertEqual(viewModel.filteredOptions.map(\.id), ["de"])
+        viewModel.query = "Ukrain"
+        XCTAssertEqual(viewModel.filteredOptions.map(\.id), ["uk"])
+    }
 }

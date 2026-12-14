@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostBrowserIntegration
 import PlainpostLocalAPI
 
@@ -419,7 +420,7 @@ final class BrowserBridgeProcessTests: XCTestCase {
         }
         if process.isRunning {
             Darwin.kill(process.processIdentifier, SIGKILL)
-            process.waitUntilExit()
+            _ = process.exited(within: 5)
             return false
         }
         return true

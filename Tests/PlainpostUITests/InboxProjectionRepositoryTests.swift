@@ -2,16 +2,291 @@ import Foundation
 import SQLite3
 import GRDB
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostCore
 @testable import PlainpostDB
 @testable import PlainpostUI
 import PlainpostRuntimeTestSupport
+import PlainpostNodeSeeding
 
 final class InboxProjectionRepositoryTests: XCTestCase {
+    /// Starred narrows to one account only when it is given one; a projection scoped to an
+    /// account answers nothing for another.
+    func testStarredRowsFilterToTheGivenAccount() async throws {
+        let url = SQLiteTestFiles.databaseURL("starred-account")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let accounts = ["first", "second"].map { id in
+            Account(id: AccountID(id), displayName: id,
+                    email: EmailAddress("\(id)@example.com"),
+                    imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+        }
+        try store.cacheAccounts(accounts)
+        try store.cacheMailboxes(accounts.map { account in
+            Mailbox(id: MailboxID("\(account.id.rawValue)-inbox"), accountID: account.id,
+                    name: "Inbox", path: "INBOX", specialUse: nil)
+        })
+        for (index, account) in accounts.enumerated() {
+            let message = MessageSummary(
+                id: MessageID("starred-\(account.id.rawValue)"),
+                threadID: ThreadID("thread-\(account.id.rawValue)"), from: account.email,
+                subject: "Starred \(account.id.rawValue)", preview: "", smartCategory: .personal, labels: [],
+                isSeen: true, mailboxPath: "INBOX", isDeleted: false, body: "",
+                sentAt: Date(timeIntervalSince1970: Double(index + 1))
+            )
+            _ = try store.commitIncomingMessage(
+                message, metadata: IncomingMessageSearchMetadata(
+                    to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []
+                ), accountID: account.id, mailboxPath: "INBOX", uidValidity: 10,
+                uid: index + 1, notificationEligible: false
+            )
+        }
+        // Through the store: its memberships are in the core's file (P4-f0).
+        try await store.databasePool.write { try $0.execute(sql: "UPDATE mailbox_messages SET flags = '[\"\\\\Flagged\"]'") }
+
+        let every = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store))
+        let all = try await every.starredRows(limit: 10)
+        XCTAssertEqual(all.map(\.id), ["starred-second", "starred-first"])
+        let first = try await every.starredRows(accountID: accounts[0].id, limit: 10)
+        XCTAssertEqual(first.map(\.id), ["starred-first"])
+
+        let scoped = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store, accountID: accounts[1].id))
+        let foreign = try await scoped.starredRows(accountID: accounts[0].id, limit: 10)
+        XCTAssertEqual(foreign.map(\.id), [], "a projection of one account reads no other's Starred")
+        let own = try await scoped.starredRows(accountID: accounts[1].id, limit: 10)
+        XCTAssertEqual(own.map(\.id), ["starred-second"])
+    }
+
+    /// #97: Starred is the core's flagged list by newest: one row per conversation (its newest starred message), newest
+    /// first, paged with the cursor, leaving out mail whose own folder's role is Trash or Junk as Swift judges it
+    /// (`MailboxDirectoryModel.role`, the folder's special use matched ignoring Unicode case), while Archive keeps
+    /// its star. A path differing from the `\Trash` folder's only in non-ASCII case is still Trash, though the core
+    /// compares paths ignoring ASCII case only.
+    func testStarredRowsAreNewestPerConversationOutsideTrashAndJunk() async throws {
+        let url = SQLiteTestFiles.databaseURL("starred-rules")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let account = Account(id: AccountID("a"), displayName: "a", email: EmailAddress("a@example.com"),
+                              imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+        try store.cacheAccounts([account])
+        try store.cacheMailboxes([
+            Mailbox(id: MailboxID("a-inbox"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: nil),
+            Mailbox(id: MailboxID("a-archive"), accountID: account.id, name: "Archive", path: "Archive", specialUse: "\\Archive"),
+            Mailbox(id: MailboxID("a-trash"), accountID: account.id, name: "Корзина", path: "Корзина", specialUse: "\\Trash"),
+            Mailbox(id: MailboxID("a-junk"), accountID: account.id, name: "Junk", path: "Junk", specialUse: nil),
+        ])
+        let mail: [(id: String, thread: String, path: String, flagged: Bool)] = [
+            ("old-star", "t1", "INBOX", true),
+            ("archived", "t2", "Archive", true),
+            ("trashed", "t3", "Корзина", true),
+            ("trashed-variant", "t4", "КОРЗИНА", true),
+            ("junk", "t5", "Junk", true),
+            ("unstarred", "t6", "INBOX", false),
+            ("new-star", "t1", "INBOX", true),
+            ("newest-unstarred", "t1", "INBOX", false),
+        ]
+        for (index, message) in mail.enumerated() {
+            _ = try store.commitIncomingMessage(
+                MessageSummary(id: MessageID(message.id), threadID: ThreadID(message.thread), from: account.email,
+                               subject: message.id, preview: "", smartCategory: .personal, labels: [], isSeen: true,
+                               mailboxPath: message.path, isDeleted: false, body: "",
+                               sentAt: Date(timeIntervalSince1970: Double(index + 1))),
+                metadata: IncomingMessageSearchMetadata(to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                accountID: account.id, mailboxPath: message.path, uidValidity: 1, uid: index + 1, notificationEligible: false
+            )
+        }
+        let starred = mail.filter(\.flagged).map { "'\($0.id)'" }.joined(separator: ",")
+        try await store.databasePool.write {
+            try $0.execute(sql: "UPDATE mailbox_messages SET flags = '[\"\\\\Flagged\"]' WHERE message_id IN (\(starred))")
+        }
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store))
+
+        let excluded = try await repository.starredExcludedPaths()
+        XCTAssertEqual(excluded, [account.id: ["Junk", "КОРЗИНА", "Корзина"]])
+        let rows = try await repository.starredRows(limit: 10)
+        XCTAssertEqual(rows.map(\.id), ["new-star", "archived"])
+        XCTAssertEqual(rows.map(\.threadMessageCount), [1, 1])
+
+        // Paged one row at a time with the cursor: the same rows, and the older star of t1 is never listed again.
+        let first = try await repository.starredRows(after: nil, limit: 1)
+        XCTAssertEqual(first.rows.map(\.id), ["new-star"])
+        let second = try await repository.starredRows(after: XCTUnwrap(first.next), limit: 1)
+        XCTAssertEqual(second.rows.map(\.id), ["archived"])
+        if let next = second.next {
+            let third = try await repository.starredRows(after: next, limit: 1)
+            XCTAssertEqual(third.rows, [])
+        }
+    }
+
+    /// Done resolves each account's folders from its folder list: an IMAP account's `\Archive`,
+    /// a Gmail account's All Mail less its Inbox, Spam and Trash and its sent-only threads. An
+    /// account without an archive has no Done rows.
+    func testDoneRowsResolveEachAccountsArchive() async throws {
+        let url = SQLiteTestFiles.databaseURL("done-rows")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        func account(_ id: String, sent: String? = nil) -> Account {
+            Account(id: AccountID(id), displayName: id, email: EmailAddress("\(id)@example.com"),
+                    sentMailbox: sent, imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+        }
+        let imap = account("imap")
+        let gmail = account("gmail", sent: "[Gmail]/Sent Mail")
+        let bare = account("bare")
+        try store.cacheAccounts([imap, gmail, bare])
+        func mailbox(_ account: Account, _ path: String, _ specialUse: String?) -> Mailbox {
+            Mailbox(id: MailboxID("\(account.id.rawValue)-\(path)"), accountID: account.id,
+                    name: path, path: path, specialUse: specialUse)
+        }
+        try store.cacheMailboxes([
+            mailbox(imap, "INBOX", nil), mailbox(imap, "Archive", "\\Archive"), mailbox(imap, "Sent", "\\Sent"),
+            mailbox(gmail, "INBOX", nil), mailbox(gmail, "[Gmail]/All Mail", "\\All"),
+            mailbox(gmail, "[Gmail]/Sent Mail", "\\Sent"), mailbox(gmail, "[Gmail]/Spam", "\\Junk"),
+            mailbox(gmail, "[Gmail]/Trash", "\\Trash"),
+            mailbox(bare, "INBOX", nil), mailbox(bare, "Archive-ish", nil),
+        ])
+        var uid = 0
+        func commit(_ id: String, _ account: Account, _ paths: [String], at: Double) throws {
+            for path in paths {
+                uid += 1
+                _ = try store.commitIncomingMessage(
+                    MessageSummary(id: MessageID(id), threadID: ThreadID("thread-\(id)"), from: account.email,
+                                   subject: id, preview: "", smartCategory: .personal, labels: [], isSeen: true,
+                                   mailboxPath: paths[0], isDeleted: false, body: "",
+                                   sentAt: Date(timeIntervalSince1970: at)),
+                    metadata: IncomingMessageSearchMetadata(to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                    accountID: account.id, mailboxPath: path, uidValidity: 10, uid: uid, notificationEligible: false
+                )
+            }
+        }
+        try commit("imap-done", imap, ["Archive"], at: 1)
+        try commit("imap-inbox", imap, ["INBOX"], at: 2)
+        try commit("gmail-done", gmail, ["[Gmail]/All Mail"], at: 3)
+        try commit("gmail-inbox", gmail, ["INBOX", "[Gmail]/All Mail"], at: 4)
+        try commit("gmail-spam", gmail, ["[Gmail]/Spam", "[Gmail]/All Mail"], at: 5)
+        try commit("gmail-sent", gmail, ["[Gmail]/Sent Mail", "[Gmail]/All Mail"], at: 6)
+        try commit("bare-other", bare, ["Archive-ish"], at: 7)
+
+        let every = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store))
+        let all = try await every.doneRows(limit: 10)
+        XCTAssertEqual(all.map(\.id), ["gmail-done", "imap-done"])
+        let gmailOnly = try await every.doneRows(accountID: gmail.id, limit: 10)
+        XCTAssertEqual(gmailOnly.map(\.id), ["gmail-done"])
+        let bareOnly = try await every.doneRows(accountID: bare.id, limit: 10)
+        XCTAssertEqual(bareOnly.map(\.id), [], "no archive folder: no Done")
+
+        let scoped = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store, accountID: imap.id))
+        let foreign = try await scoped.doneRows(accountID: gmail.id, limit: 10)
+        XCTAssertEqual(foreign.map(\.id), [], "a projection of one account reads no other's Done")
+        let own = try await scoped.doneRows(limit: 10)
+        XCTAssertEqual(own.map(\.id), ["imap-done"])
+
+        // #32: Done pages with the core's cursor (one `MailboxRows` page at a time, never `MailboxPage`); each row
+        // speaks for its conversation's Done message, as the list's rows did. (A write the core logs between pages
+        // makes the cursor stale: `MailRowsPage` and the core's own tests cover that.)
+        let meter = BridgeMeter.install(on: store)
+        meter.reset()
+        let first = try await every.doneRows(after: nil, limit: 1)
+        XCTAssertEqual(first.rows.map(\.id), ["gmail-done"])
+        let next = try XCTUnwrap(first.next)
+        let second = try await every.doneRows(after: next, limit: 1)
+        XCTAssertEqual(second.rows.map(\.id), ["imap-done"])
+        XCTAssertNil(second.next)
+        XCTAssertEqual(meter.calls["MailboxRows"], 2)
+        XCTAssertNil(meter.calls["MailboxPage"])
+        XCTAssertTrue((first.rows + second.rows).allSatisfy { $0.threadMessageCount == 1 })
+        let donePaths = try await every.donePaths()
+        XCTAssertEqual(try store.doneListMessages(paths: donePaths, limit: 10).map(\.id.rawValue),
+                       (first.rows + second.rows).map(\.id), "the same rows MailboxPage's Done list answered")
+        try commit("imap-later", imap, ["Archive"], at: 8)
+        let reread = try await every.doneRows(limit: 10)
+        XCTAssertEqual(reread.map(\.id), ["imap-later", "gmail-done", "imap-done"])
+    }
+
+    /// A Sync Node snapshot has one entry per copy and no special-use flags: Done reads the
+    /// folders' roles from their names, as Starred does.
+    func testDoneRowsFromANodeSnapshot() {
+        func copy(_ id: String, _ thread: String, _ path: String, at: Double) -> MessageSummary {
+            MessageSummary(id: MessageID(id), threadID: ThreadID(thread), from: EmailAddress("x@example.com"),
+                           subject: id, preview: "", smartCategory: .personal, labels: [], isSeen: true,
+                           mailboxPath: path, isDeleted: false, body: "", sentAt: Date(timeIntervalSince1970: at))
+        }
+        let snapshot = [
+            copy("archived", "a", "[Gmail]/All Mail", at: 1),
+            copy("in-inbox", "b", "[Gmail]/All Mail", at: 2), copy("in-inbox", "b", "INBOX", at: 2),
+            copy("trashed", "c", "[Gmail]/All Mail", at: 3), copy("trashed", "c", "[Gmail]/Trash", at: 3),
+            copy("sent-only", "d", "[Gmail]/All Mail", at: 4), copy("sent-only", "d", "[Gmail]/Sent Mail", at: 4),
+            copy("received", "e", "[Gmail]/All Mail", at: 5),
+            copy("reply", "e", "[Gmail]/All Mail", at: 6), copy("reply", "e", "[Gmail]/Sent Mail", at: 6),
+            copy("imap", "f", "Archive", at: 7),
+        ]
+        XCTAssertEqual(DoneMailbox.rows(from: snapshot, limit: 10).map(\.id), ["imap", "reply", "archived"])
+        XCTAssertEqual(DoneMailbox.rows(from: snapshot, limit: 1).map(\.id), ["imap"])
+    }
+
+    /// In a snapshot too, a conversation is in the Inbox or Done, never both.
+    func testThreadWithAMessageStillInInboxIsNotDone() {
+        func copy(_ id: String, _ thread: String, _ path: String, at: Double) -> MessageSummary {
+            MessageSummary(id: MessageID(id), threadID: ThreadID(thread), from: EmailAddress("x@example.com"),
+                           subject: id, preview: "", smartCategory: .personal, labels: [], isSeen: true,
+                           mailboxPath: path, isDeleted: false, body: "", sentAt: Date(timeIntervalSince1970: at))
+        }
+        let snapshot = [
+            copy("old", "talk", "[Gmail]/All Mail", at: 1),
+            copy("new", "talk", "[Gmail]/All Mail", at: 2), copy("new", "talk", "INBOX", at: 2),
+            copy("spam-old", "junk", "[Gmail]/All Mail", at: 3), copy("spam-new", "junk", "[Gmail]/Spam", at: 4),
+            copy("done", "quiet", "[Gmail]/All Mail", at: 5),
+        ]
+        XCTAssertEqual(DoneMailbox.rows(from: snapshot, limit: 10).map(\.id), ["done"])
+    }
+
+    /// An account saved without a Sent folder reads as "Sent"; when it has none, its Sent-role
+    /// folder (Gmail's Sent Mail) decides what is sent mail.
+    func testDoneSentPathFallsBackToTheSentRoleFolder() {
+        let id = AccountID("g")
+        let account = Account(id: id, displayName: "G", email: EmailAddress("g@example.com"),
+                              imapHost: "imap.gmail.com", smtpHost: "smtp.gmail.com")
+        func folder(_ path: String, _ role: MailboxFolder.Role) -> MailboxFolder {
+            MailboxFolder(id: path, accountID: id, name: path, path: path, role: role, unread: 0)
+        }
+        XCTAssertEqual(DoneMailbox.sentPath(of: account, folders: [folder("[Gmail]/Sent Mail", .sent)]), "[Gmail]/Sent Mail")
+        XCTAssertEqual(DoneMailbox.sentPath(of: account, folders: [folder("Sent", .sent), folder("Other", .sent)]), "Sent")
+        XCTAssertEqual(DoneMailbox.sentPath(of: account, folders: []), "Sent")
+        let configured = Account(id: id, displayName: "G", email: EmailAddress("g@example.com"), sentMailbox: "Sent Items",
+                                 imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+        XCTAssertEqual(DoneMailbox.sentPath(of: configured, folders: [folder("Sent Items", .sent), folder("Sent", .other)]),
+                       "Sent Items")
+    }
+
+    /// The Done paths of one account, resolved as Done, Not done and the drawer resolve them.
+    func testDonePathsUseTheAccountsRoleFolders() {
+        let gmail = AccountID("gmail")
+        let account = Account(id: gmail, displayName: "G", email: EmailAddress("g@example.com"),
+                              sentMailbox: "[Gmail]/Sent Mail", imapHost: "imap.gmail.com", smtpHost: "smtp.gmail.com")
+        let mailboxes = [("INBOX", nil), ("[Gmail]/All Mail", "\\All"), ("[Gmail]/Spam", "\\Junk"),
+                         ("[Gmail]/Trash", "\\Trash"), ("[Gmail]/Sent Mail", "\\Sent")].map { path, use in
+            Mailbox(id: MailboxID(path), accountID: gmail, name: path, path: path, specialUse: use)
+        }
+        let folders = MailboxDirectoryModel.sections(accounts: [account], mailboxes: mailboxes, unreadCounts: [:])
+            .first?.folders ?? []
+        XCTAssertEqual(
+            DoneMailbox.paths(for: account, mailboxes: mailboxes, folders: folders),
+            DoneMailboxPaths(accountID: gmail, archive: "[Gmail]/All Mail",
+                             excluded: ["INBOX", "[Gmail]/Spam", "[Gmail]/Trash"], sent: "[Gmail]/Sent Mail")
+        )
+        let noArchive = mailboxes.filter { $0.path != "[Gmail]/All Mail" }
+        XCTAssertNil(DoneMailbox.paths(
+            for: account, mailboxes: noArchive,
+            folders: MailboxDirectoryModel.sections(accounts: [account], mailboxes: noArchive, unreadCounts: [:])
+                .first?.folders ?? []
+        ))
+    }
+
     func testSelectedAccountProjectionExcludesOtherInboxAndReader() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("account-inbox-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("account-inbox")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let accounts = ["first", "second"].map { id in
@@ -44,7 +319,7 @@ final class InboxProjectionRepositoryTests: XCTestCase {
                 uid: index + 1, notificationEligible: false
             )
         }
-        let repository = InboxProjectionRepository(source: SQLiteInboxProjectionSource(
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(
             store: store, accountID: accounts[1].id
         ))
 
@@ -87,9 +362,8 @@ final class InboxProjectionRepositoryTests: XCTestCase {
     }
 
     func testSQLiteReaderProjectsPersistedDirectAttachmentWithScopedIdentity() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("direct-reader-attachment-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("direct-reader-attachment")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = Account(
@@ -126,7 +400,7 @@ final class InboxProjectionRepositoryTests: XCTestCase {
             mailboxPath: "INBOX", uidValidity: 1, uid: 1,
             notificationEligible: false
         )
-        let repository = InboxProjectionRepository(source: SQLiteInboxProjectionSource(
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(
             store: store, accountID: account.id
         ))
 
@@ -146,9 +420,8 @@ final class InboxProjectionRepositoryTests: XCTestCase {
     }
 
     func testSentReaderDoesNotMixAccountsWithTheSameThreadID() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sent-reader-owner-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("sent-reader-owner")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let accounts = ["first", "second"].map { id in
@@ -173,7 +446,7 @@ final class InboxProjectionRepositoryTests: XCTestCase {
             )
             sentIDs.append(try store.recordDirectSentMessage(draft: draft, actor: actor).id)
         }
-        let repository = InboxProjectionRepository(source: SQLiteInboxProjectionSource(store: store))
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store))
         _ = try await repository.mailboxPage(limit: 20, query: "", forceReload: false)
 
         let detail = try await repository.threadDetail(messageID: sentIDs[1].rawValue)
@@ -183,9 +456,8 @@ final class InboxProjectionRepositoryTests: XCTestCase {
     }
 
     func testLegacySentReplyReaderIncludesSelectedSentCopyWithoutInbox() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("legacy-sent-reader-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("legacy-sent-reader")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let accounts = ["first", "second"].map { id in
@@ -206,7 +478,7 @@ final class InboxProjectionRepositoryTests: XCTestCase {
             )
             sentIDs.append(try store.recordDirectSentMessage(draft: draft, actor: actor).id)
         }
-        let repository = InboxProjectionRepository(source: SQLiteInboxProjectionSource(store: store))
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store))
         _ = try await repository.mailboxPage(limit: 20, query: "", forceReload: false)
 
         let detail = try await repository.threadDetail(messageID: sentIDs[1].rawValue)
@@ -250,9 +522,118 @@ final class InboxProjectionRepositoryTests: XCTestCase {
         XCTAssertEqual(second.rows.count, 400)
         let indexBuildCount = await repository.indexBuildCount
         XCTAssertEqual(indexBuildCount, 1)
-        let loadedListMessageCount = await repository.loadedListMessageCount
-        XCTAssertEqual(loadedListMessageCount, 400)
+        let loadedRowCount = await repository.loadedRowCount
+        XCTAssertEqual(loadedRowCount, 400)
         XCTAssertEqual(source.completeMessageReadCount, 0)
+    }
+
+    /// ST-5: "load more" reads the longer Inbox page and nothing it already has. The folder's
+    /// totals are the ones already counted, and a Sent page without a cursor is all of Sent.
+    func testLoadingMoreRowsRecountsNothing() async throws {
+        let source = RecordingInboxProjectionSource(
+            messages: makeMessages(count: 1_000), sentMessages: makeMessages(count: 50)
+        )
+        let repository = InboxProjectionRepository(source: source)
+
+        let first = try await repository.mailboxPage(limit: 200, query: "", forceReload: false)
+        let countsAfterFirst = source.countReadCount
+        let sentReadsAfterFirst = source.sentReads
+        let second = try await repository.mailboxPage(limit: 400, query: "", forceReload: false)
+        let third = try await repository.mailboxPage(limit: 600, query: "", forceReload: false)
+
+        XCTAssertEqual(first.totalRowCount, 1_000)
+        XCTAssertEqual(second.rows.count, 400)
+        XCTAssertEqual(third.rows.count, 600)
+        XCTAssertEqual(third.totalRowCount, 1_000)
+        XCTAssertEqual(third.sentRows.count, 50)
+        XCTAssertFalse(third.hasMoreSentRows)
+        XCTAssertEqual(source.countReadCount, countsAfterFirst, "loading more recounted the folders")
+        XCTAssertEqual(source.sentReads, sentReadsAfterFirst, "loading more read Sent past its end")
+
+        // A reload reads the mail as it is now.
+        _ = try await repository.mailboxPage(limit: 600, query: "", forceReload: true)
+        XCTAssertGreaterThan(source.countReadCount, countsAfterFirst)
+    }
+
+    /// B3 (#32): "load more" reads only the page after the loaded rows' cursor, and the rows it had stay as they
+    /// were; a refresh reads the whole window again from page 1 in one call.
+    func testLoadingMoreReadsOnlyThePageAfterTheCursor() async throws {
+        let source = RecordingInboxProjectionSource(messages: makeMessages(count: 1_000))
+        let repository = InboxProjectionRepository(source: source)
+
+        let first = try await repository.mailboxPage(query: "", forceReload: false)
+        let second = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+
+        XCTAssertEqual(first.rows.count, 200)
+        XCTAssertEqual(second.rows.count, 400)
+        XCTAssertEqual(Array(second.rows.prefix(200)), first.rows)
+        XCTAssertEqual(second.rows.map(\.id), (0..<400).map { "msg_\($0)" })
+        XCTAssertTrue(second.hasMoreRows)
+        XCTAssertEqual(source.rowReads.map(\.limit), [200, 200])
+        XCTAssertNil(source.rowReads[0].after)
+        XCTAssertNotNil(source.rowReads[1].after, "the second page reads after the first page's cursor")
+
+        // The mail changed: the window (two pages) is read again from page 1.
+        let refreshed = try await repository.mailboxPage(query: "", forceReload: true)
+        XCTAssertEqual(refreshed.rows.count, 400)
+        XCTAssertEqual(source.rowReads.last, .init(after: nil, limit: 400))
+        XCTAssertEqual(source.rowReads.count, 3)
+    }
+
+    /// Unread only (the iPhone's filter) is another list for the core (`mailboxQuery.unreadOnly`): the Inbox and Sent
+    /// read again with it at the window they had, the counts beside them stay, and turning it off again goes back to
+    /// the index already read for the whole list.
+    func testUnreadOnlyReadsTheInboxAndSentAgainAtTheirWindow() async throws {
+        let source = RecordingInboxProjectionSource(messages: makeMessages(count: 1_000))
+        let repository = InboxProjectionRepository(source: source)
+        _ = try await repository.mailboxPage(query: "", forceReload: false)
+        _ = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+        XCTAssertEqual(source.rowReads.map(\.unreadOnly), [false, false])
+
+        let unread = try await repository.mailboxPage(query: "", unreadOnly: true, forceReload: false)
+        XCTAssertEqual(unread.rows.count, 400, "the filter keeps the window: the list shows the same rows, filtered")
+        XCTAssertEqual(source.rowReads.last, .init(after: nil, limit: 400, unreadOnly: true))
+        XCTAssertEqual(source.sentReads.last?.unreadOnly, true, "Sent is read for Unread only too")
+        XCTAssertEqual(source.unreadCountReadCount, 1, "the counts don't depend on the filter")
+
+        let reads = source.rowReads.count
+        let sentReads = source.sentReads.count
+        let whole = try await repository.mailboxPage(query: "", forceReload: false)
+        XCTAssertEqual(whole.rows.count, 400)
+        XCTAssertEqual(source.rowReads.count, reads, "the whole list's index was parked: nothing is read again")
+        XCTAssertEqual(source.sentReads.count, sentReads)
+        let grown = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+        XCTAssertEqual(grown.rows.count, 600)
+        XCTAssertEqual(source.rowReads.last?.unreadOnly, false, "a page more of the whole list reads it without the filter")
+    }
+
+    /// B3 (#32): a cursor the store moved past (`stale_cursor`) reads the grown window again from page 1.
+    func testStaleCursorReadsTheWindowAgainFromPageOne() async throws {
+        let source = RecordingInboxProjectionSource(messages: makeMessages(count: 1_000))
+        let repository = InboxProjectionRepository(source: source)
+
+        _ = try await repository.mailboxPage(query: "", forceReload: false)
+        source.makeCursorsStale()
+        let grown = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+
+        XCTAssertEqual(grown.rows.map(\.id), (0..<400).map { "msg_\($0)" })
+        XCTAssertEqual(source.rowReads.map(\.limit), [200, 200, 400])
+        XCTAssertEqual(source.rowReads.map { $0.after == nil }, [true, false, true])
+    }
+
+    func testTheListEndsWhereTheCursorDoes() async throws {
+        let source = RecordingInboxProjectionSource(messages: makeMessages(count: 250))
+        let repository = InboxProjectionRepository(source: source)
+
+        let first = try await repository.mailboxPage(query: "", forceReload: false)
+        let second = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+        let third = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+
+        XCTAssertTrue(first.hasMoreRows)
+        XCTAssertEqual(second.rows.count, 250)
+        XCTAssertFalse(second.hasMoreRows)
+        XCTAssertEqual(third.rows.count, 250)
+        XCTAssertEqual(source.rowReads.count, 2, "past the list's end nothing is read")
     }
 
     func testSentProjectionRemainsVisibleWhenInboxIsEmptyAndPaginatesIndependently() async throws {
@@ -271,6 +652,71 @@ final class InboxProjectionRepositoryTests: XCTestCase {
         XCTAssertFalse(second.hasMoreSentRows)
         XCTAssertNotEqual(first.revision, second.revision,
                           "loading the next Sent page must publish new list content")
+    }
+
+    /// #97: Sent is a cursor page that grows with the Inbox's window. "Load more" reads only the page after Sent's
+    /// cursor, the rows it had stay as they were, a refresh reads the window again from page 1, and a stale cursor
+    /// reads the grown window again from page 1.
+    func testSentLoadsMoreOnePageAfterItsCursor() async throws {
+        let source = RecordingInboxProjectionSource(messages: [], sentMessages: makeMessages(count: 450))
+        let repository = InboxProjectionRepository(source: source)
+
+        let first = try await repository.mailboxPage(query: "", forceReload: false)
+        let second = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+        XCTAssertEqual(first.sentRows.map(\.id), (0..<200).map { "msg_\($0)" })
+        XCTAssertEqual(second.sentRows.map(\.id), (0..<400).map { "msg_\($0)" })
+        XCTAssertTrue(second.hasMoreSentRows)
+        XCTAssertEqual(source.sentReads, [.init(after: nil, limit: 200), .init(after: "offset:200", limit: 200)])
+
+        // The mail changed: Sent's window (two pages) is read again from page 1.
+        _ = try await repository.mailboxPage(query: "", forceReload: true)
+        XCTAssertEqual(source.sentReads.last, .init(after: nil, limit: 400))
+
+        source.makeCursorsStale()
+        let grown = try await repository.mailboxPage(query: "", forceReload: false, loadingMore: true)
+        XCTAssertEqual(grown.sentRows.map(\.id), (0..<450).map { "msg_\($0)" })
+        XCTAssertFalse(grown.hasMoreSentRows)
+        XCTAssertEqual(Array(source.sentReads.suffix(2)), [.init(after: "offset:400", limit: 200), .init(after: nil, limit: 600)])
+    }
+
+    func testSelectingTabLoadsThatSplitsRows() async throws {
+        let messages = makeMessages(count: 6)
+        let newsletters = InboxSplitID("newsletters")
+        let source = RecordingInboxProjectionSource(
+            messages: messages,
+            splitOf: [MessageID("msg_1"): newsletters, MessageID("msg_4"): newsletters]
+        )
+        let repository = InboxProjectionRepository(source: source)
+
+        let important = try await repository.mailboxPage(limit: 200, query: "", split: .important, forceReload: false)
+        let split = try await repository.mailboxPage(limit: 200, query: "", split: newsletters, forceReload: false)
+        let whole = try await repository.mailboxPage(limit: 200, query: "", split: nil, forceReload: false)
+
+        XCTAssertEqual(important.rows.map(\.id), ["msg_0", "msg_2", "msg_3", "msg_5"])
+        XCTAssertEqual(split.rows.map(\.id), ["msg_1", "msg_4"])
+        XCTAssertEqual(split.totalRowCount, 2)
+        XCTAssertEqual(whole.rows.count, 6)
+        XCTAssertEqual(source.listReadSplits, [.important, newsletters, nil])
+        XCTAssertEqual(source.unreadCountReadCount, 1, "the Inbox's unread total doesn't depend on the split")
+    }
+
+    func testInboxPageBeyondFirstPageStaysInSplit() async throws {
+        let messages = makeMessages(count: 600)
+        let updates = InboxSplitID("updates")
+        var splitOf: [MessageID: InboxSplitID] = [:]
+        for message in messages.enumerated() where message.offset.isMultiple(of: 2) { splitOf[message.element.id] = updates }
+        let source = RecordingInboxProjectionSource(messages: messages, splitOf: splitOf)
+        let repository = InboxProjectionRepository(source: source)
+
+        let first = try await repository.mailboxPage(limit: 200, query: "", split: updates, forceReload: false)
+        let second = try await repository.mailboxPage(limit: 400, query: "", split: updates, forceReload: false)
+
+        XCTAssertEqual(first.rows.count, 200)
+        XCTAssertTrue(first.hasMoreRows)
+        XCTAssertEqual(second.rows.count, 300)
+        XCTAssertFalse(second.hasMoreRows)
+        XCTAssertTrue(second.rows.allSatisfy { splitOf[MessageID($0.id)] == updates })
+        XCTAssertEqual(source.listReadSplits, [updates, updates])
     }
 
     func testSelectedThreadReadsOnlyConversationMessageIDs() async throws {
@@ -322,9 +768,8 @@ final class InboxProjectionRepositoryTests: XCTestCase {
     }
 
     func testMailboxDirectoryListsTheSelectedAccountsFoldersWithUnreadCounts() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mailbox-directory-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("mailbox-directory")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let accounts = ["first", "second"].map { id in
@@ -362,9 +807,9 @@ final class InboxProjectionRepositoryTests: XCTestCase {
             )
         }
 
-        let all = try await InboxProjectionRepository(source: SQLiteInboxProjectionSource(store: store))
+        let all = try await InboxProjectionRepository(source: CoreInboxProjectionSource(store: store))
             .mailboxDirectory()
-        let selected = try await InboxProjectionRepository(source: SQLiteInboxProjectionSource(
+        let selected = try await InboxProjectionRepository(source: CoreInboxProjectionSource(
             store: store, accountID: accounts[1].id
         )).mailboxDirectory()
 
@@ -376,17 +821,27 @@ final class InboxProjectionRepositoryTests: XCTestCase {
         XCTAssertEqual(selected.first?.folders.map(\.role), [.inbox, .trash, .other])
         XCTAssertEqual(selected.first?.folders.map(\.unread), [2, 0, 1])
         XCTAssertEqual(
-            try SQLiteInboxProjectionSource(store: store, accountID: accounts[1].id)
+            try CoreInboxProjectionSource(store: store, accountID: accounts[1].id)
                 .folderUnreadCounts(accountID: accounts[0].id),
             [:],
             "an account-scoped source never reads another account's counts"
         )
+        // The paths-only read (ST-3) lists the folders the counts do, for each account the source covers.
+        for account in accounts {
+            XCTAssertEqual(
+                try CoreInboxProjectionSource(store: store).folderPaths(accountID: account.id),
+                Set(try CoreInboxProjectionSource(store: store).folderUnreadCounts(accountID: account.id).keys)
+            )
+        }
+        XCTAssertEqual(
+            try CoreInboxProjectionSource(store: store, accountID: accounts[1].id).folderPaths(accountID: accounts[0].id), [],
+            "an account-scoped source never reads another account's folders"
+        )
     }
 
     func testRecentCorrespondentsMergeTheSourcesAccountsAndSkipEveryOwnAddress() async throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("recent-correspondents-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("recent-correspondents")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let accounts = ["first", "second"].map { id in
@@ -416,16 +871,16 @@ final class InboxProjectionRepositoryTests: XCTestCase {
         }
         let own: Set<String> = ["first@example.com", "second@example.com"]
 
-        let all = try await InboxProjectionRepository(source: SQLiteInboxProjectionSource(store: store))
+        let all = try await InboxProjectionRepository(source: CoreInboxProjectionSource(store: store))
             .recentCorrespondents(ownAddresses: own)
-        let selected = try await InboxProjectionRepository(source: SQLiteInboxProjectionSource(
+        let selected = try await InboxProjectionRepository(source: CoreInboxProjectionSource(
             store: store, accountID: accounts[1].id
         )).recentCorrespondents(ownAddresses: own)
 
         XCTAssertEqual(all.map(\.address), ["bea@example.com", "cal@example.com", "ada@example.com"])
         XCTAssertEqual(selected.map(\.address), ["cal@example.com"])
         XCTAssertEqual(
-            try SQLiteInboxProjectionSource(store: store, accountID: accounts[1].id)
+            try CoreInboxProjectionSource(store: store, accountID: accounts[1].id)
                 .recentCorrespondents(accountID: accounts[0].id, ownAddresses: own),
             [],
             "an account-scoped source never reads another account's correspondents"
@@ -457,8 +912,8 @@ final class InboxProjectionRepositoryTests: XCTestCase {
     }
 
     func testFolderRowsListOneAccountsFolderNewestFirst() async throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("folder-rows-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("folder-rows")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let account = Account(id: AccountID("a"), displayName: "A", email: EmailAddress("a@example.com"),
@@ -477,24 +932,86 @@ final class InboxProjectionRepositoryTests: XCTestCase {
                 accountID: account.id, mailboxPath: path, uidValidity: 1, uid: index + 1, notificationEligible: false
             )
         }
-        let repository = InboxProjectionRepository(source: SQLiteInboxProjectionSource(store: store, accountID: account.id))
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store, accountID: account.id))
 
         let sent = try await repository.folderRows(accountID: account.id, path: "Sent")
         let foreign = try await repository.folderRows(accountID: AccountID("other"), path: "Sent")
 
         XCTAssertEqual(sent.map(\.id), ["s-new", "s-old"])
         XCTAssertEqual(foreign, [])
+        // #97: a by-message row is the row of its message alone, as the list built it from `MailboxPage` before.
+        XCTAssertEqual(
+            sent, try store.folderListMessages(accountID: account.id, mailboxPath: "Sent", limit: 10).map(MessageRowModel.init(message:))
+        )
+        XCTAssertEqual(sent.map(\.threadMessageCount), [1, 1])
+    }
+
+    /// #120: an account's Inbox and its split tabs list conversations, as the All-accounts Inbox does (one row of a
+    /// 7-message conversation with its count); Sent and other folders stay one row per message (#97). The iPhone's
+    /// and the Mac's account-scoped Inbox read `folderRows(path: INBOX)`, or with split tabs `inboxSplitRows`.
+    func testAccountInboxAndItsSplitTabsGroupConversationsWhileSentAndFoldersStayPerMessage() async throws {
+        let url = SQLiteTestFiles.databaseURL("account-inbox-grouping")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let account = Account(id: AccountID("a"), displayName: "A", email: EmailAddress("a@example.com"),
+                              imapHost: "imap.example.com", smtpHost: "smtp.example.com")
+        try store.cacheAccounts([account])
+        try store.cacheMailboxes([
+            Mailbox(id: MailboxID("a-inbox"), accountID: account.id, name: "Inbox", path: "INBOX", specialUse: nil),
+            Mailbox(id: MailboxID("a-sent"), accountID: account.id, name: "Sent", path: "Sent", specialUse: "\\Sent"),
+            Mailbox(id: MailboxID("a-work"), accountID: account.id, name: "Work", path: "Work", specialUse: nil),
+        ])
+        var placed: [(id: String, thread: String, path: String)] = (1...7).map { ("long-\($0)", "long", "INBOX") }
+        placed += [("solo", "solo", "INBOX"), ("sent-1", "long", "Sent"), ("sent-2", "long", "Sent"),
+                   ("work-1", "work", "Work"), ("work-2", "work", "Work")]
+        for (index, message) in placed.enumerated() {
+            _ = try store.commitIncomingMessage(
+                MessageSummary(id: MessageID(message.id), threadID: ThreadID(message.thread), from: account.email,
+                               subject: message.thread, preview: "", smartCategory: .personal, labels: [], isSeen: true,
+                               mailboxPath: message.path, isDeleted: false, body: "",
+                               sentAt: Date(timeIntervalSince1970: Double(index + 1))),
+                metadata: IncomingMessageSearchMetadata(to: [], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                accountID: account.id, mailboxPath: message.path, uidValidity: 1, uid: index + 1, notificationEligible: false
+            )
+        }
+        let repository = InboxProjectionRepository(source: CoreInboxProjectionSource(store: store, accountID: account.id))
+
+        let inbox = try await repository.folderRows(accountID: account.id, path: "INBOX")
+        XCTAssertEqual(inbox.map(\.id), ["solo", "long-7"])
+        XCTAssertEqual(inbox.map(\.threadMessageCount), [1, 7])
+        let lowercased = try await repository.folderRows(accountID: account.id, path: "Inbox")
+        XCTAssertEqual(lowercased.map(\.id), ["solo", "long-7"])
+        // Paged by one, the conversation is still one row.
+        let first = try await repository.folderRows(accountID: account.id, path: "INBOX", after: nil, limit: 1)
+        let second = try await repository.folderRows(accountID: account.id, path: "INBOX", after: first.next, limit: 1)
+        XCTAssertEqual((first.rows + second.rows).map(\.id), ["solo", "long-7"])
+
+        let sent = try await repository.folderRows(accountID: account.id, path: "Sent")
+        let work = try await repository.folderRows(accountID: account.id, path: "Work")
+        XCTAssertEqual(sent.map(\.id), ["sent-2", "sent-1"])
+        XCTAssertEqual(work.map(\.id), ["work-2", "work-1"])
+        let split = try await repository.inboxSplitRows(accountID: account.id, split: .important)
+        // With no splits set, Important is the whole Inbox, and lists its conversations too (the iPhone's account
+        // Inbox with split chips, the Mac's list under an account scope).
+        XCTAssertEqual(split.map(\.id), ["solo", "long-7"])
+        XCTAssertEqual(split.map(\.threadMessageCount), [1, 7])
     }
 
     func testDeviceSourceListsEveryDirectAndMirroredSyncNodeAccount() throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self, withNodeAccount: true)
-        let source = SQLiteInboxProjectionSource(store: try fixture.store(), scope: .deviceDirect)
-        let rows = try source.mailboxListMessages(limit: 10, query: "")
-        XCTAssertEqual(rows.map(\.id), ["msg_node_1", "msg_first_2", "msg_second_1", "msg_first_1"].map { MessageID($0) })
+        let source = CoreInboxProjectionSource(store: try fixture.store(), scope: .deviceDirect)
+        let rows = try source.mailboxRows(query: "", split: nil, unreadOnly: false, after: nil, limit: 10).rows
+        XCTAssertEqual(rows.map(\.id), ["msg_node_1", "msg_first_2", "msg_second_1", "msg_first_1"])
         XCTAssertEqual(Set(try source.accounts().map(\.id)), [fixture.first.id, fixture.second.id, fixture.node!.id])
         XCTAssertEqual(try source.mailboxUnreadConversationCounts(query: "").total, 4)
-        XCTAssertEqual(try source.mailboxListMessageCount(query: ""), 4)
-        XCTAssertEqual(try source.folderListMessages(accountID: fixture.node!.id, path: "INBOX", limit: 10).map(\.id), [MessageID("msg_node_1")])
+        XCTAssertEqual(try source.mailboxListMessageCount(query: "", split: nil), 4)
+        XCTAssertEqual(try source.folderRows(accountID: fixture.node!.id, path: "INBOX", unreadOnly: false, after: nil, limit: 10).rows.map(\.id), ["msg_node_1"])
+        // The All tab reads the plain Inbox, whole and per account.
+        XCTAssertEqual(try source.mailboxRows(query: "", split: .all, unreadOnly: false, after: nil, limit: 10).rows.map(\.id), rows.map(\.id))
+        XCTAssertEqual(try source.mailboxListMessageCount(query: "", split: .all), 4)
+        XCTAssertEqual(try source.inboxSplitRows(accountID: fixture.node!.id, split: .all, unreadOnly: false, after: nil, limit: 10).rows.map(\.id),
+                       ["msg_node_1"])
         XCTAssertEqual(try source.accountID(containing: MessageID("msg_node_1")), fixture.node!.id)
     }
 
@@ -505,7 +1022,7 @@ final class InboxProjectionRepositoryTests: XCTestCase {
         let store = try fixture.store()
         let node = try store.mailSource(accountID: fixture.node!.id)
         _ = try store.replaceMailSource(node.withMode(.fallback), expectedGeneration: node.generation)
-        let source = SQLiteInboxProjectionSource(store: store, scope: .deviceDirect)
+        let source = CoreInboxProjectionSource(store: store, scope: .deviceDirect)
         XCTAssertEqual(Set(try source.accounts().map(\.id)), [fixture.first.id, fixture.second.id, fixture.node!.id])
         XCTAssertEqual(try source.accountID(containing: MessageID("msg_node_1")), fixture.node!.id)
         let authority = try source.readAuthority().deviceDirect
@@ -515,7 +1032,7 @@ final class InboxProjectionRepositoryTests: XCTestCase {
 
     func testDeviceDirectAuthorityChangesWhenAnAccountIsResourced() throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self)
-        let source = SQLiteInboxProjectionSource(store: try fixture.store(), scope: .deviceDirect)
+        let source = CoreInboxProjectionSource(store: try fixture.store(), scope: .deviceDirect)
         let before = try source.readAuthority()
         XCTAssertEqual(before.deviceDirect?.generations, [fixture.first.id: 1, fixture.second.id: 1])
         try fixture.switchToNode(fixture.second)
@@ -539,7 +1056,7 @@ final class InboxProjectionRepositoryTests: XCTestCase {
             Mailbox(id: MailboxID("mb_aaa_node_\($0)"), accountID: unserved.id,
                     name: "Node \($0)", path: "Node\($0)", specialUse: nil)
         })
-        let source = SQLiteInboxProjectionSource(store: store, scope: .deviceDirect)
+        let source = CoreInboxProjectionSource(store: store, scope: .deviceDirect)
         let mailboxes = try source.mailboxes(limit: 3)
         XCTAssertEqual(mailboxes.count, 3)
         XCTAssertTrue(mailboxes.allSatisfy { [fixture.first.id, fixture.second.id].contains($0.accountID) })
@@ -547,8 +1064,8 @@ final class InboxProjectionRepositoryTests: XCTestCase {
 
     func testRowModelCarriesItsAccount() throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self)
-        let source = SQLiteInboxProjectionSource(store: try fixture.store(), scope: .deviceDirect)
-        let row = MessageRowModel(message: try source.mailboxListMessages(limit: 10, query: "").first!)
+        let source = CoreInboxProjectionSource(store: try fixture.store(), scope: .deviceDirect)
+        let row = try XCTUnwrap(try source.mailboxRows(query: "", split: nil, unreadOnly: false, after: nil, limit: 10).rows.first)
         XCTAssertEqual(row.accountID, fixture.first.id)
     }
 }
@@ -562,8 +1079,15 @@ private final class RecordingInboxProjectionSource: InboxProjectionSource, @unch
     private var mailboxValues: [Mailbox]
     private var recordedMailboxReadLimits: [Int] = []
     private var recordedUnreadCountReads = 0
+    private var recordedCountReads = 0
+    private var recordedSentReads: [RowRead] = []
+    private var recordedSplits: [InboxSplitID?] = []
+    /// Each message's split tab; unlisted messages are Important's.
+    private let splitOf: [MessageID: InboxSplitID]
 
-    init(messages: [MailboxListMessage], sentMessages: [MailboxListMessage] = [], mailboxes: [Mailbox] = [], details: [MessageSummary] = []) {
+    init(messages: [MailboxListMessage], sentMessages: [MailboxListMessage] = [], mailboxes: [Mailbox] = [], details: [MessageSummary] = [],
+         splitOf: [MessageID: InboxSplitID] = [:]) {
+        self.splitOf = splitOf
         self.messages = messages
         self.sentMessages = sentMessages
         mailboxValues = mailboxes
@@ -586,6 +1110,11 @@ private final class RecordingInboxProjectionSource: InboxProjectionSource, @unch
         lock.withLock { recordedUnreadCountReads }
     }
 
+    /// The split each Inbox list read asked for.
+    var listReadSplits: [InboxSplitID?] {
+        lock.withLock { recordedSplits }
+    }
+
     func replaceMailboxes(_ mailboxes: [Mailbox]) {
         lock.withLock { mailboxValues = mailboxes }
     }
@@ -601,46 +1130,100 @@ private final class RecordingInboxProjectionSource: InboxProjectionSource, @unch
         [:]
     }
 
+    func folderPaths(accountID: AccountID) throws -> Set<String> {
+        []
+    }
+
     func recentCorrespondents(accountID: AccountID, ownAddresses: Set<String>) throws -> [Correspondent] {
         []
     }
 
-    func mailboxListMessages(limit: Int, query: String) throws -> [MailboxListMessage] {
+    func starredCount(accountID: AccountID?, excludedPaths: [AccountID: [String]]) throws -> Int { 0 }
+
+    /// The Inbox's rows as the core pages them (`MailboxRows`): `threadedRows` of the matching messages, `limit`
+    /// rows after an offset cursor. With `staleCursors` set, any cursor answers `stale_cursor`.
+    func mailboxRows(
+        query: String, split: InboxSplitID?, unreadOnly: Bool, after cursor: String?, limit: Int
+    ) throws -> MailRowsPage {
+        let stale = lock.withLock {
+            recordedSplits.append(split)
+            recordedRowReads.append(RowRead(after: cursor, limit: limit, unreadOnly: unreadOnly))
+            return staleCursorsValue
+        }
+        if stale, cursor != nil { throw CoreReadClient.ReadError.failed(code: "stale_cursor", message: "stale") }
+        let rows = MessageRowModel.threadedRows(
+            pinningReturnedReminders: split == .important, from: matching(query: query, split: split, limit: Int.max)
+        )
+        return MailRowsPage.offset(after: cursor, limit: limit) { Array(rows.prefix($0)) }
+    }
+
+    struct RowRead: Equatable {
+        let after: String?
+        let limit: Int
+        /// The read was for Unread only (`mailboxQuery.unreadOnly`).
+        var unreadOnly = false
+    }
+
+    private var recordedRowReads: [RowRead] = []
+    private var staleCursorsValue = false
+
+    /// Each `mailboxRows` read: its cursor and page size.
+    var rowReads: [RowRead] {
+        lock.withLock { recordedRowReads }
+    }
+
+    /// Makes every cursor stale, as a write between pages does.
+    func makeCursorsStale() {
+        lock.withLock { staleCursorsValue = true }
+    }
+
+    private func matching(query: String, split: InboxSplitID?, limit: Int) -> [MailboxListMessage] {
         let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = normalizedQuery.isEmpty ? messages : messages.filter { message in
-            [message.from.rawValue, message.subject, message.preview].contains { value in
+        let matches = messages.filter { message in
+            if let split, (splitOf[message.id] ?? .important) != split { return false }
+            return normalizedQuery.isEmpty || [message.from.rawValue, message.subject, message.preview].contains { value in
                 value.localizedCaseInsensitiveContains(normalizedQuery)
             }
         }
         return Array(matches.prefix(limit))
     }
 
-    func mailboxListMessageCount(query: String) throws -> Int {
-        try mailboxListMessages(limit: Int.max, query: query).count
+    func mailboxListMessageCount(query: String, split: InboxSplitID?) throws -> Int {
+        lock.withLock { recordedCountReads += 1 }
+        return matching(query: query, split: split, limit: Int.max).count
     }
 
-    func sentMailboxListMessages(limit: Int, query: String) throws -> [MailboxListMessage] {
-        Array(sentMessages.filter { message in
+    /// Sent as the core pages it by message (`MailboxRows{list: sent, grouping: message}`): one row per message,
+    /// `limit` rows after an offset cursor. With `staleCursors` set, any cursor answers `stale_cursor`.
+    func sentRows(query: String, unreadOnly: Bool, after cursor: String?, limit: Int) throws -> MailRowsPage {
+        let stale = lock.withLock {
+            recordedSentReads.append(RowRead(after: cursor, limit: limit, unreadOnly: unreadOnly))
+            return staleCursorsValue
+        }
+        if stale, cursor != nil { throw CoreReadClient.ReadError.failed(code: "stale_cursor", message: "stale") }
+        let rows = sentMessages.filter { message in
             query.isEmpty || message.subject.localizedCaseInsensitiveContains(query)
-        }.prefix(limit))
+        }.map(MessageRowModel.init(message:))
+        return MailRowsPage.offset(after: cursor, limit: limit) { Array(rows.prefix($0)) }
     }
 
-    func sentMailboxListMessageCount(query: String) throws -> Int {
-        try sentMailboxListMessages(limit: Int.max, query: query).count
+    /// How many whole-folder counts were read (the Inbox's total).
+    var countReadCount: Int {
+        lock.withLock { recordedCountReads }
+    }
+
+    /// Each Sent page read: its cursor and page size.
+    var sentReads: [RowRead] {
+        lock.withLock { recordedSentReads }
     }
 
     func mailboxUnreadConversationCounts(query: String) throws -> MailboxUnreadConversationCounts {
         lock.withLock { recordedUnreadCountReads += 1 }
         let rows = MessageRowModel.threadedRows(
-            from: try mailboxListMessages(limit: Int.max, query: query)
+            from: matching(query: query, split: nil, limit: Int.max)
         )
         let counts = SidebarUnreadCounts(rows: rows)
-        return MailboxUnreadConversationCounts(
-            total: counts.total,
-            personal: counts.personal,
-            notifications: counts.notifications,
-            newsletters: counts.newsletters
-        )
+        return MailboxUnreadConversationCounts(total: counts.total)
     }
 
     func completeConversation(containing messageID: MessageID) throws -> [MessageSummary] {
@@ -678,11 +1261,11 @@ private final class RecordingInboxProjectionSource: InboxProjectionSource, @unch
 extension InboxProjectionRepositoryTests {
     func testLegacyLookupPreservesNormalizationOwnershipAndSentSelection() throws {
         let (url, store) = try task9LegacyFixture(unrelatedCount: 0, richSemantics: true)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let source = SQLiteInboxProjectionSource(store: store, accountID: AccountID("a"))
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let source = CoreInboxProjectionSource(store: store, accountID: AccountID("a"))
         let messages = try source.completeConversation(containing: MessageID("selected"))
         XCTAssertEqual(Set(messages.map { $0.id.rawValue }), ["selected", "own-native", "own-nil", "own-legacy"])
-        XCTAssertTrue(try SQLiteInboxProjectionSource(store: store, accountID: AccountID("b")).completeConversation(containing: MessageID("selected")).isEmpty)
+        XCTAssertTrue(try CoreInboxProjectionSource(store: store, accountID: AccountID("b")).completeConversation(containing: MessageID("selected")).isEmpty)
         XCTAssertEqual(try source.completeConversation(containing: MessageID("upper-thread")).map { $0.id.rawValue }, ["upper-thread"])
         XCTAssertEqual(Set(try source.completeConversation(containing: MessageID("street-selected")).map { $0.id.rawValue }), ["street-selected", "street-exact"])
         XCTAssertEqual(MailThreading.normalizedSubject(" \tRe [12]: Fw:\n CAFÉ \n"), "café")
@@ -690,30 +1273,25 @@ extension InboxProjectionRepositoryTests {
         XCTAssertNotEqual(MailThreading.normalizedSubject("STRASSE"), MailThreading.normalizedSubject("Straße"))
     }
 
+    /// The reader opens a legacy conversation in one core request (`ThreadDetail`, whose subject lookup the Go
+    /// store plans over the account's messages): no list of the Inbox's 100,000 other messages is read.
     func testLegacyLookupDoesNotMaterializeUnrelatedInboxMetadataOrBodies() throws {
         let (url, store) = try task9LegacyFixture(unrelatedCount: 100_000, richSemantics: false)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let trace = LegacyLookupWorkTrace()
         try trace.install(store)
         defer { try? trace.uninstall(store) }
-        let source = SQLiteInboxProjectionSource(store: store, accountID: AccountID("a"))
+        let source = CoreInboxProjectionSource(store: store, accountID: AccountID("a"))
         let result = try source.completeConversation(containing: MessageID("legacy-new"))
         XCTAssertEqual(Set(result.map { $0.id.rawValue }), ["legacy-new", "legacy-old"])
-        XCTAssertEqual(trace.bodyIDs, ["legacy-new", "legacy-old"])
-        XCTAssertLessThanOrEqual(trace.listRows, 2)
+        XCTAssertEqual(trace.coreRequests, ["ThreadDetail": 1])
+        XCTAssertEqual(trace.listRows, 0)
         print("TASK9_LEGACY_WORK " + String(data: try JSONSerialization.data(withJSONObject: trace.metrics, options: [.sortedKeys]), encoding: .utf8)!)
-        let sql = try XCTUnwrap(trace.lookupSQL, "the reader must select matching identities, not the full list")
-        let plan = try store.databasePool.read { db in
-            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: ["a", "target topic"])
-                .map { $0["detail"] as String }
-        }
-        XCTAssertTrue(plan.contains { $0.contains("messages_account_sent_at") && $0.contains("account_id=?") })
-        print("TASK9_LEGACY_QUERY_PLAN " + String(data: try JSONSerialization.data(withJSONObject: plan), encoding: .utf8)!)
     }
 
     func testLegacyLookupPreservesMembershipFreeOwnershipAndFallbackBoundary() throws {
         let (url, store) = try task9LegacyFixture(unrelatedCount: 0, richSemantics: true)
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         try store.databasePool.write { db in
             try db.execute(sql: "DELETE FROM mailbox_messages")
             try db.execute(sql: """
@@ -721,7 +1299,7 @@ extension InboxProjectionRepositoryTests {
                 SELECT DISTINCT thread_id, account_id, '', '[]' FROM messages WHERE thread_id IS NOT NULL
                 """)
         }
-        let source = SQLiteInboxProjectionSource(store: store, accountID: AccountID("a"))
+        let source = CoreInboxProjectionSource(store: store, accountID: AccountID("a"))
         let trace = LegacyLookupWorkTrace()
         try trace.install(store)
         defer { try? trace.uninstall(store) }
@@ -729,7 +1307,7 @@ extension InboxProjectionRepositoryTests {
         // The legacy owner helper uses membership, then thread ownership. A
         // canonical account column alone never grants ownership to own-nil.
         XCTAssertEqual(Set(messages.map { $0.id.rawValue }), ["selected", "own-native", "own-legacy"])
-        XCTAssertTrue(try SQLiteInboxProjectionSource(store: store, accountID: AccountID("b")).completeConversation(containing: MessageID("selected")).isEmpty)
+        XCTAssertTrue(try CoreInboxProjectionSource(store: store, accountID: AccountID("b")).completeConversation(containing: MessageID("selected")).isEmpty)
         print("TASK9_MEMBERSHIP_FREE_WORK " + String(data: try JSONSerialization.data(withJSONObject: trace.metrics, options: [.sortedKeys]), encoding: .utf8)!)
         try store.databasePool.write { db in
             try db.execute(sql: "INSERT INTO mailbox_messages(account_id,mailbox_path,uid_validity,uid,message_id) VALUES ('b','INBOX',1,1,'foreign')")
@@ -740,13 +1318,13 @@ extension InboxProjectionRepositoryTests {
 }
 
 private func task9LegacyFixture(unrelatedCount: Int, richSemantics: Bool) throws -> (URL, SQLiteMailStore) {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-lookup-\(UUID().uuidString).sqlite")
+    let url = SQLiteTestFiles.databaseURL("legacy-lookup")
     let store = try SQLiteMailStore(path: url.path)
     try store.migrate()
     try store.cacheAccounts(["a", "b"].map { Account(id: AccountID($0), displayName: $0, email: EmailAddress("\($0)@example.test"), imapHost: "imap.example.test", smtpHost: "smtp.example.test") })
     try store.databasePool.write { db in
         if unrelatedCount > 0 {
-            try db.execute(sql: """
+            try db.executeAppMail(sql: """
                 WITH RECURSIVE fixture(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM fixture WHERE n < \(unrelatedCount))
                 INSERT INTO messages(id, account_id, from_email, subject, preview, body_text, smart_category, mailbox_path, is_seen, sent_at)
                 SELECT printf('unrelated-%06d',n), 'a', 'sender@example.test', 'Unrelated ' || n, 'Preview', 'Unrelated body', 'personal', 'INBOX', 1, n FROM fixture
@@ -770,7 +1348,7 @@ private func task9LegacyFixture(unrelatedCount: Int, richSemantics: Bool) throws
         ] : [("legacy-new", "a", "thr_uid_new", "Re: Target topic", "INBOX", "0"),
              ("legacy-old", "a", "thr_uid_old", "Target topic", "INBOX", "0")]
         for (id, owner, thread, subject, mailbox, deleted) in entries {
-            try db.execute(sql: """
+            try db.executeAppMail(sql: """
                 INSERT INTO messages(id, account_id, thread_id, from_email, subject, preview, body_text, smart_category, mailbox_path, is_deleted)
                 VALUES (?, ?, ?, 'sender@example.test', ?, 'Preview', 'Matching body', 'personal', ?, ?)
                 """, arguments: [id, owner, thread, subject, mailbox, deleted])
@@ -790,13 +1368,15 @@ private final class LegacyLookupWorkTrace: @unchecked Sendable {
     private let lock = NSLock()
     private var queries: [String: Int] = [:]
     private var rows: [String: Int] = [:]
-    private var bodies: Set<String> = []
-    private var recordedLookupSQL: String?
-    var lookupSQL: String? { lock.withLock { recordedLookupSQL } }
-    var bodyIDs: Set<String> { lock.withLock { bodies } }
+    private var requests: [String: Int] = [:]
+    var coreRequests: [String: Int] { lock.withLock { requests } }
     var listRows: Int { lock.withLock { rows["list_metadata", default: 0] } }
     var metrics: [String: [String: Int]] { lock.withLock { ["queries": queries, "rows": rows] } }
     func install(_ store: SQLiteMailStore) throws {
+        // The conversation comes from the store's core since P5-r2: its requests, by kind.
+        RecordingCoreReader.install(on: store) { [self] kind, _ in
+            lock.withLock { requests[kind, default: 0] += 1 }
+        }
         _ = try store.databasePool.read { db in
             sqlite3_trace_v2(db.sqliteConnection, UInt32(SQLITE_TRACE_STMT | SQLITE_TRACE_ROW), { event, context, statement, _ in
                 guard let context, let statement, let text = sqlite3_sql(OpaquePointer(statement)) else { return 0 }
@@ -811,13 +1391,9 @@ private final class LegacyLookupWorkTrace: @unchecked Sendable {
     private func record(_ sql: String, statement: OpaquePointer, isRow: Bool) {
         let query = sql.lowercased()
         guard query.contains("select") else { return }
-        let category = query.contains("body_text") ? "body" : query.contains("m.preview") ? "list_metadata" : query.contains("plainpost_subject_matches") ? "matched_ids" : "other"
+        let category = query.contains("body_text") ? "body" : query.contains("m.preview") ? "list_metadata" : "other"
         lock.withLock {
-            if category == "matched_ids" { recordedLookupSQL = sql }
-            if isRow {
-                rows[category, default: 0] += 1
-                if category == "body", let id = sqlite3_column_text(statement, 0) { bodies.insert(String(cString: id)) }
-            } else { queries[category, default: 0] += 1 }
+            if isRow { rows[category, default: 0] += 1 } else { queries[category, default: 0] += 1 }
         }
     }
 }

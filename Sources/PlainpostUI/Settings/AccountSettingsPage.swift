@@ -1,9 +1,10 @@
 import PlainpostCore
 import PlainpostDB
+import PlainpostOperations
 import SwiftUI
 
-/// One direct mail account's settings: name and sign-in, what syncs, server settings for plain
-/// IMAP accounts, and removal.
+/// One direct mail account's settings: name and sign-in, what syncs, server settings (under
+/// Advanced) for password accounts, and removal.
 struct AccountSettingsPage: View {
     let accountID: AccountID
     @ObservedObject var viewModel: AccountSetupViewModel
@@ -15,68 +16,76 @@ struct AccountSettingsPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsDeletion = false
     @State private var showsPasswordSheet = false
+    /// "Use an App Password" for a Gmail account signed in with Google.
+    @State private var showsAppPasswordSheet = false
     /// The name being edited, kept on the page so it is saved to this page's account even after
     /// another page has taken the shared selection.
     @State private var name = ""
     @State private var isNameLoaded = false
+    /// When this device last mirrored the Sync Node, for a Sync Node account's Status.
+    @State private var nodeLastSyncedAt: Date?
+    /// The Status row's 30-second timeline starts once, when the page opens. A schedule built
+    /// from `.now` on each body pass restarts on every re-render, and with it the `task(id:)`
+    /// keyed on its date: a re-read that re-renders the page re-reads again, without end.
+    @State private var statusTimelineStart = Date()
     @FocusState private var isNameFocused: Bool
 
     var body: some View {
-        Form {
-            Section { header }
-            if viewModel.selectedAccountNeedsReauthorization {
-                Section {
-                    OAuthReauthorizationBanner(viewModel: viewModel, enterPassword: { showsPasswordSheet = true })
-                }
+        PlainpostForm(layout: .page) {
+            AccountPageHeaderSection(heading: heading)
+            // A Sync Node account's sign-in is its Sync Node section's: no banner offers this device's.
+            if viewModel.selectedAccountNeedsReauthorization, syncNodeSignIn == nil {
+                AccountReauthorizationSection(viewModel: viewModel, perform: perform)
             }
             if let syncNodeSignIn {
                 syncNodeSection(syncNodeSignIn)
             }
-            Section("Account") {
-                TextField("Name", text: $name)
-                    .focused($isNameFocused)
-                    .onSubmit(saveName)
+            FormSection("Account") {
+                FormTextField("Name", text: $name, prompt: "Name", kind: .name, focus: $isNameFocused, onSubmit: saveName)
                 // A Sync Node account's sign-in is its Sync Node section's.
                 if syncNodeSignIn == nil { signInRow }
+                // The Change Password sheet closes on success; the confirmation lands here.
+                if viewModel.credentialSettingsMessageKind == .success,
+                   let message = viewModel.credentialSettingsMessage {
+                    FormStatus(.ok, message)
+                        .accessibilityIdentifier("credential-replacement-status")
+                }
                 if viewModel.accountSettingsSaveFailed, let message = viewModel.accountSettingsMessage {
-                    Text(message).font(.footnote).foregroundStyle(.orange)
+                    FormStatus(.attention, message)
                 }
             }
-            Section("Sync") {
-                LabeledContent("Status", value: AccountHistoryDownloadScope.status(
-                    lastSyncError: viewModel.lastSyncError,
-                    hostStatus: historyDownloadStatus,
-                    pageAccountID: accountID,
-                    hostAccountID: historyDownloadAccountID,
-                    syncStatusMessage: viewModel.syncStatusMessage
-                ))
-                Picker("Keep on this device", selection: keepOnDevice) {
-                    ForEach(KeepOnDeviceOption.allCases) { Text($0.title).tag($0) }
-                }
-                Toggle("Instant updates", isOn: Binding(
+            FormSection("Sync") {
+                statusRow
+                FormPicker(
+                    "Keep on this device",
+                    selection: keepOnDevice,
+                    options: KeepOnDeviceOption.pickerOptions(current: currentKeepOnDevice).map {
+                        FormPickerOption($0, $0.title)
+                    }
+                )
+                FormToggle("Instant updates", isOn: Binding(
                     get: { viewModel.realTimeMonitoringEnabled },
                     set: { applySync(realTime: $0) }
                 ))
-                NavigationLink {
-                    AccountFoldersPage(viewModel: viewModel)
-                } label: {
-                    LabeledContent("Folders", value: folderSummary)
+                FormLink("Folders", value: folderSummary) {
+                    AccountFoldersPage(viewModel: viewModel, isSyncNodeAccount: syncNodeSignIn != nil)
                 }
+                .accessibilityIdentifier("settings.account.folders")
                 // It attaches this page's account.
                 if syncNodeSignIn == nil, let useSyncNode = host.useSyncNodeForAccount {
-                    Button("Use Sync Node for This Account") { useSyncNode(accountID) }
-                        .accessibilityIdentifier("local-mail.attach-node")
+                    UseSyncNodeButton(move: host.syncNodeAccountMove) { useSyncNode(accountID) }
                 }
             }
+            // Server settings sit under Advanced, the only place the page names IMAP or SMTP.
             if syncNodeSignIn == nil, !viewModel.isSelectedAccountOAuth, !viewModel.isSelectedAccountICloud,
                !viewModel.isSelectedAccountGmail {
-                Section {
-                    NavigationLink("Server Settings") { AccountServerSettingsPage(viewModel: viewModel) }
+                FormSection("Advanced") {
+                    FormLink("Server Settings") { AccountServerSettingsPage(viewModel: viewModel) }
+                        .accessibilityIdentifier("settings.account.serverSettings")
                 }
             }
             AccountDeletionDangerSection(viewModel: viewModel, requestConfirmation: { confirmsDeletion = true })
         }
-        .formStyle(.grouped)
         .task(id: accountID) {
             viewModel.selectAccount(id: accountID)
             name = viewModel.accounts.first { $0.id == accountID }?.displayName ?? viewModel.displayName
@@ -85,6 +94,8 @@ struct AccountSettingsPage: View {
             viewModel.refreshAccountAuthentications()
             viewModel.refreshMailboxSyncStatuses()
             await viewModel.refreshSyncNodeSignIns()
+            // What the Node says of a Sync Node account (it may need a sign-in).
+            if syncNodeSignIn != nil { await host.syncNodeAccounts?.refresh() }
         }
         .onChange(of: isNameFocused) { _, focused in
             if !focused { saveName() }
@@ -94,9 +105,11 @@ struct AccountSettingsPage: View {
         .onChange(of: historyDownloadStatus) { _, _ in
             viewModel.refreshMailboxSyncStatuses()
         }
-        .onReceive(MailStoreChangeSignal.mainThreadChanges) { scope in
-            guard scope == .operations else { return }
-            Task { @MainActor in viewModel.refreshMailboxSyncStatuses() }
+        .onReceive(MailStoreChangeSignal.mainThreadOperationChanges) { _ in
+            Task { @MainActor in
+                viewModel.refreshMailboxSyncStatuses()
+                if syncNodeSignIn != nil { await refreshNodeLastSynced() }
+            }
         }
         .onChange(of: viewModel.accounts.map(\.id)) { _, ids in
             // A pushed page (iPhone) leaves once its account is removed; selection-driven hosts
@@ -109,132 +122,139 @@ struct AccountSettingsPage: View {
             Text(AccountDeletionConfirmation.message(email: viewModel.email))
         }
         .sheet(isPresented: $showsPasswordSheet) {
-            NavigationStack {
-                Form { CredentialReplacementSection(viewModel: viewModel) }
-                    .formStyle(.grouped)
-                    .navigationTitle("Change Password")
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") { showsPasswordSheet = false }
-                        }
-                    }
+            CredentialReplacementSheet(viewModel: viewModel) { showsPasswordSheet = false }
+        }
+        .sheet(isPresented: $showsAppPasswordSheet) {
+            GoogleAppPasswordSwitchSheet(viewModel: viewModel) { showsAppPasswordSheet = false }
+        }
+    }
+
+    /// A Sync Node account's Status is the Node's word and when this device last mirrored it;
+    /// this device's own sync only runs while the Node can't be reached.
+    @ViewBuilder private var statusRow: some View {
+        if syncNodeSignIn != nil {
+            // Re-reads the relative time while the page stays open.
+            TimelineView(.periodic(from: statusTimelineStart, by: 30)) { context in
+                FormValueRow("Status", value: SyncNodeAccountSyncStatus.text(
+                    lastSyncError: viewModel.lastSyncError,
+                    health: account.flatMap { host.syncNodeAccounts?.row(for: $0.email.rawValue)?.health },
+                    lastSyncedAt: nodeLastSyncedAt,
+                    now: context.date
+                ))
+                .task(id: context.date) { await refreshNodeLastSynced() }
+            }
+        } else {
+            // Re-reads the relative time, and the engine's latest sync, while the page stays open.
+            TimelineView(.periodic(from: statusTimelineStart, by: 30)) { context in
+                FormValueRow("Status", value: AccountHistoryDownloadScope.status(
+                    lastSyncError: viewModel.lastSyncError,
+                    hostStatus: historyDownloadStatus,
+                    pageAccountID: accountID,
+                    hostAccountID: historyDownloadAccountID,
+                    syncStatusMessage: viewModel.syncStatusMessage(now: context.date)
+                ))
+                .task(id: context.date) { viewModel.refreshMailboxSyncStatuses() }
             }
         }
+    }
+
+    private func refreshNodeLastSynced() async {
+        guard let read = host.syncNodeLastSyncedAt else { return }
+        let latest = await read(accountID)
+        if latest != nodeLastSyncedAt { nodeLastSyncedAt = latest }
     }
 
     private var account: Account? {
         viewModel.accounts.first { $0.id == accountID }
     }
 
-    /// Set for a Sync Node account: whether this iPhone can keep it syncing while its Node
+    /// Set for a Sync Node account: whether this device can keep it syncing while its Node
     /// is away.
     private var syncNodeSignIn: SyncNodeSignIn? { viewModel.syncNodeSignIns[accountID] }
 
     private func syncNodeSection(_ signIn: SyncNodeSignIn) -> some View {
-        Section {
-            switch signIn {
-            case .signedIn:
-                Label("Signed in on this iPhone", systemImage: "checkmark.circle")
-                    .accessibilityIdentifier("account.sync-node.signed-in")
-            case .googleAvailable:
-                Button("Sign in to Keep Syncing") {
-                    Task { await viewModel.reauthorizeGmail(accountID: accountID) }
-                }
-                .disabled(viewModel.reauthorizingAccountID != nil || !viewModel.isGoogleSignInAvailable)
-                .accessibilityIdentifier("account.sync-node.sign-in")
-                if let message = viewModel.gmailReauthorizationMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-            case .unavailable:
-                LabeledContent("Syncs through", value: "Your Sync Node")
-            }
-        } header: {
-            Text("Sync Node")
-        } footer: {
-            Text(Self.syncNodeFooter(signIn))
+        AccountSyncNodeSection(
+            email: account?.email.rawValue, signIn: signIn,
+            nodeAccounts: host.syncNodeAccounts ?? .unavailable, signInAgain: host.syncNodeSignInAgain
+        )
+    }
+
+    static func syncNodeFooter(_ signIn: SyncNodeSignIn, wording: NodeWording = .current) -> String {
+        let your = wording.yourName, yourAtStart = wording.yourNameCapitalized
+        return switch signIn {
+        case .signedIn:
+            "\(yourAtStart) syncs this account. This \(ThisDevice.name) keeps its own sign-in and uses it only while \(your) can't be reached."
+        case .unavailable:
+            "\(yourAtStart) syncs this account. When it can't be reached, your changes wait on this \(ThisDevice.name) and go once it's back."
         }
     }
 
-    static func syncNodeFooter(_ signIn: SyncNodeSignIn) -> String {
-        switch signIn {
-        case .signedIn:
-            "Your Sync Node syncs this account. When it can't be reached, this iPhone keeps the account syncing with your sign-in."
-        case .googleAvailable:
-            "Your Sync Node syncs this account. Sign in with Google on this iPhone to keep it syncing when your Sync Node can't be reached."
-        case .unavailable:
-            "Your Sync Node syncs this account. When it can't be reached, your changes wait on this iPhone and go once it's back."
-        }
+    private var heading: SettingsAccountHeading {
+        SettingsAccountHeading(
+            name: account?.displayName, email: account?.email.rawValue ?? viewModel.email, provider: providerName
+        )
     }
 
     private var providerName: String {
-        guard let account else { return "IMAP" }
+        guard let account else { return "" }
         return SettingsAccountRow.providerName(account, method: viewModel.accountAuthentications[accountID]?.method)
     }
 
+    /// The account's glyph: the sidebar's envelope, whatever the provider, so the page's header
+    /// matches the row that opened it.
     static func providerSymbol(_ providerName: String) -> String {
-        switch providerName {
-        case "Gmail": "g.circle.fill"
-        case "Microsoft": "m.square.fill"
-        case "iCloud": "icloud.fill"
-        default: "server.rack"
-        }
+        SettingsSymbols.account
     }
 
-    /// Provider icon, address and provider name: a plain row, not a page hero.
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: Self.providerSymbol(providerName))
-                .font(.title)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(account?.email.rawValue ?? viewModel.email)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(providerName)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
+    /// How the account signs in and what can be done about it: one row for every provider, on both apps.
     @ViewBuilder private var signInRow: some View {
-        if viewModel.isSelectedAccountGoogleOAuth || viewModel.isSelectedAccountMicrosoftOAuth {
-            // CredentialReplacementSection's OAuth branch renders the "Sign-in" row.
-            CredentialReplacementSection(viewModel: viewModel)
-        } else {
-            LabeledContent("Sign-in") {
-                HStack {
-                    Button("Change Password…") { showsPasswordSheet = true }
-                    if viewModel.isSelectedAccountGmail, viewModel.isGoogleSignInAvailable {
-                        Button("Switch to Google sign-in") {
-                            Task { await viewModel.reauthorizeGmail(accountID: accountID) }
-                        }
-                        .disabled(viewModel.reauthorizingAccountID != nil)
-                        .accessibilityIdentifier("credential-replacement-google-sign-in")
-                    }
-                }
-                // Two actions in one Form row: each button takes only its own taps.
-                .buttonStyle(.borderless)
+        if let signIn = viewModel.selectedAccountSignIn {
+            // Under the sign-in-again section (shown when no Sync Node signs this account in) the section says it.
+            let presentation = viewModel.selectedAccountNeedsReauthorization && syncNodeSignIn == nil
+                ? signIn.underReauthorization(viewModel.selectedAccountReauthorization) : signIn
+            AccountSignInRow(
+                presentation: presentation,
+                isDisabled: viewModel.isSavingAccountCredentials || viewModel.reauthorizingAccountID != nil,
+                perform: perform)
+            // Microsoft's answer to the last Sign In Again, once the banner above is gone.
+            if viewModel.isSelectedAccountMicrosoftOAuth, !viewModel.selectedAccountNeedsReauthorization,
+               let message = viewModel.microsoftReauthorizationMessage {
+                FormStatus(.note, message)
+                    .accessibilityIdentifier("settings.account.sign-in.microsoft-status")
             }
+        }
+    }
+
+    private func perform(_ action: AccountSignInPresentation.Action) {
+        switch action {
+        case .changePassword:
+            viewModel.resetCredentialReplacement()
+            showsPasswordSheet = true
+        case .useAppPassword:
+            viewModel.resetCredentialReplacement()
+            showsAppPasswordSheet = true
+        case .signInAgainWithMicrosoft:
+            Task { await viewModel.reauthorizeMicrosoft(accountID: accountID) }
         }
     }
 
     private func saveName() {
         guard isNameLoaded else { return }
-        viewModel.saveDisplayName(name, accountID: accountID)
+        let viewModel = viewModel, name = name, accountID = accountID
+        Task { await viewModel.saveDisplayName(name, accountID: accountID) }
+    }
+
+    private var currentKeepOnDevice: KeepOnDeviceOption {
+        KeepOnDeviceOption.current(
+            downloadCompleteHistory: viewModel.downloadCompleteHistory,
+            keepDays: viewModel.keepDays,
+            recentMessageLimit: viewModel.recentMessageLimit
+        )
     }
 
     private var keepOnDevice: Binding<KeepOnDeviceOption> {
         Binding(
-            get: {
-                KeepOnDeviceOption.current(
-                    downloadCompleteHistory: viewModel.downloadCompleteHistory,
-                    recentMessageLimit: viewModel.recentMessageLimit
-                )
-            },
+            get: { currentKeepOnDevice },
             set: { option in
                 applySync(option: option)
                 // Only start the download once the preference actually saved, for this page's
@@ -247,15 +267,17 @@ struct AccountSettingsPage: View {
     }
 
     private func applySync(option: KeepOnDeviceOption? = nil, realTime: Bool? = nil) {
-        let option = option ?? KeepOnDeviceOption.current(
-            downloadCompleteHistory: viewModel.downloadCompleteHistory,
-            recentMessageLimit: viewModel.recentMessageLimit
-        )
+        let option = option ?? currentKeepOnDevice
+        let resolvedKeepDays: Int? = switch option {
+        case .oneMonth, .threeMonths, .sixMonths, .oneYear: option.days
+        case .allMail: viewModel.keepDays
+        case .recentMessages: nil
+        }
         viewModel.updateSyncPreferences(
             downloadCompleteHistory: option == .allMail,
-            // Choosing All mail keeps the stored limit, so switching back restores it.
-            recentMessageLimit: option.limit ?? viewModel.recentMessageLimit,
-            realTimeMonitoringEnabled: realTime ?? viewModel.realTimeMonitoringEnabled
+            recentMessageLimit: viewModel.recentMessageLimit,
+            realTimeMonitoringEnabled: realTime ?? viewModel.realTimeMonitoringEnabled,
+            keepDays: resolvedKeepDays
         )
     }
 
@@ -267,30 +289,33 @@ struct AccountSettingsPage: View {
     }
 }
 
-/// The folders an account syncs, by friendly name, each with its download progress.
+/// The folders an account syncs, by friendly name, each with its download progress. Any
+/// folder can be turned on or off. For a Sync Node account they are this device's own
+/// backup sync's folders: the Node chooses what it syncs.
 struct AccountFoldersPage: View {
     @ObservedObject var viewModel: AccountSetupViewModel
+    var isSyncNodeAccount = false
+
+    static func syncNodeFooter(_ wording: NodeWording = .current) -> String {
+        "These are the folders this \(ThisDevice.name) syncs on its own, only while \(wording.yourName) can’t be reached. They don’t change what \(wording.yourName) syncs."
+    }
 
     var body: some View {
-        Form {
-            ForEach(viewModel.availableMailboxPaths, id: \.self) { path in
-                Toggle(isOn: Binding(
-                    get: { viewModel.isMailboxSelected(path) },
-                    set: { viewModel.setMailboxSelected($0, path: path) }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(MailboxDisplayName.name(for: path))
-                        if let status = viewModel.mailboxSyncStatuses.first(where: { $0.mailboxPath == path }),
-                           let text = MailboxSyncStatusText.text(status) {
-                            Text(text).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+        SettingsSubpage("Folders") {
+            FormSection(footer: isSyncNodeAccount ? Self.syncNodeFooter() : nil) {
+                ForEach(viewModel.availableMailboxPaths, id: \.self) { path in
+                    FormToggle(
+                        MailboxDisplayName.name(for: path),
+                        subtitle: viewModel.mailboxSyncStatuses.first(where: { $0.mailboxPath == path })
+                            .flatMap(MailboxSyncStatusText.text),
+                        isOn: Binding(
+                            get: { viewModel.isMailboxSelected(path) },
+                            set: { viewModel.setMailboxSelected($0, path: path) }
+                        ),
+                        identifier: "settings.account.folder.\(path)")
                 }
-                .disabled(viewModel.isMailboxSyncDisabled(path: path))
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("Folders")
     }
 }
 
@@ -299,67 +324,191 @@ struct AccountServerSettingsPage: View {
     @ObservedObject var viewModel: AccountSetupViewModel
 
     var body: some View {
-        Form {
-            Section("Incoming mail (IMAP)") {
-                TextField("Server", text: $viewModel.imapHost)
-                TextField("Port", text: $viewModel.imapPort)
-                TextField("Username", text: $viewModel.username)
+        SettingsSubpage("Server Settings") {
+            FormSection("Incoming mail (IMAP)") {
+                FormTextField("Server", text: $viewModel.imapHost, kind: .host)
+                FormTextField("Port", text: $viewModel.imapPort, kind: .number)
+                FormTextField("Username", text: $viewModel.username, kind: .username)
             }
-            Section("Outgoing mail (SMTP)") {
-                TextField("Server", text: $viewModel.smtpHost)
-                TextField("Port", text: $viewModel.smtpPort)
+            FormSection("Outgoing mail (SMTP)") {
+                FormTextField("Server", text: $viewModel.smtpHost, kind: .host)
+                FormTextField("Port", text: $viewModel.smtpPort, kind: .number)
             }
-            Section {
-                Button("Save") { viewModel.saveAccountSettings() }
-                    .disabled(viewModel.isAccountSaveDisabled)
+            FormSection {
                 if let message = viewModel.accountSettingsMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                    FormStatus(viewModel.accountSettingsSaveFailed ? .error : .ok, message)
+                }
+                FormActionRow {
+                    FormButton("Save", role: .primary) { Task { await viewModel.saveAccountSettings() } }
+                        .disabled(viewModel.isAccountSaveDisabled)
                 }
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("Server Settings")
     }
 }
 
 /// Add Account: the setup flow on its own model, so the page being edited isn't disturbed.
-/// A finished add reloads the account list and, where Settings has a selection, opens the new
-/// account's page.
+/// A finished add reloads the account list. On the Mac the email-first setup then shows
+/// "<email> is ready" with Add Another Account and Done, and Done opens the new account's
+/// page; elsewhere the page opens right away.
 struct AddAccountSettingsPage: View {
     @ObservedObject var accountSetup: AccountSetupViewModel
-    /// In Sync Node mode, Gmail connects the Google mailbox to the Node ("Connect Google").
-    let nodeSettings: SyncNodeSettingsViewModel?
     var selection: Binding<PlainpostSettingsDestination?>?
     @StateObject private var newAccount: AccountSetupViewModel
 
     init(
         accountSetup: AccountSetupViewModel,
-        nodeSettings: SyncNodeSettingsViewModel? = nil,
         selection: Binding<PlainpostSettingsDestination?>?
     ) {
         self.accountSetup = accountSetup
-        self.nodeSettings = nodeSettings
         self.selection = selection
         _newAccount = StateObject(wrappedValue: accountSetup.makeAdditionalAccountViewModel())
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.m) {
             if let message = accountSetup.accountDeletionMessage {
-                AccountDeletionStatusNotice(message: message)
-                    .padding(.horizontal, 24)
+                StatusMessage(accountSetup.accountDeletionMessageKind, message)
+                    .accessibilityIdentifier("account-deletion-status")
+                    .modifier(AddAccountNoticeInset())
             }
-            AccountSetupWorkspace(viewModel: newAccount, connectNodeGoogle: connectNodeGoogle)
+            AccountSetupWorkspace(
+                viewModel: newAccount, onDone: openAdded, inSettings: true)
         }
         .onChange(of: newAccount.completedAddEvent) { _, event in
             guard let event else { return }
+            lastAddedAccountID = event.accountID
             accountSetup.reloadAccounts(selecting: event.accountID)
+            #if !os(macOS)
             selection?.wrappedValue = .account(event.accountID)
+            #endif
         }
     }
 
-    private var connectNodeGoogle: (() -> Void)? {
-        guard let nodeSettings, nodeSettings.canConnectProvider else { return nil }
-        return { nodeSettings.connectProvider() }
+    @State private var lastAddedAccountID: AccountID?
+
+    private var openAdded: (() -> Void)? {
+        guard let selection else { return nil }
+        return {
+            if let lastAddedAccountID { selection.wrappedValue = .account(lastAddedAccountID) }
+        }
+    }
+}
+
+/// The removal notice over Add Account, in the setup's column: on the Mac the settings
+/// column's, on the iPhone the setup's own margins.
+private struct AddAccountNoticeInset: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .frame(maxWidth: SettingsGroupMetrics.columnWidth, alignment: .leading)
+            .padding(.leading, SettingsGroupMetrics.columnLeading)
+            .padding(.trailing, SettingsGroupMetrics.columnTrailing)
+            .padding(.top, SettingsGroupMetrics.columnTop)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        content.padding(.horizontal, PlainpostTokens.Spacing.xxl)
+        #endif
+    }
+}
+
+/// Use Sync Node on an account's page, offered while a Sync Node is connected.
+private struct UseSyncNodeButton: View {
+    let move: SyncNodeAccountMoveModel?
+    let action: () -> Void
+
+    static func title(_ wording: NodeWording = .current) -> String { "Sync this account with \(wording.productName)" }
+
+    var body: some View {
+        if let move {
+            Observed(move: move, action: action)
+        } else {
+            button
+        }
+    }
+
+    private var button: some View {
+        FormActionRow {
+            FormButton(UseSyncNodeButton.title(), identifier: "local-mail.attach-node", action: action)
+        }
+    }
+
+    private struct Observed: View {
+        @ObservedObject var move: SyncNodeAccountMoveModel
+        let action: () -> Void
+
+        var body: some View {
+            if move.isAvailable {
+                FormActionRow {
+                    FormButton(UseSyncNodeButton.title(), identifier: "local-mail.attach-node", action: action)
+                }
+            }
+        }
+    }
+}
+
+/// A Sync Node account page's "Sync Node" section: the Node's word on the account (and its Sign In Again), then
+/// whether this device keeps its own sign-in for when the Node is away. No Google sign-in is offered here: Gmail
+/// mail doesn't sign in with Google (SPEC-H §8.1).
+private struct AccountSyncNodeSection: View {
+    let email: String?
+    let signIn: SyncNodeSignIn
+    @ObservedObject var nodeAccounts: SyncNodeAccountsModel
+    let signInAgain: SyncNodeSignInAgainModel?
+
+    var body: some View {
+        FormSection(NodeWording.current.productName, footer: AccountSettingsPage.syncNodeFooter(signIn)) {
+            // The Node's own word on the account first: it can't sign in, and Sign In Again.
+            if let email {
+                SyncNodeAccountHealthRows(email: email, nodeAccounts: nodeAccounts, signInAgain: signInAgain)
+            }
+            switch signIn {
+            case .signedIn:
+                FormStatus(.ok, "Signed in on this \(ThisDevice.name)")
+                    .accessibilityIdentifier("account.sync-node.signed-in")
+            case .unavailable:
+                FormValueRow("Syncs through", value: NodeWording.current.yourNameCapitalized)
+            }
+        }
+    }
+}
+
+/// An account page's header, the same for a direct account and a Sync Node one: the sidebar's
+/// envelope, the account's title (often its address, whole) and the line under it, borderless
+/// above the first card on both apps (Mac: the settings page header).
+struct AccountPageHeaderSection: View {
+    let heading: SettingsAccountHeading
+
+    var body: some View {
+        #if os(macOS)
+        SettingsHeaderSection(
+            title: heading.title, detail: heading.subtitle,
+            systemImage: AccountSettingsPage.providerSymbol(""), tint: PlainpostTokens.Palette.accent)
+        #else
+        Section {
+        } header: {
+            HStack(spacing: PlainpostTokens.Spacing.m) {
+                IconTile(symbol: AccountSettingsPage.providerSymbol(""), size: .large)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xxs) {
+                    Text(identifier: heading.title)
+                        .font(PlainpostTokens.Typography.headline)
+                        .foregroundStyle(PlainpostTokens.Palette.primaryText)
+                        // Often the address: whole, on a second line where it needs one.
+                        .identifierWrapping()
+                    if !heading.subtitle.isEmpty {
+                        Text(heading.subtitle)
+                            .font(PlainpostTokens.Typography.callout)
+                            .foregroundStyle(PlainpostTokens.Palette.secondaryText)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .textCase(nil)
+            .padding(.vertical, PlainpostTokens.Spacing.s)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        }
+        #endif
     }
 }

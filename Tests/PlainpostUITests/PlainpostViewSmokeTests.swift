@@ -5,8 +5,13 @@ import PlainpostAccountProtocol
 import PlainpostAccountRuntime
 import PlainpostAI
 import PlainpostCore
+import PlainpostCoreTestSupport
+import PlainpostDB
+import PlainpostNotificationAvatar
 import PlainpostOperations
+import PlainpostProtocolTypes
 import PlainpostServiceIPC
+import PlainpostTestSupport
 @_spi(DesignPreview) @testable import PlainpostUI
 
 #if os(macOS)
@@ -30,6 +35,47 @@ final class PlainpostViewSmokeTests: XCTestCase {
             AccountSetupWorkspace(viewModel: model),
             size: NSSize(width: 900, height: 700))
         XCTAssertNotNil(hosted.window.contentView)
+    }
+
+    /// The Mac's email-first setup hosts in every phase and route: the
+    /// address, detection, each route's screen, a failure and the finish.
+    func testMacEmailFirstSetupRendersEveryRoute() async {
+        let routes: [MailSetupRoute] = [
+            .google(workspace: false), .appPassword(MailProviderCatalog.googleGuide), .microsoft(business: true),
+            .appPassword(MailProviderCatalog.icloudGuide(customDomain: false)), .appPassword(MailProviderCatalog.yahooGuide),
+            .password(.guess(domain: "example.org"), providerName: "Example"),
+            MailProviderCatalog.protonRoute,
+            .serverSettings(prefill: .guess(domain: "example.net"), note: nil),
+        ]
+        let entry = EmailFirstSetupModel(
+            setup: AccountSetupViewModel(setup: SmokeAccountSetupService()), detector: SmokeRouteDetector(route: routes[0]))
+        let hostedEntry = hostRoot(
+            EmailFirstSetupView(model: entry, onContinue: {}, onJoinWithCode: {}), size: NSSize(width: 900, height: 700))
+        XCTAssertNotNil(hostedEntry.window.contentView)
+        for route in routes {
+            let model = EmailFirstSetupModel(
+                setup: AccountSetupViewModel(setup: SmokeAccountSetupService()), detector: SmokeRouteDetector(route: route),
+                displayName: { "Ada" })
+            model.email = "ada@example.org"
+            await model.continueWithEmail()
+            // A Google address is set up with Google's app password (SPEC-H §8.1).
+            XCTAssertEqual(model.phase, .route(model.setupRoute(for: route)))
+            let hosted = hostRoot(
+                EmailFirstSetupView(model: model, onContinue: nil, onJoinWithCode: nil, onDone: {}),
+                size: NSSize(width: 900, height: 700))
+            XCTAssertNotNil(hosted.window.contentView)
+        }
+        let connected = EmailFirstSetupModel(
+            setup: AccountSetupViewModel(setup: SmokeAccountSetupService()),
+            detector: SmokeRouteDetector(route: routes[7]), displayName: { "Ada" })
+        connected.email = "ada@example.net"
+        await connected.continueWithEmail()
+        connected.setup.imapPassword = "pw"
+        await connected.connect()
+        let hostedDone = hostRoot(
+            EmailFirstSetupView(model: connected, onContinue: {}, onJoinWithCode: nil),
+            size: NSSize(width: 900, height: 700))
+        XCTAssertNotNil(hostedDone.window.contentView)
     }
 
     private static var retainedHostedWindows: [NSWindow] = []
@@ -68,6 +114,41 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
+    /// The Mac drawer holds `MailDrawerList`, not the sidebar, so the sidebar (the iPad's) is
+    /// still the column with its title and width. The drawer has no "Mail stays on this device"
+    /// footer: the rail has Settings, and the footer's bar would paint over the drawer's panel.
+    func testMacDrawerListsTheScopeWhileTheSidebarStaysItsOwnColumn() throws {
+        let home = AccountID("home")
+        let accounts = [MailboxAccountSection(id: home, title: "Home", folders: [
+            MailboxFolder(id: "home|INBOX", accountID: home, name: "Inbox", path: "INBOX", role: .inbox, unread: 2),
+        ])]
+        for scope in [MailAccountScope.all, .account(home)] {
+            evaluate(MailDrawerList(
+                scope: scope, accounts: accounts,
+                sections: MailDrawerModel.sections(
+                    scope: scope, accounts: accounts, unreadCounts: SidebarUnreadCounts(rows: []),
+                    showsSmartInbox: true, showsNodeMailboxes: true
+                ),
+                selection: .destination(.allInboxes), selectScope: { _ in }, select: { _ in }
+            ))
+        }
+
+        let source = try plainpostNativeViewsSource()
+        XCTAssertTrue(source.contains(
+            ".navigationTitle(\"Plainpost\")\n        .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 300)"
+        ))
+        XCTAssertFalse(source.contains("inShellDrawer"))
+        let drawer = try String(contentsOfFile: #filePath.replacingOccurrences(
+            of: "Tests/PlainpostUITests/PlainpostViewSmokeTests.swift", with: "Sources/PlainpostUI/Shell/MailDrawer.swift"))
+        for footer in ["Mail stays on this device", ".background(.bar)"] {
+            XCTAssertFalse(drawer.contains(footer), footer)
+        }
+        // No SwiftUI SettingsLink footer. An account that can't sync has its own settings row
+        // (`AccountSyncSettingsLink`, since batch A), which opens that account's page.
+        XCTAssertNil(drawer.range(of: #"(?<![A-Za-z])SettingsLink\b"#, options: .regularExpression), "a Settings footer")
+        XCTAssertTrue(drawer.contains("settingsRow(link)"), "the account's own settings row stays")
+    }
+
     func testAccountRowsMarkAccountsThatNeedReauthorizationWhileAnotherPageIsOpen() throws {
         let ada = MailProviderProfile.gmail.makeGoogleAccount(displayName: "Ada", email: EmailAddress("ada@gmail.com"))
         let other = Account(
@@ -97,10 +178,10 @@ final class PlainpostViewSmokeTests: XCTestCase {
     func testTroubleshootingSyncSectionHasOnlyTheSyncButton() throws {
         // The Smart Inbox page (Task 8) now owns "Re-sort All Mail…"; Troubleshooting's
         // Sync section is just the manual sync action and its status.
-        let source = try plainpostSettingsSource("Settings/TroubleshootingSettingsPage.swift")
-        let groupStart = try XCTUnwrap(source.range(of: "Section(\"Sync\")"))
+        let source = try plainpostSettingsSource("Settings/AdvancedSettingsPage.swift")
+        let groupStart = try XCTUnwrap(source.range(of: "FormSection(\"Sync\")"))
         let nextSection = try XCTUnwrap(
-            source.range(of: "Section(\"Activity\")", range: groupStart.upperBound..<source.endIndex)
+            source.range(of: "FormSection(\"Activity\")", range: groupStart.upperBound..<source.endIndex)
         )
         let syncSection = source[groupStart.lowerBound..<nextSection.lowerBound]
 
@@ -110,104 +191,55 @@ final class PlainpostViewSmokeTests: XCTestCase {
 #endif
 
 #if os(macOS)
-    func testMailboxToolbarListReaderListReaderTransitionKeepsBothActionGroupsLive() throws {
-        let viewModel = InboxViewModel.designPreview()
-        let root = PlainpostRootView(
-            viewModel: viewModel,
-            aiAssistant: .designPreview(),
-            initialInboxMode: .simpleList,
-            designNow: Date(timeIntervalSince1970: 1)
-        )
-        let hosted = hostRoot(
-            root,
-            size: NSSize(width: 1_600, height: 640)
-        )
-        let targetRow = try XCTUnwrap(viewModel.rows(for: .smartInbox).first)
-        let targetRowLabel = MessageListRow.accessibilityLabel(for: targetRow)
-        let toolbar = try XCTUnwrap(hosted.window.toolbar)
-
-        try openMessageRow(named: targetRowLabel, in: hosted)
-        assertReaderToolbarActionGroups(in: hosted, toolbar: toolbar)
-
-        try returnToMailboxList(in: hosted, toolbar: toolbar)
-        try openMessageRow(named: targetRowLabel, in: hosted)
-        assertReaderToolbarActionGroups(in: hosted, toolbar: toolbar)
-    }
-
-    func testMailboxReaderToolbarUsesNativeTrailingActionItemOrder() throws {
+    /// The Mac mailbox window has no toolbar: Compose, Search and Command sit at the list
+    /// header's trailing edge, in that order, as in Superhuman. Ask is the rail's alone.
+    func testMailboxListHeaderCarriesTheWindowActionsAndTheWindowHasNoToolbarItems() throws {
+        // SwiftUI publishes its hosted AX tree only for assistive clients: turn it on here
+        // rather than rely on an earlier test having done so (a filtered run found nothing).
+        _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         let root = PlainpostRootView(
             viewModel: .designPreview(),
             aiAssistant: .designPreview(),
-            initialSelectedMessageID: "jessica-intro",
             designNow: Date(timeIntervalSince1970: 1)
         )
-        let hosted = hostRoot(
-            root,
-            size: NSSize(width: 1_600, height: 640)
-        )
-        let toolbar = try XCTUnwrap(hosted.window.toolbar)
-        let flexibleSpacerIndex = try XCTUnwrap(
-            toolbar.items.lastIndex {
-                $0.itemIdentifier == .flexibleSpace
-            }
-        )
-        let toolbarView = try XCTUnwrap(nativeToolbarView(in: hosted.window))
-        let trailingActionItems = toolbarActionItems(
-            after: flexibleSpacerIndex,
-            in: toolbar
-        )
-        XCTAssertEqual(
-            trailingActionItems.count,
-            2,
-            "Reader state must contain only contextual and global action items after the flexible spacer."
-        )
-        let trailingActionFrames = Array(
-            toolbarPlatterFrames(in: toolbarView)
-                .suffix(trailingActionItems.count)
-        )
-        guard trailingActionFrames.count == 2 else {
-            XCTFail("Expected two rendered trailing action groups.")
-            return
+        let hosted = hostRoot(root, size: NSSize(width: 1_600, height: 640))
+        for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        XCTAssertTrue(hosted.window.toolbar?.items.isEmpty ?? true, "the mailbox window has no toolbar items")
+
+        let identifiers = ["mailbox.toolbar.compose", "mailbox.toolbar.search", "mailbox.toolbar.command-center"]
+        let elements = HostedAX.elements(hosted.window)
+        let frames = try identifiers.map { id in
+            try XCTUnwrap(elements.first { HostedAX.identifier($0) == id }.flatMap(HostedAX.frame), "missing \(id)")
         }
-
-        XCTAssertLessThan(
-            flexibleSpacerIndex,
-            toolbar.items.count - 1,
-            "A flexible spacer must keep both reader action groups trailing."
-        )
-        XCTAssertGreaterThan(
-            trailingActionFrames[0].midX,
-            toolbarView.bounds.midX,
-            "The contextual action group must render in the window's trailing half."
-        )
-        XCTAssertGreaterThan(
-            trailingActionFrames[1].minX,
-            trailingActionFrames[0].maxX,
-            "The global action group must follow the contextual action group."
-        )
+        let windowFrame = hosted.window.frame
+        XCTAssertEqual(frames.map(\.minX), frames.map(\.minX).sorted(), "Compose, Search, Command, left to right")
+        XCTAssertGreaterThan(try XCTUnwrap(frames.first).minX, windowFrame.midX, "the actions trail the header")
+        XCTAssertNil(elements.first { HostedAX.identifier($0) == "mailbox.toolbar.ask-mail" }, "no second Ask beside the rail's")
+        XCTAssertNotNil(elements.first { HostedAX.identifier($0) == MailRailItem.ask.accessibilityIdentifier }, "the rail's Ask AI")
     }
 
-    func testMailboxListToolbarKeepsGlobalActionsAtNativeTrailingEdge() throws {
+    /// A unified compact title bar: the list header's tabs sit on the traffic lights' row, clear
+    /// of the lights, and the list starts right under them.
+    func testMailboxListHeaderSitsOnTheTrafficLightsRow() throws {
+        // SwiftUI publishes its hosted AX tree only for assistive clients: turn it on here
+        // rather than rely on an earlier test having done so (a filtered run found nothing).
+        _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: true), with: "AXEnhancedUserInterface")
         let root = PlainpostRootView(
             viewModel: .designPreview(),
             aiAssistant: .designPreview(),
             designNow: Date(timeIntervalSince1970: 1)
         )
-        let hosted = hostRoot(
-            root,
-            size: NSSize(width: 1_600, height: 640)
-        )
-        let toolbar = try XCTUnwrap(hosted.window.toolbar)
-        let flexibleSpacerIndex = try XCTUnwrap(
-            toolbar.items.lastIndex {
-                $0.itemIdentifier == .flexibleSpace
-            }
-        )
-        let toolbarView = try XCTUnwrap(nativeToolbarView(in: hosted.window))
-        let globalActionFrame = try XCTUnwrap(toolbarPlatterFrames(in: toolbarView).last)
-
-        XCTAssertLessThan(flexibleSpacerIndex, toolbar.items.count - 1)
-        XCTAssertGreaterThan(globalActionFrame.midX, toolbarView.bounds.midX)
+        let hosted = hostRoot(root, size: NSSize(width: 1_600, height: 640))
+        for _ in 0..<8 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        let close = try XCTUnwrap(hosted.window.standardWindowButton(.closeButton))
+        let zoom = try XCTUnwrap(hosted.window.standardWindowButton(.zoomButton))
+        let closeFrame = hosted.window.convertToScreen(close.convert(close.bounds, to: nil))
+        let zoomFrame = hosted.window.convertToScreen(zoom.convert(zoom.bounds, to: nil))
+        let elements = HostedAX.elements(hosted.window)
+        let tab = try XCTUnwrap(elements.first { HostedAX.identifier($0) == "mail.listHeader.tab.0" }.flatMap(HostedAX.frame))
+        XCTAssertEqual(tab.midY, closeFrame.midY, accuracy: 3, "the tabs centre on the traffic lights")
+        let firstControl = elements.first { HostedAX.identifier($0) == "mail.listHeader.drawer" }.flatMap(HostedAX.frame) ?? tab
+        XCTAssertGreaterThan(firstControl.minX, zoomFrame.maxX + 6, "the header's first control clears the traffic lights")
     }
 
     func testThreadReaderWorkspaceFillsWideNavigationSplitViewDetailColumn() {
@@ -239,7 +271,9 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
-    func testThreadReaderWorkspaceWideCardsExpandPastObsolete980PointInnerCap() throws {
+    /// The Mac reader reads in a centred column, as Superhuman's: on a wide window the message
+    /// fills the column (less its padding), not the window.
+    func testThreadReaderWorkspaceReadsInACentredColumnOnWideWindows() throws {
         let viewModel = InboxViewModel.designPreview()
         let hosted = hostFixedWidth(
             ThreadReaderWorkspace(
@@ -260,11 +294,10 @@ final class PlainpostViewSmokeTests: XCTestCase {
             from: messagePanel
         ).width
 
-        XCTAssertGreaterThan(
-            messagePanelWidth,
-            1_700,
-            "The message card must use the wide reader canvas; restoring the obsolete readerContentMaximumWidth cap must fail this test."
-        )
+        let column = PlainpostTokens.Shell.readerColumnWidth
+        XCTAssertEqual(messagePanelWidth, column - 2 * 28, accuracy: 1, "the message fills the reading column")
+        let panelFrame = hosted.hostingView.convert(messagePanel.bounds, from: messagePanel)
+        XCTAssertEqual(panelFrame.midX, hosted.hostingView.bounds.midX, accuracy: 2, "the column is centred")
     }
 
     func testThreadReaderWorkspaceAndTranslationPillEvaluate() {
@@ -276,29 +309,36 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 selectedMessageID: viewModel.selectedThread.messages.first?.id
             )
         )
-        evaluate(ConversationTranslationPill(sourceLanguageName: nil, progressText: "1 of 3", showOriginal: {}))
+        evaluate(TranslationStatusLine(
+            translation: ThreadTranslationViewModel(handler: UnconfiguredThreadTranslationHandler()), sourceLanguageName: nil
+        ))
     }
 #endif
 
-    func testConversationExpansionPolicyExpandsEveryMessageWhenThreadOpens() {
-        XCTAssertTrue(
-            ConversationExpansionPolicy.startsExpanded(
-                isSelected: true,
-                isOnlyMessage: false
-            )
+    /// Nothing folds, so the Mac lands on the message picked (when it isn't the newest), else the
+    /// first unread, else the newest; at the top when that is the first message anyway.
+    func testConversationLandsOnThePickedThenFirstUnreadThenNewestMessage() {
+        func message(_ id: String, unread: Bool = false) -> ThreadMessageModel {
+            var message = ThreadMessageModel(id: id, sender: "a@x.example", body: .plainText(""))
+            message.isUnread = unread
+            return message
+        }
+        typealias Policy = ConversationOpenPolicy
+        XCTAssertNil(Policy.landingMessageID(in: [message("a")], selectedMessageID: "a"), "one message: the top")
+        XCTAssertEqual(Policy.landingMessageID(in: [message("a"), message("b"), message("c")], selectedMessageID: "c"), "c")
+        XCTAssertEqual(
+            Policy.landingMessageID(in: [message("a"), message("b", unread: true), message("c", unread: true)], selectedMessageID: "c"),
+            "b", "the first unread"
         )
-        XCTAssertTrue(
-            ConversationExpansionPolicy.startsExpanded(
-                isSelected: false,
-                isOnlyMessage: false
-            )
+        XCTAssertEqual(
+            Policy.landingMessageID(in: [message("a"), message("b"), message("c", unread: true)], selectedMessageID: "b"),
+            "b", "an older message picked (a search result)"
         )
-        XCTAssertTrue(
-            ConversationExpansionPolicy.startsExpanded(
-                isSelected: false,
-                isOnlyMessage: true
-            )
+        XCTAssertNil(
+            Policy.landingMessageID(in: [message("a", unread: true), message("b")], selectedMessageID: "b"),
+            "the first unread is the first message: the top, with the subject"
         )
+        XCTAssertNil(Policy.landingMessageID(in: [message("a"), message("b")], selectedMessageID: "a"))
     }
 
     func testSmartInboxActivitySectionConstructsDeterminateAndIndeterminateStates() throws {
@@ -356,7 +396,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let root = PlainpostRootView(
             viewModel: .designPreview(),
             aiAssistant: .designPreview(),
-            initialSmartInboxBundle: nil,
             designNow: Date(timeIntervalSince1970: 1_753_178_400),
             smartInboxActivityPresentation: presentation
         )
@@ -458,9 +497,11 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 isMailboxSyncDisabled: true
             ).isVisible
         )
-        XCTAssertEqual(PlainpostDestination.sent.syncMailboxPath, "Sent")
-        XCTAssertEqual(PlainpostDestination.archive.syncMailboxPath, "Archive")
-        XCTAssertNil(PlainpostDestination.smartInbox.syncMailboxPath)
+        XCTAssertEqual(PlainpostDestination.sent.syncMailboxPath(), "Sent")
+        XCTAssertEqual(PlainpostDestination.archive.syncMailboxPath(archivePath: "Archive"), "Archive")
+        XCTAssertEqual(PlainpostDestination.archive.syncMailboxPath(archivePath: "[Gmail]/All Mail"), "[Gmail]/All Mail")
+        XCTAssertNil(PlainpostDestination.archive.syncMailboxPath(), "no archive known: no literal guess")
+        XCTAssertNil(PlainpostDestination.smartInbox.syncMailboxPath(archivePath: "Archive"))
     }
 
     private func rerunJob(
@@ -620,7 +661,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
         for value in cases {
             let selectedRange = (value.query as NSString).range(of: value.selected)
             let context = try XCTUnwrap(
-                MailSearchQueryParser.suggestionContext(
+                TestCoreGrammar.searchQueryParser().suggestionContext(
                     in: value.query,
                     selection: .init(
                         location: selectedRange.location + selectedRange.length,
@@ -976,7 +1017,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
         ]
 
         XCTAssertEqual(
-            MailSearchPresentation.orderedSuggestionSections(unordered).map(\.kind),
+            MailSearchSuggestions.orderedSections(unordered).map(\.kind),
             [.recent, .people, .fields, .filters]
         )
     }
@@ -1009,10 +1050,17 @@ final class PlainpostViewSmokeTests: XCTestCase {
         ), .applySuggestion(contact))
     }
 
+    /// The field's chips for `query` by the core grammar, as the search view model makes them.
+    private static func coreEditableTokens(in query: String) -> [MailSearchEditableToken] {
+        MailSearchPresentation.editableTokens(
+            in: query, presentationTokens: TestCoreGrammar.searchQueryParser().presentationTokens(in: query) ?? []
+        )
+    }
+
     func testMailSearchEditableFilterTokensPreserveCanonicalSourceRanges() {
         let query = "😀 from:\"Alex Rivera\" is:unread project"
 
-        XCTAssertEqual(MailSearchPresentation.editableTokens(in: query), [
+        XCTAssertEqual(Self.coreEditableTokens(in: query), [
             MailSearchEditableToken(
                 text: "from:\"Alex Rivera\"",
                 sourceRange: .init(location: 3, length: 18)
@@ -1027,7 +1075,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
     func testMailSearchEditableFilterTokensIncludeCompleteGroupedFieldExpression() {
         let query = "from:(alice OR bob) has:attachment"
 
-        XCTAssertEqual(MailSearchPresentation.editableTokens(in: query), [
+        XCTAssertEqual(Self.coreEditableTokens(in: query), [
             MailSearchEditableToken(
                 text: "from:(alice OR bob)",
                 sourceRange: .init(location: 0, length: 19)
@@ -1043,7 +1091,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
         XCTAssertTrue(MailSearchPresentation.showsAskMail(in: .initial))
         XCTAssertTrue(MailSearchPresentation.showsAskMail(in: .empty))
         XCTAssertFalse(MailSearchPresentation.showsAskMail(in: .suggesting))
-        XCTAssertFalse(MailSearchPresentation.showsAskMail(in: .results(hasMore: false)))
+        XCTAssertTrue(MailSearchPresentation.showsAskMail(in: .results(hasMore: false)))
         XCTAssertFalse(MailSearchPresentation.showsAskMail(in: .searching(retainingResults: true)))
 
         XCTAssertTrue(
@@ -1176,15 +1224,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
     }
     #endif
 
-    func testMailSearchResultCountReportsOnlyLoadedRows() {
-        XCTAssertEqual(
-            MailSearchResultCountPresentation.loaded(100),
-            MailSearchResultCountPresentation(
-                label: "100 loaded results",
-                showsLoadingFooter: false
-            )
-        )
-    }
 
     func testMailSearchTipsMatchSupportedReferenceOperators() {
         XCTAssertEqual(
@@ -1206,10 +1245,10 @@ final class PlainpostViewSmokeTests: XCTestCase {
             MailSearchTip.reference.first { $0.insertion == "after:2026-07-01" }
         )
 
-        let expression = try MailSearchQueryParser(calendar: calendar).parse(
-            referenceTip.insertion,
-            now: now
-        ).expression
+        let zone = calendar.timeZone
+        let expression = try TestCoreGrammar.searchQueryParser(
+            now: { now }, timeZone: { zone }
+        ).parse(referenceTip.insertion).expression
 
         XCTAssertEqual(expression, .date(.init(lowerBound: expectedDate, upperBound: nil)))
     }
@@ -1232,8 +1271,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 viewModel: preview,
                 close: {},
                 openResult: { _ in },
-                askMail: {},
-                rebuildIndex: {}
+                askMail: {}
             ))
         }
     }
@@ -1281,47 +1319,56 @@ final class PlainpostViewSmokeTests: XCTestCase {
                     aiAssistant: .preview(),
                     aiProviderSettings: .preview(),
                     inboxMailActions: .preview(),
-                    initialDestination: destination,
-                    initialInboxMode: destination == .smartInbox ? InboxDisplayMode.focusedList.rawValue : InboxDisplayMode.simpleList.rawValue
+                    initialDestination: destination
                 )
             )
         }
 
-        XCTAssertEqual(destinations.count, 10)
+        XCTAssertEqual(destinations.count, 9)
     }
 
     func testMessageToolbarSelectionRequiresOpenMessageInCurrentMailbox() throws {
         let viewModel = InboxViewModel.designPreview()
         let openMessageID = try XCTUnwrap(viewModel.rows(for: .smartInbox).first?.id)
-
-        XCTAssertNil(
+        func actionable(_ id: String?, in destination: PlainpostDestination = .smartInbox, readerIsOpen: Bool = false) -> String? {
             PlainpostRootView.actionableMessageID(
-                in: viewModel,
-                selectedDestination: .smartInbox,
-                selectedMessageID: nil
+                in: viewModel, selectedDestination: destination, selectedMessageID: id, readerIsOpen: readerIsOpen
             )
+        }
+
+        XCTAssertNil(actionable(nil))
+        XCTAssertEqual(actionable(openMessageID), openMessageID)
+        XCTAssertNil(actionable("missing-message"))
+        XCTAssertNil(actionable("missing-message", readerIsOpen: true), "the reader doesn't show it either")
+        XCTAssertNil(actionable(openMessageID, in: .approvalQueue))
+    }
+
+    /// Moving the sender to another split takes the conversation off the list; it stays open
+    /// in the reader, and its header actions stay with it.
+    func testOpenConversationNoLongerListedKeepsItsActions() throws {
+        let preview = InboxViewModel.designPreview()
+        let shown = try XCTUnwrap(preview.rows(for: .smartInbox).first)
+        let thread = ThreadDetailModel(
+            subject: shown.subject, participants: [], summaryStatus: "Not summarized", actionItems: [], availableActions: [],
+            messages: [ThreadMessageModel(id: shown.id, sender: shown.sender, dateLabel: "Now", body: .plainText("Hi"))]
         )
+        let viewModel = InboxViewModel(
+            chrome: preview.chrome, sidebarItems: preview.sidebarItems, classicRows: [],
+            selectedThread: thread, aiIndexStatus: preview.aiIndexStatus
+        )
+        XCTAssertFalse(viewModel.rows(for: .smartInbox).contains { $0.id == shown.id })
+
         XCTAssertEqual(
             PlainpostRootView.actionableMessageID(
-                in: viewModel,
-                selectedDestination: .smartInbox,
-                selectedMessageID: openMessageID
+                in: viewModel, selectedDestination: .smartInbox, selectedMessageID: shown.id, readerIsOpen: true
             ),
-            openMessageID
+            shown.id
         )
         XCTAssertNil(
             PlainpostRootView.actionableMessageID(
-                in: viewModel,
-                selectedDestination: .smartInbox,
-                selectedMessageID: "missing-message"
-            )
-        )
-        XCTAssertNil(
-            PlainpostRootView.actionableMessageID(
-                in: viewModel,
-                selectedDestination: .approvalQueue,
-                selectedMessageID: openMessageID
-            )
+                in: viewModel, selectedDestination: .smartInbox, selectedMessageID: shown.id, readerIsOpen: false
+            ),
+            "on the list, a row no longer listed has no actions"
         )
     }
 
@@ -1337,24 +1384,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
     }
 
 #if os(macOS)
-    func testAccountSetupRootKeepsSplitViewWithinWindowHeight() {
-        let windowSize = NSSize(width: 1_440, height: 900)
-        let rootView = PlainpostRootView(
-            viewModel: inbox(requiresAccountSetup: true),
-            accountSetup: accountSetup(status: .idle),
-            initialDestination: .settings,
-            initialSettingsSection: .accounts
-        )
-        let rootSplitFrames = splitViewFrames(for: rootView, size: windowSize)
-
-        XCTAssertFalse(rootSplitFrames.isEmpty)
-        guard let outerHeight = rootSplitFrames.first?.height else { return }
-        XCTAssertTrue(
-            rootSplitFrames.dropFirst().allSatisfy { $0.height <= outerHeight + 1 },
-            "Navigation split view escaped its outer container: \(rootSplitFrames)"
-        )
-    }
-
     func testHostedRootKeepsActivityPersistentAcrossSmartInboxAndSettings() throws {
         let job = rerunJob(
             state: .running,
@@ -1365,6 +1394,9 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 label: "Smart Inbox"
             )
         )
+        // The activity sits at the foot of the folder drawer, which shows in the window while pinned.
+        UserDefaults.standard.set(true, forKey: MailShellLayout.drawerPinnedKey)
+        defer { UserDefaults.standard.removeObject(forKey: MailShellLayout.drawerPinnedKey) }
         for destination in [PlainpostDestination.smartInbox, .settings] {
             let hosted = hostRoot(
                 PlainpostRootView(
@@ -1376,13 +1408,13 @@ final class PlainpostViewSmokeTests: XCTestCase {
             )
 
             _ = try XCTUnwrap(
-                descendants(of: hosted.sidebarView)
+                descendants(of: hosted.hostingView)
                     .compactMap { $0 as? NSProgressIndicator }
                     .first,
                 "Missing Activity progress in shipped root for \(destination)"
             )
             let control = try XCTUnwrap(
-                descendants(of: hosted.sidebarView).first {
+                descendants(of: hosted.hostingView).first {
                     $0.accessibilityIdentifier() == "smart-inbox-activity-control"
                 },
                 "Missing Activity control in shipped root for \(destination)"
@@ -1532,8 +1564,17 @@ final class PlainpostViewSmokeTests: XCTestCase {
             smtpHost: "smtp.example.com"
         )
 
-        XCTAssertEqual(PlainpostRootView.mailboxSyncPath(for: .sent, account: account), "Sent Items")
-        XCTAssertEqual(PlainpostRootView.mailboxSyncPath(for: .archive, account: account), "Archive")
+        XCTAssertEqual(PlainpostRootView.mailboxSyncPath(for: .sent, account: account, archivePath: nil), "Sent Items")
+        XCTAssertEqual(PlainpostRootView.mailboxSyncPath(for: .archive, account: account, archivePath: "Archive"), "Archive")
+        // Gmail's archive is All Mail, as the folder directory resolves it.
+        let gmail = [("INBOX", nil), ("[Gmail]/All Mail", "\\All"), ("[Gmail]/Sent Mail", "\\Sent")].map { path, use in
+            Mailbox(id: MailboxID(path), accountID: account.id, name: path, path: path, specialUse: use)
+        }
+        let sections = MailboxDirectoryModel.sections(accounts: [account], mailboxes: gmail, unreadCounts: [:])
+        XCTAssertEqual(PlainpostRootView.mailboxSyncPath(
+            for: .archive, account: account,
+            archivePath: MailboxDirectoryModel.archiveMailboxPath(in: sections, forAccount: account.id)
+        ), "[Gmail]/All Mail")
     }
 
     @MainActor
@@ -1542,7 +1583,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let cached = InboxViewModel(
             chrome: base.chrome,
             sidebarItems: base.sidebarItems,
-            smartCards: base.smartCards,
             classicRows: base.classicRows,
             selectedThread: ThreadDetailModel(
                 subject: "Message A", participants: [], summaryStatus: "Not summarized",
@@ -1620,7 +1660,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let shell = inbox(requiresAccountSetup: false)
         let initial = InboxViewModel(
             chrome: shell.chrome, sidebarItems: shell.sidebarItems,
-            smartCards: shell.smartCards, classicRows: shell.classicRows,
+            classicRows: shell.classicRows,
             sentRows: [unreadRow(id: "sent-one")], selectedThread: shell.selectedThread,
             aiIndexStatus: shell.aiIndexStatus, hasMoreRows: false, hasMoreSentRows: true
         )
@@ -1652,7 +1692,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 return InboxViewModel(
                     chrome: initialModel.chrome,
                     sidebarItems: initialModel.sidebarItems,
-                    smartCards: initialModel.smartCards,
                     classicRows: initialModel.classicRows,
                     selectedThread: ThreadDetailModel(
                         subject: selectedMessageID ?? "none",
@@ -1764,14 +1803,11 @@ final class PlainpostViewSmokeTests: XCTestCase {
     }
 
     func testSettingsWorkspaceHasBodyForEverySectionAndAccountState() {
-        XCTAssertEqual(SystemSettingsSidebarLabel.titleLeadingPadding, 4)
-
         for section in PlainpostSettingsSection.allCases {
             let selectedSection = section
             var selection: PlainpostSettingsDestination? = .section(section)
             let accountSetup = accountSetup(status: .connected(accountID: "acc_preview"))
             let maintenance = MailMaintenanceViewModel.preview(accountSetup: accountSetup)
-            evaluate(SystemSettingsSidebarLabel(section: section, isSelected: section == selectedSection))
             evaluate(
                 SystemSettingsHero(
                     title: section.title,
@@ -1788,11 +1824,23 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 auditLog: .preview(),
                 mailRules: .preview(),
                 mailLabels: .preview(),
+                mailTemplates: .preview(templates: [MailTemplate(id: "tpl_a", name: "Thanks", createdAt: Date(timeIntervalSince1970: 0))]),
                 maintenance: maintenance
             )
             XCTAssertTrue(settings.maintenance === maintenance)
             evaluate(settings)
         }
+        evaluate(SnippetEditorView(model: .preview(), draft: SnippetDraft(name: "Thanks", bodyMarkdown: "Hi {{recipient.first_name}},")))
+        evaluate(SnippetsSettingsPage(model: .preview()))
+        #if os(macOS)
+        let signatureStoreURL = SQLiteTestFiles.databaseURL("smoke-signatures")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: signatureStoreURL) }
+        let signatureStore = try! SQLiteMailStore(path: signatureStoreURL.path)
+        try! signatureStore.migrate()
+        let signatures = SignaturesViewModel(store: signatureStore, accounts: { [] })
+        evaluate(SignaturesSettingsPage(model: signatures))
+        evaluate(SignatureEditorView(model: signatures, draft: SignatureDraft(name: "Work", bodyMarkdown: "Sam")))
+        #endif
 
         evaluate(AddAccountSettingsPage(accountSetup: accountSetup(status: .idle), selection: nil))
         evaluate(AccountSettingsPage(accountID: AccountID("preview"), viewModel: .connectedPreview()))
@@ -1809,77 +1857,22 @@ final class PlainpostViewSmokeTests: XCTestCase {
             )
         )
         evaluate(SystemSettingsHero(title: "Notifications", detail: "Choose which Plainpost events can interrupt you.", systemImage: "bell", tint: .red))
-        evaluate(SystemSettingsSidebarLabel(section: .notifications, isSelected: true))
-        evaluate(SystemSettingsSidebarLabel(section: .accounts, isSelected: false))
-        evaluate(SystemSettingsGroup("Preview") {
-            SystemSettingsValueRow(title: "Status", systemImage: "checkmark.circle", tint: .green, value: "Ready")
-        })
-        evaluate(SystemSettingsInsetSeparator())
+        // Both apps list the same sections.
+        XCTAssertEqual(PlainpostSettingsSection.allCases.count, 11)
+        XCTAssertEqual(PlainpostSettingsSection.syncNode.systemImage, "arrow.triangle.2.circlepath")
+        XCTAssertEqual(
+            PlainpostSettingsSection.allCases.map(\.rawValue),
+            ["accounts", "general", "inbox", "ai", "rulesLabels", "signatures", "snippets", "privacy", "syncNode", "calendars", "advanced"]
+        )
         #if os(macOS)
-        // macOS adds only the Calendars section ahead of the eight shared sections.
-        XCTAssertEqual(PlainpostSettingsSection.allCases.count, 9)
-        XCTAssertEqual(PlainpostSettingsSection.syncNode.title, "Sync Node")
-        XCTAssertEqual(PlainpostSettingsSection.syncNode.systemImage, "server.rack")
-        XCTAssertEqual(
-            PlainpostSettingsSection.allCases.map(\.rawValue),
-            ["accounts", "smartInbox", "rulesLabels", "notifications", "privacy", "plainpostAccount", "syncNode", "calendars", "troubleshooting"]
-        )
-        #else
-        XCTAssertEqual(PlainpostSettingsSection.allCases.count, 8)
-        XCTAssertEqual(
-            PlainpostSettingsSection.allCases.map(\.rawValue),
-            ["accounts", "smartInbox", "rulesLabels", "notifications", "privacy", "plainpostAccount", "syncNode", "troubleshooting"]
-        )
+        evaluate(GeneralSettingsPage())
         #endif
+        XCTAssertEqual(PlainpostSettingsSection.snippets.title, "Snippets")
+        XCTAssertEqual(PlainpostSettingsSection.snippets.systemImage, "doc.text")
     }
 
-    func testSecurityPrivacySettingsConstructsLoadedEmptyLoadingAndFailedStates() {
-        evaluate(makePlainpostAccountPage(loadState: .loaded))
-        evaluate(makePlainpostAccountPage(loadState: .loading))
-        evaluate(
-            makePlainpostAccountPage(
-                loadState: .failed(message: "Account security couldn’t be loaded.")
-            )
-        )
-        evaluate(PlainpostAccountSettingsPage(accountSessionModel: nil))
-    }
-
-    func testAccountSecurityDesignPreviewConstructsEachLoadState() {
-        evaluate(AccountSecuritySettingsPanel.designPreview(loadState: .loaded))
-        evaluate(AccountSecuritySettingsPanel.designPreview(loadState: .loading))
-        evaluate(
-            AccountSecuritySettingsPanel.designPreview(
-                loadState: .failed(message: "Account security couldn’t be loaded.")
-            )
-        )
-        evaluate(AccountSecuritySettingsDesignPreview(loadState: .loaded))
-    }
-
-    func testSyncNodeServerEditorEditsOnlyTheAddress() {
-        let hosted = hostRoot(
-            SyncNodeServerEditor(
-                currentOrigin: "https://sync.example.test:18443",
-                save: { _ in .invalidAddress },
-                importProfile: { _ in false }
-            )
-        )
-        let textFields = descendants(of: hosted.hostingView).compactMap { $0 as? NSTextField }
-
-        XCTAssertTrue(
-            textFields.contains {
-                $0.isEditable && $0.stringValue == "https://sync.example.test:18443"
-            },
-            "The server editor must expose an editable Sync Node address."
-        )
-        XCTAssertFalse(
-            textFields.contains { $0.stringValue.contains("fingerprint") || $0.stringValue.contains("protected identity") },
-            "The fingerprint lives behind Verify Fingerprint, not in the address editor."
-        )
-    }
-
-    func testSecurityPrivacySettingsWorkspaceAcceptsAccountSecurityCapability() {
-        var selection: PlainpostSettingsDestination? = .section(.plainpostAccount)
-        let session = AccountSessionViewModel(prepareSession: { _ in .active })
+    func testSyncNodeSettingsWorkspaceAcceptsTheDeviceAccount() {
+        var selection: PlainpostSettingsDestination? = .section(.syncNode)
         let accountSetup = accountSetup(status: .connected(accountID: "acc_preview"))
 
         evaluate(
@@ -1889,7 +1882,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
                     set: { selection = $0 }
                 ),
                 accountSetup: accountSetup,
-                accountSessionModel: session,
+                deviceAccount: DeviceAccountModel(),
                 aiProviderSettings: .preview(),
                 aiIndexStatus: inbox().aiIndexStatus,
                 auditLog: .preview(),
@@ -1897,164 +1890,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 mailLabels: .preview(),
                 maintenance: .preview(accountSetup: accountSetup)
             )
-        )
-    }
-
-    func testActiveAccountRootDoesNotRenderFloatingAccountSecurityShortcut() {
-        let model = AccountSessionViewModel.debugAuthorized()
-        let root = AccountSessionRootView(model: model) { _, _ in Text("Inbox") }
-        let hosted = hostRoot(root)
-
-        XCTAssertNil(
-            descendants(of: hosted.hostingView).first {
-                $0.accessibilityLabel() == "Account Security"
-                    || ($0 as? NSButton)?.title == "Account Security"
-            }
-        )
-    }
-
-    func testRecoveryAccountRootKeepsRecoveryAndServerActionsSeparatedAtCompactSize() async throws {
-        let model = AccountSessionViewModel(
-            prepareSession: { _ in .expired },
-            securityFactory: { _ in
-                AccountSecurityViewModel(
-                    controllerFactory: {
-                        throw AccountRuntimeError.untrustedResponse
-                    },
-                    stateChanged: {}
-                )
-            }
-        )
-        model.prepare(now: Date(timeIntervalSince1970: 1_900_000_000))
-        for _ in 0 ..< 100 where model.presentation != .recoveryRequired {
-            await Task.yield()
-        }
-
-        let root = AccountSessionRootView(
-            model: model,
-            changeServer: {}
-        ) { _, _ in Text("Inbox") }
-        XCTAssertEqual(model.presentation, .recoveryRequired)
-        XCTAssertTrue(
-            AccountSessionRootView<Text>.showsRecoveryAction(
-                presentation: model.presentation,
-                hasSecurityModel: model.securityModel != nil
-            )
-        )
-        let hosted = hostRoot(
-            root,
-            size: NSSize(width: 694, height: 562)
-        )
-        let actionViews = descendants(of: hosted.hostingView).filter {
-            let typeName = String(describing: type(of: $0))
-            return typeName == "KeyViewProxy" || typeName == "SwiftUIAppKitButton"
-        }
-        XCTAssertEqual(
-            actionViews.count,
-            2,
-            "The compact root must render exactly the primary recovery control and Change Server link."
-        )
-        let actionFrames = actionViews
-            .map { $0.convert($0.bounds, to: hosted.hostingView) }
-            .sorted { $0.minY < $1.minY }
-        guard actionFrames.count == 2 else { return }
-        XCTAssertFalse(
-            actionFrames[0].intersects(actionFrames[1]),
-            "Recovery and Change Server actions must not overlap at the reported 694 by 562 window size."
-        )
-        for frame in actionFrames {
-            XCTAssertTrue(
-                hosted.hostingView.bounds.contains(frame),
-                "Both actions must remain fully inside the compact recovery root."
-            )
-        }
-        if let securityModel = model.securityModel {
-            evaluate(AccountRecoveryView(model: securityModel))
-        } else {
-            XCTFail("Recovery requires the configured security capability.")
-        }
-    }
-
-    func testRecoveryActionsRenderTogether() {
-        let actions = AccountRecoveryActions(recover: {}, changeServer: {})
-        let labels = reflectedViewNodes(in: actions.body).compactMap { node -> String? in
-            guard let button = node.value as? Button<Text>,
-                  let label = Mirror(reflecting: button).children
-                    .first(where: { $0.label == "label" })?.value
-            else { return nil }
-            return reflectedStrings(in: label).first
-        }
-
-        XCTAssertTrue(labels.contains("Recover Plainpost Account"))
-        XCTAssertTrue(labels.contains("Change Server"))
-        evaluate(actions)
-    }
-
-    func testRecoverySheetImmediatelyOffersAppleConfirmation() {
-        let model = AccountSecurityViewModel(
-            controllerFactory: {
-                throw AccountRuntimeError.untrustedResponse
-            },
-            stateChanged: {}
-        )
-        let hosted = hostRoot(
-            AccountRecoveryView(model: model),
-            size: NSSize(width: 620, height: 420)
-        )
-        let controls = descendants(of: hosted.hostingView)
-
-        XCTAssertFalse(
-            controls.contains {
-                ($0 as? NSButton)?.title == "Recover Plainpost Account"
-            },
-            "Opening recovery must not require a second recovery-button click."
-        )
-        XCTAssertTrue(
-            controls.contains {
-                $0.accessibilityLabel()?.localizedCaseInsensitiveContains("Apple") == true
-            },
-            "The recovery sheet must immediately expose Apple confirmation."
-        )
-    }
-
-    func testRecoverySheetFitsItsContentWithoutFixedBottomGap() {
-        let model = AccountSecurityViewModel(
-            controllerFactory: {
-                throw AccountRuntimeError.untrustedResponse
-            },
-            stateChanged: {}
-        )
-        let hostingView = NSHostingView(
-            rootView: AnyView(AccountRecoverySheet(model: model))
-        )
-
-        XCTAssertLessThan(hostingView.fittingSize.height, 320)
-    }
-
-    func testRecoverySheetDismissesAfterSuccessfulRecovery() async throws {
-        let model = AccountSecurityViewModel(
-            loadSnapshot: { .init(devices: [], events: []) },
-            performAction: { action, _, _ in
-                XCTAssertEqual(action, .recoverAccount)
-                return nil
-            },
-            saveLabel: { _, _ in },
-            stateChanged: {},
-            nonceGenerator: { Data(repeating: 0xA5, count: 32) }
-        )
-        let hosted = hostRoot(RecoverySheetDismissalHarness(model: model))
-        let didPresent = await eventuallyRecoverySheet { hosted.window.attachedSheet != nil }
-        XCTAssertTrue(didPresent)
-
-        let request = try model.begin(.recoverAccount)
-        model.submitAppleIdentityToken(Data("identity.token".utf8), for: request.id)
-
-        let didComplete = await eventuallyRecoverySheet { model.recoveryDidComplete }
-        XCTAssertTrue(didComplete)
-        let didDismiss = await eventuallyRecoverySheet { hosted.window.attachedSheet == nil }
-        XCTAssertTrue(
-            didDismiss,
-            "A fully completed recovery must dismiss its modal sheet."
         )
     }
 
@@ -2117,15 +1952,15 @@ final class PlainpostViewSmokeTests: XCTestCase {
             structure.fields,
             [
                 CredentialFieldStructure(
-                    label: "IMAP password",
-                    prompt: "New IMAP password",
-                    accessibilityLabel: "IMAP password",
+                    label: "Incoming mail password",
+                    prompt: "New password",
+                    accessibilityLabel: "Incoming mail password",
                     identifier: "credential-replacement-incoming"
                 ),
                 CredentialFieldStructure(
-                    label: "SMTP password",
-                    prompt: "New SMTP password",
-                    accessibilityLabel: "SMTP password",
+                    label: "Outgoing mail password",
+                    prompt: "New password",
+                    accessibilityLabel: "Outgoing mail password",
                     identifier: "credential-replacement-outgoing"
                 ),
             ]
@@ -2181,41 +2016,57 @@ final class PlainpostViewSmokeTests: XCTestCase {
         XCTAssertFalse(structure.update.isDisabled)
     }
 
-    func testOAuthSignInRowNamesTheProviderAndOffersSignInAgain() {
+    /// Gmail signed in with Google: the row offers "Use an App Password…", never Google sign-in again, whether or
+    /// not the build has a Google client (SPEC-H §8.1).
+    func testGoogleSignInRowOffersOnlyTheAppPassword() {
         let ada = MailProviderProfile.gmail.makeGoogleAccount(displayName: "Ada", email: EmailAddress("ada@gmail.com"))
-        let viewModel = AccountSetupViewModel(
-            setup: SmokeAccountSetupService(),
-            account: ada,
-            accounts: [ada],
-            accountAuthenticationProvider: { _ in
-                AccountAuthenticationSummary(method: .googleOAuth, state: .ready)
-            }
-        )
-        XCTAssertTrue(viewModel.isSelectedAccountGoogleOAuth)
+        let client: @MainActor @Sendable (String, GoogleOAuthConsent) async throws -> GmailAuthorizationCode = { _, _ in
+            GmailAuthorizationCode(code: "c", verifier: "v", redirectURI: "http://127.0.0.1:5000/oauth/mail/google")
+        }
+        for hasClient in [true, false] {
+            let viewModel = AccountSetupViewModel(
+                setup: SmokeAccountSetupService(),
+                account: ada,
+                accounts: [ada],
+                googleAuthorization: hasClient ? client : nil,
+                accountAuthenticationProvider: { _ in
+                    AccountAuthenticationSummary(method: .googleOAuth, state: .ready)
+                }
+            )
+            guard let row = viewModel.selectedAccountSignIn else { XCTFail("no Sign-in row"); continue }
+            XCTAssertEqual(row.method, "Signed in with Google")
+            XCTAssertEqual(row.buttons.map { $0.title }, ["Use an App Password…"])
+            XCTAssertTrue(viewModel.canSwitchSelectedAccountToAppPassword)
 
-        let strings = reflectedViewNodes(in: CredentialReplacementSection(viewModel: viewModel).body)
-            .flatMap { reflectedStrings(in: $0.value) }
-
-        XCTAssertTrue(strings.contains("Sign-in"))
-        XCTAssertTrue(strings.contains("Google account"))
-        XCTAssertTrue(strings.contains("Sign in again"))
-        XCTAssertFalse(strings.contains("Credentials"))
-        XCTAssertFalse(strings.contains(viewModel.credentialReplacementHelp))
+            let strings = reflectedViewNodes(in: AccountSignInRow(presentation: row, perform: { _ in }).body)
+                .flatMap { reflectedStrings(in: $0.value) }
+            XCTAssertTrue(strings.contains("Signed in with Google"))
+            XCTAssertFalse(strings.contains { $0.localizedCaseInsensitiveContains("sign in again") })
+            XCTAssertFalse(strings.contains { $0.localizedCaseInsensitiveContains("isn’t available") })
+        }
     }
 
-    private func makePlainpostAccountPage(
-        loadState: AccountSecurityViewModel.LoadState
-    ) -> PlainpostAccountSettingsPage {
-        let model = AccountSecurityViewModel(
-            loadSnapshot: { .init(devices: [], events: []) },
-            performAction: { _, _, _ in nil },
-            saveLabel: { _, _ in },
-            stateChanged: {},
-            nonceGenerator: { Data(repeating: 0xA5, count: 32) },
-            initialLoadState: loadState
-        )
-        let session = AccountSessionViewModel(prepareSession: { _ in .active }, securityFactory: { _ in model })
-        return PlainpostAccountSettingsPage(accountSessionModel: session)
+    func testMicrosoftSignInRowNamesTheProviderAndOffersSignInAgainOnlyWithAClient() {
+        let ada = MailProviderProfile.microsoft.makeOAuthAccount(displayName: "Ada", email: EmailAddress("ada@outlook.com"))
+        let client: @MainActor @Sendable (String) async throws -> MicrosoftAuthorizationCode = { _ in
+            MicrosoftAuthorizationCode(code: "c", verifier: String(repeating: "v", count: 43), redirectURI: "msauth.com.plainpost.mail://auth")
+        }
+        for hasClient in [true, false] {
+            let viewModel = AccountSetupViewModel(
+                setup: SmokeAccountSetupService(),
+                account: ada,
+                accounts: [ada],
+                microsoftAuthorization: hasClient ? client : nil,
+                accountAuthenticationProvider: { _ in
+                    AccountAuthenticationSummary(method: .microsoftOAuth, state: .ready)
+                }
+            )
+            let row = viewModel.selectedAccountSignIn
+            XCTAssertEqual(row?.method, "Signed in with Microsoft")
+            // A build without a Microsoft client shows no button at all, not a greyed-out one beside a note.
+            XCTAssertEqual(row?.buttons.map { $0.title }, hasClient ? ["Sign In Again"] : [])
+            XCTAssertNil(row?.detail)
+        }
     }
 
     func testAccountDeletionConfirmationUsesExactLocalOnlyCopy() {
@@ -2279,8 +2130,8 @@ final class PlainpostViewSmokeTests: XCTestCase {
         XCTAssertEqual(
             failedStructure.notice,
             AccessibleTextStructure(
-                text: "Account could not be deleted from Plainpost.",
-                accessibilityLabel: "Account could not be deleted from Plainpost.",
+                text: "Account could not be deleted from Plainpost. Try again.",
+                accessibilityLabel: "Account could not be deleted from Plainpost. Try again.",
                 identifier: "account-deletion-status"
             )
         )
@@ -2345,14 +2196,8 @@ final class PlainpostViewSmokeTests: XCTestCase {
         await viewModel.deleteSelectedAccount()
         XCTAssertFalse(viewModel.hasConnectedAccount)
 
-        let statusNotice = try XCTUnwrap(
-            firstReflectedValue(
-                of: AccountDeletionStatusNotice.self,
-                in: AddAccountSettingsPage(accountSetup: viewModel, selection: nil).body
-            )
-        )
-        let notice = reflectedViewNodes(in: statusNotice.body)
-            .compactMap { accessibleTextStructure(in: $0.value) }
+        let notice = reflectedViewNodes(in: AddAccountSettingsPage(accountSetup: viewModel, selection: nil).body)
+            .compactMap { statusMessageStructure(in: $0.value) }
             .first { $0.identifier == "account-deletion-status" }
         XCTAssertEqual(
             notice,
@@ -2364,34 +2209,18 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
-#if os(macOS)
-    func testEmptyLabelsListContentHonorsSharedListPaneWidth() throws {
-        let availableWidth: CGFloat = 240 - (16 * 2)
-        let renderer = ImageRenderer(content: MailLabelEmptyListContent())
-        renderer.proposedSize = ProposedViewSize(
-            width: nil,
-            height: 320
-        )
-        renderer.scale = 1
-
-        let image = try XCTUnwrap(renderer.cgImage)
-
-        XCTAssertLessThanOrEqual(CGFloat(image.width), availableWidth)
-    }
-#endif
-
     func testMailRulesSettingsMetadata() {
         XCTAssertEqual(PlainpostSettingsSection.rulesLabels.title, "Rules & Labels")
         XCTAssertEqual(
             PlainpostSettingsSection.rulesLabels.systemImage,
-            "line.3.horizontal.decrease.circle"
+            "tag"
         )
         evaluate(MailRulesSettingsPanel(viewModel: .preview()))
     }
 
     func testRulesAndLabelsShareOnePage() {
-        XCTAssertEqual(RulesLabelsTab.allCases.map(\.rawValue), ["Rules", "Labels"])
         evaluate(RulesLabelsSettingsPage(rules: .preview(), labels: .preview()))
+        evaluate(MailLabelsSettingsPanel(viewModel: .preview()))
     }
 
     func testAccountSetupWorkspaceRendersProviderChooserAndBothProviderForms() {
@@ -2426,64 +2255,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
-#if os(iOS)
-    func testIOSGmailSetupHasOneSignInActionAndNoManualIdentityFields() {
-        let workspace = AccountSetupWorkspace(viewModel: .gmailEmptyPreview())
-        let nodes = reflectedViewNodes(in: workspace.body)
-        let strings = nodes.flatMap { reflectedStrings(in: $0.value) }
-        let identifiers = nodes.compactMap { accessibilityMetadata(in: $0.value)?.identifier }
-
-        XCTAssertTrue(strings.contains("Connect Gmail"))
-        XCTAssertTrue(strings.contains("Sign in with Google"))
-        XCTAssertFalse(strings.contains("Your name"))
-        XCTAssertFalse(strings.contains("Google account"))
-        XCTAssertTrue(identifiers.contains("gmail-sign-in-with-google"))
-        XCTAssertFalse(nodes.contains { $0.typeName.contains("TextField") })
-        evaluate(workspace)
-    }
-
-    func testIOSSettingsAccountAndSecurityRowsHaveCompactWidthFallbacks() throws {
-        let device = AccountLifecycleDeviceSummary(
-            id: try AccountDeviceID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"),
-            platform: .ios,
-            isCurrentDevice: true
-        )
-        let security = AccountSecuritySettingsPanel.designPreview(
-            loadState: .loaded,
-            devices: [device]
-        )
-        let securityNodes = reflectedViewNodes(in: security.body)
-        XCTAssertTrue(
-            securityNodes.contains { $0.typeName.contains("ViewThatFits") },
-            "Security rows need a stacked accessory layout when horizontal space is tight."
-        )
-        evaluate(security)
-    }
-#endif
-
-    func testAccountSetupLayoutUsesCompactReadablePanelMetrics() {
-        let layout = AccountSetupLayoutMetrics.standard
-
-        XCTAssertEqual(layout.contentMaxWidth, 760)
-        XCTAssertEqual(layout.contentLeadingInset, 50)
-        XCTAssertEqual(layout.panelSpacing, 14)
-        XCTAssertEqual(layout.panelPadding, 16)
-        XCTAssertEqual(layout.rowVerticalPadding, 8)
-        XCTAssertEqual(layout.fieldLabelWidth, 128)
-        XCTAssertEqual(layout.contentTopPadding, 10)
-        XCTAssertEqual(layout.contentBottomPadding, 28)
-        XCTAssertEqual(layout.headerHorizontalInset, 28)
-        XCTAssertEqual(layout.headerTopPadding, 26)
-        XCTAssertEqual(layout.headerBottomPadding, 0)
-        XCTAssertEqual(layout.headerTextLayoutPriority, 1)
-        XCTAssertEqual(layout.headerTitleLineLimit, 1)
-
-        evaluate(
-            AccountSetupPanel("Preview", footer: "Stored securely.", layout: layout) {
-                LabeledContent("Account", value: "me@example.com")
-            }
-        )
-    }
 
     func testOtherAccountSetupPreviewSelectsManualProviderAndRenders() {
         let viewModel = AccountSetupViewModel.otherPreview()
@@ -2497,125 +2268,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
 
     func testInboxViewsHaveBodyForFocusedUnreadAndSimpleStates() {
         let viewModel = inbox()
-        let mailActions = InboxMailActionViewModel.preview()
-        let destination = PlainpostDestination.smartInbox
-        let smartMode = InboxDisplayMode.focusedList.rawValue
-        let unreadMode = InboxDisplayMode.unreadCards.rawValue
-        let classicMode = InboxDisplayMode.simpleList.rawValue
-        let searchQuery = ""
-
-        XCTAssertEqual(
-            MailboxColumn.inboxDestinations,
-            [.smartInbox, .allInboxes, .personal, .notifications, .newsletters]
-        )
-        XCTAssertNil(AppRail.approvalBadge(for: .approvalQueue, pendingApprovalCount: 0))
-        XCTAssertEqual(AppRail.approvalBadge(for: .approvalQueue, pendingApprovalCount: 2), 2)
-        XCTAssertNil(AppRail.approvalBadge(for: .smartInbox, pendingApprovalCount: 2))
-        for destination in PlainpostDestination.allCases {
-            XCTAssertEqual(
-                AppRail.composeIsAvailable(isAccountSetupRequired: false, destination: destination),
-                destination.workAreaKind == .mailbox
-            )
-            XCTAssertFalse(AppRail.composeIsAvailable(isAccountSetupRequired: true, destination: destination))
-        }
-
-        evaluate(
-            AppRail(
-                selectedDestination: .constant(destination),
-                openCommandCenter: {},
-                openComposer: {},
-                canCompose: true
-            )
-        )
-        evaluate(
-            AppRail(
-                selectedDestination: .constant(destination),
-                openCommandCenter: {},
-                openComposer: {},
-                canCompose: false
-            )
-        )
-        evaluate(
-            MailboxColumn(
-                viewModel: viewModel,
-                selectedDestination: .constant(destination),
-                selectedInboxMode: .constant(smartMode),
-                searchQuery: .constant(searchQuery),
-                selectedMessageID: .constant(viewModel.classicRows.first?.id),
-                mailActions: mailActions
-            )
-        )
-        evaluate(
-            MailboxColumn(
-                viewModel: viewModel,
-                selectedDestination: .constant(destination),
-                selectedInboxMode: .constant(unreadMode),
-                searchQuery: .constant(searchQuery),
-                selectedMessageID: .constant(viewModel.classicRows.first?.id),
-                mailActions: mailActions
-            )
-        )
-        evaluate(
-            MailboxColumn(
-                viewModel: viewModel,
-                selectedDestination: .constant(destination),
-                selectedInboxMode: .constant(classicMode),
-                searchQuery: .constant(searchQuery),
-                selectedMessageID: .constant(viewModel.classicRows.first?.id),
-                mailActions: mailActions
-            )
-        )
-        evaluate(
-            MailboxColumn(
-                viewModel: viewModel,
-                selectedDestination: .constant(destination),
-                selectedInboxMode: .constant(classicMode),
-                searchQuery: .constant("availability"),
-                selectedMessageID: .constant(viewModel.classicRows.first?.id),
-                mailActions: mailActions
-            )
-        )
-        for destination in [PlainpostDestination.allInboxes, .personal, .notifications, .newsletters] {
-            evaluate(
-                MailboxColumn(
-                    viewModel: InboxViewModel.designPreview(),
-                    selectedDestination: .constant(destination),
-                    selectedInboxMode: .constant(classicMode),
-                    searchQuery: .constant(searchQuery),
-                    selectedMessageID: .constant(InboxViewModel.designPreview().classicRows.first?.id),
-                    mailActions: mailActions
-                )
-            )
-        }
-        evaluate(
-            DenseMailboxList(
-                title: "All Inboxes",
-                rows: viewModel.classicRows,
-                selectMessage: { _ in }
-            )
-        )
-
-        for card in viewModel.smartCards {
-            evaluate(
-                SmartInboxSection(
-                    card: card,
-                    selectedMessageID: viewModel.classicRows.first?.id,
-                    selectMessage: { _ in },
-                    mailActions: mailActions
-                )
-            )
-        }
-        for row in viewModel.classicRows {
-            evaluate(
-                MessageListRow(
-                    row: row,
-                    selected: row == viewModel.classicRows.first,
-                    onSelect: {},
-                    mailActions: mailActions
-                )
-            )
-        }
-
         let readerActions = InboxMailActionViewModel.preview()
         evaluate(
             ThreadReaderWorkspace(
@@ -2639,34 +2291,16 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 openComposer: {}
             )
         )
-        evaluate(
-            ReaderToolbar(
-                isUnread: true,
-                isWorking: false,
-                dismissReader: {},
-                performMessageAction: { _ in }
-            )
-        )
         evaluate(ToolbarIcon("archivebox", "Archive", selected: true))
-        for destination in [PlainpostDestination.drafts, .sent, .archive, .trash, .labels] {
-            evaluate(MailboxUtilityList(destination: destination))
+        for destination in [PlainpostDestination.drafts, .sent, .archive, .trash] {
             evaluate(MailboxDestinationWorkspace(destination: destination, openComposer: {}))
-            evaluate(MailboxWorkspaceHeader(destination: destination))
-            evaluate(
-                MailboxUtilityStateView(
-                    state: destination.utilityState,
-                    tint: destination.overviewTint,
-                    openComposer: {}
-                )
-            )
         }
         if let message = viewModel.selectedThread.messages.first {
             evaluate(ThreadMessageBlock(message: message))
             evaluate(
-                ConversationMessageDisclosure(
+                ConversationMessagePanel(
                     message: message,
                     isSelected: true,
-                    isOnlyMessage: false,
                     allowsRemoteContent: false,
                     allowsReply: true,
                     openComposer: {}
@@ -2680,59 +2314,18 @@ final class PlainpostViewSmokeTests: XCTestCase {
         XCTAssertFalse(viewModel.classicRows.isEmpty)
     }
 
-    func testSmartInboxChoosesTriageOnlyForAnEmptyFocusedSearch() {
-        XCTAssertEqual(
-            MailboxColumn.smartInboxPresentation(mode: .focusedList, searchQuery: ""),
-            .triage
-        )
-        XCTAssertEqual(
-            MailboxColumn.smartInboxPresentation(mode: .focusedList, searchQuery: "  availability "),
-            .flatList
-        )
-        XCTAssertEqual(
-            MailboxColumn.smartInboxPresentation(mode: .unreadCards, searchQuery: ""),
-            .unreadCards
-        )
-        XCTAssertEqual(
-            MailboxColumn.smartInboxPresentation(mode: .simpleList, searchQuery: ""),
-            .flatList
-        )
-    }
-
-    func testNativeMailboxColumnUsesTriageOnlyForEmptyFocusedSmartInbox() {
-        XCTAssertEqual(
-            nativeMessageListColumn(mode: .focusedList, searchQuery: "").contentPresentation,
-            .triage
-        )
-        XCTAssertEqual(
-            nativeMessageListColumn(mode: .focusedList, searchQuery: "project").contentPresentation,
-            .flatList
-        )
-        XCTAssertEqual(
-            nativeMessageListColumn(mode: .unreadCards, searchQuery: "").contentPresentation,
-            .unreadCards
-        )
-        XCTAssertEqual(
-            nativeMessageListColumn(mode: .simpleList, searchQuery: "").contentPresentation,
-            .flatList
-        )
-    }
-
-    func testNativeTriagePaginationUsesSharedFooterSemantics() {
+    func testNativePaginationUsesSharedFooterSemantics() {
         let available = nativeMessageListColumn(
-            mode: .focusedList,
             searchQuery: "",
             hasMoreRows: true,
             isLoadingMore: false
         )
         let exhausted = nativeMessageListColumn(
-            mode: .focusedList,
             searchQuery: "",
             hasMoreRows: false,
             isLoadingMore: false
         )
         let disabled = nativeMessageListColumn(
-            mode: .focusedList,
             searchQuery: "",
             hasMoreRows: true,
             isLoadingMore: false,
@@ -2744,96 +2337,33 @@ final class PlainpostViewSmokeTests: XCTestCase {
             )
         )
 
-        XCTAssertTrue(available.triagePaginationFooter.isVisible)
-        XCTAssertEqual(available.triagePaginationFooter.label, "Loading more messages")
-        XCTAssertFalse(exhausted.triagePaginationFooter.isVisible)
-        XCTAssertFalse(disabled.triagePaginationFooter.isVisible)
+        XCTAssertTrue(available.paginationFooterPresentation.isVisible)
+        XCTAssertEqual(available.paginationFooterPresentation.label, "Loading more messages")
+        XCTAssertFalse(exhausted.paginationFooterPresentation.isVisible)
+        XCTAssertFalse(disabled.paginationFooterPresentation.isVisible)
     }
 
-    func testResponsiveSmartInboxBandsRenderAtBothWidthClasses() {
-        for (widthClass, activeBundle) in [
-            (MailboxListWidthClass.wide, Optional<SmartInboxDisplayBundle>.none),
-            (.narrow, .some(.newsletters))
-        ] {
-            evaluate(
-                SmartInboxTriageView(
-                    rows: inbox().rows(for: .smartInbox),
-                    selectedMessageID: .constant(nil),
-                    widthClass: widthClass,
-                    activeBundle: activeBundle,
-                    mailActions: .preview(),
-                    performMessageAction: { _, _ in },
-                    paginationPresentation: SmartInboxTriagePaginationPresentation(
-                        footer: InboxPaginationFooterPresentation.make(
-                            hasMoreRows: true,
-                            isLoadingMore: false
-                        )
-                    ),
-                    loadMore: {},
-                    openBundle: { _ in },
-                    closeBundle: {},
-                    openMessage: { _, _ in }
-                )
-            )
-        }
+    func testNativeMailboxListSurfacesConstruct() {
+        evaluate(nativeMessageListColumn(searchQuery: ""))
+        evaluate(nativeMessageListColumn(searchQuery: "availability"))
     }
 
-    func testNativeMailboxListSurfacesConstructAcrossContextsAndWidths() {
-        for widthClass in [MailboxListWidthClass.wide, .narrow] {
-            for activeBundle in [
-                Optional<SmartInboxDisplayBundle>.none,
-                .some(.newsletters),
-            ] {
-                evaluate(
-                    SmartInboxTriageView(
-                        rows: inbox().rows(for: .smartInbox),
-                        selectedMessageID: .constant(nil),
-                        widthClass: widthClass,
-                        activeBundle: activeBundle,
-                        mailActions: .preview(),
-                        performMessageAction: { _, _ in },
-                        paginationPresentation: SmartInboxTriagePaginationPresentation(
-                            footer: InboxPaginationFooterPresentation.make(
-                                hasMoreRows: true,
-                                isLoadingMore: false
-                            )
-                        ),
-                        loadMore: {},
-                        openBundle: { _ in },
-                        closeBundle: {},
-                        openMessage: { _, _ in }
-                    )
-                )
-            }
-        }
-
-        for mode in [
-            InboxDisplayMode.focusedList,
-            .simpleList,
-            .unreadCards,
-        ] {
-            evaluate(nativeMessageListColumn(mode: mode, searchQuery: ""))
-        }
-    }
-
-    func testShippedRootAndNativeMailboxColumnConstructTheFocusedTriagePath() {
+    func testShippedRootAndNativeMailboxColumnConstructTheSmartInboxList() {
         let viewModel = inbox(requiresAccountSetup: false)
         let root = PlainpostRootView(
             viewModel: viewModel,
             accountSetup: accountSetup(status: .connected(accountID: "acc_preview")),
             inboxMailActions: .preview(),
-            initialDestination: .smartInbox,
-            initialInboxMode: InboxDisplayMode.focusedList.rawValue
+            initialDestination: .smartInbox
         )
-        let column = nativeMessageListColumn(mode: .focusedList, searchQuery: "")
+        let column = nativeMessageListColumn(searchQuery: "")
 
         evaluate(root)
         evaluate(column)
-        XCTAssertEqual(column.contentPresentation, .triage)
     }
 
     func testUtilityMailboxStatesDoNotPretendToHaveLiveData() {
-        let destinations: [PlainpostDestination] = [.drafts, .sent, .archive, .trash, .labels]
+        let destinations: [PlainpostDestination] = [.drafts, .sent, .archive, .trash]
 
         for destination in destinations {
             let state = destination.utilityState
@@ -2848,35 +2378,51 @@ final class PlainpostViewSmokeTests: XCTestCase {
         }
     }
 
-    func testApprovalDetailContentWidthRemainsReadableAndResponsive() {
-        XCTAssertEqual(ApprovalDetailLayout.contentWidth(availableWidth: 1_700), 960)
-        XCTAssertEqual(ApprovalDetailLayout.contentWidth(availableWidth: 700), 644)
-        XCTAssertEqual(ApprovalDetailLayout.contentWidth(availableWidth: 40), 0)
-    }
-
-    func testComposerOnlyRevealsOptionalRecipientFieldsWhenTheyContainRecipients() {
-        XCTAssertFalse(ComposerAddressFields.shouldRevealRecipientField(""))
-        XCTAssertFalse(ComposerAddressFields.shouldRevealRecipientField("  \n"))
-        XCTAssertTrue(ComposerAddressFields.shouldRevealRecipientField("max@example.com"))
+    func testApprovalReviewReadsAtTheReadersMeasure() {
+        XCTAssertEqual(ApprovalDetailLayout.maximumContentWidth, PlainpostTokens.Shell.readerTextWidth)
     }
 
     func testMessageListRowAccessibilityDescribesUnreadAndSelectedState() throws {
         let row = try XCTUnwrap(InboxViewModel.designPreview().classicRows.first)
 
-        XCTAssertEqual(
-            MessageListRow.accessibilityLabel(for: row),
-            "\(MailSenderIdentity(sender: row.sender, displayName: row.senderDisplayName).displayName), \(row.subject)"
-        )
-
-        let selectedValue = MessageListRow.accessibilityValue(for: row, selected: true)
+        let selectedValue = MailRowContent.conversation(row, replyDraftKeys: [], autoDraftKeys: []).accessibilityValue(selected: true)
         XCTAssertTrue(selectedValue.contains(row.isUnread ? "Unread" : "Read"))
         XCTAssertTrue(selectedValue.contains("Selected"))
         XCTAssertTrue(selectedValue.contains(row.categoryLabel))
         XCTAssertTrue(selectedValue.contains(row.dateLabel))
-        XCTAssertTrue(selectedValue.contains(row.preview))
+        // The preview as the row shows it (`MailRowText`, cleaned for one line).
+        XCTAssertTrue(selectedValue.contains(MailRowText(row: row).preview))
 
-        let unselectedValue = MessageListRow.accessibilityValue(for: row, selected: false)
+        let unselectedValue = MailRowContent.conversation(row, replyDraftKeys: [], autoDraftKeys: []).accessibilityValue(selected: false)
         XCTAssertFalse(unselectedValue.contains("Selected"))
+    }
+
+    func testHeldChangeCardsHaveBodyForTheirTargetsAndEveryEnding() {
+        let now = Date().timeIntervalSince1970
+        func record(_ state: CoreAPIV1.ActionApprovalState, targets: Int, result: Bool = false) -> CoreAPIV1.ActionApprovalRecord {
+            let ids: [String] = (0..<max(targets, 1)).map { "m\($0)" }
+            let listed: [CoreAPIV1.ActionApprovalTarget] = ids.map {
+                CoreAPIV1.ActionApprovalTarget(messageID: $0, accountID: "acct", subject: "**Bold** \($0)", fromEmail: "a@example.com")
+            }
+            let undo = CoreAPIV1.ActionUndoPlan(kind: .inverse, actions: [], expiresAt: now + 60, undoEntryID: "e1")
+            let done: [CoreAPIV1.ActionTargetResult] = ids.map { CoreAPIV1.ActionTargetResult(id: $0, outcome: .done) }
+            let ran: CoreAPIV1.ActionResult? = result
+                ? CoreAPIV1.ActionResult(actionID: "mail.label_add", status: .done, verdict: .queue, targets: done, undo: undo, untrusted: false)
+                : nil
+            return CoreAPIV1.ActionApprovalRecord(
+                approvalID: "apr-\(state.rawValue)-\(targets)", actionID: "mail.label_add",
+                action: .mailLabelAdd(.init(messageIDs: ids, labelID: "l1")), actor: .init(origin: .agent, surface: .mcp),
+                grantLabel: "[Claude](https://example.com)", card: .init(targetCount: ids.count), accountIDs: ["acct"],
+                createdAt: now - 60, expiresAt: now + 3_600, state: state, result: ran, targets: listed, labelTitle: "Receipts"
+            )
+        }
+        let records = [record(.waiting, targets: 5), record(.waiting, targets: 0), record(.approved, targets: 2),
+                       record(.approved, targets: 4, result: true)]
+        for row in records.map(HeldChangeRow.init) {
+            evaluate(HeldChangeCard(row: row))
+            evaluate(HeldChangeCard(row: row, isActing: true, isBusy: true))
+            evaluate(HeldChangeCard(row: row, outcome: ApprovalOutcome(message: "Done.", isFailure: false), canUndo: true))
+        }
     }
 
     func testApprovalViewsHaveBodyForEveryFilterAndRequestState() {
@@ -2884,63 +2430,53 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let items = viewModel.items
 
         for filter in ApprovalQueueFilter.defaultFilters {
-            evaluate(ApprovalQueueWorkspace(viewModel: viewModel, selectedFilter: .constant(filter)))
-            evaluate(ApprovalFilterColumn(selectedFilter: .constant(filter), items: items))
+            evaluate(ApprovalsListBody(approvalQueue: viewModel, filter: .constant(filter), selection: nil))
+            #if os(macOS)
+            evaluate(MailContentRow(content: .approval(items[0]), widthClass: .narrow))
+            #endif
+            #if os(macOS)
+            evaluate(ApprovalsMacWorkspace(viewModel: viewModel, heldChanges: HeldChangesModel(approvals: nil), filter: .constant(filter), selectedRequestID: .constant(items.first?.id)) {
+                EmptyView()
+            })
+            #endif
         }
-
-        let selectedRequestID: String? = items.first?.id
-        evaluate(
-            ApprovalRequestList(
-                items: [],
-                selectedRequestID: .constant(selectedRequestID),
-                isWorking: false,
-                statusMessage: nil
-            )
-        )
-        evaluate(
-            ApprovalRequestList(
-                items: items,
-                selectedRequestID: .constant(selectedRequestID),
-                isWorking: true,
-                statusMessage: nil
-            )
-        )
-        evaluate(
-            ApprovalRequestList(
-                items: items,
-                selectedRequestID: .constant(selectedRequestID),
-                isWorking: false,
-                statusMessage: "Failed to refresh"
-            )
-        )
-
         for item in items {
-            evaluate(ApprovalRequestRow(item: item, selected: item.id == selectedRequestID, action: {}))
             evaluate(ApprovalDetailPane(item: item, viewModel: viewModel))
+            evaluate(ApprovalReviewContent(item: item))
             evaluate(ApprovalReviewBar(item: item))
+            evaluate(ApprovalReviewBar(item: item, isActing: true, isBusy: true, outcome: ApprovalOutcome(message: "Sending…", isFailure: false)))
+            evaluate(ApprovalReviewBar(item: item, outcome: ApprovalOutcome(message: "Couldn't send.", isFailure: true)))
+            evaluate(ApprovalStatePill(state: item.state()))
         }
-        evaluate(
-            ApprovalRequestRow(
-                item: ApprovalQueueItemModel(
-                    id: "failed",
-                    agentName: "Agent",
-                    subject: "Failed send",
-                    recipientSummary: "external@example.com",
-                    riskFlags: ["External recipients"],
-                    hasAttachments: false,
-                    status: "failed"
-                ),
-                selected: false,
-                action: {}
-            )
-        )
         evaluate(ApprovalDetailPane(item: nil, viewModel: viewModel))
-        evaluate(DetailLine("Label", "Value"))
-        evaluate(AttachmentRow(name: "Report.pdf", detail: "10 KB"))
-        evaluate(AttachmentRow(name: "Data.xlsx", detail: "12 KB"))
-        evaluate(TimelineLine("Today", "Created"))
 
         XCTAssertEqual(ApprovalQueueFilter.defaultFilters, [.pending, .failed, .all])
+    }
+
+    func testComposeAIMenuViewsHaveBodies() {
+        let composer = ComposerViewModel.preview()
+        let menu = ComposeAIMenuModel(composer: composer, services: ComposeAIServices(
+            status: { .available(runsLocally: false, providerName: "OpenRouter") },
+            rewrite: { text, _ in text },
+            translationLanguages: { [TranslationLanguageOption(id: "de", localizedName: "German")] }
+        ))
+        menu.refresh()
+        evaluate(ComposeAIBar(model: menu))
+        evaluate(ComposeAIStatusRow(model: menu))
+        // A modifier's content has no body to evaluate; building both forms is the check.
+        _ = Text("Body").composeAIAlerts(menu)
+        _ = Text("Body").composeAIAlerts(nil)
+        evaluate(ComposerWindow(viewModel: composer, aiMenu: menu, close: {}))
+        evaluate(ComposerWindow(viewModel: composer, aiMenu: menu, close: {}, showsEmbeddedChrome: false, showsCommandBar: false))
+        #if os(iOS)
+        evaluate(ComposerCommandBar(viewModel: composer, aiMenu: menu))
+        #endif
+        evaluate(ComposeAIBar(model: menu))
+        evaluate(ComposeAIBarButton(model: menu))
+        evaluate(ComposeAIGhostControls(model: menu))
+        // Its body reads State, which warns outside a window; the primary-states test above
+        // already evaluates it. Building it with a menu is the check here.
+        _ = ComposerBodyEditor(composer: composer, placeholder: "Write…", aiMenu: menu)
     }
 
     func testComposerAndSharedPanelsHaveBodyForPrimaryStates() {
@@ -2949,49 +2485,35 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let commandCenter = CommandCenterViewModel.preview()
 
         evaluate(ComposerWindow(viewModel: composer, close: {}))
+        #if os(iOS)
         evaluate(ComposerHeader(mode: .reply(recipient: "alex@example.com", subject: "Quarterly planning"), close: {}))
-        evaluate(
-            ComposerAddressFields(
-                to: .constant("alex@example.com"),
-                cc: .constant(""),
-                bcc: .constant(""),
-                subject: .constant("Re: Quarterly planning")
-            )
-        )
-        evaluate(ComposerFieldLabel("Subject"))
-        evaluate(ComposerBodyEditor(bodyMarkdown: .constant(""), placeholder: "Write your message..."))
+        #endif
+        evaluate(ComposerBodyEditor(composer: composer, placeholder: "Write your message..."))
+        evaluate(ComposeMetaLineView(composer: composer))
+        #if os(iOS)
         evaluate(ComposerCommandBar(viewModel: composer))
+        #endif
         evaluate(CommandCenterPanel(viewModel: commandCenter))
-        evaluate(CommandCenterHeader(commandCount: commandCenter.commands.count))
-        evaluate(CommandCenterSearchField(query: .constant("draft"), resultCount: 2))
-        evaluate(CommandCenterCategoryHeader(category: .navigation, count: 4))
+        evaluate(PlainpostPaletteSectionHeader(title: "Navigation"))
         evaluate(CommandCenterRow(command: CommandCenterViewModel.defaultCommands[0], highlighted: true, action: {}))
-        evaluate(CommandCenterKeycap("Return", highlighted: true))
-        evaluate(CommandCenterFooter())
+        evaluate(CommandCenterRow(command: CommandCenterViewModel.defaultCommands[2], subtitle: "Navigation", action: {}))
+        evaluate(Keycap("↩", on: .overlay))
+        evaluate(PlainpostPaletteEmpty(title: "No matching commands"))
+        evaluate(PlainpostPaletteCaption(text: "1 label assigned"))
         commandCenter.query = "no matching command"
         evaluate(CommandCenterPanel(viewModel: commandCenter))
         evaluate(PrivacySettingsPage())
-        evaluate(NotificationsSettingsPage())
         evaluate(AIIndexStatusWorkspace(status: inbox().aiIndexStatus))
-        evaluate(SettingsToggleRow(title: "New messages", detail: "Show an alert for newly delivered mail.", symbol: "envelope.badge", isOn: .constant(true)))
-        evaluate(DisabledSettingsToggleRowSmokeView())
-        evaluate(SystemSettingsValueRow(title: "Passwords", systemImage: "key.fill", tint: .orange, value: "macOS Keychain"))
-        evaluate(SystemSettingsValueRow(title: "AI index", systemImage: "sparkles", tint: MailDesign.accentTeal, value: "Local"))
-        evaluate(SettingsRowIcon(symbol: "bell", tint: MailDesign.accentBlue))
+        evaluate(IconTile(symbol: "bell", tint: PlainpostTokens.Palette.accent))
         evaluate(
-            TroubleshootingSettingsPage(
+            AdvancedSettingsPage(
                 auditLog: auditLog,
                 maintenance: .preview(),
-                accountSetup: .preview(),
-                searchIndexRebuild: MailSearchIndexRebuildController()
+                accountSetup: .preview()
             )
         )
         evaluate(TroubleshootingRecentEventsPage(auditLog: auditLog))
-        evaluate(EmptyState(title: "No messages", detail: "Messages will appear here."))
-        evaluate(WorkflowStateBanner(title: "Connected", detail: "Account ready", symbol: "checkmark.circle", tint: .green))
-        evaluate(MailAvatar(text: "Me", category: .personal, size: 36))
-        evaluate(MailField("Field", text: .constant("value"), width: 120))
-        evaluate(MailDivider())
+        evaluate(EmptyState("No messages", systemImage: "tray", message: "Messages will appear here.", size: .compact))
 
         XCTAssertTrue(composer.canSaveDraft)
     }
@@ -3008,7 +2530,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
                     detail: "Smart Inbox",
                     providerID: "foundation",
                     modelID: "apple-foundation-system",
-                    accountEmail: "preview@example.com",
                     resultDetail: nil,
                     current: 1,
                     total: 1,
@@ -3021,15 +2542,14 @@ final class PlainpostViewSmokeTests: XCTestCase {
             ]
         )
         evaluate(
-            TroubleshootingSettingsPage(
+            AdvancedSettingsPage(
                 auditLog: pagedDiagnostics,
                 maintenance: .preview(),
-                accountSetup: .preview(),
-                searchIndexRebuild: MailSearchIndexRebuildController()
+                accountSetup: .preview()
             )
         )
 
-        let source = try plainpostSettingsSource("Settings/TroubleshootingSettingsPage.swift")
+        let source = try plainpostSettingsSource("Settings/AdvancedSettingsPage.swift")
         XCTAssertTrue(source.contains("DiagnosticsRecentEventsScroll"))
         XCTAssertTrue(source.contains("DiagnosticsEventsNewer"))
         XCTAssertTrue(source.contains("DiagnosticsEventsOlder"))
@@ -3094,35 +2614,39 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let snapshot = ComposerRestoreSnapshot.preview()
 
         evaluate(ComposerToolbarStatusCapsule(isWorking: true, message: "Saving draft"))
-        evaluate(ComposerToolbarStatusCapsule(isWorking: false, message: "Sent"))
-        evaluate(
-            UndoSendSnackbar(
-                state: .pending(snapshot: snapshot, deadline: .now.addingTimeInterval(10)),
-                undo: {}
-            )
-        )
-        let sendingSnackbar = UndoSendSnackbar(state: .sending, undo: {})
-        XCTAssertNil(sendingSnackbar.actionTitle)
-        evaluate(sendingSnackbar)
-        evaluate(UndoSendSnackbar(state: .failed(snapshot: snapshot), undo: {}))
-        evaluate(UndoSendSnackbar(state: .sent, undo: {}))
+        evaluate(ComposerToolbarStatusCapsule(isWorking: false, message: "Sent", kind: .info))
+        evaluate(ComposerToolbarStatusCapsule(isWorking: false, message: "Draft could not be saved. Try again.", kind: .error))
+        for state: UndoSendSnackbarState in [
+            .pending(snapshot: snapshot, deadline: .now.addingTimeInterval(10)), .failed(snapshot: snapshot), .uncertain, .sentLate,
+        ] {
+            let item = MailToasts.undoSend(state, batch: nil) { _ in }
+            XCTAssertNotNil(item, "\(state)")
+            if let item { evaluate(PlainpostToast(item: item, presenter: PlainpostToastPresenter())) }
+        }
     }
 
-    func testUndoSendSnackbarOnlyOffersUndoBeforeItsDeadline() {
+    /// A send going out or gone as expected is no toast: the header's indicator spins while it goes.
+    func testUndoSendShowsNoToastForARoutineSend() {
+        for state: UndoSendSnackbarState in [.sending, .sent, .queuedForSyncNode] {
+            XCTAssertNil(MailToasts.undoSend(state, batch: nil) { _ in }, "\(state)")
+        }
+    }
+
+    /// Undo Send's toast offers Undo only before its deadline, its countdown in the words.
+    func testUndoSendToastOnlyOffersUndoBeforeItsDeadline() throws {
         let snapshot = ComposerRestoreSnapshot.preview()
         let deadline = Date(timeIntervalSinceReferenceDate: 1_000)
+        let presenter = PlainpostToastPresenter()
 
-        let activeSnackbar = UndoSendSnackbar(
-            state: .pending(snapshot: snapshot, deadline: .distantFuture),
-            undo: {}
-        )
-        let expiredSnackbar = UndoSendSnackbar(
-            state: .pending(snapshot: snapshot, deadline: .distantPast),
-            undo: {}
-        )
-
-        XCTAssertEqual(activeSnackbar.actionTitle, "Undo")
-        XCTAssertNil(expiredSnackbar.actionTitle)
+        let pending = try XCTUnwrap(MailToasts.undoSend(.pending(snapshot: snapshot, deadline: deadline), batch: nil) { _ in })
+        XCTAssertEqual(pending.action?.title, "Undo")
+        XCTAssertEqual(pending.lifetime, .sticky, "it stays until the send moves on")
+        XCTAssertTrue(presenter.offersAction(pending, at: deadline.addingTimeInterval(-0.1)))
+        XCTAssertFalse(presenter.offersAction(pending, at: deadline))
+        let countdown = try XCTUnwrap(pending.countdown)
+        XCTAssertEqual(countdown.text(deadline.addingTimeInterval(-4.2)).message, "Sending in 5s")
+        XCTAssertEqual(countdown.text(deadline).message, "Sending…")
+        XCTAssertEqual(MailToasts.undoSend(.failed(snapshot: snapshot), batch: nil) { _ in }?.action?.title, "Open Draft")
 
         let beforeDeadline = UndoSendPendingPresentation(
             deadline: deadline,
@@ -3136,12 +2660,26 @@ final class PlainpostViewSmokeTests: XCTestCase {
         XCTAssertNil(atDeadline.actionTitle)
     }
 
-    func testUndoSendSnackbarTimelineStartsTenSecondsBeforeDeadline() {
+    func testUndoSendToastKeepsOneHeightFromCountdownToItsEnd() throws {
+        let snapshot = ComposerRestoreSnapshot.preview()
+        func height(_ state: UndoSendSnackbarState) throws -> CGFloat {
+            let item = try XCTUnwrap(MailToasts.undoSend(state, batch: nil) { _ in })
+            let toast = PlainpostToast(item: item, presenter: PlainpostToastPresenter())
+            let renderer = ImageRenderer(content: toast.frame(width: 360))
+            renderer.scale = 1
+            return CGFloat(try XCTUnwrap(renderer.cgImage).height)
+        }
+        let countdown = try height(.pending(snapshot: snapshot, deadline: .distantFuture))
+        XCTAssertGreaterThan(countdown, 0)
+        XCTAssertEqual(try height(.pending(snapshot: snapshot, deadline: .distantPast)), countdown, "Sending… once the window ends")
+    }
+
+    func testUndoSendToastTimelineStartsAWindowBeforeDeadline() {
         let deadline = Date(timeIntervalSinceReferenceDate: 1_000)
 
         XCTAssertEqual(
-            UndoSendSnackbar.timelineStart(deadline: deadline),
-            deadline.addingTimeInterval(-10)
+            UndoSendToast.timelineStart(deadline: deadline),
+            deadline.addingTimeInterval(-5)
         )
     }
 
@@ -3221,9 +2759,10 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let fields = nodes.compactMap { credentialFieldStructure(in: $0.value) }
         let help = nodes.compactMap { accessibleTextStructure(in: $0.value) }
             .first { $0.identifier == "credential-replacement-help" }
-        let update = try XCTUnwrap(
-            nodes.compactMap { credentialUpdateStructure(in: $0.value) }.first
-        )
+        // Update Password is the sheet's confirmation action, not a row of the section.
+        let action = CredentialReplacementSheet(viewModel: section.viewModel, close: {}).update
+        let update = CredentialUpdateStructure(
+            title: action.title, identifier: action.identifier ?? "", isDisabled: !action.isEnabled)
         return CredentialReplacementStructure(fields: fields, help: help, update: update)
     }
 
@@ -3235,9 +2774,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
         let open = try XCTUnwrap(
             buttons.first { $0.identifier == "account-deletion-open-confirmation" }
         )
-        let notice = firstReflectedValue(of: AccountDeletionStatusNotice.self, in: section.body)
-            .map { reflectedViewNodes(in: $0.body) }?
-            .compactMap { accessibleTextStructure(in: $0.value) }
+        let notice = nodes.compactMap { statusMessageStructure(in: $0.value) }
             .first { $0.identifier == "account-deletion-status" }
         return AccountDeletionDangerStructure(
             notice: notice,
@@ -3260,11 +2797,25 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
+    /// A kit `FormButton` (with any `.disabled` on it) or a bare `Button` with its identifier.
     private func accountDeletionButtonStructure(
         in value: Any
     ) -> AccountDeletionButtonStructure? {
+        let mirror = Mirror(reflecting: value)
+        if let button = value as? FormButton {
+            return AccountDeletionButtonStructure(
+                title: button.title, accessibilityLabel: button.title, identifier: button.identifier ?? "",
+                isDisabled: false, isDestructive: button.role == .destructive)
+        }
+        if let button = mirror.children.first(where: { $0.label == "content" })?.value as? FormButton,
+           let modifier = mirror.children.first(where: { $0.label == "modifier" })?.value,
+           String(reflecting: type(of: modifier)).hasPrefix("SwiftUI._EnvironmentKeyTransformModifier") {
+            return AccountDeletionButtonStructure(
+                title: button.title, accessibilityLabel: button.title, identifier: button.identifier ?? "",
+                isDisabled: standardDisabledValue(in: value) ?? false, isDestructive: button.role == .destructive)
+        }
         guard
-            let button = firstReflectedValue(of: Button<Text>.self, in: value),
+            let button = firstReflectedButton(in: value),
             let titleValue = Mirror(reflecting: button).children
                 .first(where: { $0.label == "label" })?.value,
             let title = reflectedStrings(in: titleValue).first,
@@ -3285,25 +2836,15 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
+    /// A kit password field (`FormTextField` of a secure kind): its title, prompt and identifier;
+    /// VoiceOver reads its title.
     private func credentialFieldStructure(in value: Any) -> CredentialFieldStructure? {
-        let mirror = Mirror(reflecting: value)
-        guard
-            let label = mirror.children.first(where: { $0.label == "label" })?.value as? Text,
-            let content = mirror.children.first(where: { $0.label == "content" })?.value,
-            let field = firstReflectedValue(of: SecureField<Text>.self, in: content),
-            allReflectedValues(of: SecureField<Text>.self, in: content).count == 1,
-            let labelText = reflectedStrings(in: label).first,
-            let promptValue = Mirror(reflecting: field).children.first(where: { $0.label == "label" })?.value,
-            let prompt = reflectedStrings(in: promptValue).first,
-            let accessibility = accessibilityMetadata(in: content),
-            let accessibilityLabel = accessibility.label,
-            let identifier = accessibility.identifier
-        else { return nil }
+        guard let field = value as? FormTextField, field.kind.isSecure else { return nil }
         return CredentialFieldStructure(
-            label: labelText,
-            prompt: prompt,
-            accessibilityLabel: accessibilityLabel,
-            identifier: identifier
+            label: field.title,
+            prompt: field.prompt ?? "",
+            accessibilityLabel: field.title,
+            identifier: field.identifier ?? ""
         )
     }
 
@@ -3325,6 +2866,24 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
+    /// A `StatusMessage` or a kit `FormStatus` with its identifier: VoiceOver reads its words.
+    private func statusMessageStructure(in value: Any) -> AccessibleTextStructure? {
+        let mirror = Mirror(reflecting: value)
+        if let status = mirror.children.first(where: { $0.label == "content" })?.value as? FormStatus,
+           let modifier = mirror.children.first(where: { $0.label == "modifier" })?.value,
+           String(reflecting: type(of: modifier)) == "SwiftUI.AccessibilityAttachmentModifier",
+           let identifier = accessibilityMetadata(in: modifier)?.identifier {
+            return AccessibleTextStructure(text: status.text, accessibilityLabel: status.text, identifier: identifier)
+        }
+        guard
+            let message = mirror.children.first(where: { $0.label == "content" })?.value as? StatusMessage,
+            let modifier = mirror.children.first(where: { $0.label == "modifier" })?.value,
+            String(reflecting: type(of: modifier)) == "SwiftUI.AccessibilityAttachmentModifier",
+            let identifier = accessibilityMetadata(in: modifier)?.identifier
+        else { return nil }
+        return AccessibleTextStructure(text: message.text, accessibilityLabel: message.text, identifier: identifier)
+    }
+
     private func accessibilityTextLabel(in text: Text) -> String? {
         guard let attributes = reflectedViewNodes(in: text).first(where: {
             $0.typeName == "SwiftUI.AccessibilityTextAttributes"
@@ -3332,22 +2891,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
         return Mirror(reflecting: attributes).children
             .first(where: { $0.label == "label" })
             .flatMap { reflectedStrings(in: $0.value).first }
-    }
-
-    private func credentialUpdateStructure(in value: Any) -> CredentialUpdateStructure? {
-        let mirror = Mirror(reflecting: value)
-        guard
-            let content = mirror.children.first(where: { $0.label == "content" })?.value,
-            let modifier = mirror.children.first(where: { $0.label == "modifier" })?.value,
-            String(reflecting: type(of: modifier)) == "SwiftUI.AccessibilityAttachmentModifier",
-            let button = firstReflectedValue(of: Button<Text>.self, in: content),
-            let titleValue = Mirror(reflecting: button).children.first(where: { $0.label == "label" })?.value,
-            let title = reflectedStrings(in: titleValue).first,
-            let accessibility = accessibilityMetadata(in: modifier),
-            let identifier = accessibility.identifier,
-            let disabled = standardDisabledValue(in: content)
-        else { return nil }
-        return CredentialUpdateStructure(title: title, identifier: identifier, isDisabled: disabled)
     }
 
     private func accessibilityMetadata(in value: Any) -> AccessibilityMetadata? {
@@ -3360,12 +2903,32 @@ final class PlainpostViewSmokeTests: XCTestCase {
             label: propertyChildren.lazy.compactMap { children in
                 children.first(where: { $0.label == "label" })
                     .flatMap { self.reflectedStrings(in: $0.value).first }
-            }.first,
+            }.first ?? accessibilityPropertyEntry("LabelKey", in: propertyValues),
             identifier: propertyChildren.lazy.compactMap { children in
                 children.first(where: { $0.label == "identifier" })
                     .flatMap { self.reflectedStrings(in: $0.value).first }
-            }.first
+            }.first ?? accessibilityPropertyEntry("IdentifierKey", in: propertyValues)
         )
+    }
+
+    /// The macOS 27 SDK's SwiftUI keeps accessibility properties as a list of keyed entries
+    /// (`storage: [Entry(key: IdentifierKey.Type, value: AccessibilityIdentifierStorage?)]`)
+    /// rather than as named `label`/`identifier` children; read the entry for `keyName`.
+    private func accessibilityPropertyEntry(_ keyName: String, in propertyValues: [Any]) -> String? {
+        for properties in propertyValues {
+            for node in reflectedViewNodes(in: properties)
+            where node.typeName.hasPrefix("SwiftUI.AccessibilityProperties.") && node.typeName.hasSuffix(".Entry") {
+                let children = Mirror(reflecting: node.value).children
+                guard
+                    let key = children.first(where: { $0.label == "key" })?.value,
+                    String(reflecting: key).hasSuffix(".\(keyName)"),
+                    let value = children.first(where: { $0.label == "value" })?.value,
+                    let string = reflectedStrings(in: value).first
+                else { continue }
+                return string
+            }
+        }
+        return nil
     }
 
     private func standardDisabledValue(in value: Any) -> Bool? {
@@ -3378,6 +2941,22 @@ final class PlainpostViewSmokeTests: XCTestCase {
         var isEnabled = true
         transform(&isEnabled)
         return !isEnabled
+    }
+
+    /// The first `Button`, whatever its label's type.
+    private func firstReflectedButton(in value: Any, depth: Int = 0) -> Any? {
+        if String(reflecting: type(of: value)).hasPrefix("SwiftUI.Button<") {
+            return value
+        }
+        guard depth < 24, !String(reflecting: type(of: value)).contains("AccountSetupViewModel") else {
+            return nil
+        }
+        for child in Mirror(reflecting: value).children {
+            if let button = firstReflectedButton(in: child.value, depth: depth + 1) {
+                return button
+            }
+        }
+        return nil
     }
 
     private func firstReflectedValue<T>(of targetType: T.Type, in value: Any, depth: Int = 0) -> T? {
@@ -3418,7 +2997,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
     private func reflectedViewNodes(in value: Any, depth: Int = 0) -> [ReflectedViewNode] {
         let typeName = String(reflecting: type(of: value))
         let current = ReflectedViewNode(typeName: typeName, value: value)
-        guard depth < 24, !typeName.contains("AccountSetupViewModel") else {
+        guard depth < 40, !typeName.contains("AccountSetupViewModel") else {
             return [current]
         }
         return [current] + Mirror(reflecting: value).children.flatMap {
@@ -3448,26 +3027,18 @@ final class PlainpostViewSmokeTests: XCTestCase {
         }
     }
 
+    /// The window's AppKit toolbar view, found in the frame view's hierarchy
+    /// (not through accessibility, whose children depend on window state).
     private func nativeToolbarView(in window: NSWindow) -> NSView? {
-        window.accessibilityChildren()?
-            .compactMap { $0 as? NSView }
-            .first {
-                String(describing: type(of: $0)).contains("NSToolbarView")
-            }
+        guard let frameView = window.contentView?.superview else { return nil }
+        return descendants(of: frameView).first {
+            String(describing: type(of: $0)).contains("NSToolbarView")
+        }
     }
 
-    private func toolbarPlatterFrames(in toolbarView: NSView) -> [NSRect] {
-        toolbarPlatters(in: toolbarView)
-            .map { $0.convert($0.bounds, to: toolbarView) }
-    }
 
-    private func toolbarPlatters(in toolbarView: NSView) -> [NSView] {
-        descendants(of: toolbarView)
-            .filter {
-                String(describing: type(of: $0)).contains("NSToolbarPlatterView")
-            }
-            .sorted(by: { $0.frame.minX < $1.frame.minX })
-    }
+
+
 
     private func hostRoot<V: View>(
         _ view: V,
@@ -3562,142 +3133,15 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
     }
 
-    private func plainpostSettingsSource(_ relativePath: String) throws -> String {
-        let repositoryRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        return try String(
-            contentsOf: repositoryRoot
-                .appendingPathComponent("Sources/PlainpostUI")
-                .appendingPathComponent(relativePath),
-            encoding: .utf8
-        )
-    }
 
-    private func openMessageRow(named label: String, in hosted: HostedRoot) throws {
-        let messageRows = descendants(of: hosted.hostingView)
-            .filter { String(describing: type(of: $0)).contains("ListTableRowView") }
-        let messageRow = try XCTUnwrap(
-            messageRows.first { row in
-                let frame = hosted.hostingView.convert(row.bounds, from: row)
-                return frame.minX > 200 && frame.width > 400 && frame.height > 20
-            },
-            "Expected a native message-list row for \(label)."
-        )
-        hosted.window.makeKeyAndOrderFront(nil)
-        sendNativeClick(to: messageRow, in: hosted.window)
-        drainNativeLayout(for: hosted)
-    }
 
-    private func returnToMailboxList(
-        in hosted: HostedRoot,
-        toolbar: NSToolbar
-    ) throws {
-        let backItem = try XCTUnwrap(
-            toolbar.items.first { $0.label == "Back" },
-            "Expected the reader toolbar Back item."
-        )
-        XCTAssertEqual(backItem.label, "Back")
-        sendNativeKey(
-            "[",
-            modifiers: .command,
-            keyCode: 33,
-            to: hosted.window
-        )
-        drainNativeLayout(for: hosted)
-    }
 
-    private func assertReaderToolbarActionGroups(
-        in hosted: HostedRoot,
-        toolbar: NSToolbar,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) {
-        let toolbarView = nativeToolbarView(in: hosted.window)
-        XCTAssertNotNil(toolbarView, file: file, line: line)
-        guard let toolbarView else { return }
-        let flexibleSpacerIndex = toolbar.items.lastIndex {
-            $0.itemIdentifier == .flexibleSpace
-        }
-        let trailingActionItems = flexibleSpacerIndex.map {
-            toolbarActionItems(after: $0, in: toolbar)
-        } ?? []
-        let trailingActionFrames = Array(
-            toolbarPlatterFrames(in: toolbarView)
-                .suffix(trailingActionItems.count)
-        )
 
-        XCTAssertFalse(
-            toolbar.items.contains {
-                [
-                    "mailbox.message-actions",
-                    "mailbox.global-actions",
-                ].contains($0.itemIdentifier.rawValue)
-            },
-            "Dynamic reader actions must not opt into NSToolbar customization.",
-            file: file,
-            line: line
-        )
-        XCTAssertEqual(
-            trailingActionItems.count,
-            2,
-            "Reader state must contain only contextual and global action items after the flexible spacer.",
-            file: file,
-            line: line
-        )
-        XCTAssertEqual(trailingActionFrames.count, 2, file: file, line: line)
-        guard trailingActionFrames.count == 2 else { return }
-        XCTAssertNotNil(flexibleSpacerIndex, file: file, line: line)
-    }
-
-    private func toolbarActionItems(
-        after flexibleSpacerIndex: Int,
-        in toolbar: NSToolbar
-    ) -> [NSToolbarItem] {
-        toolbar.items
-            .dropFirst(flexibleSpacerIndex + 1)
-            .filter {
-                $0.itemIdentifier != .space
-                    && $0.itemIdentifier != .flexibleSpace
-            }
-    }
 
     private func drainNativeLayout(for hosted: HostedRoot) {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         hosted.window.layoutIfNeeded()
         hosted.hostingView.layoutSubtreeIfNeeded()
-    }
-
-    private func sendNativeClick(to view: NSView, in window: NSWindow) {
-        let pointInWindow = view.convert(
-            NSPoint(x: view.bounds.midX, y: view.bounds.midY),
-            to: nil
-        )
-        let down = NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: pointInWindow,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 1,
-            pressure: 1
-        )!
-        let up = NSEvent.mouseEvent(
-            with: .leftMouseUp,
-            location: pointInWindow,
-            modifierFlags: [],
-            timestamp: 0.01,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 1,
-            pressure: 0
-        )!
-        window.sendEvent(down)
-        window.sendEvent(up)
     }
 
     private func sendNativeKey(
@@ -3754,6 +3198,19 @@ final class PlainpostViewSmokeTests: XCTestCase {
 
 #endif
 
+    private func plainpostSettingsSource(_ relativePath: String) throws -> String {
+        let repositoryRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        return try String(
+            contentsOf: repositoryRoot
+                .appendingPathComponent("Sources/PlainpostUI")
+                .appendingPathComponent(relativePath),
+            encoding: .utf8
+        )
+    }
+
     private func inbox(
         requiresAccountSetup: Bool = false,
         hasMoreRows: Bool = false,
@@ -3763,7 +3220,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
         return InboxViewModel(
             chrome: preview.chrome,
             sidebarItems: preview.sidebarItems,
-            smartCards: preview.smartCards,
             classicRows: preview.classicRows,
             selectedThread: preview.selectedThread,
             aiIndexStatus: preview.aiIndexStatus,
@@ -3781,7 +3237,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 unreadCounts: SidebarUnreadCounts(rows: rows),
                 pendingApprovalCount: 0
             ),
-            smartCards: SmartInboxCardModel.cards(from: rows),
             classicRows: rows,
             selectedThread: base.selectedThread,
             aiIndexStatus: base.aiIndexStatus
@@ -3822,7 +3277,7 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
         XCTAssertEqual(
             presentation.value,
-            MessageListRow.accessibilityValue(for: row, selected: false)
+            MailRowContent.conversation(row, replyDraftKeys: [], autoDraftKeys: []).accessibilityValue(selected: false)
         )
     }
 
@@ -3966,7 +3421,8 @@ final class PlainpostViewSmokeTests: XCTestCase {
                 performMessageAction: { _, _ in }
             )
 
-            XCTAssertTrue(row.trailingMetadataPresentation.showsQuickActions)
+            // Selection alone keeps the resting state; the actions come under the pointer.
+            XCTAssertFalse(row.trailingMetadataPresentation.showsQuickActions)
             XCTAssertEqual(
                 row.trailingMetadataPresentation.signals.items.map(\.accessibilityLabel),
                 ["High priority", "Needs action"]
@@ -3977,28 +3433,28 @@ final class PlainpostViewSmokeTests: XCTestCase {
             evaluate(row)
         }
 
+        let doneLabel = "Done"
         XCTAssertEqual(
             MailMessageListRow.quickActionAccessibilityLabels(hasEffectiveLabels: false),
-            ["Archive", "Add a label", "Delete"]
+            [doneLabel, "Add a label", "Delete"]
         )
         XCTAssertEqual(
             MailMessageListRow.quickActionAccessibilityLabels(hasEffectiveLabels: true),
-            ["Archive", "Add or remove labels", "Delete"]
+            [doneLabel, "Add or remove labels", "Delete"]
         )
         XCTAssertTrue(
             MailMessageListRow.resolveShowsQuickActions(
-                selected: false,
                 hovered: false,
                 hasQuickActionFocus: true
             )
         )
-        XCTAssertEqual(MailboxRowQuickActionCapsule.labelSystemImage, "tag")
         XCTAssertEqual(
             MailMessageListRow.accessibilityHierarchy,
             .containActionControls
         )
     }
 
+    #if os(macOS)
     @MainActor
     func testLedgerRowBuildsQuickActionControlsOnlyWhenActive() {
         let inactiveRow = MailMessageListRow(
@@ -4008,15 +3464,20 @@ final class PlainpostViewSmokeTests: XCTestCase {
             mailActions: .preview(),
             performMessageAction: { _, _ in }
         )
+        // Selection alone shows the resting state; the keyboard asking for the actions (the
+        // label center's close) builds them.
+        let focus = MailboxRowQuickActionFocusCoordinator()
+        focus.requestLabelFocus(for: "msg_active_actions")
         let activeRow = MailMessageListRow(
             row: unreadRow(id: "msg_active_actions"),
             selected: true,
             widthClass: .wide,
             mailActions: .preview(),
+            quickActionFocus: focus,
             performMessageAction: { _, _ in }
         )
         let quickActionType = String(
-            reflecting: MailboxRowQuickActionCapsule.self
+            reflecting: MailboxRowHoverActionBar.self
         )
         let inactiveTypes = reflectedViewNodes(in: inactiveRow.body)
             .map(\.typeName)
@@ -4031,7 +3492,9 @@ final class PlainpostViewSmokeTests: XCTestCase {
             "An active row must construct its quick-action controls."
         )
     }
+    #endif
 
+    #if os(macOS)
     @MainActor
     func testRequestedLabelFocusBuildsActionsAndConsumesTheRequest() {
         let focus = MailboxRowQuickActionFocusCoordinator()
@@ -4050,6 +3513,35 @@ final class PlainpostViewSmokeTests: XCTestCase {
         hosted.hostingView.layoutSubtreeIfNeeded()
         XCTAssertNil(focus.requestedLabelMessageID)
     }
+    #endif
+
+    #if os(macOS)
+    @MainActor
+    func testSelectedMacRowDrawsAccentFillAndLeadingBarOnly() throws {
+        func pixels(selected: Bool) throws -> NSBitmapImageRep {
+            let renderer = ImageRenderer(
+                content: MailMessageListRow(
+                    row: unreadRow(id: "msg_selection"), selected: selected, widthClass: .wide,
+                    mailActions: .preview(), performMessageAction: { _, _ in }
+                )
+                .frame(width: 600, height: 36)
+            )
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            return NSBitmapImageRep(cgImage: image)
+        }
+        let selected = try pixels(selected: true)
+        let plain = try pixels(selected: false)
+        func alpha(_ rep: NSBitmapImageRep, _ x: Int) -> CGFloat { rep.colorAt(x: x, y: 4)?.alphaComponent ?? 0 }
+        let barWidth = Int(PlainpostTokens.Shell.selectionBarWidth)
+        XCTAssertGreaterThan(alpha(selected, barWidth - 1), 0.95, "the bar is opaque accent")
+        XCTAssertGreaterThan(alpha(selected, 300), 0.05, "the fill covers the row")
+        XCTAssertLessThan(alpha(selected, 300), 0.5)
+        XCTAssertLessThan(alpha(selected, barWidth - 1) - alpha(selected, 300), 1)
+        XCTAssertEqual(alpha(plain, barWidth - 1), 0, accuracy: 0.01)
+        XCTAssertEqual(alpha(plain, 300), 0, accuracy: 0.01)
+    }
+    #endif
 
     func testSelectedSoftLedgerRowsKeepAdaptiveAndSemanticForegroundRoles() {
         let presentation = MailboxRowForegroundPresentation.resolve(
@@ -4089,12 +3581,11 @@ final class PlainpostViewSmokeTests: XCTestCase {
             nativeRow.metadataSignals.items.map(\.accessibilityLabel),
             ["High priority", "Needs action"]
         )
-        XCTAssertTrue(MessageListRow.accessibilityValue(for: row, selected: false).contains("High priority"))
-        XCTAssertTrue(MessageListRow.accessibilityValue(for: row, selected: false).contains("Needs action"))
+        XCTAssertTrue(MailRowContent.conversation(row, replyDraftKeys: [], autoDraftKeys: []).accessibilityValue(selected: false).contains("High priority"))
+        XCTAssertTrue(MailRowContent.conversation(row, replyDraftKeys: [], autoDraftKeys: []).accessibilityValue(selected: false).contains("Needs action"))
     }
 
     private func nativeMessageListColumn(
-        mode: InboxDisplayMode,
         searchQuery: String,
         hasMoreRows: Bool = false,
         isLoadingMore: Bool = false,
@@ -4103,7 +3594,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
         MailMessageListColumn(
             viewModel: inbox(requiresAccountSetup: false, hasMoreRows: hasMoreRows),
             destination: .smartInbox,
-            selectedInboxMode: .constant(mode.rawValue),
             searchQuery: searchQuery,
             selectedMessageID: .constant(nil),
             mailActions: .preview(),
@@ -4117,7 +3607,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
 
     func testNativeMessageListExposesToolbarHeaderPresentation() {
         let column = nativeMessageListColumn(
-            mode: .focusedList,
             searchQuery: ""
         )
 
@@ -4135,21 +3624,6 @@ final class PlainpostViewSmokeTests: XCTestCase {
         )
 
         evaluate(MailboxHeaderIdentity(presentation: presentation))
-        evaluate(
-            MailboxHeaderModePicker(
-                selectedInboxMode: .constant(
-                    InboxDisplayMode.focusedList.rawValue
-                )
-            )
-        )
-        evaluate(
-            MailboxGlobalActionGroup(
-                controlSize: .small,
-                compose: {},
-                toggleAskMail: {},
-                openCommandCenter: {}
-            )
-        )
     }
 
     private func unreadRow(id: String) -> MessageRowModel {
@@ -4301,39 +3775,6 @@ private actor SuspendedInboxLoadMoreProvider {
     }
 }
 
-private struct DisabledSettingsToggleRowSmokeView: View {
-    var body: some View {
-        SettingsToggleRow(
-            title: "Preview",
-            detail: "Requires new-message alerts.",
-            symbol: "text.bubble",
-            isOn: .constant(false)
-        )
-        .disabled(true)
-    }
-}
-
-private struct RecoverySheetDismissalHarness: View {
-    @ObservedObject var model: AccountSecurityViewModel
-    @State private var showsRecovery = true
-
-    var body: some View {
-        Text("Recovery required")
-            .sheet(isPresented: $showsRecovery) {
-                AccountRecoverySheet(model: model)
-            }
-    }
-}
-
-@MainActor
-private func eventuallyRecoverySheet(_ condition: @escaping @MainActor () -> Bool) async -> Bool {
-    for _ in 0 ..< 200 {
-        if condition() { return true }
-        await Task.yield()
-    }
-    return false
-}
-
 private func smokeDeletionAccount(id: String, email: String) -> Account {
     Account(
         id: AccountID(id),
@@ -4383,6 +3824,11 @@ private actor SuspendedSettingsAccountDeleter {
         completion?.resume()
         completion = nil
     }
+}
+
+private struct SmokeRouteDetector: ProviderDetecting {
+    let route: MailSetupRoute
+    func route(for email: EmailAddress) async -> MailSetupRoute { route }
 }
 
 private struct SmokeAccountSetupService: AccountSetupHandling {

@@ -1,0 +1,668 @@
+{
+  "kind": "mail-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The core's new-mail rule pass for one new Inbox message (core-account-registry design §3, CR-9): the account's source (as routing-v1), its enabled rules and the message in; the route, the actions this device records and whether the alert is silenced out. Silencing follows the matching rules on every route, so moving the pass never changes which alerts are silenced; only a device-routed account records actions (a Node account's are its Node's, never run twice). Go reads it in core/policy/rules (TestVectorNewMailPass: Route, Evaluate, NewMailEffects); the core's sync pass applies NewMailEffects and the Mac's awaiting-rules alerts read the same evaluation (MailRuleNotificationPolicy). Swift reads it in PlainpostOperationsTests MailRuleRoutingVectorTests over a seeded device store: the route through the core's MailRuleRoutes, the silenced alert through MailRuleNotificationPolicy, the recorded actions through the core's evaluation on a device route.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "new-mail-direct-block-records-and-silences",
+      "doc": "A Direct account's block rule records its actions and silences the alert.",
+      "input": {
+        "account": {
+          "source": "direct"
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "block",
+            "name": "block",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "suppressNotification",
+              "moveToJunk"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "device",
+        "applies": true,
+        "recorded": [
+          "moveToJunk",
+          "suppressNotification"
+        ],
+        "suppressed": true
+      }
+    },
+    {
+      "id": "new-mail-node-block-silences-only",
+      "doc": "A Node account in fallback: the Node runs the block rule; this device records nothing and still silences the alert, as before the rule pass moved.",
+      "input": {
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "block",
+            "name": "block",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "suppressNotification",
+              "moveToJunk"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "node",
+        "applies": false,
+        "recorded": [],
+        "suppressed": true
+      }
+    },
+    {
+      "id": "new-mail-connecting-block-silences-only",
+      "doc": "Capabilities not read: nothing recorded, the alert still silenced.",
+      "input": {
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": null
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "block",
+            "name": "block",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "suppressNotification",
+              "moveToJunk"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "none",
+        "applies": false,
+        "recorded": [],
+        "suppressed": true
+      }
+    },
+    {
+      "id": "new-mail-older-node-block-records",
+      "doc": "An older Node in fallback: the device runs the rule.",
+      "input": {
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "templates.v1"
+          ]
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "block",
+            "name": "block",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "suppressNotification",
+              "moveToJunk"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "device",
+        "applies": true,
+        "recorded": [
+          "moveToJunk",
+          "suppressNotification"
+        ],
+        "suppressed": true
+      }
+    },
+    {
+      "id": "new-mail-direct-mark-read-alerts",
+      "doc": "A rule without Suppress Notification records Mark as Read and leaves the alert.",
+      "input": {
+        "account": {
+          "source": "direct"
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "read",
+            "name": "read",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "markAsRead"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "device",
+        "applies": true,
+        "recorded": [
+          "markAsRead"
+        ],
+        "suppressed": false
+      }
+    },
+    {
+      "id": "new-mail-node-mark-read-alerts",
+      "doc": "A Node account's Mark as Read rule: nothing recorded here, the alert stays.",
+      "input": {
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "read",
+            "name": "read",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "markAsRead"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "node",
+        "applies": false,
+        "recorded": [],
+        "suppressed": false
+      }
+    },
+    {
+      "id": "new-mail-direct-junk-wins-over-skip",
+      "doc": "Junk wins over Skip Inbox (D9) in what is recorded.",
+      "input": {
+        "account": {
+          "source": "direct"
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "block",
+            "name": "block",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "suppressNotification",
+              "moveToJunk"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          },
+          {
+            "kind": "mail_rule.v1",
+            "id": "mute",
+            "name": "mute",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "device",
+        "applies": true,
+        "recorded": [
+          "moveToJunk",
+          "suppressNotification"
+        ],
+        "suppressed": true
+      }
+    },
+    {
+      "id": "new-mail-no-match-nothing",
+      "doc": "No rule matches: nothing recorded, the alert stays.",
+      "input": {
+        "account": {
+          "source": "direct"
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "other",
+            "name": "other",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "carol@x.com"
+              }
+            ],
+            "actions": [
+              "suppressNotification"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "device",
+        "applies": false,
+        "recorded": [],
+        "suppressed": false
+      }
+    },
+    {
+      "id": "new-mail-node-no-match-nothing",
+      "doc": "No rule matches on a Node account either.",
+      "input": {
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "other",
+            "name": "other",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "carol@x.com"
+              }
+            ],
+            "actions": [
+              "suppressNotification"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "node",
+        "applies": false,
+        "recorded": [],
+        "suppressed": false
+      }
+    },
+    {
+      "id": "new-mail-unknown-source-silences-only",
+      "doc": "An unreadable source records nothing and silences the same.",
+      "input": {
+        "account": {
+          "source": "unknown"
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "mute",
+            "name": "mute",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [
+              "skipInbox",
+              "suppressNotification"
+            ],
+            "labelIDs": [],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "none",
+        "applies": false,
+        "recorded": [],
+        "suppressed": true
+      }
+    },
+    {
+      "id": "new-mail-direct-label-only-rule-applies",
+      "doc": "A label-only rule records no action but still applies on the device (its labels go on the message).",
+      "input": {
+        "account": {
+          "source": "direct"
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "travel",
+            "name": "travel",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [],
+            "labelIDs": [
+              "lbl_travel"
+            ],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "device",
+        "applies": true,
+        "recorded": [],
+        "suppressed": false
+      }
+    },
+    {
+      "id": "new-mail-node-label-only-rule-nothing",
+      "doc": "A Node account's label-only rule: Plainpost labels are device-local and the Node applies none, so nothing happens here either.",
+      "input": {
+        "account": {
+          "source": "nodeBacked",
+          "mode": "fallback",
+          "nodeCapabilities": [
+            "mail.v1",
+            "rules.v1",
+            "templates.v1"
+          ]
+        },
+        "accountID": "acc_me_example_com",
+        "rules": [
+          {
+            "kind": "mail_rule.v1",
+            "id": "travel",
+            "name": "travel",
+            "isEnabled": true,
+            "scope": {
+              "type": "allAccounts"
+            },
+            "conditions": [
+              {
+                "id": "c",
+                "field": "from",
+                "operator": "emailIs",
+                "value": "bob@x.com"
+              }
+            ],
+            "actions": [],
+            "labelIDs": [
+              "lbl_travel"
+            ],
+            "createdAt": "2026-10-16T12:00:00Z",
+            "updatedAt": "2026-10-16T12:00:00Z"
+          }
+        ],
+        "message": {
+          "from": "Bob@X.com",
+          "to": [
+            "me@example.com"
+          ],
+          "cc": [],
+          "subject": "Hi"
+        }
+      },
+      "expect": {
+        "route": "node",
+        "applies": false,
+        "recorded": [],
+        "suppressed": false
+      }
+    }
+  ]
+}

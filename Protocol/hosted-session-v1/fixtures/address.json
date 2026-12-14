@@ -1,0 +1,240 @@
+{
+  "kind": "hosted-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Email sign-in addresses: hostedemail.ValidateAddress (one bare ASCII address with a dotted domain), the identity's key (lower case, nothing else folded) and the masked label. Readers: Go TestVectorHostedSessionAddress (Services/PlainpostHosted/internal/central/hostedemail); Swift HostedSessionWireVectorTests (Tests/PlainpostUITests, macOS and iOS).",
+  "source": "go",
+  "cases": [
+    {
+      "id": "address-plain",
+      "doc": "Is \"person@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@example.com"
+      },
+      "expect": {
+        "label": "p•••@example.com",
+        "normalized": "person@example.com",
+        "valid": true
+      }
+    },
+    {
+      "id": "address-mixed-case",
+      "doc": "Is \"Person@Example.COM\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "Person@Example.COM"
+      },
+      "expect": {
+        "label": "p•••@example.com",
+        "normalized": "person@example.com",
+        "valid": true
+      }
+    },
+    {
+      "id": "address-one-letter-local",
+      "doc": "Is \"o@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "o@example.com"
+      },
+      "expect": {
+        "label": "o•••@example.com",
+        "normalized": "o@example.com",
+        "valid": true
+      }
+    },
+    {
+      "id": "address-tag-and-subdomain",
+      "doc": "Is \"first.last+tag@mail.example.co.uk\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "first.last+tag@mail.example.co.uk"
+      },
+      "expect": {
+        "label": "f•••@mail.example.co.uk",
+        "normalized": "first.last+tag@mail.example.co.uk",
+        "valid": true
+      }
+    },
+    {
+      "id": "address-punycode",
+      "doc": "Is \"user@xn--bcher-kva.example\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "user@xn--bcher-kva.example"
+      },
+      "expect": {
+        "label": "u•••@xn--bcher-kva.example",
+        "normalized": "user@xn--bcher-kva.example",
+        "valid": true
+      }
+    },
+    {
+      "id": "address-local-64",
+      "doc": "Is \"aaaaaaaaaaaaaaaaaaaa…@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+      },
+      "expect": {
+        "label": "a•••@example.com",
+        "normalized": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+        "valid": true
+      }
+    },
+    {
+      "id": "address-empty",
+      "doc": "Is \"\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": ""
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-no-at",
+      "doc": "Is \"person.example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person.example.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-undotted-domain",
+      "doc": "Is \"person@localhost\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@localhost"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-label-leading-hyphen",
+      "doc": "Is \"person@-example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@-example.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-label-trailing-hyphen",
+      "doc": "Is \"person@example-.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@example-.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-empty-label",
+      "doc": "Is \"person@example..com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@example..com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-trailing-dot",
+      "doc": "Is \"person@example.com.\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@example.com."
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-space",
+      "doc": "Is \"per son@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "per son@example.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-non-ascii-domain",
+      "doc": "Is \"person@bücher.example\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@bücher.example"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-quoted-local",
+      "doc": "Is \"\\\"person\\\"@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "\"person\"@example.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-display-name",
+      "doc": "Is \"Person <person@example.com>\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "Person <person@example.com>"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-local-65",
+      "doc": "Is \"aaaaaaaaaaaaaaaaaaaa…@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-over-254",
+      "doc": "Is \"aaaaaaaaaaaaaaaaaaaa…dddddddd.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-leading-dot",
+      "doc": "Is \".person@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": ".person@example.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-literal-domain",
+      "doc": "Is \"person@[192.0.2.1]\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "person@[192.0.2.1]"
+      },
+      "expect": {
+        "valid": false
+      }
+    },
+    {
+      "id": "address-two-at",
+      "doc": "Is \"a@b@example.com\" a sign-in address, and how is it keyed and labelled?",
+      "input": {
+        "address": "a@b@example.com"
+      },
+      "expect": {
+        "valid": false
+      }
+    }
+  ]
+}

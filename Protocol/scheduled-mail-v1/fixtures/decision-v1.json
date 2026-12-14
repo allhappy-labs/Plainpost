@@ -1,0 +1,1367 @@
+{
+  "kind": "scheduled-mail-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Send Later and follow-up decisions the Node makes, as pure deciders (core/policy/schedule/decide.go): the schedule time, send/reminder order, late sends and their push, the saving wait, a reminder's clock, a follow_up run (\"no reply yet\"), what counts as a reply, changing or dismissing a reminder, the daily scheduled-send cap and the recipients cap. Go only: Services/PlainpostGo/core/policy/schedule/decision_vector_test.go. The app has no twin of these (it asks the Node); the Swift reader Tests/PlainpostCoreTests/ScheduledMailVectorTests.swift reads payload-v1.json only.",
+  "source": "go",
+  "cases": [
+    {
+      "id": "time-send-schedule-in-future",
+      "doc": "A Send Later for a time after now is taken.",
+      "input": {
+        "decision": "schedule-time",
+        "kind": "scheduled_send",
+        "operation": "schedule_job",
+        "due": "2026-11-07T09:00:01Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "time-send-schedule-at-now",
+      "doc": "A Send Later for now itself has passed.",
+      "input": {
+        "decision": "schedule-time",
+        "kind": "scheduled_send",
+        "operation": "schedule_job",
+        "due": "2026-11-07T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "time-send-schedule-in-past",
+      "doc": "A Send Later for a past time is refused.",
+      "input": {
+        "decision": "schedule-time",
+        "kind": "scheduled_send",
+        "operation": "schedule_job",
+        "due": "2026-11-07T08:00:00Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "time-send-update-past-due",
+      "doc": "A scheduled send's update is never refused for its time: a job waiting to retry is already past due.",
+      "input": {
+        "decision": "schedule-time",
+        "kind": "scheduled_send",
+        "operation": "update_scheduled_job",
+        "due": "2026-11-07T08:00:00Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "time-follow-up-schedule-in-future",
+      "doc": "A reminder after now is taken.",
+      "input": {
+        "decision": "schedule-time",
+        "kind": "follow_up",
+        "operation": "schedule_job",
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "time-follow-up-schedule-at-now",
+      "doc": "A reminder for now has passed.",
+      "input": {
+        "decision": "schedule-time",
+        "kind": "follow_up",
+        "operation": "schedule_job",
+        "due": "2026-11-07T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "time-follow-up-update-in-past",
+      "doc": "Remind Again for a past time is refused.",
+      "input": {
+        "decision": "schedule-time",
+        "kind": "follow_up",
+        "operation": "update_scheduled_job",
+        "due": "2026-11-07T08:59:59Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "order-send-before-its-reminder",
+      "doc": "A send time before the reminder waiting for it is taken.",
+      "input": {
+        "decision": "order",
+        "kind": "scheduled_send",
+        "due": "2026-11-07T10:00:00Z",
+        "otherDue": "2026-11-08T10:00:00Z"
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "order-send-at-its-reminder",
+      "doc": "A send at its reminder's time would let the reminder come due first.",
+      "input": {
+        "decision": "order",
+        "kind": "scheduled_send",
+        "due": "2026-11-08T10:00:00Z",
+        "otherDue": "2026-11-08T10:00:00Z"
+      },
+      "expect": {
+        "refusal": "Pick a send time before its reminder."
+      }
+    },
+    {
+      "id": "order-send-after-its-reminder",
+      "doc": "A send after its reminder is refused.",
+      "input": {
+        "decision": "order",
+        "kind": "scheduled_send",
+        "due": "2026-11-09T10:00:00Z",
+        "otherDue": "2026-11-08T10:00:00Z"
+      },
+      "expect": {
+        "refusal": "Pick a send time before its reminder."
+      }
+    },
+    {
+      "id": "order-send-without-reminder",
+      "doc": "No reminder waits: any time is taken.",
+      "input": {
+        "decision": "order",
+        "kind": "scheduled_send",
+        "due": "2026-11-09T10:00:00Z",
+        "otherDue": null
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "order-reminder-after-its-send",
+      "doc": "A reminder after the send holding its draft is taken.",
+      "input": {
+        "decision": "order",
+        "kind": "follow_up",
+        "due": "2026-11-08T10:00:00Z",
+        "otherDue": "2026-11-07T10:00:00Z"
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "order-reminder-at-its-send",
+      "doc": "A reminder at its send's time would end before the message went out.",
+      "input": {
+        "decision": "order",
+        "kind": "follow_up",
+        "due": "2026-11-07T10:00:00Z",
+        "otherDue": "2026-11-07T10:00:00Z"
+      },
+      "expect": {
+        "refusal": "Pick a reminder time after the send time."
+      }
+    },
+    {
+      "id": "order-reminder-without-held-send",
+      "doc": "No scheduled send holds the draft: any time is taken.",
+      "input": {
+        "decision": "order",
+        "kind": "follow_up",
+        "due": "2026-11-07T10:00:00Z",
+        "otherDue": null
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "sent-on-time",
+      "doc": "A send that began two minutes after its time is on time (late is more than two minutes).",
+      "input": {
+        "decision": "sent-push",
+        "due": "2026-11-07T09:00:00Z",
+        "began": "2026-11-07T09:02:00Z",
+        "undoSend": false
+      },
+      "expect": {
+        "late": false,
+        "lateSeconds": 0,
+        "pushes": true
+      }
+    },
+    {
+      "id": "sent-just-late",
+      "doc": "A send that began 2 min 1 s after its time is late.",
+      "input": {
+        "decision": "sent-push",
+        "due": "2026-11-07T09:00:00Z",
+        "began": "2026-11-07T09:02:01Z",
+        "undoSend": false
+      },
+      "expect": {
+        "late": true,
+        "lateSeconds": 121,
+        "pushes": true
+      }
+    },
+    {
+      "id": "sent-hours-late",
+      "doc": "Lateness counts from the journal's begin time.",
+      "input": {
+        "decision": "sent-push",
+        "due": "2026-11-07T09:00:00Z",
+        "began": "2026-11-07T12:00:00Z",
+        "undoSend": false
+      },
+      "expect": {
+        "late": true,
+        "lateSeconds": 10800,
+        "pushes": true
+      }
+    },
+    {
+      "id": "sent-begin-unknown",
+      "doc": "Without a begin time the send is not called late.",
+      "input": {
+        "decision": "sent-push",
+        "due": "2026-11-07T09:00:00Z",
+        "began": null,
+        "undoSend": false
+      },
+      "expect": {
+        "late": false,
+        "lateSeconds": 0,
+        "pushes": true
+      }
+    },
+    {
+      "id": "sent-early-begin",
+      "doc": "A begin before the due time is not late.",
+      "input": {
+        "decision": "sent-push",
+        "due": "2026-11-07T09:00:00Z",
+        "began": "2026-11-07T08:59:00Z",
+        "undoSend": false
+      },
+      "expect": {
+        "late": false,
+        "lateSeconds": 0,
+        "pushes": true
+      }
+    },
+    {
+      "id": "sent-undo-send-on-time-no-push",
+      "doc": "An Undo Send's on-time send doesn't push: the person just tapped Send.",
+      "input": {
+        "decision": "sent-push",
+        "due": "2026-11-07T09:00:00Z",
+        "began": "2026-11-07T09:00:05Z",
+        "undoSend": true
+      },
+      "expect": {
+        "late": false,
+        "lateSeconds": 0,
+        "pushes": false
+      }
+    },
+    {
+      "id": "sent-undo-send-late-pushes",
+      "doc": "An Undo Send that went out late still pushes.",
+      "input": {
+        "decision": "sent-push",
+        "due": "2026-11-07T09:00:00Z",
+        "began": "2026-11-07T09:10:00Z",
+        "undoSend": true
+      },
+      "expect": {
+        "late": true,
+        "lateSeconds": 600,
+        "pushes": true
+      }
+    },
+    {
+      "id": "saving-wait-at-due",
+      "doc": "A draft still being saved at its send time is waited for without spending an attempt.",
+      "input": {
+        "decision": "saving-wait",
+        "due": "2026-11-07T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "defers": true
+      }
+    },
+    {
+      "id": "saving-wait-inside-window",
+      "doc": "The wait lasts up to 30 minutes past the send time.",
+      "input": {
+        "decision": "saving-wait",
+        "due": "2026-11-07T09:00:00Z",
+        "now": "2026-11-07T09:29:59Z"
+      },
+      "expect": {
+        "defers": true
+      }
+    },
+    {
+      "id": "saving-wait-window-over",
+      "doc": "After 30 minutes the ordinary retries take over.",
+      "input": {
+        "decision": "saving-wait",
+        "due": "2026-11-07T09:00:00Z",
+        "now": "2026-11-07T09:30:00Z"
+      },
+      "expect": {
+        "defers": false
+      }
+    },
+    {
+      "id": "clock-sent-starts-now",
+      "doc": "A reminder for a message already sent, with nothing earlier known, starts now.",
+      "input": {
+        "decision": "follow-up-clock",
+        "sent": true,
+        "now": "2026-11-07T09:00:00Z",
+        "draftSentAt": null,
+        "sentCopyAt": null
+      },
+      "expect": {
+        "clockStart": "2026-11-07T09:00:00Z"
+      }
+    },
+    {
+      "id": "clock-sent-from-draft-deletion",
+      "doc": "The send's deletion of the draft is when it went out.",
+      "input": {
+        "decision": "follow-up-clock",
+        "sent": true,
+        "now": "2026-11-07T09:00:00Z",
+        "draftSentAt": "2026-11-07T08:30:00Z",
+        "sentCopyAt": null
+      },
+      "expect": {
+        "clockStart": "2026-11-07T08:30:00Z"
+      }
+    },
+    {
+      "id": "clock-sent-from-earliest",
+      "doc": "The earliest of now, the draft's deletion and its Sent copy.",
+      "input": {
+        "decision": "follow-up-clock",
+        "sent": true,
+        "now": "2026-11-07T09:00:00Z",
+        "draftSentAt": "2026-11-07T08:30:00Z",
+        "sentCopyAt": "2026-11-07T08:29:00Z"
+      },
+      "expect": {
+        "clockStart": "2026-11-07T08:29:00Z"
+      }
+    },
+    {
+      "id": "clock-sent-ignores-later-times",
+      "doc": "Times after now never move the clock later.",
+      "input": {
+        "decision": "follow-up-clock",
+        "sent": true,
+        "now": "2026-11-07T09:00:00Z",
+        "draftSentAt": "2026-11-07T09:30:00Z",
+        "sentCopyAt": "2026-11-07T09:31:00Z"
+      },
+      "expect": {
+        "clockStart": "2026-11-07T09:00:00Z"
+      }
+    },
+    {
+      "id": "clock-unsent-with-sent-copy",
+      "doc": "An ingested Sent copy shows the message went out.",
+      "input": {
+        "decision": "follow-up-clock",
+        "sent": false,
+        "now": "2026-11-07T09:00:00Z",
+        "draftSentAt": null,
+        "sentCopyAt": "2026-11-07T08:45:00Z"
+      },
+      "expect": {
+        "clockStart": "2026-11-07T08:45:00Z"
+      }
+    },
+    {
+      "id": "clock-unsent-waits-for-send",
+      "doc": "Not sent and no Sent copy: the clock waits for its scheduled send.",
+      "input": {
+        "decision": "follow-up-clock",
+        "sent": false,
+        "now": "2026-11-07T09:00:00Z",
+        "draftSentAt": null,
+        "sentCopyAt": null
+      },
+      "expect": {
+        "clockStart": null
+      }
+    },
+    {
+      "id": "run-superseded-skips",
+      "doc": "A job a later schedule replaced does nothing.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": false,
+        "state": "pending",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "skip",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "run-satisfied-skips",
+      "doc": "An answered reminder does nothing.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "satisfied",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "skip",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "run-dismissed-skips",
+      "doc": "A dismissed reminder does nothing.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "dismissed",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "skip",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "run-due-skips",
+      "doc": "A re-run of a reminder already due does nothing.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "due",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "skip",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "run-unsent-held-waits",
+      "doc": "Its message hasn't gone out and its scheduled send still holds the draft: wait.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "pending",
+        "sent": false,
+        "heldBySend": true,
+        "answered": false,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "wait",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "run-unsent-not-held-dismisses",
+      "doc": "Never sent (its send failed or was cancelled): end quietly.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "pending",
+        "sent": false,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "dismiss",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "run-answered-in-projection-satisfies",
+      "doc": "A reply the ingest hook missed is in the projection: nothing to remind of.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "pending",
+        "sent": true,
+        "heldBySend": false,
+        "answered": true,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "satisfy",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "run-no-reply-comes-due-with-alert",
+      "doc": "Still no reply at the due time: due, and Alert Me pushes.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "pending",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": true,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "due",
+        "push": true,
+        "preview": "No reply from Ada yet"
+      }
+    },
+    {
+      "id": "run-no-reply-comes-due-quietly",
+      "doc": "Without Alert Me it comes due without a push.",
+      "input": {
+        "decision": "follow-up-run",
+        "standing": true,
+        "state": "pending",
+        "sent": true,
+        "heldBySend": false,
+        "answered": false,
+        "alerts": false,
+        "recipient": "Ada"
+      },
+      "expect": {
+        "action": "due",
+        "push": false,
+        "preview": ""
+      }
+    },
+    {
+      "id": "reply-from-recipient-satisfies",
+      "doc": "A reply from someone else after the send satisfies a waiting reminder.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": "satisfied"
+      }
+    },
+    {
+      "id": "reply-on-due-from-recipient-satisfies",
+      "doc": "A reply after the reminder came due also satisfies it.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "due",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": "satisfied"
+      }
+    },
+    {
+      "id": "reply-auto-submitted-ignored-while-waiting",
+      "doc": "An out-of-office reply (auto-submitted, CAL-7) from the recipient answers nothing: the reminder keeps waiting.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ],
+        "autoSubmitted": true
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-auto-submitted-ignored-on-due",
+      "doc": "An auto-reply after the reminder came due leaves it due.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "due",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ],
+        "autoSubmitted": true
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-auto-submitted-own-on-due-ignored",
+      "doc": "The user's own vacation responder (auto-submitted, from an own address) doesn't dismiss a due reminder either.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "due",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": true,
+        "from": "me@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ],
+        "autoSubmitted": true
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-not-auto-submitted-satisfies",
+      "doc": "The same reply marked not auto-submitted (a person's mail) satisfies.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ],
+        "autoSubmitted": false
+      },
+      "expect": {
+        "transition": "satisfied"
+      }
+    },
+    {
+      "id": "reply-at-send-time-ignored",
+      "doc": "Mail no newer than the send isn't a reply (a snoozed message moved back).",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:00:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-before-send-ignored",
+      "doc": "Older mail isn't a reply.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T07:00:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-unsent-ignored",
+      "doc": "A reminder whose message hasn't gone out has nothing to answer.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": null,
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "ada@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-own-sent-while-waiting-ignored",
+      "doc": "Your own message in Sent while waiting isn't a reply.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": true,
+        "from": "me@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-own-sent-on-due-dismisses",
+      "doc": "You replied to a due reminder: it is dismissed.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "due",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": true,
+        "from": "me@x.test",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": "dismissed"
+      }
+    },
+    {
+      "id": "reply-own-alias-on-due-dismisses",
+      "doc": "An alias the mailbox sends as counts as you, whatever its case and spacing.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "due",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "  ALIAS@x.test ",
+        "ownAddresses": [
+          "me@x.test",
+          "alias@x.test"
+        ]
+      },
+      "expect": {
+        "transition": "dismissed"
+      }
+    },
+    {
+      "id": "reply-own-from-while-waiting-ignored",
+      "doc": "Mail from the reminder's From address while waiting isn't a reply (case-insensitive).",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "pending",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "me@x.TEST",
+        "ownAddresses": [
+          "other@x.test"
+        ]
+      },
+      "expect": {
+        "transition": ""
+      }
+    },
+    {
+      "id": "reply-own-from-on-due-dismisses",
+      "doc": "Mail from the reminder's From address once due dismisses it.",
+      "input": {
+        "decision": "follow-up-reply",
+        "state": "due",
+        "sentAt": "2026-11-07T08:00:00Z",
+        "followUpFrom": "Me@X.test",
+        "receivedAt": "2026-11-07T08:30:00Z",
+        "inSent": false,
+        "from": "ME@x.test",
+        "ownAddresses": [
+          "other@x.test"
+        ]
+      },
+      "expect": {
+        "transition": "dismissed"
+      }
+    },
+    {
+      "id": "change-update-pending",
+      "doc": "A new time for a waiting reminder is taken.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "pending",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "change-update-due-remind-again",
+      "doc": "Remind Again on a due reminder is taken.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "due",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "change-update-parked-payload",
+      "doc": "A payload saying due is the Node's own; a device can't write it.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": true,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "pending",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": "That reminder can't be changed."
+      }
+    },
+    {
+      "id": "change-update-in-past",
+      "doc": "Remind Again for a past time is refused.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-07T08:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "pending",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": "That time has passed. Pick another."
+      }
+    },
+    {
+      "id": "change-update-superseded",
+      "doc": "Only the job standing for the reminder changes it.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": false,
+        "state": "pending",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": "That reminder can't be changed."
+      }
+    },
+    {
+      "id": "change-update-satisfied",
+      "doc": "An answered reminder can't be changed.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "satisfied",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": "That reminder can't be changed."
+      }
+    },
+    {
+      "id": "change-update-dismissed",
+      "doc": "A dismissed reminder can't be changed.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "dismissed",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": "That reminder can't be changed."
+      }
+    },
+    {
+      "id": "change-update-unsent-at-send-time",
+      "doc": "An unsent reminder's new time must come after the send holding its draft.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "pending",
+        "sent": false,
+        "sendDue": "2026-11-08T09:00:00Z"
+      },
+      "expect": {
+        "refusal": "Pick a reminder time after the send time."
+      }
+    },
+    {
+      "id": "change-update-unsent-after-send",
+      "doc": "After the send it is taken.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "pending",
+        "sent": false,
+        "sendDue": "2026-11-08T08:00:00Z"
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "change-update-unsent-no-held-send",
+      "doc": "No scheduled send holds the draft: the time is taken.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "update_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "pending",
+        "sent": false,
+        "sendDue": null
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "change-cancel-pending-dismisses",
+      "doc": "Dismiss of a waiting reminder dismisses it.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "cancel_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "pending",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "dismisses": true
+      }
+    },
+    {
+      "id": "change-cancel-due-dismisses",
+      "doc": "Dismiss of a due reminder (its parked job) dismisses it.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "cancel_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "due",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "dismisses": true
+      }
+    },
+    {
+      "id": "change-cancel-superseded",
+      "doc": "Cancelling a job that no longer stands for the reminder changes nothing.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "cancel_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": false,
+        "state": "pending",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "dismisses": false
+      }
+    },
+    {
+      "id": "change-cancel-satisfied",
+      "doc": "An answered reminder stays answered.",
+      "input": {
+        "decision": "follow-up-change",
+        "operation": "cancel_scheduled_job",
+        "payloadDue": false,
+        "due": "2026-11-08T09:00:00Z",
+        "now": "2026-11-07T09:00:00Z",
+        "standing": true,
+        "state": "satisfied",
+        "sent": true,
+        "sendDue": null
+      },
+      "expect": {
+        "dismisses": false
+      }
+    },
+    {
+      "id": "cap-off",
+      "doc": "A zero limit is off.",
+      "input": {
+        "decision": "daily-cap",
+        "limit": 0,
+        "operation": "schedule_job",
+        "jobKind": "scheduled_send",
+        "jobExists": false,
+        "createdInWindow": 999,
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "applies": false,
+        "refused": false,
+        "windowStart": "2026-11-06T09:00:00Z"
+      }
+    },
+    {
+      "id": "cap-under-limit",
+      "doc": "Fewer scheduled sends than the limit in the last 24 hours: taken.",
+      "input": {
+        "decision": "daily-cap",
+        "limit": 5,
+        "operation": "schedule_job",
+        "jobKind": "scheduled_send",
+        "jobExists": false,
+        "createdInWindow": 4,
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "applies": true,
+        "refused": false,
+        "windowStart": "2026-11-06T09:00:00Z"
+      }
+    },
+    {
+      "id": "cap-at-limit",
+      "doc": "The day's limit reached: refused (sending_limit_reached).",
+      "input": {
+        "decision": "daily-cap",
+        "limit": 5,
+        "operation": "schedule_job",
+        "jobKind": "scheduled_send",
+        "jobExists": false,
+        "createdInWindow": 5,
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "applies": true,
+        "refused": true,
+        "windowStart": "2026-11-06T09:00:00Z"
+      }
+    },
+    {
+      "id": "cap-replay-of-existing-job",
+      "doc": "A replay of an applied schedule is never refused.",
+      "input": {
+        "decision": "daily-cap",
+        "limit": 5,
+        "operation": "schedule_job",
+        "jobKind": "scheduled_send",
+        "jobExists": true,
+        "createdInWindow": 9,
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "applies": true,
+        "refused": false,
+        "windowStart": "2026-11-06T09:00:00Z"
+      }
+    },
+    {
+      "id": "cap-ignores-update",
+      "doc": "An update is never refused.",
+      "input": {
+        "decision": "daily-cap",
+        "limit": 5,
+        "operation": "update_scheduled_job",
+        "jobKind": "scheduled_send",
+        "jobExists": false,
+        "createdInWindow": 9,
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "applies": false,
+        "refused": false,
+        "windowStart": "2026-11-06T09:00:00Z"
+      }
+    },
+    {
+      "id": "cap-ignores-cancel",
+      "doc": "A cancel is never refused.",
+      "input": {
+        "decision": "daily-cap",
+        "limit": 5,
+        "operation": "cancel_scheduled_job",
+        "jobKind": "scheduled_send",
+        "jobExists": false,
+        "createdInWindow": 9,
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "applies": false,
+        "refused": false,
+        "windowStart": "2026-11-06T09:00:00Z"
+      }
+    },
+    {
+      "id": "cap-ignores-other-kinds",
+      "doc": "Only scheduled sends count toward the cap.",
+      "input": {
+        "decision": "daily-cap",
+        "limit": 5,
+        "operation": "schedule_job",
+        "jobKind": "follow_up",
+        "jobExists": false,
+        "createdInWindow": 9,
+        "now": "2026-11-07T09:00:00Z"
+      },
+      "expect": {
+        "applies": false,
+        "refused": false,
+        "windowStart": "2026-11-06T09:00:00Z"
+      }
+    },
+    {
+      "id": "recipients-cap-off",
+      "doc": "A zero limit is off.",
+      "input": {
+        "decision": "recipient-cap",
+        "limit": 0,
+        "to": 50,
+        "cc": 50,
+        "bcc": 50
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "recipients-at-limit",
+      "doc": "To, Cc and Bcc together at the limit are taken.",
+      "input": {
+        "decision": "recipient-cap",
+        "limit": 5,
+        "to": 2,
+        "cc": 2,
+        "bcc": 1
+      },
+      "expect": {
+        "refusal": ""
+      }
+    },
+    {
+      "id": "recipients-over-limit-bcc-counts",
+      "doc": "Bcc counts toward the limit.",
+      "input": {
+        "decision": "recipient-cap",
+        "limit": 5,
+        "to": 2,
+        "cc": 2,
+        "bcc": 2
+      },
+      "expect": {
+        "refusal": "This message has more than 5 recipients."
+      }
+    },
+    {
+      "id": "job-change-update-scheduled",
+      "doc": "A job the worker hasn't claimed can still be edited.",
+      "input": {
+        "decision": "job-change",
+        "operation": "update_scheduled_job",
+        "state": "scheduled"
+      },
+      "expect": {
+        "changeable": true
+      }
+    },
+    {
+      "id": "job-change-cancel-scheduled",
+      "doc": "A job the worker hasn't claimed can still be cancelled.",
+      "input": {
+        "decision": "job-change",
+        "operation": "cancel_scheduled_job",
+        "state": "scheduled"
+      },
+      "expect": {
+        "changeable": true
+      }
+    },
+    {
+      "id": "job-change-cancel-running",
+      "doc": "A job the worker is running can't be cancelled; the operation isn't applied.",
+      "input": {
+        "decision": "job-change",
+        "operation": "cancel_scheduled_job",
+        "state": "running"
+      },
+      "expect": {
+        "changeable": false
+      }
+    },
+    {
+      "id": "job-change-update-done",
+      "doc": "A finished job can't be edited.",
+      "input": {
+        "decision": "job-change",
+        "operation": "update_scheduled_job",
+        "state": "done"
+      },
+      "expect": {
+        "changeable": false
+      }
+    },
+    {
+      "id": "job-change-update-failed",
+      "doc": "A failed job can't be edited.",
+      "input": {
+        "decision": "job-change",
+        "operation": "update_scheduled_job",
+        "state": "failed"
+      },
+      "expect": {
+        "changeable": false
+      }
+    },
+    {
+      "id": "job-change-cancel-cancelled",
+      "doc": "A cancelled job isn't cancelled again.",
+      "input": {
+        "decision": "job-change",
+        "operation": "cancel_scheduled_job",
+        "state": "cancelled"
+      },
+      "expect": {
+        "changeable": false
+      }
+    }
+  ]
+}

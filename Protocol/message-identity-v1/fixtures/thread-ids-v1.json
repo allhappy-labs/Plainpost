@@ -1,0 +1,215 @@
+{
+  "kind": "message-identity-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Exact thread IDs: the header formula (Swift's MailThreading.threadID until P5-h2: thr_ + hex FNV-1a 64 of \"<account>|<References[0] ?? In-Reply-To ?? Message-ID ?? fallback|<sender lowercased>|<normalized subject>>\"). Inputs are the canonical header values (Protocol/threading-v1 pins grouping from raw headers). Captured from Swift, which no longer computes thread IDs (Spec A phase 5, P5-h2: the Node mirror's threads moved into the core with its last caller); reader: Services/PlainpostGo/core/policy/threading/vector_test.go (Go only). The thread-gmail-split cases (input gmailThreadID) are the core's (decision 10, P5-h1b): a Gmail thread that doesn't keep its header ID because another provider thread holds it takes thr_ + hex FNV-1a 64 of \"<account>|gm:<X-GM-THRID>\"; their expects are written from that rule.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "thread-own-message-id",
+      "doc": "A message without reply headers roots its own thread.",
+      "input": {
+        "accountID": "acc-1",
+        "messageID": "<a@x.example>",
+        "references": [],
+        "subject": "Hello",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "hello",
+        "threadID": "thr_ac23710a3fe87c77"
+      }
+    },
+    {
+      "id": "thread-in-reply-to",
+      "doc": "In-Reply-To is the root without References.",
+      "input": {
+        "accountID": "acc-1",
+        "messageID": "<b@x.example>",
+        "inReplyTo": "<a@x.example>",
+        "references": [],
+        "subject": "Hello",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "hello",
+        "threadID": "thr_ac23710a3fe87c77"
+      }
+    },
+    {
+      "id": "thread-references-first",
+      "doc": "The first References ID is the root, before In-Reply-To.",
+      "input": {
+        "accountID": "acc-1",
+        "messageID": "<c@x.example>",
+        "inReplyTo": "<b@x.example>",
+        "references": [
+          "<a@x.example>",
+          "<b@x.example>"
+        ],
+        "subject": "Hello",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "hello",
+        "threadID": "thr_ac23710a3fe87c77"
+      }
+    },
+    {
+      "id": "thread-same-root-same-id",
+      "doc": "Another message with the same References root gets the same ID.",
+      "input": {
+        "accountID": "acc-1",
+        "messageID": "<d@x.example>",
+        "inReplyTo": "<c@x.example>",
+        "references": [
+          "<a@x.example>",
+          "<c@x.example>"
+        ],
+        "subject": "Hello",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "hello",
+        "threadID": "thr_ac23710a3fe87c77"
+      }
+    },
+    {
+      "id": "thread-other-account",
+      "doc": "The account is part of the ID.",
+      "input": {
+        "accountID": "acc-2",
+        "messageID": "<a@x.example>",
+        "references": [],
+        "subject": "Hello",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "hello",
+        "threadID": "thr_522a45ade417098a"
+      }
+    },
+    {
+      "id": "thread-fallback",
+      "doc": "No IDs: sender and normalised subject.",
+      "input": {
+        "accountID": "acc-1",
+        "references": [],
+        "subject": "Lunch on Friday",
+        "sender": "Alice@Example.com"
+      },
+      "expect": {
+        "normalizedSubject": "lunch on friday",
+        "threadID": "thr_a16b9ced8e1a2e2b"
+      }
+    },
+    {
+      "id": "thread-fallback-reply-prefixes",
+      "doc": "The fallback strips Re/Fwd prefixes, so a reply joins.",
+      "input": {
+        "accountID": "acc-1",
+        "references": [],
+        "subject": "Re: Fwd: Lunch on Friday",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "lunch on friday",
+        "threadID": "thr_a16b9ced8e1a2e2b"
+      }
+    },
+    {
+      "id": "thread-fallback-counted-prefix",
+      "doc": "Re[2]: and spaces before the colon count as prefixes.",
+      "input": {
+        "accountID": "acc-1",
+        "references": [],
+        "subject": "RE[2] : FW:lunch on friday  ",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "lunch on friday",
+        "threadID": "thr_a16b9ced8e1a2e2b"
+      }
+    },
+    {
+      "id": "thread-fallback-unicode-subject",
+      "doc": "The subject lowercases by scalar.",
+      "input": {
+        "accountID": "acc-1",
+        "references": [],
+        "subject": "  Résumé ÜBER İstanbul ",
+        "sender": "ALICE@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "résumé über i̇stanbul",
+        "threadID": "thr_bf77250122c80f0d"
+      }
+    },
+    {
+      "id": "thread-fallback-empty-subject",
+      "doc": "An empty subject.",
+      "input": {
+        "accountID": "acc-1",
+        "references": [],
+        "subject": "",
+        "sender": "alice@example.com"
+      },
+      "expect": {
+        "normalizedSubject": "",
+        "threadID": "thr_99e310829f863c31"
+      }
+    },
+    {
+      "id": "thread-gmail-split",
+      "doc": "A Gmail thread that doesn't keep its header ID (another provider thread holds it) takes thr_ + FNV-1a of account | gm: + X-GM-THRID; the headers don't count.",
+      "input": {
+        "accountID": "acc-1",
+        "messageID": "<b@x.example>",
+        "inReplyTo": "<a@x.example>",
+        "references": [
+          "<a@x.example>"
+        ],
+        "subject": "Re: Hello",
+        "sender": "bob@example.com",
+        "gmailThreadID": "1690873466343546129"
+      },
+      "expect": {
+        "normalizedSubject": "hello",
+        "threadID": "thr_830352e6b5b6903f"
+      }
+    },
+    {
+      "id": "thread-gmail-split-other-account",
+      "doc": "The account is part of the gm: ID too.",
+      "input": {
+        "accountID": "acc-2",
+        "messageID": "<b@x.example>",
+        "inReplyTo": "<a@x.example>",
+        "references": [
+          "<a@x.example>"
+        ],
+        "subject": "Re: Hello",
+        "sender": "bob@example.com",
+        "gmailThreadID": "1690873466343546129"
+      },
+      "expect": {
+        "normalizedSubject": "hello",
+        "threadID": "thr_e4b32487d87761dc"
+      }
+    },
+    {
+      "id": "thread-gmail-split-without-ids",
+      "doc": "A message without Message-ID or reply headers: still the X-GM-THRID's gm: ID, not the sender and subject fallback.",
+      "input": {
+        "accountID": "acc-1",
+        "references": [],
+        "subject": "Invoice",
+        "sender": "alice@example.com",
+        "gmailThreadID": "1690873466343546130"
+      },
+      "expect": {
+        "normalizedSubject": "invoice",
+        "threadID": "thr_8306dfe6b5b9b5ad"
+      }
+    }
+  ]
+}

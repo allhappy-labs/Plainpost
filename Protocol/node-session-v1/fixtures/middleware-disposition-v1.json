@@ -6,6 +6,7 @@
     { "name": "request-too-large", "type": "urn:plainpost:node-request-too-large", "status": 413 },
     { "name": "sequence-rejected", "type": "urn:plainpost:node-sequence-rejected", "status": 409 }
   ],
+  "sequenceRejectedLastSequenceHeader": "Plainpost-Node-Last-Sequence",
   "exactConsumed": { "type": "urn:plainpost:node-sequence-consumed", "status": 409 },
   "preConsumptionUncertain": { "type": "urn:plainpost:node-sequence-unavailable", "status": 503 },
   "postDispatchExamples": [
@@ -14,5 +15,10 @@
     { "name": "application-not-found", "status": 404 },
     { "name": "bare-conflict", "status": 409 },
     { "name": "application-server-error", "status": 503 }
+  ],
+  "preAdmission": [
+    { "name": "admission-unavailable", "type": "about:blank", "status": 503 },
+    { "name": "route-not-found", "type": "about:blank", "status": 404 },
+    { "name": "method-not-allowed", "type": "about:blank", "status": 405 }
   ]
 }

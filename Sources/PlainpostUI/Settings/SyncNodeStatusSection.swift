@@ -24,13 +24,17 @@ enum SyncNodeStatusText {
         return lag >= delayedAfter
     }
 
-    static func storage(_ value: String) -> String {
+    /// "1.5 GB of 10 GB". The sizes are spelled in the copy's language (English), so a region
+    /// with a decimal comma doesn't put "1,5 GB" inside an English sentence.
+    static func storage(_ value: String, locale: Locale = copyLocale) -> String {
         let parts = value.replacingOccurrences(of: " bytes", with: "").split(separator: "/")
         guard parts.count == 2, let used = Int64(parts[0]), let limit = Int64(parts[1]), limit > 0 else { return "Unknown" }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return "\(formatter.string(fromByteCount: used)) of \(formatter.string(fromByteCount: limit))"
+        let style = ByteCountFormatStyle(style: .file, locale: locale)
+        return "\(used.formatted(style)) of \(limit.formatted(style))"
     }
+
+    /// The language the page's words are in.
+    static let copyLocale = Locale(identifier: "en_US")
 
     static func backup(_ value: String) -> String {
         switch value.lowercased() {
@@ -40,13 +44,20 @@ enum SyncNodeStatusText {
         }
     }
 
-    /// Names the operation that didn't finish. An erase may have gone part way, so it asks
-    /// for a look at the Sync Node before another try.
+    /// "2 hours ago", in the user's locale; nil when the timestamp doesn't parse.
+    static func relative(_ iso8601: String?, now: Date = Date()) -> String? {
+        guard let iso8601 else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = fractional.date(from: iso8601) ?? ISO8601DateFormatter().date(from: iso8601) else { return nil }
+        return RelativeDateTimeFormatter().localizedString(for: date, relativeTo: now)
+    }
+
+    /// Names the operation that didn't finish.
     static func operationProblem(_ operation: SyncNodeOperationKind?) -> String {
         switch operation {
         case .backup: "Backup didn’t finish. Try again."
-        case .erase: "Erase didn’t finish. Check the Sync Node before trying again."
-        case nil: "The last Sync Node action didn’t finish. Try again."
+        case nil: "The last server action didn’t finish. Try again."
         }
     }
 
@@ -61,40 +72,56 @@ enum SyncNodeStatusText {
     }
 }
 
-/// The enrolled Sync Node's details: storage, the last backup with Back Up Now, an update
-/// that is ready to install, and an operation that didn't finish. Connection status is the
-/// page overview's alone.
+/// Your server: its address, storage, the last backup with Back Up Now, an update that is ready
+/// to install, and an operation that didn't finish. Connection status is the page overview's
+/// alone.
 public struct SyncNodeStatusSection: View {
     @ObservedObject private var model: SyncNodeSettingsViewModel
+    /// The page's role check: Back Up Now is admin only.
+    private let allowsAdminActions: Bool
+    private let address: String?
 
-    public init(model: SyncNodeSettingsViewModel) { self.model = model }
+    public init(model: SyncNodeSettingsViewModel, allowsAdminActions: Bool = true, address: String? = nil) {
+        self.model = model
+        self.allowsAdminActions = allowsAdminActions
+        self.address = address
+    }
+
+    private var lastBackup: String {
+        SyncNodeStatusText.relative(model.lastVerifiedBackupAt) ?? SyncNodeStatusText.backup(model.snapshot.backup)
+    }
 
     public var body: some View {
-        Section("Sync Node") {
-            LabeledContent("Storage", value: SyncNodeStatusText.storage(model.snapshot.storage))
+        FormSection("Your server", footer: model.canOperate ? model.backupAdminOnlyReason(allowedByRole: allowsAdminActions) : nil) {
+            if let address {
+                FormValueRow("Address", value: address)
+                    .accessibilityIdentifier("sync-node.node-account.address")
+            }
+            FormValueRow("Storage", value: SyncNodeStatusText.storage(model.snapshot.storage))
             if model.canOperate {
-                LabeledContent("Last backup") {
-                    HStack {
-                        Text(AccountSecurityPresentation.relative(model.lastVerifiedBackupAt) ?? SyncNodeStatusText.backup(model.snapshot.backup))
-                        Button("Back Up Now") { Task { await model.runBackup() } }
-                            .disabled(model.operationPhase == .inFlight || Self.isKnownUnreachable(model))
-                            .accessibilityIdentifier("sync-node.settings.backup")
+                // Backup is admin only; a member is told why in the footer.
+                FormActionRow {
+                    HStack(spacing: FormMetrics.rowSpacing) {
+                        FormRowLabel("Last backup")
+                        Spacer(minLength: 0)
+                        Text(lastBackup).foregroundStyle(PlainpostTokens.Palette.secondaryText)
                     }
+                    .accessibilityElement(children: .combine)
+                } secondary: {
+                    EmptyView()
+                } primary: {
+                    FormButton("Back Up Now", identifier: "sync-node.settings.backup") { Task { await model.runBackup() } }
+                        .disabled(model.operationPhase == .inFlight || Self.isKnownUnreachable(model)
+                                  || !model.canBackUp(allowedByRole: allowsAdminActions))
                 }
             }
             if model.upgradeReady {
-                LabeledContent {
-                    EmptyView()
-                } label: {
-                    Text("Update available")
-                    Text("Install it from your Sync Node’s server.")
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("sync-node.settings.upgrade-ready")
+                FormRow("Update available", subtitle: "Install it on your server.")
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("sync-node.settings.upgrade-ready")
             }
             if model.operationPhase == .failed || model.operationPhase == .uncertain || model.operatorActionRequired {
-                Label(SyncNodeStatusText.operationProblem(model.lastOperation), systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                FormStatus(.attention, SyncNodeStatusText.operationProblem(model.lastOperation))
                     .accessibilityIdentifier("sync-node.settings.operation-problem")
             }
         }
@@ -106,62 +133,5 @@ public struct SyncNodeStatusSection: View {
     @MainActor
     static func isKnownUnreachable(_ model: SyncNodeSettingsViewModel) -> Bool {
         model.hasStatus && !SyncNodeStatusText.isReachable(model.snapshot.reachability)
-    }
-}
-
-/// The page's last section: Erase Sync Node, behind a typed confirmation.
-public struct SyncNodeEraseSection: View {
-    @ObservedObject private var model: SyncNodeSettingsViewModel
-    @State private var confirmsErase = false
-    @State private var eraseText = ""
-
-    public init(model: SyncNodeSettingsViewModel) { self.model = model }
-
-    public var body: some View {
-        if model.canOperate {
-            Section {
-                Button("Erase Sync Node…", role: .destructive) { confirmsErase = true }
-                    #if os(macOS)
-                    // A Mac form button ignores the destructive role's colour.
-                    .foregroundStyle(.red)
-                    #endif
-                    .disabled(model.operationPhase == .inFlight)
-                    .accessibilityIdentifier("sync-node.settings.erase")
-            } footer: {
-                Text("Erases all mail and settings stored on the Sync Node. Your mail provider accounts aren’t affected.")
-            }
-            .sheet(isPresented: $confirmsErase, onDismiss: { eraseText = "" }) {
-                eraseSheet
-            }
-        }
-    }
-
-    private var eraseSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Type \(model.eraseConfirmation)", text: $eraseText)
-                        .accessibilityIdentifier("sync-node.settings.erase-confirmation")
-                } footer: {
-                    Text("This erases all mail and settings stored on the Sync Node.")
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Erase Sync Node")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { confirmsErase = false } }
-                ToolbarItem(placement: .destructiveAction) {
-                    Button("Erase", role: .destructive) {
-                        let confirmation = eraseText
-                        confirmsErase = false
-                        Task { await model.runErase(confirmation: confirmation) }
-                    }
-                    .disabled(eraseText != model.eraseConfirmation)
-                }
-            }
-        }
-        #if os(macOS)
-        .frame(minWidth: 420, minHeight: 220)
-        #endif
     }
 }

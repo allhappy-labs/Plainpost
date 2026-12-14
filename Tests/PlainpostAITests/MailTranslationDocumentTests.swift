@@ -30,6 +30,15 @@ final class MailTranslationDocumentTests: XCTestCase {
         XCTAssertTrue(output.safeHTML?.contains(#"<img src="cid:logo">"#) == true)
     }
 
+    func testEntitiesTheModelHandsBackStayEntities() throws {
+        let body = EmailBodyRenderer.render(.html("<p>Tom &amp; Jerry&nbsp;sind &uuml;ber 5&euro;</p>"))
+        let prepared = try MailTranslationDocument.prepare(body)
+        let echoed = try prepared.reconstruct([.init(id: "segment-0", translation: "Tom &amp; Jerry&nbsp;are over 5&euro;")])
+        XCTAssertEqual(echoed.safeHTML, "<p>Tom &amp; Jerry&nbsp;are over 5&euro;</p>")
+        let decoded = try prepared.reconstruct([.init(id: "segment-0", translation: "Tom & Jerry are <b>over</b> 5€")])
+        XCTAssertEqual(decoded.safeHTML, "<p>Tom &amp; Jerry are &lt;b&gt;over&lt;/b&gt; 5€</p>")
+    }
+
     func testPlainTextWhitespaceOnlyBodyHasNoMutableSegments() throws {
         let rendered = RenderedEmailBody(
             kind: .plainText,

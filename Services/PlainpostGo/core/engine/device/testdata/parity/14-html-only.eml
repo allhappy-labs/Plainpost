@@ -1,0 +1,10 @@
+From: Shop <orders@shop.example.test>
+To: me@example.test
+Subject: Your order has shipped
+Date: Wed, 07 Oct 2026 15:45:00 +0000
+Message-ID: <order-14@shop.example.test>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+<html><head><style>p { color: #333; }</style></head><body><p>Your order <b>#1042</b> has shipped.</p><p>Track it <a href="https://shop.example.test/track/1042">here</a>.</p></body></html>

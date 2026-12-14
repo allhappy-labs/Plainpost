@@ -1,0 +1,471 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Routed scheduling and feature availability (core-account-registry design §3 and §3.1, CR-7; issue #30) through the ABI, on a fresh core: ScheduleMail, UpdateScheduledMail, CancelScheduledMail and ScheduledMail (submit only, writer only) and FeatureAvailability (call or submit, reader or writer), with and without Config.deviceJobs. The routing table itself (Direct with and without deviceJobs, Node, fallback, needsSync, the key stable across a retry) is pinned on the router over a scripted Node by node-client-v1's router-v1 schedule cases, and the targets' payloads by scheduled-mail-v1 and snooze-v1 target-v1. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests; both pass the case's deviceJobs to the core (absent: none).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "feature-availability-direct-without-device-jobs",
+      "doc": "CR-7: a Direct account (no stored source reads as Direct) on a core whose config declares no device jobs (the iPhone): snooze and Remind Me run on this device, Send Later and follow-ups offer Plainpost Sync (needsSync: no account is Node-backed, so no membership), rules and templates are Direct's. Answers come per account, then per feature, in request order.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "FeatureAvailability",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "features": [
+              "snooze",
+              "remind",
+              "sendLater",
+              "followUp",
+              "rules",
+              "templates"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "FeatureAvailabilityResult",
+          "answers": [
+            {
+              "accountID": "acc_a",
+              "feature": "snooze",
+              "state": "availableOnDevice"
+            },
+            {
+              "accountID": "acc_a",
+              "feature": "remind",
+              "state": "availableOnDevice"
+            },
+            {
+              "accountID": "acc_a",
+              "feature": "sendLater",
+              "state": "hidden",
+              "reason": "needsSync",
+              "definite": true
+            },
+            {
+              "accountID": "acc_a",
+              "feature": "followUp",
+              "state": "hidden",
+              "reason": "needsSync",
+              "definite": true
+            },
+            {
+              "accountID": "acc_a",
+              "feature": "rules",
+              "state": "hidden",
+              "reason": "direct",
+              "definite": true
+            },
+            {
+              "accountID": "acc_a",
+              "feature": "templates",
+              "state": "hidden",
+              "reason": "direct",
+              "definite": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "feature-availability-direct-with-device-jobs",
+      "doc": "CR-7, Q4 b: a core whose config lists sendLater and followUp in deviceJobs (the Mac) runs a Direct account's Send Later and follow-ups on this device.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "deviceJobs": [
+            "sendLater",
+            "followUp"
+          ]
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "FeatureAvailability",
+            "accountIDs": [
+              "acc_a",
+              "acc_b"
+            ],
+            "features": [
+              "sendLater",
+              "followUp"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "FeatureAvailabilityResult",
+          "answers": [
+            {
+              "accountID": "acc_a",
+              "feature": "sendLater",
+              "state": "availableOnDevice"
+            },
+            {
+              "accountID": "acc_a",
+              "feature": "followUp",
+              "state": "availableOnDevice"
+            },
+            {
+              "accountID": "acc_b",
+              "feature": "sendLater",
+              "state": "availableOnDevice"
+            },
+            {
+              "accountID": "acc_b",
+              "feature": "followUp",
+              "state": "availableOnDevice"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "feature-availability-member-device",
+      "doc": "CR-7: the host may say the device has a Node membership: a Direct account's Send Later is then accountNotOnSync (the account was left on the device), still definite.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "FeatureAvailability",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "features": [
+              "sendLater"
+            ],
+            "membership": "member"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "FeatureAvailabilityResult",
+          "answers": [
+            {
+              "accountID": "acc_a",
+              "feature": "sendLater",
+              "state": "hidden",
+              "reason": "accountNotOnSync",
+              "definite": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "feature-availability-refuses-an-unknown-feature",
+      "doc": "CR-7: features is the closed featureName list; an unknown one is refused before any store is read.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "FeatureAvailability",
+            "accountIDs": [
+              "acc_a"
+            ],
+            "features": [
+              "autopilot"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "schedule-mail-is-submit-only",
+      "doc": "CR-7: ScheduleMail may reach the Node: pp_core_call answers unsupported_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleMail",
+            "accountID": "acc_a",
+            "scheduleKind": "sendLater",
+            "jobID": "sl-1",
+            "dueAt": 4102444800,
+            "target": {
+              "send": {
+                "draftID": "drf_a"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "schedule-mail-needs-the-writer",
+      "doc": "CR-7: a reader core is refused ScheduleMail (the Mac app reaches the service's writer through the pass-through).",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduleMail",
+            "accountID": "acc_a",
+            "scheduleKind": "sendLater",
+            "jobID": "sl-1",
+            "dueAt": 4102444800,
+            "target": {
+              "send": {
+                "draftID": "drf_a"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "schedule-mail-send-later-needs-sync-without-device-jobs",
+      "doc": "CR-7, Q4 b: a Direct account's Send Later on a core that declares no device jobs (the iPhone) answers needsSync with no route; nothing is written (the draft isn't even looked up).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduleMail",
+            "accountID": "acc_a",
+            "scheduleKind": "sendLater",
+            "jobID": "sl-1",
+            "dueAt": 4102444800,
+            "target": {
+              "send": {
+                "draftID": "drf_a"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ScheduleMailResult",
+          "outcome": "needsSync"
+        }
+      }
+    },
+    {
+      "id": "schedule-mail-send-later-on-the-device-needs-its-draft",
+      "doc": "CR-7: where deviceJobs lists sendLater (the Mac), a Direct account's Send Later is a device job holding the stored draft: a draft that isn't stored is not_found and nothing is scheduled.",
+      "input": {
+        "config": {
+          "role": "writer",
+          "deviceJobs": [
+            "sendLater",
+            "followUp"
+          ]
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduleMail",
+            "accountID": "acc_a",
+            "scheduleKind": "sendLater",
+            "jobID": "sl-1",
+            "dueAt": 4102444800,
+            "target": {
+              "send": {
+                "draftID": "drf_a"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-mail-refuses-a-target-of-another-kind",
+      "doc": "CR-7: exactly the target member of the schedule's kind is set: a Send Later's draft on a snooze is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduleMail",
+            "accountID": "acc_a",
+            "scheduleKind": "snooze",
+            "jobID": "sl-1",
+            "dueAt": 4102444800,
+            "target": {
+              "send": {
+                "draftID": "drf_a"
+              }
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "scheduled-mail-needs-sync-without-device-jobs",
+      "doc": "CR-7: reading a Direct account's Send Laters on a core without device jobs answers needsSync and no jobs.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduledMail",
+            "accountID": "acc_a",
+            "scheduleKind": "sendLater"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ScheduledMailResult",
+          "outcome": "needsSync",
+          "jobs": []
+        }
+      }
+    },
+    {
+      "id": "scheduled-mail-direct-snoozes-on-the-device",
+      "doc": "CR-7: a Direct account's snoozes are this device's jobs: none yet, on the device route.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ScheduledMail",
+            "accountID": "acc_a",
+            "scheduleKind": "snooze"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ScheduledMailResult",
+          "outcome": "applied",
+          "route": "device",
+          "jobs": []
+        }
+      }
+    },
+    {
+      "id": "cancel-scheduled-mail-of-no-job",
+      "doc": "CR-7: cancelling a Direct account's snooze that doesn't exist answers applied: nothing was left to cancel.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "CancelScheduledMail",
+            "accountID": "acc_a",
+            "scheduleKind": "snooze",
+            "jobID": "sn-1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ScheduleMailResult",
+          "outcome": "applied",
+          "route": "device"
+        }
+      }
+    },
+    {
+      "id": "update-scheduled-mail-of-no-job",
+      "doc": "CR-7: moving a Direct account's snooze that doesn't exist is not_found.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "UpdateScheduledMail",
+            "accountID": "acc_a",
+            "scheduleKind": "snooze",
+            "jobID": "sn-1",
+            "dueAt": 4102444800
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "not_found"
+      }
+    },
+    {
+      "id": "schedule-job-direct-follow-up-without-device-jobs",
+      "doc": "CR-7 (CR-11's kinds in ScheduleJob): a directFollowUp on a core whose config doesn't list followUp is unsupported_request: this device doesn't keep that job, it needs Plainpost Sync.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ScheduleJob",
+            "jobID": "fu-1",
+            "jobKind": "directFollowUp",
+            "accountID": "acc_a",
+            "dueAt": 4102444800,
+            "followUp": {
+              "draftID": "drf_a",
+              "alerts": true
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    }
+  ]
+}

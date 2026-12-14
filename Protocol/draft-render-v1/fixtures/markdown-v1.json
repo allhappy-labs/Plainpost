@@ -1,0 +1,992 @@
+{
+  "kind": "draft-render-v1.vectors",
+  "schemaVersion": 1,
+  "description": "MarkdownEmailRenderer (Sources/PlainpostCore/MarkdownEmailRenderer.swift): canonicalize, plainText(from:) and html(from:), the Markdown profile the composer writes and the renderer turns into the HTML part. Captured from Swift; readers: Tests/PlainpostCoreTests/DraftRenderVectorTests.swift, Services/PlainpostGo/core/mail/compose/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "empty",
+      "doc": "Empty Markdown.",
+      "input": {
+        "markdown": ""
+      },
+      "expect": {
+        "canonical": "",
+        "html": "",
+        "plainText": ""
+      }
+    },
+    {
+      "id": "paragraph",
+      "doc": "One line is one paragraph.",
+      "input": {
+        "markdown": "Hello there"
+      },
+      "expect": {
+        "canonical": "Hello there",
+        "html": "<p>Hello there</p>",
+        "plainText": "Hello there"
+      }
+    },
+    {
+      "id": "paragraph-lines",
+      "doc": "Lines without a blank between are one paragraph with <br>.",
+      "input": {
+        "markdown": "Line one\nLine two\nLine three"
+      },
+      "expect": {
+        "canonical": "Line one\nLine two\nLine three",
+        "html": "<p>Line one<br>\nLine two<br>\nLine three</p>",
+        "plainText": "Line one\nLine two\nLine three"
+      }
+    },
+    {
+      "id": "paragraphs",
+      "doc": "A blank line starts a new paragraph.",
+      "input": {
+        "markdown": "First\n\nSecond"
+      },
+      "expect": {
+        "canonical": "First\n\nSecond",
+        "html": "<p>First</p>\n<p>Second</p>",
+        "plainText": "First\n\nSecond"
+      }
+    },
+    {
+      "id": "many-blank-lines",
+      "doc": "Several blank lines are one gap.",
+      "input": {
+        "markdown": "First\n\n\n\nSecond"
+      },
+      "expect": {
+        "canonical": "First\n\n\n\nSecond",
+        "html": "<p>First</p>\n<p>Second</p>",
+        "plainText": "First\n\n\n\nSecond"
+      }
+    },
+    {
+      "id": "crlf-and-cr",
+      "doc": "CRLF and CR become LF first.",
+      "input": {
+        "markdown": "a\r\nb\rc"
+      },
+      "expect": {
+        "canonical": "a\nb\nc",
+        "html": "<p>a<br>\nb<br>\nc</p>",
+        "plainText": "a\nb\nc"
+      }
+    },
+    {
+      "id": "trim-lines",
+      "doc": "Each line is trimmed of spaces and tabs; leading and trailing blank lines go.",
+      "input": {
+        "markdown": "\n\n  \tHello  \n   world\t\n\n"
+      },
+      "expect": {
+        "canonical": "Hello\nworld",
+        "html": "<p>Hello<br>\nworld</p>",
+        "plainText": "Hello\nworld"
+      }
+    },
+    {
+      "id": "bold-italic-code",
+      "doc": "Bold, italic and code spans.",
+      "input": {
+        "markdown": "This is **bold**, *italic* and `code`."
+      },
+      "expect": {
+        "canonical": "This is **bold**, *italic* and `code`.",
+        "html": "<p>This is <strong>bold</strong>, <em>italic</em> and <code>code</code>.</p>",
+        "plainText": "This is bold, italic and code."
+      }
+    },
+    {
+      "id": "bold-inside-italic-edge",
+      "doc": "Unmatched stars are left.",
+      "input": {
+        "markdown": "a * b ** c *d"
+      },
+      "expect": {
+        "canonical": "a * b ** c *d",
+        "html": "<p>a <em> b </em>* c *d</p>",
+        "plainText": "a  b  c d"
+      }
+    },
+    {
+      "id": "triple-star",
+      "doc": "Three stars around a word.",
+      "input": {
+        "markdown": "***strong***"
+      },
+      "expect": {
+        "canonical": "***strong***",
+        "html": "<p><em><strong>strong</strong></em></p>",
+        "plainText": "strong"
+      }
+    },
+    {
+      "id": "escape-html",
+      "doc": "<, > and & are escaped; quotes aren't.",
+      "input": {
+        "markdown": "1 < 2 && 3 > 2 \"quoted\" 'single'"
+      },
+      "expect": {
+        "canonical": "1 < 2 && 3 > 2 \"quoted\" 'single'",
+        "html": "<p>1 &lt; 2 &amp;&amp; 3 &gt; 2 \"quoted\" 'single'</p>",
+        "plainText": "1 < 2 && 3 > 2 \"quoted\" 'single'"
+      }
+    },
+    {
+      "id": "link-https",
+      "doc": "An https link.",
+      "input": {
+        "markdown": "Read [the docs](https://example.test/docs) now"
+      },
+      "expect": {
+        "canonical": "Read [the docs](https://example.test/docs) now",
+        "html": "<p>Read <a href=\"https://example.test/docs\">the docs</a> now</p>",
+        "plainText": "Read the docs <https://example.test/docs> now"
+      }
+    },
+    {
+      "id": "link-http-mailto",
+      "doc": "http and mailto links.",
+      "input": {
+        "markdown": "[site](http://example.test) or [mail](mailto:anna@example.test)"
+      },
+      "expect": {
+        "canonical": "[site](http://example.test) or [mail](mailto:anna@example.test)",
+        "html": "<p><a href=\"http://example.test\">site</a> or <a href=\"mailto:anna@example.test\">mail</a></p>",
+        "plainText": "site <http://example.test> or mail <mailto:anna@example.test>"
+      }
+    },
+    {
+      "id": "link-uppercase-scheme",
+      "doc": "The scheme compares case-insensitively.",
+      "input": {
+        "markdown": "[site](HTTPS://EXAMPLE.TEST/)"
+      },
+      "expect": {
+        "canonical": "[site](HTTPS://EXAMPLE.TEST/)",
+        "html": "<p><a href=\"HTTPS://EXAMPLE.TEST/\">site</a></p>",
+        "plainText": "site <HTTPS://EXAMPLE.TEST/>"
+      }
+    },
+    {
+      "id": "link-javascript-dropped",
+      "doc": "A javascript: link keeps only its label.",
+      "input": {
+        "markdown": "[click](javascript:alert(1))"
+      },
+      "expect": {
+        "canonical": "[click](javascript:alert(1))",
+        "html": "<p>click)</p>",
+        "plainText": "click <javascript:alert(1>)"
+      }
+    },
+    {
+      "id": "link-cid-dropped",
+      "doc": "A cid: link (an inline image reference) keeps only its label.",
+      "input": {
+        "markdown": "[logo](cid:logo@plainpost)"
+      },
+      "expect": {
+        "canonical": "[logo](cid:logo@plainpost)",
+        "html": "<p>logo</p>",
+        "plainText": "logo <cid:logo@plainpost>"
+      }
+    },
+    {
+      "id": "image-syntax-not-supported",
+      "doc": "Image syntax isn't supported: ! stays and the link is dropped.",
+      "input": {
+        "markdown": "![logo](cid:logo@plainpost) and ![pic](https://example.test/p.png)"
+      },
+      "expect": {
+        "canonical": "![logo](cid:logo@plainpost) and ![pic](https://example.test/p.png)",
+        "html": "<p>!logo and !<a href=\"https://example.test/p.png\">pic</a></p>",
+        "plainText": "!logo <cid:logo@plainpost> and !pic <https://example.test/p.png>"
+      }
+    },
+    {
+      "id": "link-no-scheme",
+      "doc": "A relative link keeps only its label.",
+      "input": {
+        "markdown": "[home](/index.html)"
+      },
+      "expect": {
+        "canonical": "[home](/index.html)",
+        "html": "<p>home</p>",
+        "plainText": "home </index.html>"
+      }
+    },
+    {
+      "id": "link-ampersand-query",
+      "doc": "A query with & (escaped before the link is read).",
+      "input": {
+        "markdown": "[q](https://example.test/s?a=1&b=2)"
+      },
+      "expect": {
+        "canonical": "[q](https://example.test/s?a=1&b=2)",
+        "html": "<p><a href=\"https://example.test/s?a=1&amp;b=2\">q</a></p>",
+        "plainText": "q <https://example.test/s?a=1&b=2>"
+      }
+    },
+    {
+      "id": "link-quote-in-url",
+      "doc": "A quote in the URL is escaped in the attribute.",
+      "input": {
+        "markdown": "[q](https://example.test/\"x\")"
+      },
+      "expect": {
+        "canonical": "[q](https://example.test/\"x\")",
+        "html": "<p><a href=\"https://example.test/&quot;x&quot;\">q</a></p>",
+        "plainText": "q <https://example.test/\"x\">"
+      }
+    },
+    {
+      "id": "link-unicode-url",
+      "doc": "A non-ASCII URL.",
+      "input": {
+        "markdown": "[wiki](https://de.wikipedia.org/wiki/Köln)"
+      },
+      "expect": {
+        "canonical": "[wiki](https://de.wikipedia.org/wiki/Köln)",
+        "html": "<p><a href=\"https://de.wikipedia.org/wiki/Köln\">wiki</a></p>",
+        "plainText": "wiki <https://de.wikipedia.org/wiki/Köln>"
+      }
+    },
+    {
+      "id": "link-pipe-url",
+      "doc": "A URL with a character URLs don't allow.",
+      "input": {
+        "markdown": "[x](https://example.test/a|b)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/a|b)",
+        "html": "<p><a href=\"https://example.test/a|b\">x</a></p>",
+        "plainText": "x <https://example.test/a|b>"
+      }
+    },
+    {
+      "id": "link-brace-url",
+      "doc": "A URL with braces.",
+      "input": {
+        "markdown": "[x](https://example.test/{id})"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/{id})",
+        "html": "<p><a href=\"https://example.test/{id}\">x</a></p>",
+        "plainText": "x <https://example.test/{id}>"
+      }
+    },
+    {
+      "id": "link-bad-port",
+      "doc": "A URL with a non-numeric port.",
+      "input": {
+        "markdown": "[x](https://example.test:abc/)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test:abc/)",
+        "html": "<p>x</p>",
+        "plainText": "x <https://example.test:abc/>"
+      }
+    },
+    {
+      "id": "link-ipv6",
+      "doc": "An IPv6 host.",
+      "input": {
+        "markdown": "[x](http://[::1]:8080/)"
+      },
+      "expect": {
+        "canonical": "[x](http://[::1]:8080/)",
+        "html": "<p><a href=\"http://[::1]:8080/\">x</a></p>",
+        "plainText": "x <http://[::1]:8080/>"
+      }
+    },
+    {
+      "id": "link-star-in-url",
+      "doc": "Stars inside a URL are kept: the destination is verbatim.",
+      "input": {
+        "markdown": "[x](https://example.test/*a*)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/*a*)",
+        "html": "<p><a href=\"https://example.test/*a*\">x</a></p>",
+        "plainText": "x <https://example.test/*a*>"
+      }
+    },
+    {
+      "id": "link-backtick-in-url",
+      "doc": "A backtick in a URL is kept; code spans around it still work.",
+      "input": {
+        "markdown": "[x](https://example.test/`a`) and `code`"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/`a`) and `code`",
+        "html": "<p><a href=\"https://example.test/`a`\">x</a> and <code>code</code></p>",
+        "plainText": "x <https://example.test/`a`> and code"
+      }
+    },
+    {
+      "id": "link-star-url-between-emphasis",
+      "doc": "Emphasis on both sides of a link with stars in its URL.",
+      "input": {
+        "markdown": "*a* [x](https://example.test/*b*) *c*"
+      },
+      "expect": {
+        "canonical": "*a* [x](https://example.test/*b*) *c*",
+        "html": "<p><em>a</em> <a href=\"https://example.test/*b*\">x</a> <em>c</em></p>",
+        "plainText": "a x <https://example.test/*b*> c"
+      }
+    },
+    {
+      "id": "link-inside-emphasis",
+      "doc": "A link inside emphasis, a * in its URL.",
+      "input": {
+        "markdown": "*see [x](https://example.test/a*b) now*"
+      },
+      "expect": {
+        "canonical": "*see [x](https://example.test/a*b) now*",
+        "html": "<p><em>see <a href=\"https://example.test/a*b\">x</a> now</em></p>",
+        "plainText": "see x <https://example.test/a*b> now"
+      }
+    },
+    {
+      "id": "link-lt-in-host",
+      "doc": "A < in the host makes the URL invalid: the label only.",
+      "input": {
+        "markdown": "[x](https://exa<mple.test/)"
+      },
+      "expect": {
+        "canonical": "[x](https://exa<mple.test/)",
+        "html": "<p>x</p>",
+        "plainText": "x <https://exa<mple.test/>"
+      }
+    },
+    {
+      "id": "link-escaped-entity-text",
+      "doc": "Text that looks like an entity is escaped once.",
+      "input": {
+        "markdown": "[x](https://example.test/?q=&lt;&amp;)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/?q=&lt;&amp;)",
+        "html": "<p><a href=\"https://example.test/?q=&amp;lt;&amp;amp;\">x</a></p>",
+        "plainText": "x <https://example.test/?q=&lt;&amp;>"
+      }
+    },
+    {
+      "id": "link-backtick-plain-text",
+      "doc": "plainText keeps a URL's backticks and stars.",
+      "input": {
+        "markdown": "`code` [l](https://x.test/`a`*b*) **bold**"
+      },
+      "expect": {
+        "canonical": "`code` [l](https://x.test/`a`*b*) **bold**",
+        "html": "<p><code>code</code> <a href=\"https://x.test/`a`*b*\">l</a> <strong>bold</strong></p>",
+        "plainText": "code l <https://x.test/`a`*b*> bold"
+      }
+    },
+    {
+      "id": "link-underscore-url",
+      "doc": "Underscores are kept.",
+      "input": {
+        "markdown": "[x](https://example.test/a_b_c)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/a_b_c)",
+        "html": "<p><a href=\"https://example.test/a_b_c\">x</a></p>",
+        "plainText": "x <https://example.test/a_b_c>"
+      }
+    },
+    {
+      "id": "link-two",
+      "doc": "Two links on a line.",
+      "input": {
+        "markdown": "[a](https://a.test) and [b](https://b.test)"
+      },
+      "expect": {
+        "canonical": "[a](https://a.test) and [b](https://b.test)",
+        "html": "<p><a href=\"https://a.test\">a</a> and <a href=\"https://b.test\">b</a></p>",
+        "plainText": "a <https://a.test> and b <https://b.test>"
+      }
+    },
+    {
+      "id": "link-bold-label",
+      "doc": "Bold inside a link label.",
+      "input": {
+        "markdown": "[**bold** link](https://example.test)"
+      },
+      "expect": {
+        "canonical": "[**bold** link](https://example.test)",
+        "html": "<p><a href=\"https://example.test\"><strong>bold</strong> link</a></p>",
+        "plainText": "bold link <https://example.test>"
+      }
+    },
+    {
+      "id": "link-nested-brackets",
+      "doc": "A ] ends the label.",
+      "input": {
+        "markdown": "[a [b] c](https://example.test)"
+      },
+      "expect": {
+        "canonical": "[a [b] c](https://example.test)",
+        "html": "<p>[a [b] c](https://example.test)</p>",
+        "plainText": "[a [b] c](https://example.test)"
+      }
+    },
+    {
+      "id": "link-empty-port",
+      "doc": "An empty port after the colon.",
+      "input": {
+        "markdown": "[x](https://example.test:/a)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test:/a)",
+        "html": "<p><a href=\"https://example.test:/a\">x</a></p>",
+        "plainText": "x <https://example.test:/a>"
+      }
+    },
+    {
+      "id": "link-port-out-of-range",
+      "doc": "A port past 65535.",
+      "input": {
+        "markdown": "[x](https://example.test:99999/)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test:99999/)",
+        "html": "<p><a href=\"https://example.test:99999/\">x</a></p>",
+        "plainText": "x <https://example.test:99999/>"
+      }
+    },
+    {
+      "id": "link-userinfo",
+      "doc": "User info before the host.",
+      "input": {
+        "markdown": "[x](https://user:pw@example.test/)"
+      },
+      "expect": {
+        "canonical": "[x](https://user:pw@example.test/)",
+        "html": "<p><a href=\"https://user:pw@example.test/\">x</a></p>",
+        "plainText": "x <https://user:pw@example.test/>"
+      }
+    },
+    {
+      "id": "link-pipe-host",
+      "doc": "A | in the host.",
+      "input": {
+        "markdown": "[x](https://exa|mple.test/)"
+      },
+      "expect": {
+        "canonical": "[x](https://exa|mple.test/)",
+        "html": "<p>x</p>",
+        "plainText": "x <https://exa|mple.test/>"
+      }
+    },
+    {
+      "id": "link-bracket-host",
+      "doc": "An unclosed [ in the host.",
+      "input": {
+        "markdown": "[x](https://[::1/)"
+      },
+      "expect": {
+        "canonical": "[x](https://[::1/)",
+        "html": "<p>x</p>",
+        "plainText": "x <https://[::1/>"
+      }
+    },
+    {
+      "id": "link-percent-bad",
+      "doc": "A broken percent escape.",
+      "input": {
+        "markdown": "[x](https://example.test/%zz)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/%zz)",
+        "html": "<p><a href=\"https://example.test/%zz\">x</a></p>",
+        "plainText": "x <https://example.test/%zz>"
+      }
+    },
+    {
+      "id": "link-percent-host",
+      "doc": "A percent escape in the host.",
+      "input": {
+        "markdown": "[x](https://ex%41mple.test/)"
+      },
+      "expect": {
+        "canonical": "[x](https://ex%41mple.test/)",
+        "html": "<p><a href=\"https://ex%41mple.test/\">x</a></p>",
+        "plainText": "x <https://ex%41mple.test/>"
+      }
+    },
+    {
+      "id": "link-scheme-only",
+      "doc": "Just the scheme.",
+      "input": {
+        "markdown": "[x](https:)"
+      },
+      "expect": {
+        "canonical": "[x](https:)",
+        "html": "<p><a href=\"https:\">x</a></p>",
+        "plainText": "x <https:>"
+      }
+    },
+    {
+      "id": "link-empty-authority",
+      "doc": "An empty authority.",
+      "input": {
+        "markdown": "[x](https://)"
+      },
+      "expect": {
+        "canonical": "[x](https://)",
+        "html": "<p><a href=\"https://\">x</a></p>",
+        "plainText": "x <https://>"
+      }
+    },
+    {
+      "id": "link-mailto-empty",
+      "doc": "mailto: with nothing after.",
+      "input": {
+        "markdown": "[x](mailto:)"
+      },
+      "expect": {
+        "canonical": "[x](mailto:)",
+        "html": "<p><a href=\"mailto:\">x</a></p>",
+        "plainText": "x <mailto:>"
+      }
+    },
+    {
+      "id": "link-scheme-with-digits",
+      "doc": "A scheme that isn't one of the three.",
+      "input": {
+        "markdown": "[x](https2://example.test)"
+      },
+      "expect": {
+        "canonical": "[x](https2://example.test)",
+        "html": "<p>x</p>",
+        "plainText": "x <https2://example.test>"
+      }
+    },
+    {
+      "id": "link-fragment-hash",
+      "doc": "Two # in a URL.",
+      "input": {
+        "markdown": "[x](https://example.test/a#b#c)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/a#b#c)",
+        "html": "<p><a href=\"https://example.test/a#b#c\">x</a></p>",
+        "plainText": "x <https://example.test/a#b#c>"
+      }
+    },
+    {
+      "id": "link-backslash",
+      "doc": "A backslash in the path.",
+      "input": {
+        "markdown": "[x](https://example.test/a\\b)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/a\\b)",
+        "html": "<p><a href=\"https://example.test/a\\b\">x</a></p>",
+        "plainText": "x <https://example.test/a\\b>"
+      }
+    },
+    {
+      "id": "link-caret-backtick",
+      "doc": "^ and a backtick in the query.",
+      "input": {
+        "markdown": "[x](https://example.test/?q=^`)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/?q=^`)",
+        "html": "<p><a href=\"https://example.test/?q=^`\">x</a></p>",
+        "plainText": "x <https://example.test/?q=^`>"
+      }
+    },
+    {
+      "id": "link-lt-gt",
+      "doc": "< and > in a URL (escaped first).",
+      "input": {
+        "markdown": "[x](https://example.test/<b>)"
+      },
+      "expect": {
+        "canonical": "[x](https://example.test/<b>)",
+        "html": "<p><a href=\"https://example.test/&lt;b&gt;\">x</a></p>",
+        "plainText": "x <https://example.test/<b>>"
+      }
+    },
+    {
+      "id": "link-host-unicode",
+      "doc": "A non-ASCII host.",
+      "input": {
+        "markdown": "[x](https://bücher.example/)"
+      },
+      "expect": {
+        "canonical": "[x](https://bücher.example/)",
+        "html": "<p><a href=\"https://bücher.example/\">x</a></p>",
+        "plainText": "x <https://bücher.example/>"
+      }
+    },
+    {
+      "id": "link-host-space-like",
+      "doc": "A no-break space in the host.",
+      "input": {
+        "markdown": "[x](https://exa mple.test/)"
+      },
+      "expect": {
+        "canonical": "[x](https://exa mple.test/)",
+        "html": "<p>[x](https://exa mple.test/)</p>",
+        "plainText": "[x](https://exa mple.test/)"
+      }
+    },
+    {
+      "id": "link-colon-in-path-relative",
+      "doc": "A colon after a slash is no scheme.",
+      "input": {
+        "markdown": "[x](/a:b)"
+      },
+      "expect": {
+        "canonical": "[x](/a:b)",
+        "html": "<p>x</p>",
+        "plainText": "x </a:b>"
+      }
+    },
+    {
+      "id": "link-leading-digit-scheme",
+      "doc": "A scheme starting with a digit.",
+      "input": {
+        "markdown": "[x](1http://example.test)"
+      },
+      "expect": {
+        "canonical": "[x](1http://example.test)",
+        "html": "<p>x</p>",
+        "plainText": "x <1http://example.test>"
+      }
+    },
+    {
+      "id": "link-mailto-query",
+      "doc": "mailto with a query.",
+      "input": {
+        "markdown": "[x](mailto:a@example.test?subject=Hi&body=Yo)"
+      },
+      "expect": {
+        "canonical": "[x](mailto:a@example.test?subject=Hi&body=Yo)",
+        "html": "<p><a href=\"mailto:a@example.test?subject=Hi&amp;body=Yo\">x</a></p>",
+        "plainText": "x <mailto:a@example.test?subject=Hi&body=Yo>"
+      }
+    },
+    {
+      "id": "unordered-list",
+      "doc": "A - or * list.",
+      "input": {
+        "markdown": "- one\n- two\n* three"
+      },
+      "expect": {
+        "canonical": "- one\n- two\n* three",
+        "html": "<ul>\n<li>one</li>\n<li>two</li>\n<li>three</li>\n</ul>",
+        "plainText": "- one\n- two\n* three"
+      }
+    },
+    {
+      "id": "ordered-list",
+      "doc": "A numbered list.",
+      "input": {
+        "markdown": "1. one\n2. two\n10. ten"
+      },
+      "expect": {
+        "canonical": "1. one\n2. two\n10. ten",
+        "html": "<ol>\n<li>one</li>\n<li>two</li>\n<li>ten</li>\n</ol>",
+        "plainText": "1. one\n2. two\n10. ten"
+      }
+    },
+    {
+      "id": "ordered-list-tab",
+      "doc": "Whitespace after the number can be a tab.",
+      "input": {
+        "markdown": "1.\tone"
+      },
+      "expect": {
+        "canonical": "1.\tone",
+        "html": "<ol>\n<li>one</li>\n</ol>",
+        "plainText": "1.\tone"
+      }
+    },
+    {
+      "id": "ordered-arabic-digits",
+      "doc": "Unicode digits count as numbers.",
+      "input": {
+        "markdown": "١. واحد"
+      },
+      "expect": {
+        "canonical": "١. واحد",
+        "html": "<ol>\n<li>واحد</li>\n</ol>",
+        "plainText": "١. واحد"
+      }
+    },
+    {
+      "id": "list-switch-kind",
+      "doc": "Switching from - to 1. closes one list and opens the other.",
+      "input": {
+        "markdown": "- a\n1. b"
+      },
+      "expect": {
+        "canonical": "- a\n1. b",
+        "html": "<ul>\n<li>a</li>\n</ul>\n<ol>\n<li>b</li>\n</ol>",
+        "plainText": "- a\n1. b"
+      }
+    },
+    {
+      "id": "list-then-paragraph",
+      "doc": "A paragraph line closes the list.",
+      "input": {
+        "markdown": "- a\ntext after"
+      },
+      "expect": {
+        "canonical": "- a\ntext after",
+        "html": "<ul>\n<li>a</li>\n</ul>\n<p>text after</p>",
+        "plainText": "- a\ntext after"
+      }
+    },
+    {
+      "id": "list-inline",
+      "doc": "Inline markup in list items.",
+      "input": {
+        "markdown": "- **bold** item\n- [link](https://example.test)"
+      },
+      "expect": {
+        "canonical": "- **bold** item\n- [link](https://example.test)",
+        "html": "<ul>\n<li><strong>bold</strong> item</li>\n<li><a href=\"https://example.test\">link</a></li>\n</ul>",
+        "plainText": "- bold item\n- link <https://example.test>"
+      }
+    },
+    {
+      "id": "dash-without-space",
+      "doc": "-text isn't a list item.",
+      "input": {
+        "markdown": "-not a list\n1.not either"
+      },
+      "expect": {
+        "canonical": "-not a list\n1.not either",
+        "html": "<p>-not a list<br>\n1.not either</p>",
+        "plainText": "-not a list\n1.not either"
+      }
+    },
+    {
+      "id": "code-block",
+      "doc": "A fenced code block, escaped, no inline markup.",
+      "input": {
+        "markdown": "Before\n```\nlet x = a < b && **c**\n  indented\n```\nAfter"
+      },
+      "expect": {
+        "canonical": "Before\n```\nlet x = a < b && **c**\nindented\n```\nAfter",
+        "html": "<p>Before</p>\n<pre><code>\nlet x = a &lt; b &amp;&amp; **c**\nindented\n</code></pre>\n<p>After</p>",
+        "plainText": "Before\nlet x = a < b && c\nindented\nAfter"
+      }
+    },
+    {
+      "id": "code-block-unclosed",
+      "doc": "An unclosed fence is closed at the end.",
+      "input": {
+        "markdown": "```\ncode"
+      },
+      "expect": {
+        "canonical": "```\ncode",
+        "html": "<pre><code>\ncode\n</code></pre>",
+        "plainText": "code"
+      }
+    },
+    {
+      "id": "code-block-language",
+      "doc": "A fence with a language tag.",
+      "input": {
+        "markdown": "```swift\nprint(1)\n```"
+      },
+      "expect": {
+        "canonical": "```swift\nprint(1)\n```",
+        "html": "<pre><code>\nprint(1)\n</code></pre>",
+        "plainText": "print(1)"
+      }
+    },
+    {
+      "id": "code-block-quote-inside",
+      "doc": "> inside a code block isn't a quote.",
+      "input": {
+        "markdown": "```\n> not quoted\n```"
+      },
+      "expect": {
+        "canonical": "```\n> not quoted\n```",
+        "html": "<pre><code>\n&gt; not quoted\n</code></pre>",
+        "plainText": "not quoted"
+      }
+    },
+    {
+      "id": "quote-simple",
+      "doc": "A quoted run is one blockquote.",
+      "input": {
+        "markdown": "> one\n> two"
+      },
+      "expect": {
+        "canonical": "> one\n> two",
+        "html": "<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>one<br>\ntwo</p></blockquote>",
+        "plainText": "one\ntwo"
+      }
+    },
+    {
+      "id": "quote-nested",
+      "doc": "Nested quotes, by depth.",
+      "input": {
+        "markdown": "> outer\n> > inner\n>> also inner\n> back out"
+      },
+      "expect": {
+        "canonical": "> outer\n> > inner\n>> also inner\n> back out",
+        "html": "<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>outer</p><blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>inner<br>\nalso inner</p></blockquote><p>back out</p></blockquote>",
+        "plainText": "outer\n> inner\n>> also inner\nback out"
+      }
+    },
+    {
+      "id": "quote-empty-line-paragraph",
+      "doc": "An empty quoted line starts a new paragraph in the quote.",
+      "input": {
+        "markdown": "> one\n>\n> two"
+      },
+      "expect": {
+        "canonical": "> one\n>\n> two",
+        "html": "<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>one</p><p>two</p></blockquote>",
+        "plainText": "one\n>\ntwo"
+      }
+    },
+    {
+      "id": "quote-no-space-not-quote",
+      "doc": ">text isn't a quote marker.",
+      "input": {
+        "markdown": ">not a quote"
+      },
+      "expect": {
+        "canonical": ">not a quote",
+        "html": "<p>&gt;not a quote</p>",
+        "plainText": ">not a quote"
+      }
+    },
+    {
+      "id": "quote-escapes-only",
+      "doc": "Quoted text is escaped and nothing more.",
+      "input": {
+        "markdown": "> **not bold** <b>tag</b> [l](https://x.test)"
+      },
+      "expect": {
+        "canonical": "> **not bold** <b>tag</b> [l](https://x.test)",
+        "html": "<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>**not bold** &lt;b&gt;tag&lt;/b&gt; [l](https://x.test)</p></blockquote>",
+        "plainText": "not bold <b>tag</b> l <https://x.test>"
+      }
+    },
+    {
+      "id": "quote-between-paragraphs",
+      "doc": "Text, a quote, text.",
+      "input": {
+        "markdown": "Hello\n> quoted\nBye"
+      },
+      "expect": {
+        "canonical": "Hello\n> quoted\nBye",
+        "html": "<p>Hello</p>\n<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>quoted</p></blockquote>\n<p>Bye</p>",
+        "plainText": "Hello\nquoted\nBye"
+      }
+    },
+    {
+      "id": "quote-depth-jumps",
+      "doc": "A jump from depth 0 to 3 and back to 1.",
+      "input": {
+        "markdown": "> > > deep\n> shallow"
+      },
+      "expect": {
+        "canonical": "> > > deep\n> shallow",
+        "html": "<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>deep</p></blockquote></blockquote><p>shallow</p></blockquote>",
+        "plainText": "> > deep\nshallow"
+      }
+    },
+    {
+      "id": "quote-trailing-empty",
+      "doc": "A quote that ends with an empty quoted line.",
+      "input": {
+        "markdown": "> one\n>"
+      },
+      "expect": {
+        "canonical": "> one\n>",
+        "html": "<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>one</p></blockquote>",
+        "plainText": "one\n>"
+      }
+    },
+    {
+      "id": "reply-shape",
+      "doc": "A typical reply: text, attribution line and quote.",
+      "input": {
+        "markdown": "Thanks!\n\nOn Mon, 2 Nov 2026 at 10:00, Anna <anna@example.test> wrote:\n> Can you send the file?\n> \n> Anna"
+      },
+      "expect": {
+        "canonical": "Thanks!\n\nOn Mon, 2 Nov 2026 at 10:00, Anna <anna@example.test> wrote:\n> Can you send the file?\n>\n> Anna",
+        "html": "<p>Thanks!</p>\n<p>On Mon, 2 Nov 2026 at 10:00, Anna &lt;anna@example.test&gt; wrote:</p>\n<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>Can you send the file?</p><p>Anna</p></blockquote>",
+        "plainText": "Thanks!\n\nOn Mon, 2 Nov 2026 at 10:00, Anna <anna@example.test> wrote:\nCan you send the file?\n>\nAnna"
+      }
+    },
+    {
+      "id": "plain-text-strips",
+      "doc": "plainText drops ** and backticks, unwraps links and italics, strips '> '.",
+      "input": {
+        "markdown": "**Bold** `code` *it* [l](https://x.test)\n> quote\n```\nfenced\n```"
+      },
+      "expect": {
+        "canonical": "**Bold** `code` *it* [l](https://x.test)\n> quote\n```\nfenced\n```",
+        "html": "<p><strong>Bold</strong> <code>code</code> <em>it</em> <a href=\"https://x.test\">l</a></p>\n<blockquote type=\"cite\" style=\"margin:0 0 0 0.8ex;border-left:1px solid #ccc;padding-left:1ex\"><p>quote</p></blockquote>\n<pre><code>\nfenced\n</code></pre>",
+        "plainText": "Bold code it l <https://x.test>\nquote\nfenced"
+      }
+    },
+    {
+      "id": "unicode-text",
+      "doc": "Non-ASCII text and emoji pass through.",
+      "input": {
+        "markdown": "Grüße 👋🏽 — *schön*"
+      },
+      "expect": {
+        "canonical": "Grüße 👋🏽 — *schön*",
+        "html": "<p>Grüße 👋🏽 — <em>schön</em></p>",
+        "plainText": "Grüße 👋🏽 — schön"
+      }
+    },
+    {
+      "id": "line-separator",
+      "doc": "A U+2028 inside a line.",
+      "input": {
+        "markdown": "a b"
+      },
+      "expect": {
+        "canonical": "a b",
+        "html": "<p>a b</p>",
+        "plainText": "a b"
+      }
+    },
+    {
+      "id": "nbsp-not-trimmed",
+      "doc": "A no-break space is Zs: trimmed at line ends.",
+      "input": {
+        "markdown": " hello "
+      },
+      "expect": {
+        "canonical": "hello",
+        "html": "<p>hello</p>",
+        "plainText": "hello"
+      }
+    },
+    {
+      "id": "zwsp-trimmed",
+      "doc": "U+200B is in Foundation's whitespace set.",
+      "input": {
+        "markdown": "​hello​"
+      },
+      "expect": {
+        "canonical": "hello",
+        "html": "<p>hello</p>",
+        "plainText": "hello"
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Selected when PLAINPOST_NOTIFICATION_AVATARS_ENTITLED = YES (NotificationAvatars.xcconfig):
+     PlainpostNotificationService.entitlements plus Communication Notifications and the App Group the notification extension
+     reads sender photos from. Both App IDs must have the capabilities in the Apple portal or
+     device signing fails. Keep the other keys the same as PlainpostNotificationService.entitlements. -->
+<plist version="1.0">
+<dict>
+    <key>keychain-access-groups</key>
+    <array><string>$(AppIdentifierPrefix)com.marynavdovenko.Plainpost.notifications</string></array>
+    <key>com.apple.developer.usernotifications.communication</key><true/>
+    <key>com.apple.security.application-groups</key>
+    <array><string>group.com.marynavdovenko.Plainpost</string></array>
+</dict>
+</plist>

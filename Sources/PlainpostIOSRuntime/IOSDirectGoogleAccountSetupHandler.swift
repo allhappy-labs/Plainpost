@@ -11,6 +11,9 @@ import PlainpostUI
 struct IOSDirectGoogleAccountSetupHandler: AccountSetupHandling {
     let service: AccountSetupService
     let tokens: GoogleOAuthTokenClient?
+    /// Starts the account's mail pass once it switched to an app password, as the Mac's service does after a
+    /// credential change (`resumeInboxSyncAfterReauthorization`): the phone's core engine.
+    var syncAfterSwitch: (@Sendable (AccountID) async -> Void)?
 
     func addAccount(
         _ request: AccountSetupRequest,
@@ -56,6 +59,11 @@ struct IOSDirectGoogleAccountSetupHandler: AccountSetupHandling {
         try await service.deleteAccount(accountID: accountID)
     }
 
+    func switchGoogleAccountToAppPassword(accountID: AccountID, appPassword: String) async throws {
+        try await service.switchGoogleAccountToAppPassword(accountID: accountID, appPassword: appPassword)
+        await syncAfterSwitch?(accountID)
+    }
+
     func addMicrosoftAccount(
         displayName: String, email: EmailAddress, authorization: MicrosoftAuthorizationCode,
         progress: @escaping @Sendable (AccountSetupProgress) async -> Void
@@ -93,34 +101,5 @@ struct IOSDirectGoogleAccountSetupHandler: AccountSetupHandling {
             .replacingOccurrences(of: "_", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return String((readable.isEmpty ? identity : readable).prefix(80))
-    }
-}
-
-/// All local runtime components for a SQLiteMailStore share one Google token
-/// actor. Each runtime assembly owns one registry; replacing a store releases
-/// its old resolver when a test or launch assembly switches databases.
-final class IOSGoogleCredentialResolvers: @unchecked Sendable {
-    private struct Entry {
-        let store: SQLiteMailStore
-        let resolver: MailCredentialResolver
-    }
-    private let lock = NSLock()
-    private var entry: Entry?
-
-    func resolver(
-        store: SQLiteMailStore,
-        credentials: any CredentialVault,
-        tokens: GoogleOAuthTokenClient?,
-        microsoftTokens: MicrosoftMailOAuthProvider?
-    ) -> MailCredentialResolver {
-        lock.lock()
-        defer { lock.unlock() }
-        if let entry, entry.store === store { return entry.resolver }
-        let resolver = MailCredentialResolver(
-            store: store, credentials: credentials,
-            googleTokens: GoogleAccessTokenProvider(store: store, credentials: credentials, tokens: tokens),
-            microsoftTokens: MicrosoftAccessTokenProvider(store: store, credentials: credentials, tokens: microsoftTokens))
-        entry = Entry(store: store, resolver: resolver)
-        return resolver
     }
 }

@@ -1,0 +1,8 @@
+From: Dateless Sender <nodate@example.test>
+To: me@example.test
+Subject: A message without a Date header
+Message-ID: <nodate-7@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+This message has no Date header, so the server's INTERNALDATE orders it.

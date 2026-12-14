@@ -166,7 +166,7 @@ public enum MailSearchFieldRegistry {
         }
     }
 
-    private static let fieldGuide = all.map { field in
+    public static let fieldGuide = all.map { field in
         let aliases = field.aliases.isEmpty ? "" : " (aliases: \(field.aliases.joined(separator: ", ")))"
         let examples = field.examples.joined(separator: ", ")
         return "- \(field.name)\(aliases): \(field.valueSyntax). \(field.description) Examples: \(examples)"

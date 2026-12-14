@@ -1,0 +1,1494 @@
+{
+  "family": "node-client-v1",
+  "file": "encoder-v1.json",
+  "description": "Mail intents -> the signed mutation operation, captured from Swift's NodeMailMutationEncoder (P6-v1). Kind encode {call: operation|sendOperation|saveOperation, intent, logicalMailbox, idempotencyKey, expectedRevision?, includesMarkdown?, draftID? (sendOperation), node {legacy (no /v1/mail/accounts: 404, the assignments read model instead), accounts [{logicalMailbox, roles, authorityEpoch}], drafts [{draftID, state, revision}]}, ledger [{draftID, logicalMailbox, revision}] (draft revisions this encoder already holds)} -> {requests, operation, canonicalBase64} or {requests, refused {error: validationFailed|notFound|draftRefusal|…, message}}. intent: setRead {messageIDs, read}, archive|delete {messageIDs}, setLabels {messageIDs, add, remove}, setFlagged {messageIDs, flagged}, move {messageIDs, path}, saveDraft|send {draft {id, from?, to, cc, bcc, subject, bodyPlain, bodyMarkdown?, inReplyTo?, references?, attachments? [{id, filename, mimeType, data (base64), repeat? (the decoded bytes that many times)}], recipientNames? {address: name}}}, deleteDraft {draftID}. operation is the canonical operation JSON without its signature, issuedAt replaced by <issued-at> (README); canonicalBase64 is the exact canonical bytes of the unsigned operation (NodeSyncCodec.canonicalUnsignedOperation, the bytes custody signs) with issuedAt 2027-01-15T08:00:00Z, standard padded base64: the core hands custody these bytes, so they must match byte for byte; the signer uses the account and client IDs of the README and the session's Node. Drafts render through draft-render-v1's renderer with the stable save Date header. A save over the inline cap uploads its bytes first (the Node's draft-upload routes: read, then 512 KiB pieces, answered with the contiguous received prefix) and signs save_draft_reference; the upload protocol itself is node-sync-v1's platform fixtures. Readers: NodeClientVectorCaptureTests (Swift, macOS), core/nodeclient/wire TestVectorEncoder (Go, P6-r1). No case is pending.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "set-read",
+      "doc": "setRead sorts its message IDs (NodeMailMutationEncoder.variant :274).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setRead",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ],
+          "read": true
+        }
+      }
+    },
+    {
+      "id": "set-unread",
+      "doc": "setRead false.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setRead",
+          "messageIDs": [
+            "msg_a"
+          ],
+          "read": false
+        }
+      }
+    },
+    {
+      "id": "archive",
+      "doc": "archive sorts its message IDs.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ]
+        }
+      }
+    },
+    {
+      "id": "delete",
+      "doc": "delete.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "delete",
+          "messageIDs": [
+            "msg_b",
+            "msg_a"
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-labels",
+      "doc": "setLabels sorts IDs and both label lists.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setLabels",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ],
+          "add": [
+            "z",
+            "a"
+          ],
+          "remove": [
+            "y",
+            "b"
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-labels-empty-remove",
+      "doc": "setLabels with nothing to remove.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setLabels",
+          "messageIDs": [
+            "msg_a"
+          ],
+          "add": [
+            "Label_1"
+          ],
+          "remove": []
+        }
+      }
+    },
+    {
+      "id": "set-flagged",
+      "doc": "setFlagged true.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setFlagged",
+          "messageIDs": [
+            "msg_c",
+            "msg_a",
+            "msg_b"
+          ],
+          "flagged": true
+        }
+      }
+    },
+    {
+      "id": "set-unflagged",
+      "doc": "setFlagged false.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "setFlagged",
+          "messageIDs": [
+            "msg_a"
+          ],
+          "flagged": false
+        }
+      }
+    },
+    {
+      "id": "move",
+      "doc": "move carries the provider path (MailIntentRouterTests.testAMoveJournalsItsFolderAndReachesTheNodeAsAMove).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "move",
+          "messageIDs": [
+            "msg_b",
+            "msg_a"
+          ],
+          "path": "Projects/2026"
+        }
+      }
+    },
+    {
+      "id": "epoch-from-the-catalog",
+      "doc": "The signed operation carries the authority epoch the catalog read installed for that mailbox.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "B",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            },
+            {
+              "logicalMailbox": "B",
+              "roles": [
+                "inbox"
+              ],
+              "authorityEpoch": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      }
+    },
+    {
+      "id": "legacy-assignments",
+      "doc": "A Node without /v1/mail/accounts (404) is read through the legacy assignments.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "legacy": true,
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mailbox-not-listed",
+      "doc": "A logical mailbox the catalog doesn't list is refused before signing.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "foreign",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            },
+            {
+              "logicalMailbox": "B",
+              "roles": [
+                "inbox"
+              ],
+              "authorityEpoch": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      }
+    },
+    {
+      "id": "legacy-mailbox-not-assigned",
+      "doc": "The legacy read refuses an unassigned mailbox too.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "foreign",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "legacy": true,
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "archive",
+          "messageIDs": [
+            "msg_a"
+          ]
+        }
+      }
+    },
+    {
+      "id": "draft-needs-a-drafts-mailbox",
+      "doc": "A draft intent needs the account's drafts role.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "B",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            },
+            {
+              "logicalMailbox": "B",
+              "roles": [
+                "inbox"
+              ],
+              "authorityEpoch": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Hi",
+            "bodyPlain": "Hello"
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-new",
+      "doc": "A save of a draft the Node doesn't know (404) expects revision 0.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-known-revision",
+      "doc": "A save of a draft the Node holds expects its current revision.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-cached-revision",
+      "doc": "A revision this encoder holds wins over a read: no draft read.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "save-draft-with-bcc-and-cc",
+      "doc": "Bcc travels beside the RFC 5322 bytes, never in them.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [
+              "cc@example.test"
+            ],
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-reply",
+      "doc": "A reply's In-Reply-To and References are rendered.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Re: Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "inReplyTo": "<a@example.test>",
+            "references": [
+              "<root@example.test>",
+              "<a@example.test>"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-unicode-subject",
+      "doc": "A non-ASCII subject is RFC 2047 encoded by the renderer.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Café ☕ at noon",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-markdown-not-carried",
+      "doc": "An ordinary save never carries the Markdown source.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "bodyMarkdown": "**Noon**"
+          }
+        }
+      }
+    },
+    {
+      "id": "send-later-save-carries-markdown",
+      "doc": "A Send Later save carries the Markdown source (saveOperation includesMarkdown).",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "2"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "bodyMarkdown": "**Noon**"
+          }
+        },
+        "includesMarkdown": true
+      }
+    },
+    {
+      "id": "send-later-save-expects-its-base-revision",
+      "doc": "A Send Later save expects exactly its base revision, whatever the encoder holds.",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "8"
+          }
+        ],
+        "expectedRevision": "4"
+      }
+    },
+    {
+      "id": "send-later-save-invalid-revision",
+      "doc": "A base revision that isn't a number is refused.",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "expectedRevision": "four"
+      }
+    },
+    {
+      "id": "send-later-save-empty-markdown",
+      "doc": "An empty Markdown source isn't carried.",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?",
+            "bodyMarkdown": ""
+          }
+        },
+        "includesMarkdown": true
+      }
+    },
+    {
+      "id": "save-draft-without-recipients",
+      "doc": "A draft the renderer refuses is refused before signing.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-over-inline-cap-referenced",
+      "doc": "A save whose bytes pass the inline cap (184,320) goes up as a draft upload first (one read, one 512 KiB piece) and the save names it: save_draft_reference with the bytes' SHA-256 and length (NodeMailMutationEncoder.variant: over the inline cap).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "3"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "subject": "Scans",
+            "bodyPlain": "The scans are attached.",
+            "attachments": [
+              {
+                "id": "a1",
+                "filename": "scan.bin",
+                "mimeType": "application/octet-stream",
+                "data": "AAECAwQFBgcICQoLDA0ODw==",
+                "repeat": 9000
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "send-later-save-markdown-tips-over-inline-cap",
+      "doc": "The inline cap counts the Markdown a Send Later save carries: bytes under 184,320 on their own, over it with the Markdown, go up and the save names them, still carrying the Markdown (save_draft_reference bodyMarkdown).",
+      "input": {
+        "kind": "encode",
+        "call": "saveOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "3"
+            }
+          ]
+        },
+        "includesMarkdown": true,
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Scans",
+            "bodyPlain": "The scans are attached.",
+            "bodyMarkdown": "The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. The **scans** are attached. ",
+            "attachments": [
+              {
+                "id": "a1",
+                "filename": "scan.bin",
+                "mimeType": "application/octet-stream",
+                "data": "AAECAwQFBgcICQoLDA0ODw==",
+                "repeat": 8188
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "save-draft-attachment-and-named-recipients",
+      "doc": "A save renders the whole draft inline: its attachment (multipart/mixed, base64) and the To and Cc display names (\"Berg, Anna\" quoted, a Unicode name RFC 2047-encoded); Bcc stays out of the bytes and in bcc.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "3"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "anna@example.test",
+              "ben@example.test"
+            ],
+            "cc": [
+              "juergen@example.test"
+            ],
+            "bcc": [
+              "hidden@example.test"
+            ],
+            "subject": "Plan",
+            "bodyPlain": "The plan is attached.",
+            "recipientNames": {
+              "anna@example.test": "Berg, Anna",
+              "ben@example.test": "Ben Carter",
+              "juergen@example.test": "Jürgen Müller",
+              "hidden@example.test": "Hidden"
+            },
+            "attachments": [
+              {
+                "id": "a1",
+                "filename": "Plan.pdf",
+                "mimeType": "application/pdf",
+                "data": "JVBERi0xLjQKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmoKdHJhaWxlciA8PCAvUm9vdCAxIDAgUiA+PgolJUVPRgo="
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "send-at-the-node-revision",
+      "doc": "send reads the draft and signs at its revision.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "send",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "send-of-a-scheduled-draft",
+      "doc": "A draft held for Send Later is refused (Send Now goes through its job).",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "send_scheduled",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "send",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "send-of-an-unknown-draft",
+      "doc": "send of a draft the Node doesn't know.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "send",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        }
+      }
+    },
+    {
+      "id": "send-operation-at-the-approved-revision",
+      "doc": "sendOperation signs at the approved save's revision, not the Node's (testASendIsBoundToTheApprovedSaveRevision).",
+      "input": {
+        "kind": "encode",
+        "call": "sendOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "10"
+            }
+          ]
+        },
+        "draftID": "drf_1",
+        "expectedRevision": "8"
+      }
+    },
+    {
+      "id": "send-operation-invalid-revision",
+      "doc": "sendOperation refuses a revision that isn't a number.",
+      "input": {
+        "kind": "encode",
+        "call": "sendOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "draftID": "drf_1",
+        "expectedRevision": "x"
+      }
+    },
+    {
+      "id": "send-operation-legacy",
+      "doc": "sendOperation over the legacy assignments.",
+      "input": {
+        "kind": "encode",
+        "call": "sendOperation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "legacy": true,
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ]
+        },
+        "draftID": "drf_1",
+        "expectedRevision": "8"
+      }
+    },
+    {
+      "id": "delete-draft-at-the-saved-revision",
+      "doc": "deleteDraft signs at the revision this composer saved, when the Node holds it appended.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delete-draft-never-saved",
+      "doc": "deleteDraft of a draft this encoder never saved is refused.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        }
+      }
+    },
+    {
+      "id": "delete-draft-changed-elsewhere",
+      "doc": "deleteDraft refuses a draft another device changed.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "8"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "6"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delete-draft-not-ready",
+      "doc": "deleteDraft refuses a draft that isn't appended yet.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "append_pending",
+              "revision": "1"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "deleteDraft",
+          "draftID": "drf_1"
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "A",
+            "revision": "1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-is-per-mailbox",
+      "doc": "A revision held for another mailbox doesn't count: the draft is read.",
+      "input": {
+        "kind": "encode",
+        "call": "operation",
+        "logicalMailbox": "A",
+        "idempotencyKey": "00000000-0000-4000-8000-0000000000e1",
+        "node": {
+          "accounts": [
+            {
+              "logicalMailbox": "A",
+              "roles": [
+                "inbox",
+                "drafts"
+              ],
+              "authorityEpoch": "4"
+            }
+          ],
+          "drafts": [
+            {
+              "draftID": "drf_1",
+              "state": "appended",
+              "revision": "6"
+            }
+          ]
+        },
+        "intent": {
+          "kind": "saveDraft",
+          "draft": {
+            "id": "drf_1",
+            "to": [
+              "to@example.test"
+            ],
+            "cc": [],
+            "bcc": [],
+            "subject": "Lunch",
+            "bodyPlain": "Shall we meet at noon?"
+          }
+        },
+        "ledger": [
+          {
+            "draftID": "drf_1",
+            "logicalMailbox": "B",
+            "revision": "8"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -32,7 +32,7 @@ FAMILY_DEF = {
     "caldavConnectionRequest": "connectionRequest", "disconnectRequest": "disconnectRequest",
     "connectionResult": "connectionResult", "eventRequest": "eventRequest", "eventResult": "eventResult",
     "windowRequest": "windowRequest", "windowResult": "windowResult", "commandRequest": "commandRequest",
-    "commandResult": "commandResult", "operationReadRequest": "operationReadRequest",
+    "commandResult": "commandResult", "createCommandRequest": "commandRequest", "operationReadRequest": "operationReadRequest",
     "operationReadResult": "operationReadResult", "invitationReadRequest": "invitationReadRequest",
     "invitationReadResult": "invitationReadResult", "receiptRequest": "receiptRequest",
     "receiptResult": "receiptResult", "invitationRequest": "invitationRequest", "invitationResult": "invitationResult",
@@ -466,6 +466,67 @@ def main():
     return 0
 
 
+def add_create_cases(cases, families):
+    """The create branch of the command union, Meet availability and conference links."""
+    create = json.loads(families["createCommandRequest"])
+    edit = json.loads(families["commandRequest"])
+    minimal = copy.deepcopy(create)
+    minimal["command"]["create"].update({"guests": [], "location": "", "notes": "", "conference": "none"})
+    cases.add("createCommandRequest.union.minimal", "createCommandRequest", minimal, "accept", "a create without guests, place or notes", canonical=True)
+    allday = copy.deepcopy(create)
+    allday["command"]["create"]["start"] = {"kind": "date", "timezone": "Europe/Zurich", "value": "2026-10-25"}
+    allday["command"]["create"]["end"] = {"kind": "date", "timezone": "Europe/Zurich", "value": "2026-10-26"}
+    cases.add("createCommandRequest.time.allDay", "createCommandRequest", allday, "accept", "an all-day create is date on both ends", canonical=True)
+    offset = copy.deepcopy(create)
+    offset["command"]["create"]["start"] = {"kind": "date_time", "timezone": "Europe/Zurich", "value": "2026-10-25T02:30:00+01:00"}
+    offset["command"]["create"]["end"] = {"kind": "date_time", "timezone": "Europe/Zurich", "value": "2026-10-25T03:00:00+01:00"}
+    cases.add("createCommandRequest.time.offset", "createCommandRequest", offset, "accept", "a timed create may name its instant with the zone's offset, as the Mac does", canonical=True)
+    for field, value, reason in [
+        ("edit", edit["command"]["edit"], "create and edit are exclusive"),
+        ("response", "accepted", "create and response are exclusive"),
+        ("targetCalendarID", "calendar-002", "a create names its calendar in the create member"),
+    ]:
+        doc = copy.deepcopy(create)
+        doc["command"][field] = value
+        cases.add("createCommandRequest.union.with." + field, "createCommandRequest", doc, "reject", reason)
+    for field, value in [("eventID", "event-001"), ("revision", "revision-001"), ("invitationID", "invitation-001"), ("scope", "series")]:
+        doc = copy.deepcopy(create)
+        doc["command"][field] = value
+        cases.add("createCommandRequest.union.named." + field, "createCommandRequest", doc, "reject", "a create names no existing event")
+    doc = copy.deepcopy(edit)
+    doc["command"]["create"] = create["command"]["create"]
+    cases.add("commandRequest.union.editAndCreate", "commandRequest", doc, "reject", "command carries exactly one of edit, response or create")
+    for field in ("eventID", "revision"):
+        doc = copy.deepcopy(edit)
+        doc["command"][field] = ""
+        cases.add("commandRequest.union.editEmpty." + field, "commandRequest", doc, "reject", "edits name their event and revision")
+        response = copy.deepcopy(edit)
+        del response["command"]["edit"]
+        response["command"]["response"] = "accepted"
+        response["command"]["invitationID"] = "invitation-001"
+        response["command"][field] = ""
+        cases.add("commandRequest.union.responseEmpty." + field, "commandRequest", response, "reject", "responses name their event and revision")
+    date = {"kind": "date", "timezone": "Europe/Zurich", "value": "2026-10-25"}
+    for tag, field in [("dateStart", "start"), ("dateEnd", "end")]:
+        doc = copy.deepcopy(create)
+        doc["command"]["create"][field] = date
+        cases.add("createCommandRequest.time.mixed." + tag, "createCommandRequest", doc, "reject", "start and end are the same kind")
+    for tag, value in [("floating", {"kind": "date_time", "timezone": "", "value": "2026-10-25T09:30:00"}), ("unchanged", {"kind": "date_time", "timezone": "", "value": ""})]:
+        doc = copy.deepcopy(create)
+        doc["command"]["create"]["start"] = value
+        cases.add("createCommandRequest.time.reject." + tag, "createCommandRequest", doc, "reject", "a create always names its zone and times")
+    doc = copy.deepcopy(create)
+    doc["command"]["create"]["title"] = ""
+    cases.add("createCommandRequest.title.empty", "createCommandRequest", doc, "reject", "a create has a title")
+    doc = json.loads(families["connectionsResult"])
+    del doc["connections"][0]["calendars"][0]["meet"]
+    cases.add("connectionsResult.calendars.meet.absent", "connectionsResult", doc, "reject", "the catalog always says whether Meet is available")
+    for family, tag, wire_doc in [("eventResult", "event", json.loads(families["eventResult"])), ("windowResult", "window", json.loads(families["windowResult"]))]:
+        event = wire_doc["event"] if tag == "event" else wire_doc["events"][0]
+        del event["conferenceURL"]
+        cases.add("%s.conferenceURL.absent" % family, family, wire_doc, "reject", "events always carry their conference link member")
+
+
 def add_special(cases, families):
     event_request = families["eventRequest"]
     seed = json.loads(event_request)
@@ -569,6 +630,7 @@ def add_special(cases, families):
     targeted_empty = copy.deepcopy(response)
     targeted_empty["command"]["targetCalendarID"] = ""
     cases.add("commandRequest.targetCalendarID.empty", "commandRequest", targeted_empty, "reject", "destination calendar is an identifier")
+    add_create_cases(cases, families)
     # A first page may ask to refresh; the member is present only as true.
     for tag, value, expect in [("true", True, "accept"), ("false", False, "reject"), ("null", None, "reject"), ("string", "true", "reject")]:
         doc = json.loads(families["windowRequest"])
@@ -584,7 +646,10 @@ def add_special(cases, families):
         cases.add("commandRequest.union.response.reject." + (option or "empty"), "commandRequest", doc, "reject", "response outside closed enum")
     empty_invitation = copy.deepcopy(response)
     empty_invitation["command"]["invitationID"] = ""
-    cases.add("commandRequest.union.responseWithoutInvitation", "commandRequest", empty_invitation, "reject", "responses name their invitation")
+    cases.add("commandRequest.union.responseWithoutInvitation", "commandRequest", empty_invitation, "accept", "a provider attendee answers without an invitation", canonical=True)
+    empty_targeted = copy.deepcopy(empty_invitation)
+    empty_targeted["command"]["targetCalendarID"] = "calendar-002"
+    cases.add("commandRequest.union.responseWithoutInvitation.target", "commandRequest", empty_targeted, "reject", "only an invitation's answer names a destination")
     # Edit time: an unchanged start/end pair is the explicit empty date_time sentinel.
     unchanged = copy.deepcopy(command)
     for field in ("start", "end"):

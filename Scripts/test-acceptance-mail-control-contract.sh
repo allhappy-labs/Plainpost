@@ -72,7 +72,6 @@ if grep -E 'message_digest[^\n]*UNIQUE' "$state_module" >/dev/null; then
   echo "delivery digest must not be unique" >&2
   exit 1
 fi
-grep -F "$container_image" "$root_dir/Deploy/acceptance/compose.private-transport.yaml" >/dev/null
 create_container --network none -v "$temporary:/var/lib/plainpost:rw" -v "$root_dir/Scripts/lib:/opt/plainpost:ro" -e PLAINPOST_ACCEPTANCE_MAIL_ROOT=/var/lib/plainpost -e PYTHONPATH=/opt/plainpost "$container_image" python -c 'import sqlite3; assert sqlite3.sqlite_version_info >= (3, 35), sqlite3.sqlite_version; import plainpost_acceptance_mail_state as state; state.initialize()'
 container_init=$created_container_id
 run_container "$container_init"

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostCore
 import PlainpostDB
@@ -8,6 +9,7 @@ public struct MailLabelDraft: Equatable, Sendable {
     public var title: String
     public var description: String
     public var isSmartInboxEnabled: Bool
+    public var autoDone: Bool
     public let scope: MailLabelScope
 
     public init(
@@ -15,12 +17,14 @@ public struct MailLabelDraft: Equatable, Sendable {
         title: String = "",
         description: String = "",
         isSmartInboxEnabled: Bool = false,
+        autoDone: Bool = false,
         scope: MailLabelScope
     ) {
         self.existingLabelID = existingLabelID
         self.title = title
         self.description = description
         self.isSmartInboxEnabled = isSmartInboxEnabled
+        self.autoDone = autoDone
         self.scope = scope
     }
 }
@@ -83,18 +87,19 @@ public final class MailLabelsViewModel: ObservableObject {
     @Published public private(set) var confirmation: MailLabelConfirmation?
     @Published public private(set) var progress: MailLabelRunProgress?
     @Published public private(set) var isWorking = false
-    /// Whether loading opens the first label. The Mac shows the list and editor
-    /// side by side, so it opens on the first label. iOS pushes the editor for
-    /// any selected label, so there it opens only from a row tap or Add.
+    /// Whether loading opens the first label. Both apps push the editor for any
+    /// selected label (Settings › Rules & Labels), so it opens only from a row tap or
+    /// Add; opened on load, the page would open inside a label.
     var selectsFirstLabelOnLoad = MailLabelsViewModel.platformSelectsFirstLabelOnLoad
 
-    #if os(iOS)
     static let platformSelectsFirstLabelOnLoad = false
-    #else
-    static let platformSelectsFirstLabelOnLoad = true
-    #endif
 
-    public let accounts: [Account]
+    /// The accounts the picker names, following the device's accounts (`accountsSource`, read
+    /// again at each reload) so a removed or added account shows without a relaunch (#104).
+    @Published public private(set) var accounts: [Account]
+    private let accountsSource: (@MainActor () -> [Account])?
+    /// The store is writable (`PlainpostAppRuntime.offersAutoDone`), so the editor offers Auto Done.
+    public private(set) var offersAutoDone = true
     private let selectedDirectAccountID: AccountID?
     private let directSourceGeneration: Int64?
 
@@ -108,9 +113,13 @@ public final class MailLabelsViewModel: ObservableObject {
     public init(
         definitions: any MailLabelDefinitionRepository,
         accounts: [Account],
+        accountsSource: (@MainActor () -> [Account])? = nil,
         selectedDirectAccountID: AccountID? = nil,
+        offersAutoDone: Bool = true,
         runReclassification: @escaping MailLabelReclassificationRunner
     ) {
+        self.accountsSource = accountsSource
+        self.offersAutoDone = offersAutoDone
         self.selection = selectedDirectAccountID.map(AccountManagementSelection.account) ?? .allAccounts
         self.definitions = definitions
         self.selectedDirectAccountID = selectedDirectAccountID
@@ -136,6 +145,7 @@ public final class MailLabelsViewModel: ObservableObject {
         self.definitions = nil
         self.selectedDirectAccountID = nil
         self.directSourceGeneration = nil
+        self.accountsSource = nil
         self.accounts = accounts
         self.runReclassification = runReclassification
         self.previewLabels = labels
@@ -213,8 +223,17 @@ public final class MailLabelsViewModel: ObservableObject {
             return
         }
         draft.isSmartInboxEnabled = enabled
+        // Auto Done needs the Smart Inbox pass.
+        if !enabled { draft.autoDone = false }
         self.draft = draft
         validationMessage = nil
+    }
+
+    /// The editor's Auto Done toggle. Needs Smart Inbox on; Save writes it.
+    public func setAutoDone(_ enabled: Bool) {
+        guard var draft, draft.isSmartInboxEnabled || !enabled else { return }
+        draft.autoDone = enabled
+        self.draft = draft
     }
 
     /// The iOS label row's toggle: changes only that label's Smart Inbox flag. Unlike
@@ -239,6 +258,7 @@ public final class MailLabelsViewModel: ObservableObject {
                 title: label.title,
                 description: label.description,
                 isSmartInboxEnabled: enabled,
+                autoDone: enabled && label.autoDone,
                 scope: label.scope,
                 createdAt: label.createdAt,
                 updatedAt: Date()
@@ -431,7 +451,32 @@ public final class MailLabelsViewModel: ObservableObject {
     /// first label when `selectingFirst` is true (by default, only where
     /// `selectsFirstLabelOnLoad` is), and leaves nothing selected when it is false,
     /// as after a deletion.
+    /// The device's accounts changed (an account removed or added): the picker follows them,
+    /// and a choice whose account is gone goes back to All Accounts.
+    /// Labels reload only when the choice moved or nothing is open, so an open label's edits stay.
+    public func accountsDidChange() {
+        let selectionBefore = selection
+        let accountsBefore = accounts
+        refreshAccounts()
+        guard selection != selectionBefore || (accounts != accountsBefore && draft == nil) else { return }
+        reload()
+    }
+
+    private func refreshAccounts() {
+        guard let accountsSource else { return }
+        let current = accountsSource()
+        let next = selectedDirectAccountID.map { id in current.filter { $0.id == id } } ?? current
+        if next != accounts { accounts = next }
+        let kept = MailAccountSelection.keeping(selection, in: accounts)
+        if kept != selection, selectedDirectAccountID == nil {
+            selection = kept
+            confirmation = nil
+            progress = nil
+        }
+    }
+
     private func reload(selectingFirst: Bool? = nil) {
+        refreshAccounts()
         let selectingFirst = selectingFirst ?? selectsFirstLabelOnLoad
         do {
             guard directSourceIsCurrent else {
@@ -509,6 +554,7 @@ public final class MailLabelsViewModel: ObservableObject {
                 title: draft.title,
                 description: draft.description,
                 isSmartInboxEnabled: draft.isSmartInboxEnabled,
+                autoDone: draft.isSmartInboxEnabled && draft.autoDone,
                 scope: draft.scope,
                 createdAt: existing?.createdAt ?? now,
                 updatedAt: now
@@ -567,6 +613,7 @@ public final class MailLabelsViewModel: ObservableObject {
             title: label.title,
             description: label.description,
             isSmartInboxEnabled: label.isSmartInboxEnabled,
+            autoDone: label.autoDone,
             scope: label.scope
         )
     }
@@ -589,6 +636,8 @@ public final class MailLabelsViewModel: ObservableObject {
             "A label's scope cannot be changed after creation."
         case .unknownLabel:
             "This label no longer exists."
+        case .autoDoneNeedsSmartInbox:
+            "Auto Done needs Smart Inbox to be on for this label."
         case .outOfScopeLabel:
             "This label is not available in the selected account."
         }
@@ -599,10 +648,7 @@ public final class MailLabelsViewModel: ObservableObject {
         case .allAccounts:
             return "All Accounts"
         case .account(let id):
-            guard let account = accounts.first(where: { $0.id == id }) else {
-                return id.rawValue
-            }
-            return account.displayName.isEmpty ? account.email.rawValue : account.displayName
+            return AccountListNames.name(for: id, in: accounts) ?? id.rawValue
         }
     }
 }

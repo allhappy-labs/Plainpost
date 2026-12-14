@@ -1,0 +1,563 @@
+{
+  "kind": "node-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The version handshake between a client and a Sync Node (team-foundations design §3.2, issue #22). Rules: clientHeaders {platform, version, level, features} -> the Plainpost-Client and Plainpost-Features values a client writes (features \"\" leaves the header out), or {refused: true}; admit {nodeLevel, hosted, client?, features?} (client absent: the request has no Plainpost-Client header) -> the Node's answer (served, invalid_request, client_update_required), the minimum level it serves that client (0 with invalid_request) and, for a client it could read, its level; node {clientLevel, node?} (node absent: no Plainpost-Node header) -> the Node's level and how the client stands to it (current, one_below, update_node); decodeFailure {clientLevel, nodeLevel} -> update_client or invalid_response. Readers: Go protocol/handshake (TestVectorHandshake), Swift PlainpostNodeTransportTests/NodeHandshakeVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "client-header-bytes",
+      "doc": "The request header's exact bytes: platform, a slash, the app's version, a space, protocol= and the level.",
+      "input": {
+        "rule": "clientHeaders",
+        "platform": "ios",
+        "version": "1.4.0",
+        "level": 1,
+        "features": []
+      },
+      "expect": {
+        "client": "ios/1.4.0 protocol=1",
+        "features": ""
+      }
+    },
+    {
+      "id": "features-header-sorted",
+      "doc": "Features are ascending and distinct, separated by single spaces.",
+      "input": {
+        "rule": "clientHeaders",
+        "platform": "macos",
+        "version": "2.0.0-beta.3",
+        "level": 12,
+        "features": [
+          "delta_wait.v1",
+          "mutation_recorded.v1"
+        ]
+      },
+      "expect": {
+        "client": "macos/2.0.0-beta.3 protocol=12",
+        "features": "delta_wait.v1 mutation_recorded.v1"
+      }
+    },
+    {
+      "id": "features-header-unsorted-refused",
+      "doc": "A client never writes features out of order.",
+      "input": {
+        "rule": "clientHeaders",
+        "platform": "ios",
+        "version": "1.4.0",
+        "level": 1,
+        "features": [
+          "b.v1",
+          "a.v1"
+        ]
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "client-header-level-zero-refused",
+      "doc": "There is no level 0 to declare.",
+      "input": {
+        "rule": "clientHeaders",
+        "platform": "ios",
+        "version": "1.4.0",
+        "level": 0,
+        "features": []
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "client-header-platform-capital-refused",
+      "doc": "A platform is lower-case letters and digits.",
+      "input": {
+        "rule": "clientHeaders",
+        "platform": "iOS",
+        "version": "1.4.0",
+        "level": 1,
+        "features": []
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "client-header-version-with-space-refused",
+      "doc": "A version holds no space.",
+      "input": {
+        "rule": "clientHeaders",
+        "platform": "ios",
+        "version": "1.4 beta",
+        "level": 1,
+        "features": []
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "client-header-no-version-refused",
+      "doc": "A client names its version.",
+      "input": {
+        "rule": "clientHeaders",
+        "platform": "ios",
+        "version": "",
+        "level": 1,
+        "features": []
+      },
+      "expect": {
+        "refused": true
+      }
+    },
+    {
+      "id": "node-same-level",
+      "doc": "A client at the Node's level is served.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": true,
+        "client": "ios/1.4.0 protocol=3",
+        "features": ""
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 3,
+        "level": 3
+      }
+    },
+    {
+      "id": "hosted-apple-n-1-update-required",
+      "doc": "A hosted Node requires its own level of our Apple apps: they ship with the managed tier.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": true,
+        "client": "ios/1.3.0 protocol=2"
+      },
+      "expect": {
+        "answer": "client_update_required",
+        "minimumProtocol": 3,
+        "level": 2
+      }
+    },
+    {
+      "id": "hosted-mac-n-1-update-required",
+      "doc": "The Mac app is an Apple app too.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": true,
+        "client": "macos/1.3.0 protocol=2"
+      },
+      "expect": {
+        "answer": "client_update_required",
+        "minimumProtocol": 3,
+        "level": 2
+      }
+    },
+    {
+      "id": "hosted-android-n-1-accepted",
+      "doc": "A hosted Node serves Android one level below its own.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": true,
+        "client": "android/0.9.0 protocol=2"
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 2,
+        "level": 2
+      }
+    },
+    {
+      "id": "hosted-windows-n-2-update-required",
+      "doc": "Two levels below is too old for every client.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": true,
+        "client": "windows/0.9.0 protocol=1"
+      },
+      "expect": {
+        "answer": "client_update_required",
+        "minimumProtocol": 2,
+        "level": 1
+      }
+    },
+    {
+      "id": "selfhosted-apple-n-1-accepted",
+      "doc": "A self-hosted Node serves one level below its own to everyone.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": false,
+        "client": "ios/1.3.0 protocol=2"
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 2,
+        "level": 2
+      }
+    },
+    {
+      "id": "selfhosted-apple-n-2-update-required",
+      "doc": "Two levels below is too old on a self-hosted Node too.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": false,
+        "client": "macos/1.2.0 protocol=1"
+      },
+      "expect": {
+        "answer": "client_update_required",
+        "minimumProtocol": 2,
+        "level": 1
+      }
+    },
+    {
+      "id": "agent-n-1-accepted",
+      "doc": "An agent is served one level below, hosted or not.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": true,
+        "client": "agent/0.1.0 protocol=2",
+        "features": "mutation_recorded.v1"
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 2,
+        "level": 2
+      }
+    },
+    {
+      "id": "client-above-node-served",
+      "doc": "A client newer than the Node is served; it is the client that judges an older Node.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/2.0.0 protocol=2"
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 1,
+        "level": 2
+      }
+    },
+    {
+      "id": "level-one-is-the-lowest",
+      "doc": "At level 1 there is nothing one below: every client declares level 1.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "android/0.9.0 protocol=1"
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 1,
+        "level": 1
+      }
+    },
+    {
+      "id": "missing-header-update-required",
+      "doc": "A request without Plainpost-Client is below every minimum.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false
+      },
+      "expect": {
+        "answer": "client_update_required",
+        "minimumProtocol": 1
+      }
+    },
+    {
+      "id": "missing-header-hosted-update-required",
+      "doc": "Hosted too, and whatever features it names.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 3,
+        "hosted": true,
+        "features": "mutation_recorded.v1"
+      },
+      "expect": {
+        "answer": "client_update_required",
+        "minimumProtocol": 2
+      }
+    },
+    {
+      "id": "malformed-header-invalid-request",
+      "doc": "A header that is there and cannot be read makes the request invalid.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios 1.4.0"
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "empty-header-invalid-request",
+      "doc": "An empty header is not a missing one.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": ""
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "level-zero-invalid-request",
+      "doc": "protocol=0 names no level.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0 protocol=0"
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "level-leading-zero-invalid-request",
+      "doc": "A level is written without leading zeros.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0 protocol=01"
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "two-spaces-invalid-request",
+      "doc": "The words are separated by single spaces.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0  protocol=1"
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "later-word-skipped",
+      "doc": "A name=value word after the level is for a later level and skipped.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0 protocol=1 channel=beta"
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 1,
+        "level": 1
+      }
+    },
+    {
+      "id": "second-level-invalid-request",
+      "doc": "The level is given once.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0 protocol=1 protocol=2"
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "features-unsorted-invalid-request",
+      "doc": "Features out of order make the request invalid.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0 protocol=1",
+        "features": "b.v1 a.v1"
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "features-not-a-feature-invalid-request",
+      "doc": "A feature is name.vN.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0 protocol=1",
+        "features": "delta_wait"
+      },
+      "expect": {
+        "answer": "invalid_request",
+        "minimumProtocol": 0
+      }
+    },
+    {
+      "id": "features-unknown-served",
+      "doc": "The Node does not judge a feature it has never heard of.",
+      "input": {
+        "rule": "admit",
+        "nodeLevel": 1,
+        "hosted": false,
+        "client": "ios/1.4.0 protocol=1",
+        "features": "future_thing.v9"
+      },
+      "expect": {
+        "answer": "served",
+        "minimumProtocol": 1,
+        "level": 1
+      }
+    },
+    {
+      "id": "node-header-same-level",
+      "doc": "The answer header's exact bytes, read by a client at the same level.",
+      "input": {
+        "rule": "node",
+        "clientLevel": 1,
+        "node": "protocol=1"
+      },
+      "expect": {
+        "nodeLevel": 1,
+        "standing": "current"
+      }
+    },
+    {
+      "id": "node-above-client",
+      "doc": "A Node above the client's level is used: the Node decides whether it still serves this client.",
+      "input": {
+        "rule": "node",
+        "clientLevel": 1,
+        "node": "protocol=2"
+      },
+      "expect": {
+        "nodeLevel": 2,
+        "standing": "current"
+      }
+    },
+    {
+      "id": "node-one-below-client-uses-n-1",
+      "doc": "A Node one level below is used, on the client's path for that level.",
+      "input": {
+        "rule": "node",
+        "clientLevel": 3,
+        "node": "protocol=2"
+      },
+      "expect": {
+        "nodeLevel": 2,
+        "standing": "one_below"
+      }
+    },
+    {
+      "id": "node-two-below-update-node",
+      "doc": "Two levels below: update your Sync Node.",
+      "input": {
+        "rule": "node",
+        "clientLevel": 3,
+        "node": "protocol=1"
+      },
+      "expect": {
+        "nodeLevel": 1,
+        "standing": "update_node"
+      }
+    },
+    {
+      "id": "node-without-header-is-level-zero",
+      "doc": "A Node that sends no header predates the handshake: level 0, one below a level 1 client.",
+      "input": {
+        "rule": "node",
+        "clientLevel": 1
+      },
+      "expect": {
+        "nodeLevel": 0,
+        "standing": "one_below"
+      }
+    },
+    {
+      "id": "node-without-header-two-below",
+      "doc": "For a level 2 client that Node is two below.",
+      "input": {
+        "rule": "node",
+        "clientLevel": 2
+      },
+      "expect": {
+        "nodeLevel": 0,
+        "standing": "update_node"
+      }
+    },
+    {
+      "id": "node-header-unreadable-is-level-zero",
+      "doc": "A header that cannot be read is read as none.",
+      "input": {
+        "rule": "node",
+        "clientLevel": 2,
+        "node": "level=2"
+      },
+      "expect": {
+        "nodeLevel": 0,
+        "standing": "update_node"
+      }
+    },
+    {
+      "id": "message-unknown-member-after-level-rise-is-update",
+      "doc": "An answer this client cannot decode, from a Node above its level, is one a newer client reads: update Plainpost.",
+      "input": {
+        "rule": "decodeFailure",
+        "clientLevel": 1,
+        "nodeLevel": 2
+      },
+      "expect": {
+        "failure": "update_client"
+      }
+    },
+    {
+      "id": "decode-failure-at-the-same-level",
+      "doc": "From a Node at the client's own level it is an invalid answer.",
+      "input": {
+        "rule": "decodeFailure",
+        "clientLevel": 2,
+        "nodeLevel": 2
+      },
+      "expect": {
+        "failure": "invalid_response"
+      }
+    },
+    {
+      "id": "decode-failure-from-an-older-node",
+      "doc": "From an older Node too.",
+      "input": {
+        "rule": "decodeFailure",
+        "clientLevel": 2,
+        "nodeLevel": 1
+      },
+      "expect": {
+        "failure": "invalid_response"
+      }
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/feature-availability-v1/vectors.schema.json",
+  "title": "feature-availability-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. One feature for one account: the account's source, its Node's capabilities, the platform's device jobs and the device's memberships in; the answer out (core-account-registry design, §3 and §3.1).",
+  "$defs": {
+    "feature": { "enum": ["snooze", "remind", "sendLater", "followUp", "rules", "templates"] },
+    "capabilities": {
+      "$comment": "The Node's feature list from the lane's handshake; null while the lane hasn't read one (connecting).",
+      "anyOf": [{ "type": "array", "items": { "type": "string", "minLength": 1 } }, { "type": "null" }]
+    },
+    "deviceJobs": {
+      "$comment": "Config.deviceJobs as the platform declared it at open: macOS [\"sendLater\", \"followUp\"], iOS []. A forward-compatible enum, so any kind is accepted and an unknown one is ignored.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "membership": { "enum": ["none", "member", "unknown"] },
+
+    "input": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["feature", "source", "nodeCapabilities", "deviceJobs", "membership"],
+          "properties": {
+            "feature": { "$ref": "#/$defs/feature" },
+            "source": { "enum": ["direct", "unknown"] },
+            "nodeCapabilities": { "$ref": "#/$defs/capabilities" },
+            "deviceJobs": { "$ref": "#/$defs/deviceJobs" },
+            "membership": { "$ref": "#/$defs/membership" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["feature", "source", "mode", "nodeCapabilities", "deviceJobs", "membership"],
+          "properties": {
+            "feature": { "$ref": "#/$defs/feature" },
+            "source": { "const": "nodeBacked" },
+            "mode": { "enum": ["node", "fallback"] },
+            "nodeCapabilities": { "$ref": "#/$defs/capabilities" },
+            "deviceJobs": { "$ref": "#/$defs/deviceJobs" },
+            "membership": { "$ref": "#/$defs/membership" }
+          }
+        }
+      ]
+    },
+
+    "expect": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": { "state": { "enum": ["available", "availableOnDevice"] } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "reason"],
+          "properties": { "state": { "const": "unavailable" }, "reason": { "const": "fallback" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "reason", "definite"],
+          "properties": {
+            "state": { "const": "hidden" },
+            "reason": { "enum": ["direct", "nodeLacksFeature", "connecting", "accountNotOnSync", "needsSync", "checkFailed"] },
+            "definite": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  }
+}

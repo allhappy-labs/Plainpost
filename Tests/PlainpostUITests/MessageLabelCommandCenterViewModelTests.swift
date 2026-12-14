@@ -1,19 +1,38 @@
 import PlainpostCore
 import PlainpostRuntimeTestSupport
+import PlainpostTestSupport
 import XCTest
 import PlainpostCore
+import PlainpostDB
+import PlainpostProtocolTypes
+import PlainpostServiceIPC
 @testable import PlainpostUI
 
 @MainActor final class MessageLabelCommandCenterViewModelTests: XCTestCase {
-    func testCurrentLabelCommandUsesDistinctServiceOperation() async throws {
-        let client = RuntimeServiceClientFake()
-        let adapter = PlainpostServiceMessageLabelMutationAdapter(serviceClient: client)
+    /// A label tap on the Mac is the person's `mail.label_add` / `mail.label_remove` on the service's core over the core
+    /// channel (agent-actions slice 9), never a service operation; without the channel nothing changes.
+    func testTheMacsLabelWriteIsAPersonsPerformActionOnTheServicesCore() async throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-mac-label-write")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        let core = LabelRecordingCore()
+        let mutate = ProductionMessageLabelActionsFactory.mutation(store: store, service: .some(core))
+        try await mutate("important", MessageID("message-1"), true)
+        try await mutate("important", MessageID("message-1"), false)
+        let performs = await core.performs
+        XCTAssertEqual(performs.map(\.action), [
+            .mailLabelAdd(.init(messageIDs: ["message-1"], labelID: "important")),
+            .mailLabelRemove(.init(messageIDs: ["message-1"], labelID: "important")),
+        ])
+        XCTAssertTrue(performs.allSatisfy { $0.actor == .init(origin: .human, surface: .ui) && $0.undoTitle == nil })
 
-        try await adapter.command(
-            labelID: "important", messageID: MessageID("message-1"), selected: true)
-
-        let snapshot = await client.snapshot()
-        XCTAssertEqual(snapshot.foregroundOperationKinds, [.labelCommand])
+        let channelless = ProductionMessageLabelActionsFactory.mutation(store: store, service: .some(nil))
+        do {
+            try await channelless("important", MessageID("message-1"), true)
+            XCTFail("the service is the only writer")
+        } catch {
+            XCTAssertEqual(error as? PlainpostServiceClientError, .serviceUnavailable)
+        }
     }
 
     func testOnlyActionableCommandsExposeSelectionAccessibilityValue() {
@@ -214,4 +233,25 @@ private func item(
         isExcluded: false,
         ruleNames: ruleNames
     )
+}
+
+/// The service's core as the label write sees it: every `PerformAction` done.
+private actor LabelRecordingCore: MailIntentTransport {
+    var performs: [CoreAPIV1.PerformAction] = []
+
+    func submit(_ request: CoreAPIV1.Request) async throws -> CoreAPIV1.Result {
+        guard case .performAction(let perform) = request else { throw PlainpostServiceClientError.invalidRequest }
+        performs.append(perform)
+        let ids: [String] = switch perform.action {
+        case .mailLabelAdd(let a): a.messageIDs
+        case .mailLabelRemove(let a): a.messageIDs
+        default: []
+        }
+        return .actionResult(.init(
+            actionID: "a", status: .done, verdict: .allow, targets: ids.map { .init(id: $0, outcome: .done) },
+            undo: .init(kind: .inverse, actions: [], expiresAt: 1), untrusted: false
+        ))
+    }
+
+    nonisolated func read(_ request: CoreAPIV1.Request) throws -> CoreAPIV1.Result { .undoStackResult(.init(entries: [])) }
 }

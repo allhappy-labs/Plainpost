@@ -52,7 +52,21 @@ public enum RichNotificationEnvelope {
         public let collapseDigest: Data
     }
 
+    /// What the notification extension sorts new mail by. Sealed with the content.
+    public struct Hints: Hashable, Sendable {
+        public var accountAddress: String?
+        public var fromAddress: String?
+        public var listUnsubscribe: Bool
+
+        public init(accountAddress: String? = nil, fromAddress: String? = nil, listUnsubscribe: Bool = false) {
+            self.accountAddress = accountAddress
+            self.fromAddress = fromAddress
+            self.listUnsubscribe = listUnsubscribe
+        }
+    }
+
     public struct Content: Hashable, Sendable {
+        public let kind: PlainpostNotificationKind
         public let mailboxToken: String
         public let threadToken: String
         public let messageToken: String
@@ -60,6 +74,7 @@ public enum RichNotificationEnvelope {
         public let subject: String
         public let preview: String
         public let badge: UInt16
+        public let hints: Hints
     }
 
     public struct Opened: Hashable, Sendable {
@@ -117,6 +132,35 @@ public enum RichNotificationEnvelope {
         }
     }
 
+    /// Why `open` refused a wire, for diagnostics only: the caller has already
+    /// failed closed. Never carries any header or content value.
+    enum OpenFailure: Equatable, Sendable {
+        case malformed
+        case wrongRecipient
+        case wrongProducer
+        case notValidNow
+        case unauthenticated
+    }
+
+    /// Classifies an `open` failure from the unauthenticated header. Diagnostic
+    /// only (a log line): a forged header can steer this answer, never the
+    /// presentation, which `open` alone decides.
+    static func diagnoseOpenFailure(_ wire: Data, authority: Authority, now: Date) -> OpenFailure {
+        guard let parsed = try? parse(wire) else { return .malformed }
+        if parsed.header.recipientDeviceID != authority.recipientDeviceID { return .wrongRecipient }
+        if parsed.header.producerDeviceID != authority.producerDeviceID { return .wrongProducer }
+        if !validNow(now, issuedAt: parsed.header.issuedAtUnixSeconds, expiresAt: parsed.header.expiresAtUnixSeconds) { return .notValidNow }
+        return .unauthenticated
+    }
+
+    /// The recipient device and producer (Node) an envelope names, from its unauthenticated header: a selector hint
+    /// only, for picking which saved context to try (#76: one per membership whose Node pushes here). Callers must
+    /// still call `open`, which authenticates the whole header against that context.
+    public static func route(in wire: Data) throws -> (recipientDeviceID: AccountDeviceID, producerDeviceID: AccountDeviceID) {
+        let header = try parse(wire).header
+        return (header.recipientDeviceID, header.producerDeviceID)
+    }
+
     /// Returns only the opaque mailbox coordinate from a bounded wire. This
     /// is a selector hint for shared extension state; callers must still call
     /// `open`, which authenticates the complete header and ciphertext.
@@ -149,6 +193,8 @@ public enum RichNotificationEnvelope {
         subject: String,
         preview: String,
         badge: UInt16,
+        kind: PlainpostNotificationKind = .newMail,
+        hints: Hints = Hints(),
         now: Date = Date(),
         producerSigningPublicKey: Data,
         sign: @escaping @Sendable (Data) throws -> Data,
@@ -170,7 +216,8 @@ public enum RichNotificationEnvelope {
               validText(messageToken, maximum: maxDeepLinkBytes, permitsEmpty: false),
               validText(sender, maximum: maxSenderBytes, permitsEmpty: false),
               validText(subject, maximum: maxSubjectBytes, permitsEmpty: false),
-              validText(preview, maximum: maxPreviewBytes, permitsEmpty: true), badge <= maxBadge
+              validText(preview, maximum: maxPreviewBytes, permitsEmpty: true), badge <= maxBadge,
+              hints == Hints() || kind == .newMail
         else { throw RichNotificationEnvelopeError.invalidEnvelope }
         let issuedAt = now.timeIntervalSince1970
         guard issuedAt.isFinite, issuedAt > 0, issuedAt < Double(Int64.max) else { throw RichNotificationEnvelopeError.invalidEnvelope }
@@ -192,11 +239,29 @@ public enum RichNotificationEnvelope {
         aad.append(ephemeral.publicKey.x963Representation); aad.append(salt); aad.append(nonceData)
         guard aad.count == fixedHeaderBytes else { throw RichNotificationEnvelopeError.invalidEnvelope }
 
-        var plaintext = Data([plaintextVersion, contentFormatV2])
+        var plaintext: Data
+        if hints != Hints() {
+            plaintext = Data([plaintextVersion, contentFormatV4])
+        } else {
+            plaintext = kind == .newMail ? Data([plaintextVersion, contentFormatV2]) : Data([plaintextVersion, contentFormatV3, kind.rawValue])
+        }
         for (value, maximum, permitsEmpty) in [(mailboxToken, maxDeepLinkBytes, false), (threadToken, maxDeepLinkBytes, false), (messageToken, maxDeepLinkBytes, false), (sender, maxSenderBytes, false), (subject, maxSubjectBytes, false), (preview, maxPreviewBytes, true)] {
             try appendText(value, maximum: maximum, permitsEmpty: permitsEmpty, to: &plaintext)
         }
         appendUInt16(badge, to: &plaintext); plaintext.append(replayID); appendUInt64(UInt64(issued), to: &plaintext); appendUInt64(UInt64(expires), to: &plaintext)
+        if hints != Hints() {
+            var block = try hintBlock(hints)
+            // Fixed size: the ciphertext's length says nothing about the hints.
+            var free = maxPlaintextBytes - plaintext.count - 2 - block.count
+            guard free >= 2 else { throw RichNotificationEnvelopeError.invalidEnvelope }
+            while free > 0 {
+                var size = min(free - 2, Int(UInt8.max))
+                if free - 2 - size == 1 { size -= 1 } // leave two for one more entry
+                block.append(contentsOf: [hintTagPadding, UInt8(size)]); block.append(Data(count: size))
+                free -= 2 + size
+            }
+            appendUInt16(UInt16(block.count), to: &plaintext); plaintext.append(block)
+        }
         guard plaintext.count <= maxPlaintextBytes else { throw RichNotificationEnvelopeError.invalidEnvelope }
         let shared = try ephemeral.sharedSecretFromKeyAgreement(with: P256.KeyAgreement.PublicKey(x963Representation: recipientAgreementPublicKey))
         let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: salt, sharedInfo: kdfInfo(aad), outputByteCount: 32)
@@ -218,6 +283,14 @@ public enum RichNotificationEnvelope {
     private static let version: UInt8 = 2
     private static let plaintextVersion: UInt8 = 2
     private static let contentFormatV2: UInt8 = 0xA2
+    private static let contentFormatV3: UInt8 = 0xA3
+    private static let contentFormatV4: UInt8 = 0xA4
+    private static let maxHintAddressBytes = 254
+    private static let hintTagAccountAddress: UInt8 = 1
+    private static let hintTagFromAddress: UInt8 = 2
+    private static let hintTagFlags: UInt8 = 3
+    private static let hintFlagListUnsubscribe: UInt8 = 1
+    private static let hintTagPadding: UInt8 = 0xFF
     private static let envelopeLifetime: Int64 = 15 * 60
     private static let routingHandleBytes = 32
     private static let digestBytes = 32
@@ -331,39 +404,95 @@ public enum RichNotificationEnvelope {
         )
     }
 
+    /// Conformance fixtures only: the decoded content of a raw plaintext.
+    static func parseContentForTesting(_ plaintext: Data) throws -> Content {
+        try parseContent(plaintext).content
+    }
+
     private static func parseContent(_ plaintext: Data) throws -> DecodedContent {
         guard plaintext.count >= 1 + 4 * 2 + 2 + digestBytes + 8 + 8,
               plaintext.count <= maxPlaintextBytes,
               plaintext.first == plaintextVersion
         else { throw RichNotificationEnvelopeError.invalidEnvelope }
         var offset = 1
-        guard plaintext[plaintext.index(plaintext.startIndex, offsetBy: offset)] == contentFormatV2 else { throw RichNotificationEnvelopeError.invalidEnvelope }
+        let format = plaintext[plaintext.index(plaintext.startIndex, offsetBy: offset)]
         offset += 1
+        var kind = PlainpostNotificationKind.newMail
+        if format == contentFormatV3 {
+            guard offset < plaintext.count,
+                  let decoded = PlainpostNotificationKind(rawValue: plaintext[plaintext.index(plaintext.startIndex, offsetBy: offset)]),
+                  decoded != .newMail else { throw RichNotificationEnvelopeError.invalidEnvelope }
+            kind = decoded
+            offset += 1
+        } else {
+            guard format == contentFormatV2 || format == contentFormatV4 else { throw RichNotificationEnvelopeError.invalidEnvelope }
+        }
         let limits = [maxDeepLinkBytes, maxDeepLinkBytes, maxDeepLinkBytes, maxSenderBytes, maxSubjectBytes, maxPreviewBytes]
         let fields = try limits.enumerated().map { index, maximum in
             let bytes = try lengthPrefixedUTF8(plaintext, offset: &offset, maximum: maximum, permitsEmpty: index == 5)
             return bytes
         }
-        guard offset + 2 + digestBytes + 8 + 8 == plaintext.count else {
+        let fixedTailBytes = 2 + digestBytes + 8 + 8
+        guard format == contentFormatV4 ? offset + fixedTailBytes + 2 <= plaintext.count : offset + fixedTailBytes == plaintext.count else {
             throw RichNotificationEnvelopeError.invalidEnvelope
         }
         let badge = try readUInt16(plaintext, offset: &offset)
         let replayID = try readData(plaintext, offset: &offset, count: digestBytes)
         let issuedAtUnixSeconds = try signedUnixSeconds(try readUInt64(plaintext, offset: &offset))
         let expiresAtUnixSeconds = try signedUnixSeconds(try readUInt64(plaintext, offset: &offset))
+        let hints = format == contentFormatV4 ? try parseHintBlock(plaintext, offset: &offset) : Hints()
         guard offset == plaintext.count, badge <= maxBadge,
               issuedAtUnixSeconds > 0, expiresAtUnixSeconds > 0,
               expiresAtUnixSeconds - issuedAtUnixSeconds == envelopeLifetime
         else { throw RichNotificationEnvelopeError.invalidEnvelope }
         let content: Content
         guard !fields[0].isEmpty, !fields[1].isEmpty, !fields[2].isEmpty else { throw RichNotificationEnvelopeError.invalidEnvelope }
-        content = Content(mailboxToken: fields[0], threadToken: fields[1], messageToken: fields[2], sender: fields[3], subject: fields[4], preview: fields[5], badge: badge)
+        content = Content(kind: kind, mailboxToken: fields[0], threadToken: fields[1], messageToken: fields[2], sender: fields[3], subject: fields[4], preview: fields[5], badge: badge, hints: hints)
         return DecodedContent(
             content: content,
             replayID: replayID,
             issuedAtUnixSeconds: issuedAtUnixSeconds,
             expiresAtUnixSeconds: expiresAtUnixSeconds
         )
+    }
+
+    /// The hint TLVs: tag, length, value, under a uint16 length that ends the plaintext.
+    /// Tags and flag bits this version doesn't know are skipped, padding among them.
+    private static func parseHintBlock(_ data: Data, offset: inout Int) throws -> Hints {
+        let length = Int(try readUInt16(data, offset: &offset))
+        guard offset + length == data.count else { throw RichNotificationEnvelopeError.invalidEnvelope }
+        var hints = Hints()
+        var seen = Set<UInt8>()
+        while offset < data.count {
+            let entry = try readData(data, offset: &offset, count: 2)
+            let tag = entry[entry.startIndex], size = Int(entry[entry.index(after: entry.startIndex)])
+            let value = try readData(data, offset: &offset, count: size)
+            switch tag {
+            case hintTagAccountAddress, hintTagFromAddress:
+                guard !seen.contains(tag), let address = String(data: value, encoding: .utf8), validText(address, maximum: maxHintAddressBytes, permitsEmpty: false) else {
+                    throw RichNotificationEnvelopeError.invalidEnvelope
+                }
+                if tag == hintTagAccountAddress { hints.accountAddress = address } else { hints.fromAddress = address }
+            case hintTagFlags:
+                guard !seen.contains(tag), let flags = value.first else { throw RichNotificationEnvelopeError.invalidEnvelope }
+                hints.listUnsubscribe = flags & hintFlagListUnsubscribe != 0
+            default:
+                break
+            }
+            seen.insert(tag)
+        }
+        return hints
+    }
+
+    private static func hintBlock(_ hints: Hints) throws -> Data {
+        var block = Data()
+        for (tag, value) in [(hintTagAccountAddress, hints.accountAddress), (hintTagFromAddress, hints.fromAddress)] {
+            guard let value else { continue }
+            guard validText(value, maximum: maxHintAddressBytes, permitsEmpty: false) else { throw RichNotificationEnvelopeError.invalidEnvelope }
+            block.append(contentsOf: [tag, UInt8(value.utf8.count)]); block.append(contentsOf: value.utf8)
+        }
+        if hints.listUnsubscribe { block.append(contentsOf: [hintTagFlags, 1, hintFlagListUnsubscribe]) }
+        return block
     }
 
     private static func lengthPrefixedUTF8(_ data: Data, offset: inout Int, maximum: Int, permitsEmpty: Bool) throws -> String {

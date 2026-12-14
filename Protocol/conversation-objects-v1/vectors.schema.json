@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/conversation-objects-v1/vectors.schema.json",
+  "title": "conversation-objects-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. Each fixture file has its own case shapes: $defs[\"<file stem>.input\"] and $defs[\"<file stem>.expect\"]. Envelopes are plain JSON objects here, since the envelope cases include invalid ones; their shape is conversation-object.schema.json's, and the Go reader checks every one.",
+  "$defs": {
+    "envelope": { "type": "object" },
+    "principal": { "type": "string", "minLength": 1 },
+    "scope": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "timestamp": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "key": { "type": "string", "pattern": "^(cv1_|cv1s_|cvl_|gmt1_)[0-9a-f]{40}$" },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "reason"],
+      "properties": { "category": { "enum": ["invalid_request", "unauthorized", "stale_cursor"] }, "reason": { "type": "string", "minLength": 1 } }
+    },
+    "envelope-v1.input": {
+      "$comment": "decodeObject: a stored record; decodeWrite: a write.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "json"],
+      "properties": { "op": { "enum": ["decodeObject", "decodeWrite"] }, "json": { "$ref": "#/$defs/envelope" } }
+    },
+    "envelope-v1.expect": {
+      "$comment": "accepted: the envelope encoded again (equal as JSON to the input); error: the refusal's category and reason.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["accepted"], "properties": { "accepted": { "$ref": "#/$defs/envelope" } } },
+        { "type": "object", "additionalProperties": false, "required": ["error"], "properties": { "error": { "$ref": "#/$defs/error" } } }
+      ]
+    },
+    "object-id-v1.input": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "scope", "objectKind", "owner", "conversationKey"],
+          "properties": { "op": { "const": "single" }, "scope": { "$ref": "#/$defs/scope" }, "objectKind": { "type": "string", "minLength": 1 }, "owner": { "$ref": "#/$defs/principal" }, "conversationKey": { "$ref": "#/$defs/key" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "randomHex"],
+          "properties": { "op": { "const": "appendFromRandom" }, "randomHex": { "type": "string", "pattern": "^[0-9a-f]{32}$" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["op", "objectID"],
+          "properties": { "op": { "const": "validAppend" }, "objectID": { "type": "string" } }
+        }
+      ]
+    },
+    "object-id-v1.expect": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["objectID"], "properties": { "objectID": { "type": "string", "pattern": "^(s|a)\\." } } },
+        { "type": "object", "additionalProperties": false, "required": ["valid"], "properties": { "valid": { "type": "boolean" } } }
+      ]
+    },
+    "api-v1.input": {
+      "$comment": "One of the Node API documents (conversation-object.schema.json) to decode.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "json"],
+      "properties": { "op": { "enum": ["decodeChangesRequest", "decodeChangesResult", "decodeWriteRequest", "decodeWriteResult", "decodeConflict"] }, "json": { "$ref": "#/$defs/envelope" } }
+    },
+    "api-v1.expect": {
+      "$comment": "accepted: the document encoded again (equal as JSON to the input); error: the refusal's category and reason.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["accepted"], "properties": { "accepted": { "$ref": "#/$defs/envelope" } } },
+        { "type": "object", "additionalProperties": false, "required": ["error"], "properties": { "error": { "$ref": "#/$defs/error" } } }
+      ]
+    },
+    "changes-v1.input": {
+      "$comment": "seed and steps as fold-v1's (every step is saved); requests: changes requests (conversation-object.schema.json changesRequest) asked by a principal after the steps.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps", "requests"],
+      "properties": {
+        "seed": { "type": "array", "items": { "$ref": "#/$defs/envelope" } },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["principal", "at", "write"],
+            "properties": { "principal": { "$ref": "#/$defs/principal" }, "at": { "$ref": "#/$defs/timestamp" }, "write": { "$ref": "#/$defs/envelope" } }
+          }
+        },
+        "requests": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["principal", "request"],
+            "properties": { "principal": { "$ref": "#/$defs/principal" }, "request": { "$ref": "#/$defs/envelope" } }
+          }
+        }
+      }
+    },
+    "changes-v1.expect": {
+      "$comment": "pages: one per request, the changes result (conversation-object.schema.json changesResult) or the refusal.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pages"],
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "type": "object", "additionalProperties": false, "required": ["page"], "properties": { "page": { "$ref": "#/$defs/envelope" } } },
+              { "type": "object", "additionalProperties": false, "required": ["error"], "properties": { "error": { "$ref": "#/$defs/error" } } }
+            ]
+          }
+        }
+      }
+    },
+    "fold-v1.input": {
+      "$comment": "seed: records the store holds first (valid; residue the store's check would refuse is allowed). steps: writes in order, each by a principal at a time. views: a reader (principal) of a scope showing one thread (its key set) after the steps.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seed": { "type": "array", "items": { "$ref": "#/$defs/envelope" } },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["principal", "at", "write"],
+            "properties": { "principal": { "$ref": "#/$defs/principal" }, "at": { "$ref": "#/$defs/timestamp" }, "write": { "$ref": "#/$defs/envelope" } }
+          }
+        },
+        "views": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["principal", "scope", "keySet"],
+            "properties": { "principal": { "$ref": "#/$defs/principal" }, "scope": { "$ref": "#/$defs/scope" }, "keySet": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/key" } } }
+          }
+        }
+      }
+    },
+    "fold-v1.expect": {
+      "$comment": "results: one per step. records: every record afterwards, tombstones included, by scope then objectID. views: one per view, the object IDs shown in (createdAt, objectID) order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["results", "records"],
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "type": "object", "additionalProperties": false, "required": ["status", "revision"], "properties": { "status": { "const": "saved" }, "revision": { "type": "string", "pattern": "^[1-9][0-9]*$" } } },
+              { "type": "object", "additionalProperties": false, "required": ["status", "current"], "properties": { "status": { "const": "conflict" }, "current": { "oneOf": [{ "$ref": "#/$defs/envelope" }, { "type": "null" }] } } },
+              { "type": "object", "additionalProperties": false, "required": ["status", "error"], "properties": { "status": { "const": "refused" }, "error": { "$ref": "#/$defs/error" } } }
+            ]
+          }
+        },
+        "records": { "type": "array", "items": { "$ref": "#/$defs/envelope" } },
+        "views": { "type": "array", "items": { "type": "array", "items": { "type": "string" } } }
+      }
+    }
+  }
+}

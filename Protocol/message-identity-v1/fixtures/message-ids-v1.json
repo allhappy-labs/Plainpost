@@ -1,0 +1,895 @@
+{
+  "kind": "message-identity-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Message and mailbox IDs (Spec A phase 4, decision 8). op canonical: MailMessageIdentity.canonicalMessageID (msg_rfc_ + hex SHA-256 of account ID, U+001F, the trimmed and lowercased Message-ID). op local: MailMessageIdentity.localMessageID (msg_<stableID(account)>_<stableID(path)>_<uidvalidity>_<uid>; stableID lowercases, then keeps each Character whose first scalar is Alphabetic or numeric and makes any other one underscore). op sent / directSent (both take accountID and draftID; sent also a requestID that doesn't change it): SQLiteMailStore.recordSentMessage and recordDirectSentMessage, both the canonical ID of <draft ID@plainpost.local> (a send request's copy was msg_sent_<request ID> before P4-f2). op mailbox: MailMessageIdentity.accountMailboxes (mbx_<account ID>_<stableID(path)>). Captured from Swift; readers: Tests/PlainpostDBTests/MessageIdentityVectorTests.swift, Services/PlainpostGo/core/mail/identity/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "canonical-plain",
+      "doc": "A Message-ID hashes with the account ID.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": "<a1@mail.example.com>"
+      },
+      "expect": {
+        "id": "msg_rfc_3f4fb102db4b57f3b0025b8c998025931fed76acdebd7854ff7ad78e0ab837f9"
+      }
+    },
+    {
+      "id": "canonical-other-account",
+      "doc": "The same Message-ID in another account is another message.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-2",
+        "rfcMessageID": "<a1@mail.example.com>"
+      },
+      "expect": {
+        "id": "msg_rfc_e4dae811258d1ad21278d24655b6ac59ee79acd14eae5db9e9cc6b079993525a"
+      }
+    },
+    {
+      "id": "canonical-uppercase-folds",
+      "doc": "Case doesn't matter: uppercase hashes as lowercase.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": "<A1@MAIL.Example.COM>"
+      },
+      "expect": {
+        "id": "msg_rfc_3f4fb102db4b57f3b0025b8c998025931fed76acdebd7854ff7ad78e0ab837f9"
+      }
+    },
+    {
+      "id": "canonical-trims-whitespace",
+      "doc": "Surrounding spaces, tabs and line breaks are trimmed.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": " \t<a1@mail.example.com>\r\n"
+      },
+      "expect": {
+        "id": "msg_rfc_3f4fb102db4b57f3b0025b8c998025931fed76acdebd7854ff7ad78e0ab837f9"
+      }
+    },
+    {
+      "id": "canonical-without-brackets",
+      "doc": "Brackets are part of what's hashed: a bare ID is another message.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": "a1@mail.example.com"
+      },
+      "expect": {
+        "id": "msg_rfc_fa93226ef6bea3a1d228a252443691bd05f6912ff6b5005e4b9953a76697b2bf"
+      }
+    },
+    {
+      "id": "canonical-uuid-account",
+      "doc": "The account ID is hashed as it is, case kept.",
+      "input": {
+        "op": "canonical",
+        "accountID": "4F2C1C9E-6B1D-4C35-9F0A-2B7E9D1A3C55",
+        "rfcMessageID": "<a1@mail.example.com>"
+      },
+      "expect": {
+        "id": "msg_rfc_0aedbb8ccf6cc7d0e689a33b3e07dfae06566d6c97d1843e5c5514303b34d192"
+      }
+    },
+    {
+      "id": "canonical-unicode",
+      "doc": "A non-ASCII Message-ID lowercases each scalar (É to é).",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": "<ÉCOLE.1@exemple.fr>"
+      },
+      "expect": {
+        "id": "msg_rfc_425402c4bab6e873441b5f369068f400f96e1332664a6c104cd3f3745db55ff0"
+      }
+    },
+    {
+      "id": "canonical-dotted-capital-i",
+      "doc": "İ lowercases to i plus a combining dot (full mapping).",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": "<İD-1@example.com>"
+      },
+      "expect": {
+        "id": "msg_rfc_0488d2b6774e5f832f11cb0d07d1c3e3ffb2084d2bceacaa38d93c3b7647fcd3"
+      }
+    },
+    {
+      "id": "canonical-nbsp-trimmed",
+      "doc": "A no-break space at the ends is whitespace.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": " <a1@mail.example.com> "
+      },
+      "expect": {
+        "id": "msg_rfc_3f4fb102db4b57f3b0025b8c998025931fed76acdebd7854ff7ad78e0ab837f9"
+      }
+    },
+    {
+      "id": "canonical-zero-width-space-trimmed",
+      "doc": "Foundation's whitespace set holds U+200B, so it is trimmed at the ends.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": "​<a1@mail.example.com>​"
+      },
+      "expect": {
+        "id": "msg_rfc_3f4fb102db4b57f3b0025b8c998025931fed76acdebd7854ff7ad78e0ab837f9"
+      }
+    },
+    {
+      "id": "canonical-inner-space-kept",
+      "doc": "Whitespace inside is kept.",
+      "input": {
+        "op": "canonical",
+        "accountID": "acc-1",
+        "rfcMessageID": "<a 1@mail.example.com>"
+      },
+      "expect": {
+        "id": "msg_rfc_116d2d6e8c21cf3e8e46b68358b38588cb8234e7996d74dfe731f7b1218e1c19"
+      }
+    },
+    {
+      "id": "direct-sent",
+      "doc": "A draft sent directly is the canonical ID of <draft ID@plainpost.local>.",
+      "input": {
+        "op": "directSent",
+        "accountID": "acc-1",
+        "draftID": "draft_7F3A"
+      },
+      "expect": {
+        "id": "msg_rfc_0a2a7b2067540337c14b1fd4732814285051a77bb269837c8978e14e89158714"
+      }
+    },
+    {
+      "id": "direct-sent-uuid",
+      "doc": "The draft ID lowercases inside the Message-ID.",
+      "input": {
+        "op": "directSent",
+        "accountID": "acc-1",
+        "draftID": "0E1F2A3B-4C5D-6E7F-8091-A2B3C4D5E6F7"
+      },
+      "expect": {
+        "id": "msg_rfc_399c807d3eb776325fe04e847bd489c3d27755f59b62e8995073cb91eaa45065"
+      }
+    },
+    {
+      "id": "request-sent",
+      "doc": "P4-f2: a send request's copy is the canonical ID of <draft ID@plainpost.local>, as a direct send's (the synced Sent copy is the same row).",
+      "input": {
+        "op": "sent",
+        "accountID": "acc-1",
+        "requestID": "req_123",
+        "draftID": "draft_7F3A"
+      },
+      "expect": {
+        "id": "msg_rfc_0a2a7b2067540337c14b1fd4732814285051a77bb269837c8978e14e89158714"
+      }
+    },
+    {
+      "id": "request-sent-ignores-request-id",
+      "doc": "Another request for the same draft names the same copy.",
+      "input": {
+        "op": "sent",
+        "accountID": "acc-1",
+        "requestID": "5B7E1D2C-0A9F-4E3B-8C6D-1F2A3B4C5D6E",
+        "draftID": "draft_7F3A"
+      },
+      "expect": {
+        "id": "msg_rfc_0a2a7b2067540337c14b1fd4732814285051a77bb269837c8978e14e89158714"
+      }
+    },
+    {
+      "id": "request-sent-uuid",
+      "doc": "The draft ID lowercases inside the Message-ID.",
+      "input": {
+        "op": "sent",
+        "accountID": "acc-1",
+        "requestID": "req_9",
+        "draftID": "0E1F2A3B-4C5D-6E7F-8091-A2B3C4D5E6F7"
+      },
+      "expect": {
+        "id": "msg_rfc_399c807d3eb776325fe04e847bd489c3d27755f59b62e8995073cb91eaa45065"
+      }
+    },
+    {
+      "id": "local-inbox",
+      "doc": "No Message-ID: account, path, UIDVALIDITY and UID.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "INBOX",
+        "uidValidity": 7,
+        "uid": 42
+      },
+      "expect": {
+        "id": "msg_acc_1_inbox_7_42"
+      }
+    },
+    {
+      "id": "local-nested-path",
+      "doc": "Separators and spaces become underscores; letters lowercase.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Work/Projects 2026",
+        "uidValidity": 1,
+        "uid": 1
+      },
+      "expect": {
+        "id": "msg_acc_1_work_projects_2026_1_1"
+      }
+    },
+    {
+      "id": "local-gmail-path",
+      "doc": "[Gmail]/Sent Mail.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "[Gmail]/Sent Mail",
+        "uidValidity": 600000001,
+        "uid": 99999
+      },
+      "expect": {
+        "id": "msg_acc_1__gmail__sent_mail_600000001_99999"
+      }
+    },
+    {
+      "id": "local-uuid-account",
+      "doc": "The account ID goes through stableID too: hyphens become underscores.",
+      "input": {
+        "op": "local",
+        "accountID": "4F2C1C9E-6B1D-4C35-9F0A-2B7E9D1A3C55",
+        "mailboxPath": "INBOX",
+        "uidValidity": 3,
+        "uid": 5
+      },
+      "expect": {
+        "id": "msg_4f2c1c9e_6b1d_4c35_9f0a_2b7e9d1a3c55_inbox_3_5"
+      }
+    },
+    {
+      "id": "local-large-numbers",
+      "doc": "UIDVALIDITY and UID up to 2^32-1.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "INBOX",
+        "uidValidity": 4294967295,
+        "uid": 4294967295
+      },
+      "expect": {
+        "id": "msg_acc_1_inbox_4294967295_4294967295"
+      }
+    },
+    {
+      "id": "local-utf7-path",
+      "doc": "A modified UTF-7 name stays as LIST sent it: & and - become underscores.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Entw&APw-rfe",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_entw_apw_rfe_1_2"
+      }
+    },
+    {
+      "id": "local-precomposed",
+      "doc": "A precomposed letter is a letter.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Entwürfe",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_entwürfe_1_2"
+      }
+    },
+    {
+      "id": "local-combining-mark",
+      "doc": "A letter with a combining mark is one character, kept whole.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Entwürfe",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_entwürfe_1_2"
+      }
+    },
+    {
+      "id": "local-leading-combining-mark",
+      "doc": "A combining mark opening the path is a character of its own, not a letter.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "́Archive",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1__archive_1_2"
+      }
+    },
+    {
+      "id": "local-space-combining-mark",
+      "doc": "A space carrying a combining mark is one character: one underscore.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "A ́B",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_a_b_1_2"
+      }
+    },
+    {
+      "id": "local-emoji",
+      "doc": "An emoji is one underscore.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Ideas 💡",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_ideas___1_2"
+      }
+    },
+    {
+      "id": "local-emoji-zwj",
+      "doc": "A ZWJ family emoji is one character: one underscore.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "👨‍👩‍👧 Family",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1___family_1_2"
+      }
+    },
+    {
+      "id": "local-emoji-skin-tone",
+      "doc": "An emoji with a skin-tone modifier is one character.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "👍🏽Done",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1__done_1_2"
+      }
+    },
+    {
+      "id": "local-flag",
+      "doc": "A flag (two regional indicators) is one character.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Trips🇩🇪🇫🇷",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_trips___1_2"
+      }
+    },
+    {
+      "id": "local-keycap",
+      "doc": "A keycap starts with a digit, so the whole character is kept.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Top 1️⃣",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_top_1️⃣_1_2"
+      }
+    },
+    {
+      "id": "local-cyrillic",
+      "doc": "Cyrillic letters lowercase and stay.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Входящие/Работа",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_входящие_работа_1_2"
+      }
+    },
+    {
+      "id": "local-cjk",
+      "doc": "CJK ideographs are letters.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "受信トレイ・仕事",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_受信トレイ_仕事_1_2"
+      }
+    },
+    {
+      "id": "local-hangul-jamo",
+      "doc": "Conjoining jamo make one character.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "각 x",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_각_x_1_2"
+      }
+    },
+    {
+      "id": "local-devanagari",
+      "doc": "Devanagari letters with vowel signs and a virama stay.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "हिन्दी मेल",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_हिन्दी_मेल_1_2"
+      }
+    },
+    {
+      "id": "local-arabic-digits",
+      "doc": "Arabic-Indic digits are numbers.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "٢٠٢٦ أرشيف",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_٢٠٢٦_أرشيف_1_2"
+      }
+    },
+    {
+      "id": "local-roman-numeral",
+      "doc": "A Roman numeral (Nl) is a letter.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Ⅻ-Ⅳ",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_ⅻ_ⅳ_1_2"
+      }
+    },
+    {
+      "id": "local-superscript-digit",
+      "doc": "A superscript digit (No) is a number.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "x²",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_x²_1_2"
+      }
+    },
+    {
+      "id": "local-dotted-capital-i",
+      "doc": "İ lowercases to i plus a combining dot, one character kept.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "İŞ",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_i̇ş_1_2"
+      }
+    },
+    {
+      "id": "local-final-sigma",
+      "doc": "Σ lowercases to σ without context, even at a word end.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "ΟΔΟΣ",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_οδοσ_1_2"
+      }
+    },
+    {
+      "id": "local-crlf",
+      "doc": "CR LF is one character: one underscore.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "a\r\nb",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_a_b_1_2"
+      }
+    },
+    {
+      "id": "local-zero-width-joiner-alone",
+      "doc": "A ZWJ after a letter joins it: kept with the letter.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "a‍b",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_a‍b_1_2"
+      }
+    },
+    {
+      "id": "local-punctuation",
+      "doc": "Punctuation and symbols are underscores, one each.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "a.b-c_d+e@f€",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1_a_b_c_d_e_f__1_2"
+      }
+    },
+    {
+      "id": "local-empty-path",
+      "doc": "An empty path leaves an empty segment.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "",
+        "uidValidity": 1,
+        "uid": 2
+      },
+      "expect": {
+        "id": "msg_acc_1__1_2"
+      }
+    },
+    {
+      "id": "local-zero-uid",
+      "doc": "Zero values are written as they are.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "INBOX",
+        "uidValidity": 0,
+        "uid": 0
+      },
+      "expect": {
+        "id": "msg_acc_1_inbox_0_0"
+      }
+    },
+    {
+      "id": "mailbox-inbox",
+      "doc": "A mailbox ID keeps the account ID as it is and stableIDs the path.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "4F2C1C9E-6B1D-4C35-9F0A-2B7E9D1A3C55",
+        "mailboxPath": "INBOX"
+      },
+      "expect": {
+        "id": "mbx_4F2C1C9E-6B1D-4C35-9F0A-2B7E9D1A3C55_inbox"
+      }
+    },
+    {
+      "id": "mailbox-nested",
+      "doc": "Nested path.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "[Gmail]/All Mail"
+      },
+      "expect": {
+        "id": "mbx_acc-1__gmail__all_mail"
+      }
+    },
+    {
+      "id": "mailbox-emoji",
+      "doc": "Emoji and combining marks as in message IDs.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "Ideas 💡/Entwürfe"
+      },
+      "expect": {
+        "id": "mbx_acc-1_ideas___entwürfe"
+      }
+    },
+    {
+      "id": "mailbox-listed-no-collision",
+      "doc": "A listing without a collision changes no ID.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "[Gmail]/All Mail",
+        "listedPaths": [
+          "INBOX",
+          "[Gmail]/All Mail",
+          "[Gmail]/Sent Mail",
+          "Receipts"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1__gmail__all_mail"
+      }
+    },
+    {
+      "id": "mailbox-collision-case-lowest",
+      "doc": "Receipts and receipts collide: the bytewise lowest (R before r) keeps the plain ID.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "Receipts",
+        "listedPaths": [
+          "receipts",
+          "Receipts"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_receipts"
+      }
+    },
+    {
+      "id": "mailbox-collision-case-other",
+      "doc": "The other colliding path gets the hash of its exact path.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "receipts",
+        "listedPaths": [
+          "receipts",
+          "Receipts"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_receipts-3619a1d05b1f"
+      }
+    },
+    {
+      "id": "mailbox-collision-separators-lowest",
+      "doc": "Five paths that stableID folds together: WORK-PROJECTS is the bytewise lowest.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "WORK-PROJECTS",
+        "listedPaths": [
+          "Work/Projects",
+          "Work Projects",
+          "work.projects",
+          "Work_Projects",
+          "WORK-PROJECTS"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_work_projects"
+      }
+    },
+    {
+      "id": "mailbox-collision-separators-slash",
+      "doc": "Work/Projects among them is suffixed.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "Work/Projects",
+        "listedPaths": [
+          "Work/Projects",
+          "Work Projects",
+          "work.projects",
+          "Work_Projects",
+          "WORK-PROJECTS"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_work_projects-54460b759abd"
+      }
+    },
+    {
+      "id": "mailbox-collision-separators-space",
+      "doc": "Work Projects among them is suffixed.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "Work Projects",
+        "listedPaths": [
+          "Work/Projects",
+          "Work Projects",
+          "work.projects",
+          "Work_Projects",
+          "WORK-PROJECTS"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_work_projects-6e1ebcde1aff"
+      }
+    },
+    {
+      "id": "mailbox-collision-separators-dot",
+      "doc": "work.projects among them is suffixed.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "work.projects",
+        "listedPaths": [
+          "Work/Projects",
+          "Work Projects",
+          "work.projects",
+          "Work_Projects",
+          "WORK-PROJECTS"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_work_projects-65b47e078936"
+      }
+    },
+    {
+      "id": "mailbox-collision-order-free",
+      "doc": "The listing's order doesn't matter.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "Work/Projects",
+        "listedPaths": [
+          "WORK-PROJECTS",
+          "Work_Projects",
+          "work.projects",
+          "Work Projects",
+          "Work/Projects"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_work_projects-54460b759abd"
+      }
+    },
+    {
+      "id": "mailbox-listed-twice",
+      "doc": "A path listed twice collides with nothing.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "Receipts",
+        "listedPaths": [
+          "Receipts",
+          "Receipts",
+          "INBOX"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_receipts"
+      }
+    },
+    {
+      "id": "mailbox-collision-normalization",
+      "doc": "NFC and NFD spellings are different bytes, so their stableIDs differ and nothing collides.",
+      "input": {
+        "op": "mailbox",
+        "accountID": "acc-1",
+        "mailboxPath": "Café",
+        "listedPaths": [
+          "Café",
+          "Café"
+        ]
+      },
+      "expect": {
+        "id": "mbx_acc-1_café"
+      }
+    },
+    {
+      "id": "local-collision-lowest",
+      "doc": "A message without a Message-ID in the lowest colliding folder keeps its plain local ID.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Receipts",
+        "uidValidity": 1,
+        "uid": 2,
+        "listedPaths": [
+          "Receipts",
+          "receipts"
+        ]
+      },
+      "expect": {
+        "id": "msg_acc_1_receipts_1_2"
+      }
+    },
+    {
+      "id": "local-collision-other",
+      "doc": "The same UIDVALIDITY and UID in the other folder is another message.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "receipts",
+        "uidValidity": 1,
+        "uid": 2,
+        "listedPaths": [
+          "Receipts",
+          "receipts"
+        ]
+      },
+      "expect": {
+        "id": "msg_acc_1_receipts-3619a1d05b1f_1_2"
+      }
+    },
+    {
+      "id": "local-collision-unlisted-path",
+      "doc": "A path missing from the listing is checked against it too.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "receipts",
+        "uidValidity": 1,
+        "uid": 2,
+        "listedPaths": [
+          "Receipts",
+          "INBOX"
+        ]
+      },
+      "expect": {
+        "id": "msg_acc_1_receipts-3619a1d05b1f_1_2"
+      }
+    },
+    {
+      "id": "local-listed-no-collision",
+      "doc": "Without a collision the local ID is as before.",
+      "input": {
+        "op": "local",
+        "accountID": "acc-1",
+        "mailboxPath": "Work/Projects",
+        "uidValidity": 1,
+        "uid": 2,
+        "listedPaths": [
+          "INBOX",
+          "Work/Projects"
+        ]
+      },
+      "expect": {
+        "id": "msg_acc_1_work_projects_1_2"
+      }
+    }
+  ]
+}

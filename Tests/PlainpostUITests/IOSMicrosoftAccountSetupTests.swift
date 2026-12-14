@@ -1,4 +1,5 @@
 import Foundation
+import PlainpostAccountRuntime
 import PlainpostCore
 import PlainpostDB
 import PlainpostOperations
@@ -17,14 +18,14 @@ final class IOSMicrosoftAccountSetupTests: XCTestCase {
                 XCTAssertEqual(hint, "ada@outlook.com")
                 return MicrosoftAuthorizationCode(
                     code: "fixture-code", verifier: String(repeating: "v", count: 43),
-                    redirectURI: "com.plainpost.mail:/oauth/microsoft")
+                    redirectURI: "msauth.com.plainpost.mail://auth")
             })
 
         await model.signInWithMicrosoft()
 
         XCTAssertEqual(setup.addedEmails, ["ada@outlook.com"])
         XCTAssertEqual(model.account?.imapHost, "outlook.office365.com")
-        XCTAssertEqual(model.status, .connected(accountID: AccountID.stableAccountID(email: EmailAddress("ada@outlook.com")).rawValue))
+        XCTAssertEqual(model.status, .connected(accountID: AccountID.stableAccountID(email: EmailAddress("ada@outlook.com"), scope: .personal).rawValue))
     }
 
     func testMicrosoftUnavailableAndCancellationDoNotPublish() async {
@@ -37,6 +38,31 @@ final class IOSMicrosoftAccountSetupTests: XCTestCase {
         XCTAssertEqual(model.status, .failed(message: AccountSetupViewModel.microsoftSignInUnavailableMessage))
     }
 
+    /// Microsoft's own error reaches the person as a short reason with its AADSTS code, on both
+    /// apps (the iPhone's msauth return and the Mac's loopback throw the same errors).
+    func testMicrosoftRefusalsSayWhatHappenedAndWhatToDo() async {
+        let cases: [(Error, String)] = [
+            (MicrosoftAuthorizationRefused(error: "invalid_request", description: "AADSTS50011: The redirect URI does not match. Trace ID: x"),
+             "Microsoft didn't accept this version of Plainpost's sign-in (AADSTS50011). Update Plainpost, then try again."),
+            (MicrosoftAuthorizationRefused(error: "access_denied_x", description: "AADSTS53003: Blocked by Conditional Access."),
+             "Your organization's policy blocked this sign-in (AADSTS53003). Ask your IT admin."),
+            (MicrosoftAuthorizationRefused(error: "temporarily_unavailable", description: nil),
+             "Microsoft sign-in isn't working right now (temporarily_unavailable). Try again in a few minutes."),
+            (MicrosoftConsentBlocked(tenant: nil), MicrosoftSignInFailureCopy.organizationApproval),
+            (GmailOAuthAuthorizer.Error.invalidCallback, MicrosoftSignInFailureCopy.unexpectedReturn),
+        ]
+        for (error, message) in cases {
+            let setup = MicrosoftSetupRecorder()
+            let model = AccountSetupViewModel(
+                setup: setup, selectedProvider: .microsoft, displayName: "Ada", email: "ada@outlook.com",
+                microsoftAuthorization: { _ in throw error })
+            await model.signInWithMicrosoft()
+            XCTAssertEqual(model.status, .failed(message: message), "\(error)")
+            XCTAssertEqual(setup.addedEmails, [])
+        }
+        XCTAssertFalse(MicrosoftSignInFailureCopy.unexpectedReturn.contains("unexpected response"))
+    }
+
     func testMicrosoftReauthorizationUsesExistingAccountIdentity() async throws {
         let setup = MicrosoftSetupRecorder()
         let account = MailProviderProfile.microsoft.makeOAuthAccount(
@@ -46,7 +72,7 @@ final class IOSMicrosoftAccountSetupTests: XCTestCase {
             microsoftAuthorization: { hint in
                 XCTAssertEqual(hint, account.email.rawValue)
                 return MicrosoftAuthorizationCode(code: "replacement", verifier: String(repeating: "v", count: 43),
-                                                  redirectURI: "com.plainpost.mail:/oauth/microsoft")
+                                                  redirectURI: "msauth.com.plainpost.mail://auth")
             },
             accountAuthenticationProvider: { _ in
                 AccountAuthenticationSummary(method: .microsoftOAuth, state: .reauthorizationRequired)
@@ -70,12 +96,12 @@ final class IOSMicrosoftAccountSetupTests: XCTestCase {
             accountsProvider: { setup.persistedAccounts },
             microsoftAuthorization: { _ in
                 MicrosoftAuthorizationCode(code: "fixture", verifier: String(repeating: "v", count: 43),
-                                           redirectURI: "com.plainpost.mail:/oauth/microsoft")
+                                           redirectURI: "msauth.com.plainpost.mail://auth")
             })
         let signIn = Task { await model.signInWithMicrosoft() }
         for _ in 0..<200 where !setup.started { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertTrue(setup.started)
-        model.showProviderChooser()
+        model.clearProviderChoice()
         await signIn.value
 
         XCTAssertEqual(model.status, .idle)
@@ -85,7 +111,7 @@ final class IOSMicrosoftAccountSetupTests: XCTestCase {
         XCTAssertEqual(model.account?.email.rawValue, "ada@outlook.com")
     }
 
-    func testOAuthAccountSettingsOnlyPersistDisplayName() {
+    @MainActor func testOAuthAccountSettingsOnlyPersistDisplayName() async {
         for (account, method) in [
             (MailProviderProfile.microsoft.makeOAuthAccount(
                 displayName: "Before", email: EmailAddress("ada@outlook.com")),
@@ -107,7 +133,7 @@ final class IOSMicrosoftAccountSetupTests: XCTestCase {
             model.imapHost = "attacker.example.com"
             model.smtpHost = "attacker.example.com"
 
-            model.saveAccountSettings()
+            await model.saveAccountSettings()
 
             XCTAssertEqual(saved.account?.displayName, "After")
             XCTAssertEqual(saved.account?.email, account.email)

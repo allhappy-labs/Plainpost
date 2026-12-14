@@ -3,45 +3,38 @@ import XCTest
 @testable import PlainpostApp
 
 final class PlainpostMenuBarMarkTests: XCTestCase {
+    /// The approved construction (option S3): the app icon's envelope in the rounded square, 1 pt lines at 18 pt.
     func testGeometryMatchesApprovedConstruction() {
         XCTAssertEqual(PlainpostMenuBarMarkGeometry.canvasSize, 100)
-        XCTAssertEqual(PlainpostMenuBarMarkGeometry.strokeWidth, 4.8)
-        XCTAssertEqual(
-            PlainpostMenuBarMarkGeometry.outerRect,
-            CGRect(x: 5, y: 5, width: 90, height: 90)
-        )
-        XCTAssertEqual(PlainpostMenuBarMarkGeometry.cornerRadius, 25)
-        XCTAssertEqual(PlainpostMenuBarMarkGeometry.sealCenter, CGPoint(x: 52, y: 53))
-        XCTAssertEqual(PlainpostMenuBarMarkGeometry.sealRadius, 4.8)
-
-        XCTAssertEqual(
-            PlainpostMenuBarMarkGeometry.foldSegments,
-            [
-                .init(start: CGPoint(x: 5, y: 53.5), end: CGPoint(x: 94.4, y: 24.5)),
-                .init(start: CGPoint(x: 5, y: 55.7), end: CGPoint(x: 55.2, y: 68.2)),
-                .init(start: CGPoint(x: 22.5, y: 93.8), end: CGPoint(x: 95, y: 37.2))
-            ]
-        )
+        XCTAssertEqual(PlainpostMenuBarMarkGeometry.strokeWidth, 5.6)
+        XCTAssertEqual(PlainpostMenuBarMarkGeometry.strokeWidth * 18 / PlainpostMenuBarMarkGeometry.canvasSize, 1, accuracy: 0.01)
+        XCTAssertEqual(PlainpostMenuBarMarkGeometry.outerRect, CGRect(x: 5, y: 5, width: 90, height: 90))
+        XCTAssertEqual(PlainpostMenuBarMarkGeometry.cornerRadius, 24)
+        XCTAssertEqual(PlainpostMenuBarMarkGeometry.sealCenter, CGPoint(x: 49, y: 49.5))
+        XCTAssertEqual(PlainpostMenuBarMarkGeometry.sealRadius, 5.4)
+        XCTAssertEqual(PlainpostMenuBarMarkGeometry.folds, [
+            [CGPoint(x: 3, y: 55), CGPoint(x: 97, y: 25)],
+            [CGPoint(x: 12, y: 52), CGPoint(x: 50, y: 72), CGPoint(x: 97, y: 42)],
+            [CGPoint(x: 4, y: 99), CGPoint(x: 50, y: 72), CGPoint(x: 96, y: 99)],
+        ])
     }
 
-    func testFoldLinesKeepBalancedClearanceFromSeal() {
-        for segment in PlainpostMenuBarMarkGeometry.foldSegments {
-            XCTAssertEqual(
-                segment.distance(to: PlainpostMenuBarMarkGeometry.sealCenter),
-                PlainpostMenuBarMarkGeometry.constructionClearance,
-                accuracy: 0.05
-            )
-        }
+    /// The wedge starts on the flap's fold, and its lower edges and the bottom pocket's folds meet at one V.
+    func testTheFoldsMeetWhereTheEnvelopeFolds() {
+        let geometry = PlainpostMenuBarMarkGeometry.self
+        let wedgeStart = geometry.wedgeEdges[0]
+        XCTAssertEqual(geometry.y(on: geometry.flapFold, at: wedgeStart.x), wedgeStart.y, accuracy: 0.6)
+        XCTAssertEqual(geometry.wedgeEdges[1], geometry.vertex)
+        XCTAssertEqual(geometry.pocketFolds[1], geometry.vertex)
     }
 
-    func testLeftPocketFoldMeetsUninterruptedDiagonal() {
-        XCTAssertEqual(
-            PlainpostMenuBarMarkGeometry.uninterruptedFold.distance(
-                to: PlainpostMenuBarMarkGeometry.leftPocketFold.end
-            ),
-            0,
-            accuracy: 0.1
-        )
+    /// The seal sits inside the wedge, clear of the flap's fold above it and of the V below it.
+    func testTheSealSitsInsideTheWedge() {
+        let geometry = PlainpostMenuBarMarkGeometry.self
+        let seal = geometry.sealCenter
+        let clearance = geometry.sealRadius + geometry.strokeWidth / 2
+        XCTAssertGreaterThan(seal.y - geometry.y(on: geometry.flapFold, at: seal.x), clearance)
+        XCTAssertGreaterThan(geometry.y(on: [geometry.wedgeEdges[0], geometry.vertex], at: seal.x) - seal.y, clearance)
     }
 
     @MainActor
@@ -66,5 +59,27 @@ final class PlainpostMenuBarMarkTests: XCTestCase {
         XCTAssertEqual(image.size, NSSize(width: 18, height: 18))
         XCTAssertTrue(image.isTemplate)
         XCTAssertNotNil(image.tiffRepresentation)
+    }
+
+    /// The locked icon is the mark with a lock drawn beside it (issue #53): the strip right of the mark has ink.
+    @MainActor
+    func testLockedMenuBarImageDrawsALockBesideTheMark() throws {
+        let image = PlainpostMenuBarMarkImage.lockedTemplate
+
+        XCTAssertEqual(image.size, NSSize(width: 27, height: 18))
+        XCTAssertTrue(image.isTemplate)
+        let tiff = try XCTUnwrap(image.tiffRepresentation)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: tiff))
+        if let path = ProcessInfo.processInfo.environment["PLAINPOST_MENU_BAR_MARK_PNG"] {
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
+        }
+        let lockStart = bitmap.pixelsWide * 19 / 27
+        var inked = 0
+        for x in lockStart..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
+                inked += 1
+            }
+        }
+        XCTAssertGreaterThan(inked, 20, "the lock symbol did not render")
     }
 }

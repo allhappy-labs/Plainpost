@@ -60,9 +60,29 @@ package struct MIMEProviderProjection: Equatable, Sendable {
         }
     }
 
+    /// A text/calendar leaf (an invitation or a reply), whether or not it is
+    /// also an attachment: its part path and its `method` parameter, upper-cased.
+    package struct CalendarPart: Equatable, Sendable {
+        package let path: String
+        package let method: String
+
+        package init(path: String, method: String) {
+            self.path = path
+            self.method = method
+        }
+    }
+
     package let subject: String
     package let rfcMessageID: String
+    /// The Date header's time, RFC 3339 in UTC (`2026-11-06T08:15:00Z`); "" when it has none that parses.
     package let date: String
+
+    package static func rfc3339UTC(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
     package let from: [Address]
     package let sender: Address?
     package let replyTo: [Address]
@@ -74,6 +94,7 @@ package struct MIMEProviderProjection: Equatable, Sendable {
     package let textBody: Body
     package let htmlBody: Body
     package let parts: [Part]
+    package let calendarParts: [CalendarPart]
 
     package init(
         subject: String,
@@ -89,7 +110,8 @@ package struct MIMEProviderProjection: Equatable, Sendable {
         references: [String],
         textBody: Body,
         htmlBody: Body,
-        parts: [Part]
+        parts: [Part],
+        calendarParts: [CalendarPart] = []
     ) {
         self.subject = subject
         self.rfcMessageID = rfcMessageID
@@ -105,6 +127,7 @@ package struct MIMEProviderProjection: Equatable, Sendable {
         self.textBody = textBody
         self.htmlBody = htmlBody
         self.parts = parts
+        self.calendarParts = calendarParts
     }
 }
 
@@ -152,10 +175,41 @@ enum MIMEAttachmentDecodingError: Error, Equatable, Sendable {
 }
 
 package enum MIMEMessageDecoder {
+    /// A Date header as a date (UTC; RFC 5322 forms, with or without seconds or weekday).
+    static func messageDate(from value: String?) -> Date? {
+        guard let value else {
+            return nil
+        }
+
+        let normalized = value
+            .replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let formats = [
+            "EEE, d MMM yyyy HH:mm:ss Z",
+            "EEE, d MMM yyyy HH:mm Z",
+            "d MMM yyyy HH:mm:ss Z",
+            "d MMM yyyy HH:mm Z",
+            "EEE, d MMM yyyy",
+            "yyyy-MM-dd"
+        ]
+
+        for format in formats {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            if let date = formatter.date(from: normalized) {
+                return date
+            }
+        }
+        return nil
+    }
+
     private static let maxNestingDepth = 64
     private static let maxHeaderBytes = 2 * 1024 * 1024
     private static let maxPartCount = 2_000
     private static let maxFixtureTextBytes = 1 * 1024 * 1024
+    private static let maximumCalendarParts = 256
 
     private static func parserLimitError(_ state: MIMEParserState) -> MIMEAttachmentDecodingError? {
         if state.exceededHeaderBytes { return .headerLimitExceeded }
@@ -198,47 +252,6 @@ package enum MIMEMessageDecoder {
             ?? renderedHTML?.safeText
             ?? ""
         return MIMEMessageContent(safeText: safeText, safeHTML: renderedHTML?.safeHTML)
-    }
-
-    /// The provider sync boundary needs the canonical body projection rather
-    /// than the display convenience fallback. In particular, HTML-only mail
-    /// must not manufacture a plain-text body, attachment-only mail must not
-    /// persist its raw RFC 5322 source as text, and a NUL-bearing body fails
-    /// closed. The legacy display API intentionally keeps its rendered-HTML
-    /// text fallback for UI callers.
-    static func syncContent(from data: Data) -> MIMEMessageContent? {
-        var parserState = MIMEParserState()
-        guard let root = MIMEEntity.parse(
-            data,
-            defaultMediaType: "text/plain",
-            depth: 0,
-            parserState: &parserState,
-            limits: .init(maxDepth: maxNestingDepth, maxHeaderBytes: maxHeaderBytes, maxParts: maxPartCount)
-        ), !parserState.exceededDepth, !parserState.exceededPartCount else {
-            return nil
-        }
-
-        let plainBody = root.body(of: .plainText)
-        let htmlBody = root.body(of: .html)
-        let safeText = plainBody.flatMap(syncPlainText) ?? ""
-        let safeHTML = htmlBody.flatMap(syncHTML)
-        return MIMEMessageContent(safeText: safeText, safeHTML: safeHTML)
-    }
-
-    private static func syncPlainText(_ body: MIMEBody) -> String? {
-        guard body.text.utf8.count <= maxFixtureTextBytes,
-              !body.text.unicodeScalars.contains(UnicodeScalar(0)!) else {
-            return nil
-        }
-        return EmailBodyRenderer.render(.plainText(body.text)).safeText
-    }
-
-    private static func syncHTML(_ body: MIMEBody) -> String? {
-        guard body.text.utf8.count <= maxFixtureTextBytes,
-              !body.text.unicodeScalars.contains(UnicodeScalar(0)!) else {
-            return nil
-        }
-        return EmailBodyRenderer.render(.html(body.text)).safeHTML
     }
 
     static func exactPlainText(from data: Data) -> String? {
@@ -300,18 +313,6 @@ package enum MIMEMessageDecoder {
         return attachments
     }
 
-    /// Parses attachment descriptors without decoding transfer payloads.  The
-    /// sync parser can safely persist searchable metadata first; byte decoding
-    /// remains a separate hydration boundary for attachment-capable stores.
-    static func attachmentMetadata(
-        from data: Data,
-        limits: MIMEAttachmentDecodingLimits = .production
-    ) throws -> [IncomingMessageAttachmentMetadata] {
-        try providerProjection(from: data, limits: limits).parts.map {
-            IncomingMessageAttachmentMetadata(filename: $0.filename, mimeType: $0.mediaType)
-        }
-    }
-
     /// Produces the complete, content-free provider projection for an inbound
     /// RFC 5322 message. Sync uses its body/attachment fields directly and
     /// shared-fixture owners compare this typed value without a test-only
@@ -361,6 +362,10 @@ package enum MIMEMessageDecoder {
             }
             return .complete(MIMEHeaderCanonicalizer.text(value.text))
         }
+        let calendarParts = root.calendarParts()
+        guard calendarParts.count <= maximumCalendarParts else {
+            throw MIMEAttachmentDecodingError.partCountLimitExceeded
+        }
         let address = { (value: MIMEHeaderCanonicalizer.Address) in
             MIMEProviderProjection.Address(displayName: value.displayName, mailbox: value.mailbox)
         }
@@ -375,7 +380,10 @@ package enum MIMEMessageDecoder {
         return MIMEProviderProjection(
             subject: MIMEHeaderCanonicalizer.text(decodeHeader(headers.firstValue(named: "subject") ?? "")),
             rfcMessageID: messageIDs.first ?? "",
-            date: MIMEHeaderCanonicalizer.text(headers.firstValue(named: "date") ?? ""),
+            // The parsed Date as RFC 3339 UTC ("" without a usable one), as the core's NormalizeMIMEMessage
+            // reports SentAt (mime-corpus `folded-dkim-h-date-is-not-the-date`).
+            date: MIMEMessageDecoder.messageDate(from: headers.firstValue(named: "date"))
+                .map { MIMEProviderProjection.rfc3339UTC($0) } ?? "",
             from: from.map(address),
             sender: sender.map(address),
             replyTo: replyTo.map(address),
@@ -395,7 +403,8 @@ package enum MIMEMessageDecoder {
                     contentID: $0.contentID,
                     declaredSize: $0.declaredSize
                 )
-            }
+            },
+            calendarParts: calendarParts
         )
     }
 
@@ -721,6 +730,24 @@ fileprivate enum MIMEBodyKind {
 fileprivate struct MIMEBody {
     let kind: MIMEBodyKind
     let text: String
+
+    var isBlank: Bool {
+        var visible = text
+        if kind == .html {
+            visible = visible.replacingOccurrences(
+                of: #"(?is)<!--.*?-->|<head\b.*?</head\s*>|<style\b.*?</style\s*>|<script\b.*?</script\s*>"#,
+                with: "", options: .regularExpression
+            )
+            if visible.range(
+                of: #"(?i)<(?:img|svg|video|audio|picture|object|embed|iframe)\b"#, options: .regularExpression
+            ) != nil {
+                return false
+            }
+            visible = visible.replacingOccurrences(of: #"<[^>]*>"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(?i)&nbsp;|&#160;|&#xa0;"#, with: " ", options: .regularExpression)
+        }
+        return visible.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
 private struct MIMEEntity {
@@ -732,25 +759,33 @@ private struct MIMEEntity {
     let body: Data
     let children: [MIMEEntity]
 
+    // A message/rfc822 part with no disposition is an inline forward whose
+    // body is shown, as on the Node (mime-corpus
+    // `bare-message-rfc822-shows-inline`).
     var isAttachment: Bool {
         disposition.value == "attachment" ||
-            !(disposition.parameters["filename"] ?? contentType.parameters["name"] ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .isEmpty ||
+            !rawFilename.isEmpty ||
             !(headers.firstValue(named: "content-id") ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .isEmpty ||
             (contentType.value == "message/rfc822" && disposition.value == "inline")
     }
 
-    var fixtureHeaders: MIMEHeaders { headers }
-
-    func fixtureAttachmentMetadata(partPath: String? = nil) -> [MIMEFixturePartMetadata] {
-        let rawFilename = (
+    /// The filename parameter (Content-Disposition, else Content-Type `name`),
+    /// with RFC 2047 encoded words decoded: Gmail and Outlook send a non-ASCII
+    /// name that way rather than as RFC 2231.
+    var rawFilename: String {
+        let value = (
             disposition.parameters["filename"]
                 ?? contentType.parameters["name"]
                 ?? ""
         ).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.contains("=?") ? RFC2047Decoder.decode(value) : value
+    }
+
+    var fixtureHeaders: MIMEHeaders { headers }
+
+    func fixtureAttachmentMetadata(partPath: String? = nil) -> [MIMEFixturePartMetadata] {
         if isAttachment {
             return [MIMEFixturePartMetadata(
                 path: partPath ?? "1",
@@ -766,18 +801,23 @@ private struct MIMEEntity {
         }
     }
 
+    func calendarParts(partPath: String? = nil) -> [MIMEProviderProjection.CalendarPart] {
+        if contentType.value.hasPrefix("multipart/") {
+            return children.enumerated().flatMap { index, child in
+                child.calendarParts(partPath: partPath.map { "\($0).\(index + 1)" } ?? "\(index + 1)")
+            }
+        }
+        guard contentType.value == "text/calendar" else { return [] }
+        return [.init(path: partPath ?? "1", method: (contentType.parameters["method"] ?? "").uppercased())]
+    }
+
     func appendDecodedAttachments(
         partPath: String?,
         limits: MIMEAttachmentDecodingLimits,
         aggregateDecodedBytes: inout Int,
         to attachments: inout [IncomingMessageAttachmentPayload]
     ) throws {
-        let rawFilename = (
-            disposition.parameters["filename"]
-                ?? contentType.parameters["name"]
-                ?? ""
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        if isAttachment || !rawFilename.isEmpty {
+        if isAttachment {
             guard attachments.count < limits.maximumAttachmentCount else {
                 throw MIMEAttachmentDecodingError.attachmentCountLimitExceeded
             }
@@ -1021,12 +1061,21 @@ private struct MIMEEntity {
             return children.first?.body(of: kind, decodeFlowed: decodeFlowed)
         }
         if contentType.value.hasPrefix("multipart/") {
-            let sequence = contentType.value == "multipart/alternative" ? children.reversed() : children.reversed()
-            for child in sequence {
-                if let candidate = child.body(of: kind, decodeFlowed: decodeFlowed) {
-                    return candidate
+            if contentType.value == "multipart/alternative" {
+                for child in children.reversed() {
+                    if let candidate = child.body(of: kind, decodeFlowed: decodeFlowed) {
+                        return candidate
+                    }
                 }
+                return nil
             }
+            // A sender may cut a body into several parts around its attachments, as Apple Mail
+            // does for a forward, so each holds only a piece of it and the last is often empty.
+            let pieces = children.compactMap { $0.body(of: kind, decodeFlowed: decodeFlowed) }
+            let readable = pieces.filter { !$0.isBlank }
+            guard readable.count > 1 else { return readable.first ?? pieces.first }
+            let separator = kind == .plainText ? "\n\n" : "\n"
+            return MIMEBody(kind: kind, text: readable.map(\.text).joined(separator: separator))
         }
         return nil
     }
@@ -1067,7 +1116,9 @@ private struct MIMEHeaders {
     private let values: [String: [String]]
 
     init(data: Data) {
-        let text = MIMECharsetDecoder.decode(data, charset: "iso-8859-1")
+        // Raw 8-bit header bytes are UTF-8 (RFC 6532), as the Node reads them; a
+        // header that isn't valid UTF-8 is read as ISO-8859-1.
+        let text = String(data: data, encoding: .utf8) ?? MIMECharsetDecoder.decode(data, charset: "iso-8859-1")
         var parsed: [String: [String]] = [:]
         var currentName: String?
 
@@ -1301,6 +1352,17 @@ private enum MIMEData {
                 lineStart = index + 1
             }
             index += 1
+        }
+        // A multipart cut off before its closing delimiter keeps its last part:
+        // it runs to the end of the data, less the final line break (as the
+        // Node's parser reads it).
+        if let start = currentStart, start < bytes.count {
+            var end = bytes.count
+            if end > start, bytes[end - 1] == 10 {
+                end -= 1
+                if end > start, bytes[end - 1] == 13 { end -= 1 }
+            }
+            parts.append(Data(bytes[start..<end]))
         }
         return parts
     }

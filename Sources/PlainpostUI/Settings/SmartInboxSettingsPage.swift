@@ -1,4 +1,5 @@
 import PlainpostAI
+import PlainpostCore
 import PlainpostOperations
 import SwiftUI
 
@@ -20,29 +21,49 @@ enum SmartInboxPageText {
     }
 }
 
-/// The Smart Inbox & AI settings page: the sort-mail choice, the AI model (Apple Intelligence,
-/// or OpenRouter with the user's key and model), and the translation language. Replaces the old provider table, which surfaced
+/// The AI settings page: the sort-mail choice, the AI model (Apple Intelligence,
+/// or Anthropic, OpenAI or OpenRouter with the user's key and model), and the translation language. Replaces the old provider table, which surfaced
 /// raw provider internals this page keeps private.
 struct SmartInboxSettingsPage: View {
     @ObservedObject var settings: AIProviderSettingsViewModel
     @ObservedObject var translation: TranslationLanguageSettingsViewModel
     @ObservedObject var maintenance: MailMaintenanceViewModel
     @State private var confirmsResort = false
+    @AppStorage(ThreadSummarySetting.key) private var showsSummaryLine = true
     @State private var isLanguagePickerPresented = false
     #if os(iOS)
     @Environment(\.openURL) private var openURL
     #endif
 
+    private var summaryFooter: String {
+        ThreadSummarySetting.footer(providerID: settings.selectedProviderID, modelID: settings.selectedRemoteModelID)
+    }
+
     var body: some View {
-        SettingsPage(.smartInbox) {
+        SettingsPage(.ai) {
             if aiRequiresNewerIOS {
-                Section {
-                    Text("AI features require iOS 26 or later on this device.")
-                }
+                FormSection(footer: "AI features require iOS 26 or later on this device.") {}
             } else {
                 smartInboxSection
                 modelSection
+                FormSection("Summary", footer: isAIOff ? nil : summaryFooter) {
+                    FormToggle("Summary line under the subject", isOn: $showsSummaryLine,
+                               identifier: "settings.ai.summaryLine")
+                        .disabled(isAIOff)
+                }
+                if let autoDrafts = settings.autoDrafts {
+                    AutoDraftsSettingsSection(
+                        model: autoDrafts, providerID: settings.selectedProviderID, modelName: settings.selectedRemoteModelID
+                    )
+                }
+                if let writerProfile = settings.writerProfile {
+                    WriterProfileSection(model: writerProfile)
+                }
+                if let writingStyle = settings.writingStyle {
+                    WritingStyleSection(coordinator: writingStyle)
+                }
                 translationSection
+                if !isAIOff { AIUsageSettingsSection() }
             }
         }
         .confirmationDialog("Re-sort all mail?", isPresented: $confirmsResort) {
@@ -53,14 +74,14 @@ struct SmartInboxSettingsPage: View {
     }
 
     private var smartInboxSection: some View {
-        Section {
-            Picker("Sort mail", selection: Binding(
-                get: { SmartInboxModeChoice(settings.smartInboxMode) },
-                set: { settings.setSmartInboxMode($0) }
-            )) {
-                ForEach(SmartInboxModeChoice.allCases) { Text($0.title).tag($0) }
-            }
-            .accessibilityIdentifier("settings.smartInbox.mode")
+        FormSection("Smart Inbox", footer: SmartInboxPageText.cutoffFooter(settings.smartInboxMode)) {
+            FormPicker(
+                "Sort mail",
+                selection: Binding(get: { SmartInboxModeChoice(settings.smartInboxMode) }, set: { settings.setSmartInboxMode($0) }),
+                identifier: "settings.smartInbox.mode", optionTitle: \.title
+            )
+            // AI off: no AI sorting to choose; rules still sort.
+            .disabled(isAIOff)
 
             if let status = SmartInboxPageText.status(
                 mode: settings.smartInboxMode,
@@ -68,116 +89,85 @@ struct SmartInboxSettingsPage: View {
                 total: maintenance.smartInboxProgress?.total,
                 lowPowerPaused: maintenance.isSmartInboxPausedForLowPower
             ) {
-                LabeledContent("Status", value: status)
+                FormValueRow("Status", value: status)
             }
 
-            if settings.smartInboxEnabled {
-                Button("Re-sort All Mail…") { confirmsResort = true }
-                    .disabled(!maintenance.canRerunSmartInbox)
-                    .accessibilityIdentifier("diagnostics.rerun-smart-inbox")
+            if settings.smartInboxEnabled, !isAIOff {
+                FormActionRow("Sort all mail again", subtitle: "Large mailboxes may take hours.") {
+                    FormButton("Re-sort All Mail…", identifier: "diagnostics.rerun-smart-inbox") { confirmsResort = true }
+                        .disabled(!maintenance.canRerunSmartInbox)
+                }
             }
 
             if let error = settings.smartInboxPolicyError {
-                Text(error)
-                    .foregroundStyle(.red)
+                FormStatus(.error, error)
                     .accessibilityIdentifier("settings.smartInbox.error")
-            }
-        } header: {
-            Text("Smart Inbox")
-        } footer: {
-            if let footer = SmartInboxPageText.cutoffFooter(settings.smartInboxMode) {
-                Text(footer)
             }
         }
     }
 
+    private var modelFooter: String? {
+        if let remote = settings.selectedRemote { return remote.footer }
+        if isAIOff { return "No AI features. Rules still sort your mail." }
+        if let apple = settings.rows.first(where: \.isAppleSystemModel), apple.statusLabel != "Ready" { return apple.detail }
+        return nil
+    }
+
     @ViewBuilder private var modelSection: some View {
-        Section {
+        FormSection("AI model", footer: modelFooter) {
             if settings.choosableRows.count > 1 {
-                Picker("Provider", selection: Binding(
-                    get: { settings.selectedProviderID },
-                    set: { settings.selectProvider($0) }
-                )) {
-                    ForEach(settings.choosableRows) { Text($0.choiceTitle).tag($0.id) }
-                }
-                .accessibilityIdentifier("settings.ai.provider")
+                FormPicker(
+                    "Provider",
+                    selection: Binding(get: { settings.selectedProviderID }, set: { settings.selectProvider($0) }),
+                    options: settings.choosableRows.map { FormPickerOption($0.id, $0.choiceTitle) },
+                    identifier: "settings.ai.provider"
+                )
             }
-            if settings.selectedProviderID == OpenRouterConfiguration.providerID {
-                openRouterRows
-            } else if let apple = settings.rows.first(where: \.isAppleSystemModel) {
-                LabeledContent("Apple Intelligence", value: apple.statusLabel)
+            if let remote = settings.selectedRemote {
+                RemoteAIProviderFields(provider: remote, context: .settings)
+                    .id(remote.id)
+            } else if let apple = settings.rows.first(where: \.isAppleSystemModel), !isAIOff {
+                FormValueRow("Apple Intelligence", value: apple.statusLabel)
+                #if os(iOS)
                 if apple.statusLabel != "Ready" {
-                    Text(apple.detail)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    #if os(iOS)
-                    Button("Open Settings") {
+                    FormButton("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             openURL(url)
                         }
                     }
-                    #endif
                 }
-            }
-        } header: {
-            Text("AI Model")
-        } footer: {
-            if settings.selectedProviderID == OpenRouterConfiguration.providerID {
-                Text("Mail you use with AI, including Smart Inbox sorting, is sent to OpenRouter and the model’s provider. Enter any model name from openrouter.ai/models.")
+                #endif
             }
         }
     }
 
-    @ViewBuilder private var openRouterRows: some View {
-        SecureField("API key", text: $settings.openRouterAPIKey, prompt: Text("sk-or-…"))
-            .textContentType(.password)
-            .onSubmit { settings.saveOpenRouter() }
-            .accessibilityIdentifier("settings.ai.openrouter.key")
-        TextField("Model", text: $settings.openRouterModelID, prompt: Text("anthropic/claude-sonnet-4.5"))
-            .autocorrectionDisabled()
-            #if os(iOS)
-            .textInputAutocapitalization(.never)
-            .keyboardType(.URL)
-            #endif
-            .onSubmit { settings.saveOpenRouter() }
-            .accessibilityIdentifier("settings.ai.openrouter.model")
-        HStack {
-            Button("Save") { settings.saveOpenRouter() }
-                .accessibilityIdentifier("settings.ai.openrouter.save")
-            Button("Check Connection") { Task { await settings.checkOpenRouter() } }
-                .disabled(settings.isCheckingOpenRouter)
-                .accessibilityIdentifier("settings.ai.openrouter.check")
-            if settings.isCheckingOpenRouter {
-                ProgressView().controlSize(.small)
-            }
-        }
-        #if os(iOS)
-        .buttonStyle(.borderless)
-        #endif
-        if let message = settings.openRouterMessage {
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("settings.ai.openrouter.message")
-        }
-    }
-
+    /// The iPhone pushes the system's searchable language list; the Mac opens it in a popover by the row.
     private var translationSection: some View {
-        Section("Translation") {
-            Button {
-                translation.query = ""
-                isLanguagePickerPresented = true
-            } label: {
-                LabeledContent("Translate messages to", value: translation.selectedOption.localizedName)
+        FormSection("Translation") {
+            #if os(iOS)
+            FormLink("Translate messages to", value: translation.selectedOption.localizedName) {
+                TranslationLanguagePage(viewModel: translation)
             }
-            .popover(isPresented: $isLanguagePickerPresented) {
+            .accessibilityIdentifier("settings.ai.translation")
+            #else
+            FormChooser(
+                "Translate messages to", value: translation.selectedOption.localizedName,
+                isPresented: Binding(get: { isLanguagePickerPresented }, set: { presented in
+                    if presented { translation.query = "" }
+                    isLanguagePickerPresented = presented
+                }),
+                identifier: "settings.ai.translation"
+            ) {
                 TranslationLanguagePickerPopover(
                     viewModel: translation,
                     isPresented: $isLanguagePickerPresented
                 )
             }
+            #endif
         }
     }
+
+    private var isAIOff: Bool { settings.selectedProviderID == AIProviderSelection.offProviderID }
 
     private var aiRequiresNewerIOS: Bool {
         #if os(iOS)

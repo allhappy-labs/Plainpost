@@ -87,7 +87,7 @@ import XCTest
         XCTAssertEqual(command?.edit?.start, .init(kind: .dateTime, value: "", timezone: ""))
         var tokyo = Calendar(identifier: .gregorian)
         tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
-        let placed = CalendarWeekLayout.date(event.start, calendar: tokyo)
+        let placed = CalendarTimes.instant(event.start, calendar: tokyo)
         XCTAssertEqual(placed.map { tokyo.component(.hour, from: $0) }, 10)
     }
     func testConflictCanRefreshAfterTemporaryReadFailure() async {

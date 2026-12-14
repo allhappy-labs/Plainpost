@@ -1,0 +1,414 @@
+{
+  "kind": "classifier-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The category import gives a synced message (IMAPSyncService.downloadMessage): From mailbox and Subject as parsed, the List-Unsubscribe, Precedence and Auto-Submitted header values (IMAPMessageParser.headerValue: first field, case-insensitive name, folded lines joined with one space, empty is absent) and the preview (MailPreviewNormalizer of the trimmed plain body) go through SmartCategoryClassifier. Input: from (a bare address) and subject (plain text) as the parser returns them, headers (raw extra header lines, CRLF), body (the text/plain UTF-8 body). Expect: category and the preview. Captured from Swift's importer, which phase 4 deleted (P4-g): the Go core is the only implementation; reader: Services/PlainpostGo/core/mail/classify/vector_test.go.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "person-plain",
+      "doc": "A person's plain mail is personal.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Dinner?",
+        "headers": "",
+        "body": "Are you free on Friday?"
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Are you free on Friday?"
+      }
+    },
+    {
+      "id": "person-dotted",
+      "doc": "A dotted local part looks like a person.",
+      "input": {
+        "from": "anna.berg@example.test",
+        "subject": "Photos",
+        "headers": "",
+        "body": "Here are the photos from Sunday."
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Here are the photos from Sunday."
+      }
+    },
+    {
+      "id": "person-short-local",
+      "doc": "A two-letter local part isn't personal: unknown.",
+      "input": {
+        "from": "ab@example.test",
+        "subject": "Hi",
+        "headers": "",
+        "body": "Quick question."
+      },
+      "expect": {
+        "category": "unknown",
+        "preview": "Quick question."
+      }
+    },
+    {
+      "id": "person-digits-local",
+      "doc": "Digits in the local part: unknown.",
+      "input": {
+        "from": "anna2026@example.test",
+        "subject": "Hi",
+        "headers": "",
+        "body": "Hello there."
+      },
+      "expect": {
+        "category": "unknown",
+        "preview": "Hello there."
+      }
+    },
+    {
+      "id": "person-auto-submitted-no",
+      "doc": "Auto-Submitted: no is a person's mail.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hi",
+        "headers": "Auto-Submitted: no\r\n",
+        "body": "Hello."
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Hello."
+      }
+    },
+    {
+      "id": "noreply-sender",
+      "doc": "A no-reply sender is a notification.",
+      "input": {
+        "from": "no-reply@shop.example",
+        "subject": "Your account",
+        "headers": "",
+        "body": "Welcome to the shop."
+      },
+      "expect": {
+        "category": "notification",
+        "preview": "Welcome to the shop."
+      }
+    },
+    {
+      "id": "notifications-sender",
+      "doc": "notifications@ is a notification.",
+      "input": {
+        "from": "notifications@github.com",
+        "subject": "[repo] New issue",
+        "headers": "List-Unsubscribe: <mailto:unsub@github.com>\r\n",
+        "body": "Someone opened an issue."
+      },
+      "expect": {
+        "category": "notification",
+        "preview": "Someone opened an issue."
+      }
+    },
+    {
+      "id": "auto-submitted-header",
+      "doc": "Auto-Submitted: auto-generated is a notification.",
+      "input": {
+        "from": "calendar@example.test",
+        "subject": "Reminder",
+        "headers": "Auto-Submitted: auto-generated\r\n",
+        "body": "Meeting at 10."
+      },
+      "expect": {
+        "category": "notification",
+        "preview": "Meeting at 10."
+      }
+    },
+    {
+      "id": "auto-submitted-folded-case",
+      "doc": "Header names fold case; a folded value still counts.",
+      "input": {
+        "from": "calendar@example.test",
+        "subject": "Reminder",
+        "headers": "auto-submitted:\r\n auto-replied\r\n",
+        "body": "Meeting at 10."
+      },
+      "expect": {
+        "category": "notification",
+        "preview": "Meeting at 10."
+      }
+    },
+    {
+      "id": "verification-code-noreply",
+      "doc": "A verification code from a no-reply sender is a notification.",
+      "input": {
+        "from": "noreply@accounts.example",
+        "subject": "Your verification code",
+        "headers": "",
+        "body": "Your verification code is 482913. It expires in 10 minutes."
+      },
+      "expect": {
+        "category": "notification",
+        "preview": "Your verification code is 482913. It expires in 10 minutes."
+      }
+    },
+    {
+      "id": "verification-code-person-like",
+      "doc": "A code from a person-like sender is personal: only the sender and headers decide.",
+      "input": {
+        "from": "security-team@bank.example",
+        "subject": "Verification code",
+        "headers": "",
+        "body": "Use 482913 to sign in."
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Use 482913 to sign in."
+      }
+    },
+    {
+      "id": "verification-code-security",
+      "doc": "security@ isn't human-like: unknown.",
+      "input": {
+        "from": "security@bank.example",
+        "subject": "Verification code",
+        "headers": "",
+        "body": "Use 482913 to sign in."
+      },
+      "expect": {
+        "category": "unknown",
+        "preview": "Use 482913 to sign in."
+      }
+    },
+    {
+      "id": "receipt-subject",
+      "doc": "Receipt in the subject.",
+      "input": {
+        "from": "orders@shop.example",
+        "subject": "Your receipt from Shop",
+        "headers": "",
+        "body": "Thanks for your order."
+      },
+      "expect": {
+        "category": "receipt",
+        "preview": "Thanks for your order."
+      }
+    },
+    {
+      "id": "invoice-subject",
+      "doc": "Invoice in the subject.",
+      "input": {
+        "from": "billing@service.example",
+        "subject": "Invoice #1234",
+        "headers": "",
+        "body": "Your invoice is attached."
+      },
+      "expect": {
+        "category": "receipt",
+        "preview": "Your invoice is attached."
+      }
+    },
+    {
+      "id": "order-confirmation-body",
+      "doc": "Order confirmation in the body preview.",
+      "input": {
+        "from": "shop@store.example",
+        "subject": "Thanks!",
+        "headers": "",
+        "body": "Order Confirmation\n\nItem: Socks"
+      },
+      "expect": {
+        "category": "receipt",
+        "preview": "Order Confirmation Item: Socks"
+      }
+    },
+    {
+      "id": "receipt-beats-list",
+      "doc": "A receipt with List-Unsubscribe is a receipt.",
+      "input": {
+        "from": "orders@shop.example",
+        "subject": "Receipt for order 55",
+        "headers": "List-Unsubscribe: <https://shop.example/u>\r\n",
+        "body": "Total 12 EUR"
+      },
+      "expect": {
+        "category": "receipt",
+        "preview": "Total 12 EUR"
+      }
+    },
+    {
+      "id": "order-confirmation-in-html-preview",
+      "doc": "HTML in the plain part: the preview's text decides.",
+      "input": {
+        "from": "store@shop.example",
+        "subject": "Thanks",
+        "headers": "",
+        "body": "<html><body><p>Order confirmation</p><p>Item: Socks</p></body></html>"
+      },
+      "expect": {
+        "category": "receipt",
+        "preview": "Order confirmation Item: Socks"
+      }
+    },
+    {
+      "id": "order-confirmation-after-link",
+      "doc": "A link before the wording is left out of the preview, the wording stays.",
+      "input": {
+        "from": "store@shop.example",
+        "subject": "Thanks",
+        "headers": "",
+        "body": "https://shop.example/track?id=1 order confirmation"
+      },
+      "expect": {
+        "category": "receipt",
+        "preview": "order confirmation"
+      }
+    },
+    {
+      "id": "list-unsubscribe",
+      "doc": "List-Unsubscribe makes a newsletter.",
+      "input": {
+        "from": "news@paper.example",
+        "subject": "This week",
+        "headers": "List-Unsubscribe: <https://paper.example/u?x=1>, <mailto:u@paper.example>\r\n",
+        "body": "Top stories."
+      },
+      "expect": {
+        "category": "newsletter",
+        "preview": "Top stories."
+      }
+    },
+    {
+      "id": "list-unsubscribe-folded",
+      "doc": "A folded List-Unsubscribe still counts.",
+      "input": {
+        "from": "digest@paper.example",
+        "subject": "This week",
+        "headers": "List-Unsubscribe:\r\n\t<https://paper.example/u>\r\n",
+        "body": "Top stories."
+      },
+      "expect": {
+        "category": "newsletter",
+        "preview": "Top stories."
+      }
+    },
+    {
+      "id": "list-unsubscribe-empty",
+      "doc": "An empty List-Unsubscribe is no header.",
+      "input": {
+        "from": "digest@paper.example",
+        "subject": "This week",
+        "headers": "List-Unsubscribe:\r\n",
+        "body": "Top stories."
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Top stories."
+      }
+    },
+    {
+      "id": "precedence-bulk",
+      "doc": "Precedence: bulk makes a newsletter.",
+      "input": {
+        "from": "digest@paper.example",
+        "subject": "Weekly digest",
+        "headers": "Precedence: bulk\r\n",
+        "body": "Stories."
+      },
+      "expect": {
+        "category": "newsletter",
+        "preview": "Stories."
+      }
+    },
+    {
+      "id": "precedence-list",
+      "doc": "Precedence: list isn't bulk.",
+      "input": {
+        "from": "digest@paper.example",
+        "subject": "Weekly digest",
+        "headers": "Precedence: list\r\n",
+        "body": "Stories."
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Stories."
+      }
+    },
+    {
+      "id": "precedence-bulk-uppercase",
+      "doc": "Values fold case.",
+      "input": {
+        "from": "digest@paper.example",
+        "subject": "Weekly digest",
+        "headers": "PRECEDENCE: BULK\r\n",
+        "body": "Stories."
+      },
+      "expect": {
+        "category": "newsletter",
+        "preview": "Stories."
+      }
+    },
+    {
+      "id": "list-id-only",
+      "doc": "List-Id alone doesn't decide.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Meeting notes",
+        "headers": "List-Id: <team.lists.example>\r\n",
+        "body": "Notes attached."
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Notes attached."
+      }
+    },
+    {
+      "id": "view-in-browser-newsletter",
+      "doc": "The preview drops a View in browser line; the header decides.",
+      "input": {
+        "from": "news@paper.example",
+        "subject": "Issue 12",
+        "headers": "List-Unsubscribe: <https://paper.example/u>\r\n",
+        "body": "View in browser\nHello reader"
+      },
+      "expect": {
+        "category": "newsletter",
+        "preview": "Hello reader"
+      }
+    },
+    {
+      "id": "dkim-continuation-not-a-field",
+      "doc": "A folded DKIM h= tag naming List-Unsubscribe isn't the header.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "Hi",
+        "headers": "DKIM-Signature: v=1; a=rsa-sha256;\r\n h=From:List-Unsubscribe:Subject;\r\n",
+        "body": "Hello."
+      },
+      "expect": {
+        "category": "personal",
+        "preview": "Hello."
+      }
+    },
+    {
+      "id": "system-sender",
+      "doc": "system@ is automated but not a notification sender: unknown.",
+      "input": {
+        "from": "system@host.example",
+        "subject": "Disk usage",
+        "headers": "",
+        "body": "Disk is 90% full."
+      },
+      "expect": {
+        "category": "unknown",
+        "preview": "Disk is 90% full."
+      }
+    },
+    {
+      "id": "empty-body",
+      "doc": "An empty body.",
+      "input": {
+        "from": "anna@example.test",
+        "subject": "(No subject)",
+        "headers": "",
+        "body": ""
+      },
+      "expect": {
+        "category": "personal",
+        "preview": ""
+      }
+    }
+  ]
+}

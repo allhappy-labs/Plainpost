@@ -125,6 +125,33 @@ public final class PlainpostClientValidator: @unchecked Sendable {
         return capability(forAuditTokenData: auditToken)
     }
 
+    /// The validated capability of the process at the other end of a connected Unix-domain socket, checked
+    /// exactly as an XPC client is: its audit token (`LOCAL_PEERTOKEN`, taken by the kernel at connect) against
+    /// the same designated requirements. The Local API's socket admits only `.browserHost` (issue #18). Nil when
+    /// the token can't be read, and off macOS.
+    public func capability(
+        forUnixSocketDescriptor descriptor: Int32
+    ) -> PlainpostClientCapability? {
+        guard let auditToken = Self.peerAuditTokenData(forUnixSocketDescriptor: descriptor) else {
+            return nil
+        }
+        return capability(forAuditTokenData: auditToken)
+    }
+
+    static func peerAuditTokenData(forUnixSocketDescriptor descriptor: Int32) -> Data? {
+        #if os(macOS)
+        var token = audit_token_t()
+        var length = socklen_t(MemoryLayout<audit_token_t>.size)
+        guard getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0,
+              Int(length) == MemoryLayout<audit_token_t>.size else {
+            return nil
+        }
+        return withUnsafeBytes(of: &token) { Data($0) }
+        #else
+        return nil
+        #endif
+    }
+
     func capability(
         forAuditTokenData auditToken: Data
     ) -> PlainpostClientCapability? {
@@ -159,9 +186,13 @@ public final class PlainpostClientValidator: @unchecked Sendable {
         for capability: PlainpostClientCapability
     ) -> Bool {
         switch method {
-        case .performNodeSessionRequest, .invalidateNodeSession, .nodeSessionIdentityReadiness,
-             .nodeMailModeStatus, .serviceIdentity, .startOverAfterVaultKeyLoss:
+        case .performNodeSessionRequest, .performNodeAccountCommand, .performNodeTrustCommand, .serviceIdentity, .startOverAfterVaultKeyLoss,
+             .resetMailStorage, .resetMailStorageAnyway, .cancelCoreRequest:
             return capability == .app
+        case .performCoreRequest:
+            // The app's and the CLI's writes into the moved tables (P4-f2), and the native host's signed
+            // PerformAction (the Local API grant), within each connection's admit-list.
+            return capability == .app || capability == .cli || capability == .browserHost
         }
     }
 

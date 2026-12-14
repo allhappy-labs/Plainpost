@@ -1,0 +1,851 @@
+{
+  "kind": "feature-availability-v1.vectors",
+  "schemaVersion": 1,
+  "description": "Feature availability for one account and one feature (core-account-registry design, §3 and §3.1; Q4 b): the pure policy in Services/PlainpostGo/core/policy/features, read by its vector_test.go. Today's Swift truth table (SyncNodeFeatureAvailability.resolve and isDefinitelyHidden, the routing half of RemindMeRoute.resolve) plus the device-job cases: macOS declares deviceJobs [sendLater, followUp], iOS none. Swift reads it through the core since CR-8: FeatureAvailabilityBridgeVectorTests runs every case through DebugFeatureAvailabilityVector (the same Resolve the apps' gate asks through FeatureAvailability).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "direct-snooze-on-device-mac",
+      "doc": "A Direct account snoozes on the Mac's job runner.",
+      "input": {
+        "feature": "snooze",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "direct-snooze-on-device-iphone",
+      "doc": "A Direct account snoozes on the iPhone too: snooze needs no declared device job.",
+      "input": {
+        "feature": "snooze",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "direct-remind-on-device-mac",
+      "doc": "A Direct account's Remind Me (If no reply, Regardless) runs on the Mac.",
+      "input": {
+        "feature": "remind",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "direct-remind-on-device-iphone",
+      "doc": "And on the iPhone.",
+      "input": {
+        "feature": "remind",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "direct-snooze-member-still-on-device",
+      "doc": "A device with a Node membership still snoozes a Direct account itself.",
+      "input": {
+        "feature": "snooze",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "direct-snooze-membership-unknown-on-device",
+      "doc": "Memberships choose only the Sync offer; snooze needs none.",
+      "input": {
+        "feature": "snooze",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "unknown"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "mac-direct-send-later-on-device",
+      "doc": "Q4 b: the Mac declares sendLater, so a Direct account's Send Later runs on the Mac.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "mac-direct-follow-up-on-device",
+      "doc": "Q4 b: the Mac declares followUp, so a Direct account's follow-up runs on the Mac.",
+      "input": {
+        "feature": "followUp",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "mac-direct-send-later-member-on-device",
+      "doc": "On the Mac a membership changes nothing: the device runs it.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "mac-direct-follow-up-membership-unknown-on-device",
+      "doc": "On the Mac an unread membership changes nothing either.",
+      "input": {
+        "feature": "followUp",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "unknown"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "iphone-direct-send-later-needs-sync",
+      "doc": "The iPhone declares no device jobs: Send Later offers Plainpost Sync.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "needsSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "iphone-direct-follow-up-needs-sync",
+      "doc": "The iPhone's follow-up offers Plainpost Sync.",
+      "input": {
+        "feature": "followUp",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "needsSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "iphone-direct-send-later-member-account-not-on-sync",
+      "doc": "An iPhone with a Node membership: the account was left on the device.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "accountNotOnSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "iphone-direct-follow-up-member-account-not-on-sync",
+      "doc": "Same for follow-ups.",
+      "input": {
+        "feature": "followUp",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "accountNotOnSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "iphone-direct-send-later-membership-unknown-check-failed",
+      "doc": "Memberships unread: check failed for the copy, yet definite, since a Direct account can't run it here.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "unknown"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "checkFailed",
+        "definite": true
+      }
+    },
+    {
+      "id": "direct-node-capabilities-ignored",
+      "doc": "A Direct account's answer ignores any Node's capabilities.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "needsSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "direct-send-later-needs-its-own-job",
+      "doc": "Declaring followUp alone doesn't run Send Later.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "needsSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "direct-follow-up-needs-its-own-job",
+      "doc": "Declaring sendLater alone doesn't run follow-ups.",
+      "input": {
+        "feature": "followUp",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "needsSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "direct-unknown-device-job-ignored",
+      "doc": "deviceJobs is forward compatible: an unknown kind is ignored.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "futureJob"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "needsSync",
+        "definite": true
+      }
+    },
+    {
+      "id": "direct-unknown-device-job-beside-known",
+      "doc": "An unknown kind beside a known one doesn't hide the known one.",
+      "input": {
+        "feature": "sendLater",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "futureJob",
+          "sendLater"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "availableOnDevice"
+      }
+    },
+    {
+      "id": "direct-rules-hidden",
+      "doc": "A Direct account's rules run in the core's Direct sync pass, not on a Node: hidden for the Node gate.",
+      "input": {
+        "feature": "rules",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "direct",
+        "definite": true
+      }
+    },
+    {
+      "id": "direct-templates-hidden",
+      "doc": "Templates sync only through a Node.",
+      "input": {
+        "feature": "templates",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "direct",
+        "definite": true
+      }
+    },
+    {
+      "id": "direct-rules-member-hidden",
+      "doc": "A membership doesn't change a Direct account's rules.",
+      "input": {
+        "feature": "rules",
+        "source": "direct",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "direct",
+        "definite": true
+      }
+    },
+    {
+      "id": "node-send-later-mac",
+      "doc": "A Node account's Send Later runs on the Node, even on a Mac that could run it.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "available"
+      }
+    },
+    {
+      "id": "node-send-later-iphone",
+      "doc": "And on the iPhone.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "available"
+      }
+    },
+    {
+      "id": "node-follow-up-mac",
+      "doc": "A Node account's follow-up runs on the Node.",
+      "input": {
+        "feature": "followUp",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "available"
+      }
+    },
+    {
+      "id": "node-snooze-iphone",
+      "doc": "A Node account snoozes on the Node, not the device.",
+      "input": {
+        "feature": "snooze",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "available"
+      }
+    },
+    {
+      "id": "node-remind-shares-snooze-capability",
+      "doc": "Remind Me needs the Node's snooze.v1, the same worker as snooze.",
+      "input": {
+        "feature": "remind",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "available"
+      }
+    },
+    {
+      "id": "node-rules-available",
+      "doc": "The Node runs rules.",
+      "input": {
+        "feature": "rules",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "available"
+      }
+    },
+    {
+      "id": "node-templates-available",
+      "doc": "The Node syncs templates.",
+      "input": {
+        "feature": "templates",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "available"
+      }
+    },
+    {
+      "id": "node-fallback-unavailable",
+      "doc": "In fallback the Node runs it but can't be reached: nothing is held.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "fallback",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "unavailable",
+        "reason": "fallback"
+      }
+    },
+    {
+      "id": "node-fallback-snooze-not-on-device",
+      "doc": "A Node account in fallback never falls back to the device's job runner.",
+      "input": {
+        "feature": "snooze",
+        "source": "nodeBacked",
+        "mode": "fallback",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "unavailable",
+        "reason": "fallback"
+      }
+    },
+    {
+      "id": "node-fallback-send-later-mac-not-on-device",
+      "doc": "Nor to the Mac's Send Later.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "fallback",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "unavailable",
+        "reason": "fallback"
+      }
+    },
+    {
+      "id": "node-lacks-send-later",
+      "doc": "The Node's list was read and lacks scheduled_send.v1: the server needs an update.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "rules.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "nodeLacksFeature",
+        "definite": true
+      }
+    },
+    {
+      "id": "node-lacks-rules",
+      "doc": "Lacking rules.v1 is definite: the device may run rules for that account.",
+      "input": {
+        "feature": "rules",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "snooze.v1"
+        ],
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "nodeLacksFeature",
+        "definite": true
+      }
+    },
+    {
+      "id": "node-lacks-feature-in-fallback",
+      "doc": "The capability is checked before fallback: a Node that lacks it is hidden, not unreachable.",
+      "input": {
+        "feature": "followUp",
+        "source": "nodeBacked",
+        "mode": "fallback",
+        "nodeCapabilities": [
+          "scheduled_send.v1"
+        ],
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "nodeLacksFeature",
+        "definite": true
+      }
+    },
+    {
+      "id": "node-empty-capabilities-lacks",
+      "doc": "An empty list was read: definite, unlike one never read.",
+      "input": {
+        "feature": "snooze",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [],
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "nodeLacksFeature",
+        "definite": true
+      }
+    },
+    {
+      "id": "node-capability-matched-exactly",
+      "doc": "Capabilities match exactly: scheduled_send.v2 isn't scheduled_send.v1.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": [
+          "scheduled_send.v2"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "nodeLacksFeature",
+        "definite": true
+      }
+    },
+    {
+      "id": "node-connecting",
+      "doc": "The lane hasn't read the Node's capabilities yet: connecting, not definite.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "connecting",
+        "definite": false
+      }
+    },
+    {
+      "id": "node-connecting-in-fallback",
+      "doc": "Unread capabilities win over fallback, as today.",
+      "input": {
+        "feature": "snooze",
+        "source": "nodeBacked",
+        "mode": "fallback",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "connecting",
+        "definite": false
+      }
+    },
+    {
+      "id": "node-connecting-mac-not-on-device",
+      "doc": "A connecting Node account on the Mac doesn't run Send Later on the device.",
+      "input": {
+        "feature": "sendLater",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "connecting",
+        "definite": false
+      }
+    },
+    {
+      "id": "node-connecting-rules",
+      "doc": "Rules while connecting: not definite, so the device doesn't take them over.",
+      "input": {
+        "feature": "rules",
+        "source": "nodeBacked",
+        "mode": "node",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "connecting",
+        "definite": false
+      }
+    },
+    {
+      "id": "unknown-source-snooze-check-failed",
+      "doc": "An unread source isn't Direct: no on-device answer, nothing definite.",
+      "input": {
+        "feature": "snooze",
+        "source": "unknown",
+        "nodeCapabilities": null,
+        "deviceJobs": [],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "checkFailed",
+        "definite": false
+      }
+    },
+    {
+      "id": "unknown-source-send-later-mac-check-failed",
+      "doc": "Not even on the Mac.",
+      "input": {
+        "feature": "sendLater",
+        "source": "unknown",
+        "nodeCapabilities": [
+          "snooze.v1",
+          "scheduled_send.v1",
+          "follow_up.v1",
+          "rules.v1",
+          "templates.v1"
+        ],
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "none"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "checkFailed",
+        "definite": false
+      }
+    },
+    {
+      "id": "unknown-source-rules-check-failed",
+      "doc": "Rules with an unread source: not definite.",
+      "input": {
+        "feature": "rules",
+        "source": "unknown",
+        "nodeCapabilities": null,
+        "deviceJobs": [
+          "sendLater",
+          "followUp"
+        ],
+        "membership": "member"
+      },
+      "expect": {
+        "state": "hidden",
+        "reason": "checkFailed",
+        "definite": false
+      }
+    }
+  ]
+}

@@ -20,7 +20,8 @@ dirty_files="$(git -C "$root" status --short)"
     printf 'log_path=%s\n' "$log_path"
 } >"$metadata_path"
 
-filter='IMAPHarnessTests.testServiceOwnedIdleSignalImportsAndDeliversNewMailWithoutFallbackDelay|IMAPSyncCacheTests.testIncrementalInboxSyncPersistsMacNotificationEventWithoutRemoteProducerSelection|MailRuleProcessorTests.testPureNotificationPolicyFindsSuppressionWithoutApplyingRuleActions|MacNewMailDeliveryTests|MacNewMailNotificationStoreTests'
+# The service's IDLE delivery and its alert run on the Go core (P4-f2); the Swift IMAP tests went in P4-g.
+filter='MacServiceWriteBoundaryTests.testMacServiceMailFlowsWriteNoMovedTableThroughTheProductionAttach|MailRuleProcessorTests.testPureNotificationPolicyFindsSuppressionWithoutApplyingRuleActions|MacNewMailDeliveryTests|MacNewMailNotificationStoreTests'
 
 set +e
 (cd "$root" && "$root/Scripts/swift-test-isolated.sh" --filter "$filter") 2>&1 | tee "$log_path"
@@ -28,8 +29,7 @@ test_status=${PIPESTATUS[0]}
 set -e
 
 assertions=(
-    'testServiceOwnedIdleSignalImportsAndDeliversNewMailWithoutFallbackDelay'
-    'testIncrementalInboxSyncPersistsMacNotificationEventWithoutRemoteProducerSelection'
+    'testMacServiceMailFlowsWriteNoMovedTableThroughTheProductionAttach'
     'testPureNotificationPolicyFindsSuppressionWithoutApplyingRuleActions'
     'testSixMessagesRenderOneSummaryWithOpaqueAccountInboxToken'
     'testTwoDeliveryActorsRaceButOnlyOneAddsTheRequest'

@@ -585,6 +585,21 @@ allowed_design_snapshot_process_path = (
 # code, so subprocess checks do not apply to it. Other source-level boundary
 # checks still inspect these files.
 test_support_source_prefix = "Sources/PlainpostTestSupport/"
+# The seeded Debug app's mail fixture mode (P4-f2) stands in for the service in process, so it holds the
+# fixture account's password in an in-memory vault for its writer core. That file is DEBUG-only as a whole (it
+# opens with `#if DEBUG` and closes with `#endif`), so a Release app never contains it; only that one type is
+# allowed there (and so is its import of PlainpostSecrets).
+seeded_debug_store_path = "Sources/PlainpostApp/DebugSeededStore.swift"
+seeded_debug_store_allowed_identifiers = {"InMemoryCredentialVault"}
+
+
+def is_debug_only_file(path: str) -> bool:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = [line.strip() for line in handle.read().splitlines() if line.strip()]
+    except OSError:
+        return False
+    return bool(lines) and lines[0] == "#if DEBUG" and lines[-1] == "#endif"
 saw_allowed_nonservice_process_path = False
 
 
@@ -633,37 +648,64 @@ def token_contract(
     ]
 
 
+# The service's writer core opens before the app DB, whose migrate splits the store only when it opened (P4-f0);
+# its mail runs on the core only once the split ran (R4 B1), and the core's open result is recorded for the app (R4 M4).
+# The service's writer core gets the service's own vault as its SecretStore host port (phase 4 plan
+# decision 12, P4-b): the vault stays in the service process; the core answers secret requests from it
+# in-process. Nothing else hands the vault out. Node mail mode's writer (P4-f3) is the same core's
+# CoreNodeMirrorStore over the app DB: no vault. Reset Mail Storage (R4-F4) carries held mail over on the core and
+# resets the core and app DB for the app's XPC request: no vault either; the handler gets the database URL and the
+# opened core only, whether the mail runs (STO-5: the running core resets in place) or not. Once the mail runs, the
+# app DB stores the Direct source of accounts older than account_mail_sources through its own writer core: no vault.
+# The service's reads of the moved tables go to the same writer core once its mail runs on it (P5-r0b,
+# `installCoreReader`): no vault. The core's Node client (P6-h2) runs on the same core: its host ports get the store
+# and the vault for the switcher's sign-in reads (the core's `SecretProbe`) in-process, and the service's Node account
+# side reads the shared Keychain group; the vault never leaves the service. This Mac's Send Later and follow-up alerts
+# (#95, `ServiceDeviceJobAlerts`) read the core's jobs through the store and post through the service's notification
+# center: no vault.
 canonical_production_body_source = """
 try fileManager.createDirectory(
     at: databaseURL.deletingLastPathComponent(),
     withIntermediateDirectories: true
 )
+try? SQLiteMailStore.markCoreStoreLostIfMissing(databaseURL: databaseURL)
+let coreStart = startWriterCore(databaseURL: databaseURL)
+let openedCore = try? coreStart.get()
 let store = try SQLiteMailStore(path: databaseURL.path)
-try store.migrate()
+try store.migrate(splitsStore: openedCore != nil)
+if case .failure(let error) = coreStart {
+    try? store.recordWriterCoreStart(fault: coreOpenFault(error))
+} else {
+    try? store.recordWriterCoreStart(fault: nil)
+}
+let core = mailRunsOnCore(store.storeSplitOutcome) ? openedCore : nil
+if let core { MailStorageReset.carryOverHeld(core: core) }
+Self.installCoreReader(core)
+Self.repairSearchAfterSplit(store, core: core)
+let providerTransport: any ProviderTransport = core ?? UnavailableProviderTransport()
+let coreMail = core.map { ServiceCoreMail.engine(core: $0, bundle: .main) }
+if coreMail != nil { store.adoptImplicitDirectSourcesLoggingFailure() }
+if let coreMail { ServiceCoreEventForwarding.install(on: coreMail) }
+let deviceJobAlerts = coreMail.flatMap { ServiceDeviceJobAlerts.production(engine: $0, store: store) }
+let nodeMailWriter = Self.nodeMailWriter(core: core, store: store)
 
 let provider = MacVaultKeyProvider()
 let assembly = SQLiteCredentialVaultAssembly(
     store: store,
     provider: provider
 )
-let directNotificationAssembly = Self.makeProductionDirectNotificationAssembly(
-    store: store,
-    databaseURL: databaseURL
-)
-let mailCredentials = Self.makeMailCredentials(store: store, vault: assembly.vault, bundle: .main)
-let directMailDispatcher = ServiceDirectMailDispatcher()
-let mailIntentRouter = Self.makeMailIntentRouter(store: store, direct: directMailDispatcher)
+PlainpostCoreRuntime.installCredentialVault(assembly.vault)
+let mailCredentials = Self.makeMailCredentials(
+    store: store, vault: assembly.vault, bundle: .main, transport: providerTransport)
 let operations = PlainpostServiceOperations(
     applicationSupportURL: databaseURL.deletingLastPathComponent(),
     store: store,
     assembly: assembly,
-    notificationDrain: directNotificationAssembly.notificationDrain,
-    installNotificationConfiguration: directNotificationAssembly.install,
-    credentialResolver: mailCredentials.resolver,
     googleOAuthTokens: mailCredentials.googleOAuthTokens,
-    mailIntentRouter: mailIntentRouter
+    microsoftOAuth: mailCredentials.microsoftOAuth,
+    coreMail: coreMail,
+    nodeMailWriter: nodeMailWriter
 )
-directMailDispatcher.bind(operations)
 let lifecycle = PlainpostServiceLifecycleCoordinator(
     vaultSession: assembly.session,
     prepareForegroundUnlock: {
@@ -685,15 +727,34 @@ let lifecycle = PlainpostServiceLifecycleCoordinator(
         await operations.reopenRuntimeConstruction()
     }
 )
-let nodeSessionBroker = Self.makeNodeSessionBroker()
-let nodeMailMirror = Self.makeNodeMailMirror(store: store, broker: nodeSessionBroker)
-let nodeReachability = Self.makeNodeReachabilitySupervisor(
-    store: store,
-    broker: nodeSessionBroker,
-    router: mailIntentRouter,
-    mirrorLoop: nodeMailMirror,
-    operations: operations
-)
+var nodeClient: ServiceNodeClient?
+var nodeAccounts: ServiceNodeAccounts?
+var nodeTrust: NodeAccountTrustActions?
+if let core, let nodeAccount = Self.makeNodeAccountRuntime() {
+    let client = ServiceNodeClient(
+        core: core, runtime: nodeAccount.runtime, credentials: nodeAccount.credentials,
+        endpointStore: nodeAccount.endpointStore, store: store,
+        mirrorCommitted: Self.afterNodeMirroring(operations: operations))
+    let accounts = ServiceNodeAccounts(
+        store: store, vault: assembly.vault, nodeClient: client, attachCore: CoreNodeAccountAttach.core(core),
+        trustedNode: { [runtime = nodeAccount.runtime] in
+            switch runtime.readActiveMembership() {
+            case .none: NodeSessionTrustedNode.none
+            case .unreadable: nil
+            case .member(let membership): await runtime.trustedNode(membership)
+            }
+        })
+    Self.installNodeHostPorts(
+        runtime: nodeAccount.runtime, credentials: nodeAccount.credentials, endpointStore: nodeAccount.endpointStore,
+        moving: accounts.movingAccounts)
+    coreMail?.observeEvents { event in client.observe(event) }
+    nodeTrust = Self.makeNodeTrustActions(
+        nodeClient: client, credentials: nodeAccount.credentials, endpointStore: nodeAccount.endpointStore)
+    nodeClient = client
+    nodeAccounts = accounts
+}
+let serviceNodeClient = nodeClient
+let coreRequestAnswered = deviceJobAlerts?.coreRequestAnswered
 let listener = PlainpostServiceListener(
     lifecycleCoordinator: lifecycle,
     performForegroundOperation: { operation in
@@ -702,28 +763,22 @@ let listener = PlainpostServiceListener(
     processBackgroundJobs: {
         try await operations.processBackgroundJobs()
     },
-    performSmartInboxBatch: { request in
-        try await operations.performSmartInboxBatch(request)
-    },
-    sendBrowserApprovedReply: { jobID in
-        try await operations.sendBrowserApprovedReply(jobID: jobID)
-    },
     syncDraftToServer: { draftID, mailbox in
         try await operations.syncDraftToServer(
             draftID: draftID,
             mailbox: mailbox
         )
     },
-    nodeSession: Self.nodeSessionHandlers(broker: nodeSessionBroker, reachability: nodeReachability)
+    nodeSession: Self.nodeSessionHandlers(nodeClient: nodeClient, accounts: nodeAccounts, trust: nodeTrust),
+    performCoreRequest: Self.coreRequestHandler(core: core, answered: coreRequestAnswered),
+    nodeAttachmentsDirectory: Self.nodeAttachmentsDirectory(databaseURL: databaseURL),
+    nodeAccountID: { serviceNodeClient?.currentNodeAccountID() },
+    liveNodeAccountIDs: { serviceNodeClient?.liveNodeAccountIDs() ?? [] },
+    resetMailStorage: Self.mailStorageResetHandler(databaseURL: databaseURL, openedCore: openedCore)
 )
 return PlainpostServiceComposition(
-    listener: listener,
-    lifecycle: lifecycle,
-    operations: operations,
-    store: store,
-    nodeMailMirror: nodeMailMirror,
-    mailIntentRouter: mailIntentRouter,
-    nodeReachability: nodeReachability
+    listener: listener, lifecycle: lifecycle, operations: operations, store: store,
+    nodeClient: serviceNodeClient, deviceJobAlerts: deviceJobAlerts
 )
 """
 canonical_production_body_contract = token_contract(
@@ -1194,13 +1249,22 @@ for path in sorted(paths):
         if (
             is_client
             and token.value == "PlainpostSecrets"
+            and not (path == seeded_debug_store_path and is_debug_only_file(path))
         ):
             violations.append(
                 f"{path}:{token.line}: {client_target} may not import "
                 "PlainpostSecrets"
             )
 
-        if is_client and token.value in forbidden_client_secret_identifiers:
+        if (
+            is_client
+            and token.value in forbidden_client_secret_identifiers
+            and not (
+                path == seeded_debug_store_path
+                and token.value in seeded_debug_store_allowed_identifiers
+                and is_debug_only_file(path)
+            )
+        ):
             violations.append(
                 f"{path}:{token.line}: forbidden production client secret "
                 f"type {token.value}"

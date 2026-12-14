@@ -1,0 +1,171 @@
+{
+  "kind": "node-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "How the device's Node client reads a refused signature against its clock (ENG-4): a node-auth-rejected answer whose Date is more than 240 s (ClockSkewThreshold) off the device clock is clockSkew, which the reachability supervisor reports as clockWrong rather than reconnectRequired; any other node-auth-rejected is authRejected. Readers: core/nodeclient/session TestVectorNodeSessionClockSkew (Go); NodeSessionClockSkewVectorTests (Swift, NodeTransport: NodeSessionClockReading, which NodeSessionTransport throws NodeSessionError.clockSkew on).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "auth-rejected-clock-in-step",
+      "doc": "A refused signature whose Date matches the device clock is the device's admission: reconnect.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "Mon, 16 Nov 2026 12:00:00 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "authRejected"
+      }
+    },
+    {
+      "id": "auth-rejected-device-ten-minutes-ahead",
+      "doc": "The device clock 10 minutes ahead of the Node's: its issuedAt is outside the Node's 5-minute window.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "Mon, 16 Nov 2026 11:50:00 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "clockSkew"
+      }
+    },
+    {
+      "id": "auth-rejected-device-ten-minutes-behind",
+      "doc": "The device clock 10 minutes behind the Node's.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "Mon, 16 Nov 2026 12:10:00 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "clockSkew"
+      }
+    },
+    {
+      "id": "auth-rejected-device-a-day-behind",
+      "doc": "A dead clock (a day behind).",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "Tue, 17 Nov 2026 12:00:00 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "clockSkew"
+      }
+    },
+    {
+      "id": "auth-rejected-device-exactly-four-minutes-ahead",
+      "doc": "240 s is still inside the threshold: the Node would have taken the request's time, so the refusal isn't the clock's.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "Mon, 16 Nov 2026 11:56:00 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "authRejected"
+      }
+    },
+    {
+      "id": "auth-rejected-device-four-minutes-one-second-ahead",
+      "doc": "241 s ahead is past the threshold.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "Mon, 16 Nov 2026 11:55:59 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "clockSkew"
+      }
+    },
+    {
+      "id": "auth-rejected-device-four-minutes-one-second-behind",
+      "doc": "241 s behind is past the threshold.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "Mon, 16 Nov 2026 12:04:01 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "clockSkew"
+      }
+    },
+    {
+      "id": "auth-rejected-without-date",
+      "doc": "An answer without a Date says nothing about the clock.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "authRejected"
+      }
+    },
+    {
+      "id": "auth-rejected-with-unreadable-date",
+      "doc": "A Date that isn't an HTTP date says nothing about the clock.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "type": "urn:plainpost:node-auth-rejected",
+          "date": "yesterday"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "authRejected"
+      }
+    },
+    {
+      "id": "sequence-rejected-with-skewed-date-is-not-a-clock-error",
+      "doc": "Only node-auth-rejected is read against the clock.",
+      "input": {
+        "answer": {
+          "status": 409,
+          "type": "urn:plainpost:node-sequence-rejected",
+          "date": "Mon, 16 Nov 2026 11:00:00 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "other"
+      }
+    },
+    {
+      "id": "application-unauthorized-with-skewed-date-is-not-a-clock-error",
+      "doc": "A 401 past the middleware (no fixed problem document) is the application's answer.",
+      "input": {
+        "answer": {
+          "status": 401,
+          "date": "Mon, 16 Nov 2026 11:00:00 GMT"
+        },
+        "deviceNow": "2026-11-16T12:00:00Z"
+      },
+      "expect": {
+        "disposition": "other"
+      }
+    }
+  ]
+}

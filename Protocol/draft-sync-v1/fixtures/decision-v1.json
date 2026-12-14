@@ -1,0 +1,367 @@
+{
+  "kind": "draft-sync-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A Direct draft save's compare-and-set (conversation-state design §3.5, #37): the draft's server copies in Drafts with their X-Plainpost-Draft-Revision, the save's base revision (0: not known) and the draft's own revision, to replace, keep-both or conflict. Expects follow the design's rules, written by hand. Go reader: core/policy/draftsync TestVectorDraftSync; the engine's IMAP fake tests (core/engine/device drafts_revision_test.go) drive the same rules end to end. Swift reads the outcome through core-api-v1.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "first-save-no-copies",
+      "doc": "A draft never saved to the server, with no copy there, goes up at its own revision.",
+      "input": {
+        "base": 0,
+        "revision": 1,
+        "copies": []
+      },
+      "expect": {
+        "action": "replace",
+        "current": 0,
+        "appendRevision": 1,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "base-matches",
+      "doc": "The newest copy is the save's base: the save replaces exactly that copy, at the draft's revision.",
+      "input": {
+        "base": 3,
+        "revision": 5,
+        "copies": [
+          {
+            "uid": 7,
+            "revisionHeader": "3"
+          }
+        ]
+      },
+      "expect": {
+        "action": "replace",
+        "current": 3,
+        "appendRevision": 5,
+        "replaces": 7,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "unchanged-draft-goes-above-base",
+      "doc": "A draft whose revision is still its base goes up above it, so another writer based on that copy sees the change.",
+      "input": {
+        "base": 3,
+        "revision": 3,
+        "copies": [
+          {
+            "uid": 7,
+            "revisionHeader": "3"
+          }
+        ]
+      },
+      "expect": {
+        "action": "replace",
+        "current": 3,
+        "appendRevision": 4,
+        "replaces": 7,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "base-stale",
+      "doc": "Another writer's copy is newer than the save's base: a conflict naming the current revision, nothing appended.",
+      "input": {
+        "base": 3,
+        "revision": 5,
+        "copies": [
+          {
+            "uid": 9,
+            "revisionHeader": "6"
+          }
+        ]
+      },
+      "expect": {
+        "action": "conflict",
+        "current": 6,
+        "appendRevision": 0,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "base-copy-gone",
+      "doc": "The base's copy is gone (sent, discarded or taken over elsewhere): a conflict at revision 0, not a silent new copy.",
+      "input": {
+        "base": 4,
+        "revision": 5,
+        "copies": []
+      },
+      "expect": {
+        "action": "conflict",
+        "current": 0,
+        "appendRevision": 0,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "base-unknown-goes-above-newest",
+      "doc": "With no base (a draft from before revisions, or after a route change) the save checks nothing, goes up above the newest copy, and erases only the copy the core recorded.",
+      "input": {
+        "base": 0,
+        "revision": 2,
+        "copies": [
+          {
+            "uid": 7,
+            "revisionHeader": "5"
+          }
+        ]
+      },
+      "expect": {
+        "action": "replace",
+        "current": 5,
+        "appendRevision": 6,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "copy-without-revision-is-zero",
+      "doc": "A copy with no revision header is at revision 0.",
+      "input": {
+        "base": 0,
+        "revision": 1,
+        "copies": [
+          {
+            "uid": 7
+          }
+        ]
+      },
+      "expect": {
+        "action": "replace",
+        "current": 0,
+        "appendRevision": 1,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "copy-without-revision-conflicts-with-base",
+      "doc": "A save based on a revision finds only a copy with no header (revision 0): a conflict.",
+      "input": {
+        "base": 2,
+        "revision": 3,
+        "copies": [
+          {
+            "uid": 7
+          }
+        ]
+      },
+      "expect": {
+        "action": "conflict",
+        "current": 0,
+        "appendRevision": 0,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "two-copies-higher-wins",
+      "doc": "A lost race left two copies: the higher revision wins over the higher UID; the save replaces it and the other stays as a conflict copy.",
+      "input": {
+        "base": 6,
+        "revision": 7,
+        "copies": [
+          {
+            "uid": 9,
+            "revisionHeader": "6"
+          },
+          {
+            "uid": 11,
+            "revisionHeader": "4"
+          }
+        ]
+      },
+      "expect": {
+        "action": "keep-both",
+        "current": 6,
+        "appendRevision": 7,
+        "replaces": 9,
+        "conflictCopies": [
+          11
+        ]
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "two-copies-loser-conflicts",
+      "doc": "The writer whose copy lost the race is based on the lower revision: a conflict at the winner's.",
+      "input": {
+        "base": 4,
+        "revision": 5,
+        "copies": [
+          {
+            "uid": 9,
+            "revisionHeader": "6"
+          },
+          {
+            "uid": 11,
+            "revisionHeader": "4"
+          }
+        ]
+      },
+      "expect": {
+        "action": "conflict",
+        "current": 6,
+        "appendRevision": 0,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "equal-revisions-higher-uid-wins",
+      "doc": "Two copies at one revision: the later append (higher UID) wins.",
+      "input": {
+        "base": 6,
+        "revision": 6,
+        "copies": [
+          {
+            "uid": 9,
+            "revisionHeader": "6"
+          },
+          {
+            "uid": 11,
+            "revisionHeader": "6"
+          }
+        ]
+      },
+      "expect": {
+        "action": "keep-both",
+        "current": 6,
+        "appendRevision": 7,
+        "replaces": 11,
+        "conflictCopies": [
+          9
+        ]
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "legacy-copies-stay",
+      "doc": "Copies left from before revisions (none has a header) are kept as conflict copies, ascending; the newest by UID wins.",
+      "input": {
+        "base": 0,
+        "revision": 3,
+        "copies": [
+          {
+            "uid": 4
+          },
+          {
+            "uid": 8
+          },
+          {
+            "uid": 6
+          }
+        ]
+      },
+      "expect": {
+        "action": "keep-both",
+        "current": 0,
+        "appendRevision": 3,
+        "replaces": 0,
+        "conflictCopies": [
+          4,
+          6
+        ]
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "malformed-revision-is-zero",
+      "doc": "A header that isn't ASCII digits is revision 0; surrounding whitespace is allowed.",
+      "input": {
+        "base": 0,
+        "revision": 1,
+        "copies": [
+          {
+            "uid": 5,
+            "revisionHeader": "-3"
+          },
+          {
+            "uid": 6,
+            "revisionHeader": " 12 "
+          },
+          {
+            "uid": 3,
+            "revisionHeader": "7a"
+          }
+        ]
+      },
+      "expect": {
+        "action": "keep-both",
+        "current": 12,
+        "appendRevision": 13,
+        "replaces": 0,
+        "conflictCopies": [
+          3,
+          5
+        ]
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    },
+    {
+      "id": "revision-past-int64-is-zero",
+      "doc": "A header past int64 is revision 0.",
+      "input": {
+        "base": 0,
+        "revision": 2,
+        "copies": [
+          {
+            "uid": 5,
+            "revisionHeader": "9223372036854775808"
+          }
+        ]
+      },
+      "expect": {
+        "action": "replace",
+        "current": 0,
+        "appendRevision": 2,
+        "replaces": 0,
+        "conflictCopies": []
+      },
+      "pending": {
+        "swift": "Go only: the apps read the outcome through core-api-v1 (SyncDraftToServer's draft_conflict, DraftServerSynced.conflictCopies)"
+      }
+    }
+  ]
+}

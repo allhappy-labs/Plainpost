@@ -1,3 +1,4 @@
+import PlainpostCoreBridge
 import Combine
 import XCTest
 @testable import PlainpostAccounts
@@ -7,17 +8,22 @@ import XCTest
 import PlainpostSecrets
 import PlainpostServiceIPC
 import PlainpostTestSupport
+import PlainpostProtocolTypes
 import PlainpostRuntimeTestSupport
 import PlainpostAccountRuntime
 @testable import PlainpostUI
 
 final class AccountSetupViewModelTests: XCTestCase {
+    /// SMTP sends to the loopback fixtures go through the Go core, as in the apps.
+    override func setUp() async throws {
+        try await super.setUp()
+        PlainpostCoreRuntime.startForTesting()
+    }
+
     @MainActor
     func testSelectingGmailUsesGuidedFieldsAndSubmitsResolvedRequest() async throws {
         let service = RecordingAccountSetupService()
-        let viewModel = AccountSetupViewModel(setup: service)
-
-        viewModel.selectProvider(.gmail)
+        let viewModel = AccountSetupViewModel(setup: service, selectedProvider: .gmail)
         viewModel.displayName = "Personal"
         viewModel.email = "me@gmail.com"
         viewModel.gmailAppPassword = "abcd efgh ijkl mnop"
@@ -40,8 +46,7 @@ final class AccountSetupViewModelTests: XCTestCase {
     @MainActor
     func testGmailRejectsInvalidAppPasswordWithoutSubmitting() async throws {
         let service = RecordingAccountSetupService()
-        let viewModel = AccountSetupViewModel(setup: service)
-        viewModel.selectProvider(.gmail)
+        let viewModel = AccountSetupViewModel(setup: service, selectedProvider: .gmail)
         viewModel.displayName = "Personal"
         viewModel.email = "me@gmail.com"
         viewModel.gmailAppPassword = "normal-google-password"
@@ -58,8 +63,7 @@ final class AccountSetupViewModelTests: XCTestCase {
 
     @MainActor
     func testGmailReadinessExplainsTheCurrentBlocker() {
-        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService())
-        viewModel.selectProvider(.gmail)
+        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService(), selectedProvider: .gmail)
 
         XCTAssertEqual(viewModel.gmailReadinessMessage, "Enter the name shown to recipients.")
 
@@ -93,8 +97,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         ]
 
         for item in cases {
-            let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService())
-            viewModel.selectProvider(.gmail)
+            let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService(), selectedProvider: .gmail)
             viewModel.displayName = "Personal"
             viewModel.email = item.email
             viewModel.gmailAppPassword = "abcdefghijklmnop"
@@ -116,8 +119,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         ]
 
         for item in cases {
-            let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService())
-            viewModel.selectProvider(.gmail)
+            let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService(), selectedProvider: .gmail)
             viewModel.displayName = "Personal"
             viewModel.email = "me@gmail.com"
             viewModel.gmailAppPassword = item.raw
@@ -130,15 +132,14 @@ final class AccountSetupViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testReturningToProviderChooserKeepsManualDraft() {
-        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService())
-        viewModel.selectProvider(.other)
+    func testClearingTheProviderChoiceKeepsManualDraft() {
+        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService(), selectedProvider: .other)
         viewModel.imapHost = "imap.example.com"
         viewModel.smtpHost = "smtp.example.com"
         viewModel.imapPassword = "imap-secret"
         viewModel.smtpPassword = "smtp-secret"
 
-        viewModel.showProviderChooser()
+        viewModel.clearProviderChoice()
 
         XCTAssertNil(viewModel.selectedProvider)
         XCTAssertEqual(viewModel.imapHost, "imap.example.com")
@@ -148,12 +149,11 @@ final class AccountSetupViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testReturningToProviderChooserClearsGmailCredentialDraft() {
-        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService())
-        viewModel.selectProvider(.gmail)
+    func testClearingTheProviderChoiceClearsGmailCredentialDraft() {
+        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService(), selectedProvider: .gmail)
         viewModel.gmailAppPassword = "abcdefghijklmnop"
 
-        viewModel.showProviderChooser()
+        viewModel.clearProviderChoice()
 
         XCTAssertNil(viewModel.selectedProvider)
         XCTAssertEqual(viewModel.gmailAppPassword, "")
@@ -162,8 +162,7 @@ final class AccountSetupViewModelTests: XCTestCase {
     @MainActor
     func testOtherProviderSubmitsTheManualAccountDraft() async throws {
         let service = RecordingAccountSetupService()
-        let viewModel = AccountSetupViewModel(setup: service)
-        viewModel.selectProvider(.other)
+        let viewModel = AccountSetupViewModel(setup: service, selectedProvider: .other)
         viewModel.displayName = "Hosted mail"
         viewModel.email = "me@example.com"
         viewModel.imapHost = "imap.example.com"
@@ -186,8 +185,7 @@ final class AccountSetupViewModelTests: XCTestCase {
 
     @MainActor
     func testGmailFailureUsesSafeProviderSpecificMessage() async {
-        let viewModel = AccountSetupViewModel(setup: FailingAccountSetupService())
-        viewModel.selectProvider(.gmail)
+        let viewModel = AccountSetupViewModel(setup: FailingAccountSetupService(), selectedProvider: .gmail)
         viewModel.displayName = "Personal"
         viewModel.email = "me@gmail.com"
         viewModel.gmailAppPassword = "abcdefghijklmnop"
@@ -208,13 +206,12 @@ final class AccountSetupViewModelTests: XCTestCase {
     @MainActor
     func testICloudGuidedSetupIgnoresStaleManualServersAndUsesOnePassword() async throws {
         let service = RecordingAccountSetupService()
-        let model = AccountSetupViewModel(setup: service)
+        let model = AccountSetupViewModel(setup: service, selectedProvider: .icloud)
         model.imapHost = "wrong.example"
         model.imapPort = "143"
         model.smtpHost = "wrong.example"
         model.smtpPort = "25"
         model.username = "short-name"
-        model.selectProvider(.icloud)
         model.displayName = "Personal"
         model.email = " person@icloud.com "
         model.icloudAppPassword = "abcd efgh ijkl mnop"
@@ -231,7 +228,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         XCTAssertEqual(request.imapPassword, "abcdefghijklmnop")
         XCTAssertEqual(request.smtpPassword, request.imapPassword)
         XCTAssertEqual(model.icloudAppPassword, "")
-        XCTAssertEqual(model.status, .connected(accountID: "acc_me_example_com"))
+        XCTAssertEqual(model.status, .connected(accountID: AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal).rawValue))
     }
 
     @MainActor
@@ -252,14 +249,13 @@ final class AccountSetupViewModelTests: XCTestCase {
         XCTAssertNil(model.account)
         XCTAssertFalse(String(describing: model.status).contains("sensitive-secret"))
         XCTAssertEqual(model.status, .failed(message: "iCloud setup failed. Check your app-specific password and connection, then try again."))
-        model.showProviderChooser()
+        model.clearProviderChoice()
         XCTAssertEqual(model.icloudAppPassword, "")
     }
 
     @MainActor
     func testResetForNewAccountClearsProviderAndCredentialDrafts() {
-        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService())
-        viewModel.selectProvider(.gmail)
+        let viewModel = AccountSetupViewModel(setup: RecordingAccountSetupService(), selectedProvider: .gmail)
         viewModel.gmailAppPassword = "abcdefghijklmnop"
         viewModel.imapPassword = "imap-secret"
         viewModel.smtpPassword = "smtp-secret"
@@ -273,35 +269,48 @@ final class AccountSetupViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testSubmitAddsAccountThroughRealLocalIMAPAndSMTPHarnesses() async throws {
-        let imap = LocalIMAPServer(
-            username: "me@example.com",
-            password: "imap-secret",
-            message: PlainpostFixtures.aliceMessage
-        )
+    func testSubmitAddsAccountThroughCoreIMAPCheckAndRealSMTPHarness() async throws {
         let smtp = LocalSMTPServer(username: "me@example.com", password: "smtp-secret")
-        try await imap.start()
         try await smtp.start()
-        defer {
-            imap.stop()
-            smtp.stop()
+        defer { smtp.stop() }
+        // The IMAP check is the mail core's (`imapVerifier`); this stands in for it and
+        // refuses anything but the expected login.
+        let imapVerifier: AccountSetupIMAPVerifier = { host, _, username, authentication in
+            guard host == "127.0.0.1", username == "me@example.com",
+                  authentication == .password("imap-secret") else {
+                throw PlainpostError.validationFailed("bad IMAP login")
+            }
+            return nil
         }
 
-        let dbURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ui-account-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: dbURL) }
+        let dbURL = SQLiteTestFiles.databaseURL("plainpost-ui-account")
+        defer { FileManager.default.removeSQLiteDatabase(at: dbURL) }
 
         let credentials = InMemoryCredentialVault()
+        let store = try SQLiteMailStore(path: dbURL.path)
+        try store.migrate()
+        // The core's `AddAccount` (CR-6), standing in for it on this seeding store: its IMAP check is the verifier.
+        let registry = SeedingAccountRegistry.install(on: store, credentials: credentials) {
+            (servers: CoreAPIV1.AccountProfileServers, username: String, given: CoreAPIV1.AccountCredentials) async throws in
+            guard case CoreAPIV1.AccountCredentials.password(let password) = given else {
+                throw PlainpostError.validationFailed("not a password")
+            }
+            _ = try await imapVerifier(servers.imap.host, UInt16(servers.imap.port), username, .password(password.imapPassword))
+            guard password.smtpPassword == "smtp-secret" else { throw SMTPClientError.authenticationFailed }
+        }
+        defer { registry.uninstall() }
 
         let service = AccountSetupService(
-            store: try SQLiteMailStore(path: dbURL.path),
-            credentials: credentials
+            store: store,
+            credentials: credentials,
+            inboxSyncOrchestrator: EmptyFirstInboxSync(),
+            imapVerifier: imapVerifier
         )
         let viewModel = AccountSetupViewModel(setup: service)
         viewModel.displayName = "Personal"
         viewModel.email = "me@example.com"
         viewModel.imapHost = "127.0.0.1"
-        viewModel.imapPort = "\(imap.port)"
+        viewModel.imapPort = "993"
         viewModel.smtpHost = "127.0.0.1"
         viewModel.smtpPort = "\(smtp.port)"
         viewModel.username = "me@example.com"
@@ -310,7 +319,7 @@ final class AccountSetupViewModelTests: XCTestCase {
 
         try await viewModel.submit()
 
-        XCTAssertEqual(viewModel.status, .connected(accountID: "acc_me_example_com"))
+        XCTAssertEqual(viewModel.status, .connected(accountID: AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal).rawValue))
         XCTAssertFalse(viewModel.isSubmitting)
         XCTAssertEqual(viewModel.lastConnectedEmail, "me@example.com")
 
@@ -318,7 +327,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         additionalAccount.displayName = "Work"
         additionalAccount.email = "work@example.com"
         additionalAccount.imapHost = "127.0.0.1"
-        additionalAccount.imapPort = "\(imap.port)"
+        additionalAccount.imapPort = "993"
         additionalAccount.smtpHost = "127.0.0.1"
         additionalAccount.smtpPort = "\(smtp.port)"
         additionalAccount.username = "me@example.com"
@@ -330,7 +339,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         let reloaded = try SQLiteMailStore(path: dbURL.path)
         try reloaded.migrate()
         XCTAssertEqual(reloaded.accounts.map(\.email.rawValue), ["me@example.com", "work@example.com"])
-        for accountID in ["acc_me_example_com", "acc_work_example_com"] {
+        for accountID in ["me@example.com", "work@example.com"].map({ AccountID.stableAccountID(email: EmailAddress($0), scope: .personal).rawValue }) {
             let imap = try await credentials.load(
                 CredentialRecordKey(rawValue: "account:\(accountID):imap-password")
             )
@@ -371,17 +380,17 @@ final class AccountSetupViewModelTests: XCTestCase {
             imapHost: "imap.example.com",
             smtpHost: "smtp.example.com",
             username: "me@example.com",
-            status: .connected(accountID: "acc_me_example_com"),
+            status: .connected(accountID: AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal).rawValue),
             lastConnectedEmail: "me@example.com"
         )
 
-        XCTAssertEqual(viewModel.status, .connected(accountID: "acc_me_example_com"))
+        XCTAssertEqual(viewModel.status, .connected(accountID: AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal).rawValue))
         XCTAssertEqual(viewModel.lastConnectedEmail, "me@example.com")
         XCTAssertFalse(viewModel.isSubmitting)
     }
 
     @MainActor
-    func testDisplayNameSavesToItsOwnAccountAfterTheSelectionMoved() {
+    func testDisplayNameSavesToItsOwnAccountAfterTheSelectionMoved() async {
         let personal = Account(
             id: AccountID("acc_personal"), displayName: "Personal", email: EmailAddress("me@example.com"),
             username: "me@example.com", imapHost: "imap.example.com", smtpHost: "smtp.example.com")
@@ -400,7 +409,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         // not carry it.
         viewModel.imapHost = "half-typed"
 
-        viewModel.saveDisplayName("  Home  ", accountID: personal.id)
+        await viewModel.saveDisplayName("  Home  ", accountID: personal.id)
 
         XCTAssertEqual(recorder.savedAccount?.id, personal.id)
         XCTAssertEqual(recorder.savedAccount?.displayName, "Home")
@@ -412,7 +421,7 @@ final class AccountSetupViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testDisplayNameSaveSkipsUnchangedAndReportsBlankOrFailedSaves() {
+    func testDisplayNameSaveSkipsUnchangedAndReportsBlankOrFailedSaves() async {
         let personal = Account(
             id: AccountID("acc_personal"), displayName: "Personal", email: EmailAddress("me@example.com"),
             username: "me@example.com", imapHost: "imap.example.com", smtpHost: "smtp.example.com")
@@ -424,10 +433,10 @@ final class AccountSetupViewModelTests: XCTestCase {
             accountSaver: recorder.save
         )
 
-        viewModel.saveDisplayName("Personal", accountID: personal.id)
+        await viewModel.saveDisplayName("Personal", accountID: personal.id)
         XCTAssertNil(recorder.savedAccount)
 
-        viewModel.saveDisplayName("   ", accountID: personal.id)
+        await viewModel.saveDisplayName("   ", accountID: personal.id)
         XCTAssertNil(recorder.savedAccount)
         XCTAssertEqual(viewModel.accountSettingsMessage, "Enter a name for this account.")
         XCTAssertTrue(viewModel.accountSettingsSaveFailed)
@@ -438,17 +447,17 @@ final class AccountSetupViewModelTests: XCTestCase {
             accounts: [personal],
             accountSaver: { _ in throw CocoaError(.fileWriteUnknown) }
         )
-        failing.saveDisplayName("Home", accountID: personal.id)
+        await failing.saveDisplayName("Home", accountID: personal.id)
         XCTAssertEqual(failing.accountSettingsMessage, "Account settings could not be saved.")
         XCTAssertTrue(failing.accountSettingsSaveFailed, "the page shows the message only when this is set")
         XCTAssertEqual(failing.accounts.map(\.displayName), ["Personal"])
 
-        viewModel.saveDisplayName("Home", accountID: personal.id)
+        await viewModel.saveDisplayName("Home", accountID: personal.id)
         XCTAssertFalse(viewModel.accountSettingsSaveFailed)
     }
 
     @MainActor
-    func testFailedServerSettingsSaveIsReportedAsAFailure() {
+    func testFailedServerSettingsSaveIsReportedAsAFailure() async {
         let personal = Account(
             id: AccountID("acc_personal"), displayName: "Personal", email: EmailAddress("me@example.com"),
             username: "me@example.com", imapHost: "imap.example.com", smtpHost: "smtp.example.com")
@@ -466,14 +475,14 @@ final class AccountSetupViewModelTests: XCTestCase {
         )
         viewModel.imapHost = "imap.new.example"
 
-        viewModel.saveAccountSettings()
+        await viewModel.saveAccountSettings()
 
         XCTAssertEqual(viewModel.accountSettingsMessage, "Account settings could not be saved.")
         XCTAssertTrue(viewModel.accountSettingsSaveFailed)
     }
 
     @MainActor
-    func testConnectedAccountFieldsSaveWithoutChangingStableAccountID() {
+    func testConnectedAccountFieldsSaveWithoutChangingStableAccountID() async {
         let original = Account(
             id: AccountID("acc_personal"),
             displayName: "Personal",
@@ -500,7 +509,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         viewModel.imapHost = "imap.work.example"
         XCTAssertFalse(viewModel.isAccountSaveDisabled)
 
-        viewModel.saveAccountSettings()
+        await viewModel.saveAccountSettings()
 
         XCTAssertEqual(recorder.savedAccount?.id, original.id)
         XCTAssertEqual(recorder.savedAccount?.displayName, "Work")
@@ -511,13 +520,13 @@ final class AccountSetupViewModelTests: XCTestCase {
     }
 
     @MainActor
-    func testConnectedAccountSettingsSavePreservesAccountScopedDefinition() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-account-save-upsert-\(UUID().uuidString).sqlite")
-        defer { try? FileManager.default.removeItem(at: url) }
+    func testConnectedAccountSettingsSavePreservesAccountScopedDefinition() async throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-account-save-upsert")
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         defer { try? FileManager.default.removeItem(at: store.auditLogURL) }
         try store.migrate()
+        try store.removeBuiltInLabels()
         let original = Account(
             id: AccountID("acc_work"),
             displayName: "Work",
@@ -549,7 +558,7 @@ final class AccountSetupViewModelTests: XCTestCase {
         viewModel.displayName = "Renamed Work"
         viewModel.email = "renamed@work.example"
 
-        viewModel.saveAccountSettings()
+        await viewModel.saveAccountSettings()
 
         XCTAssertEqual(viewModel.accountSettingsMessage, "Account settings saved.")
         XCTAssertEqual(store.accounts.first?.displayName, "Renamed Work")
@@ -625,7 +634,6 @@ final class AccountSetupViewModelTests: XCTestCase {
         XCTAssertTrue(switches.isEmpty)
 
         viewModel.resetForNewAccount()
-        viewModel.selectProvider(.other)
         viewModel.displayName = "New"
         viewModel.email = "new@example.com"
         viewModel.imapHost = "imap.example.com"
@@ -633,13 +641,13 @@ final class AccountSetupViewModelTests: XCTestCase {
         viewModel.imapPassword = "imap-secret"
         viewModel.smtpPassword = "smtp-secret"
         try await viewModel.submit()
-        XCTAssertEqual(switches, [AccountID("acc_me_example_com")])
-        XCTAssertEqual(activeMailRoute, AccountID("acc_me_example_com"))
+        XCTAssertEqual(switches, [AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal)])
+        XCTAssertEqual(activeMailRoute, AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal))
 
         viewModel.selectAccount(id: work.id)
         await viewModel.syncInbox()
         XCTAssertEqual(switches.count, 1)
-        XCTAssertEqual(activeMailRoute, AccountID("acc_me_example_com"))
+        XCTAssertEqual(activeMailRoute, AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal))
     }
 
     @MainActor
@@ -656,7 +664,6 @@ final class AccountSetupViewModelTests: XCTestCase {
         let observation = parent.$completedAddEvent.compactMap { $0 }.sink { routed.append($0.accountID) }
         defer { observation.cancel() }
         let sheet = parent.makeAdditionalAccountViewModel()
-        sheet.selectProvider(.other)
         sheet.displayName = "New"
         sheet.email = "new@example.com"
         sheet.imapHost = "imap.example.com"
@@ -665,12 +672,12 @@ final class AccountSetupViewModelTests: XCTestCase {
         sheet.smtpPassword = "smtp-secret"
 
         try await sheet.submit()
-        XCTAssertEqual(routed, [AccountID("acc_me_example_com")])
+        XCTAssertEqual(routed, [AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal)])
         XCTAssertEqual(parent.account?.id, work.id)
 
         parent.selectAccount(id: work.id)
         await parent.syncInbox()
-        XCTAssertEqual(routed, [AccountID("acc_me_example_com")])
+        XCTAssertEqual(routed, [AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal)])
     }
 
     @MainActor
@@ -732,15 +739,48 @@ final class AccountSetupViewModelTests: XCTestCase {
         XCTAssertNil(viewModel.accountDeletionMessage)
     }
 
+    /// What the app keeps for all accounts (the notification avatar cache) goes with the last
+    /// one, and only then.
+    @MainActor
+    func testOnlyDeletingTheLastAccountRunsTheLastAccountRemovedHook() async {
+        let first = deletionTestAccount(id: "acc_first", email: "first@example.com")
+        let second = deletionTestAccount(id: "acc_second", email: "second@example.com")
+        let deletion = AccountDeletionTestState(accounts: [first, second])
+        let viewModel = AccountSetupViewModel(
+            setup: RecordingAccountSetupService(),
+            account: first,
+            accounts: [first, second],
+            accountsProvider: deletion.loadAccounts,
+            accountDeleter: deletion.delete
+        )
+        var removals = 0
+        viewModel.lastAccountRemoved = { removals += 1 }
+
+        await viewModel.deleteSelectedAccount()
+        XCTAssertEqual(removals, 0, "an account is left")
+        await viewModel.deleteSelectedAccount()
+        XCTAssertTrue(viewModel.accounts.isEmpty)
+        XCTAssertEqual(removals, 1)
+    }
+
     @MainActor
     func testDeleteSelectedAccountPrecommitFailuresKeepSelectionAndExposeSafeMessage() async {
         let account = deletionTestAccount(id: "acc_failure", email: "failure@example.com")
-        let failures: [Error] = [
-            TestError.failed,
-            PlainpostServiceClientError.accountDeletionCompensationFailed,
+        // Each real failure says why; the account and its selection stay.
+        let failures: [(Error, String)] = [
+            (TestError.failed, "Account could not be deleted from Plainpost. Try again."),
+            (PlainpostServiceClientError.accountDeletionCompensationFailed,
+             "The account wasn’t removed, and Plainpost couldn’t put its saved sign-in back. Fix it under Sign-in, then try again."),
+            (CredentialVaultError.locked,
+             "Plainpost couldn’t open its saved passwords, so the account wasn’t removed. Unlock this \(ThisDevice.name) and try again."),
+            (PlainpostServiceClientError.vaultLocked,
+             "Plainpost couldn’t open its saved passwords, so the account wasn’t removed. Unlock this \(ThisDevice.name) and try again."),
+            (NodeMailModeStoreError.generationConflict, "The account changed while it was being removed, so it wasn’t. Try again."),
+            (PlainpostServiceClientError.serviceUnavailable,
+             "Plainpost’s mail service didn’t answer, so the account wasn’t removed. Try again in a moment."),
         ]
 
-        for failure in failures {
+        for (failure, message) in failures {
             let deletion = AccountDeletionTestState(accounts: [account], failure: failure)
             let viewModel = AccountSetupViewModel(
                 setup: RecordingAccountSetupService(),
@@ -755,10 +795,8 @@ final class AccountSetupViewModelTests: XCTestCase {
             XCTAssertEqual(deletion.deletedAccountIDs, [account.id])
             XCTAssertEqual(viewModel.account?.id, account.id)
             XCTAssertEqual(viewModel.accounts.map(\.id), [account.id])
-            XCTAssertEqual(
-                viewModel.accountDeletionMessage,
-                "Account could not be deleted from Plainpost."
-            )
+            XCTAssertEqual(viewModel.accountDeletionMessage, message)
+            XCTAssertEqual(viewModel.accountDeletionMessageKind, .warning)
             XCTAssertFalse(viewModel.isDeletingAccount)
         }
     }
@@ -788,6 +826,7 @@ final class AccountSetupViewModelTests: XCTestCase {
             viewModel.accountDeletionMessage,
             "Account deleted from Plainpost. Local audit cleanup will finish automatically."
         )
+        XCTAssertEqual(viewModel.accountDeletionMessageKind, .success)
         XCTAssertFalse(viewModel.isDeletingAccount)
     }
 
@@ -817,6 +856,116 @@ final class AccountSetupViewModelTests: XCTestCase {
             "Account deleted from Plainpost. Local audit cleanup will finish automatically."
         )
         XCTAssertFalse(viewModel.isDeletingAccount)
+    }
+
+    /// The iPhone's store throws its own `AccountDeletionCleanupPendingError` once the core purged the account's mail
+    /// (the Mac's service sends it as `accountDeletionCleanupPending`): the account counts as removed, the list
+    /// reloads and the success copy shows, as on the Mac.
+    @MainActor
+    func testDeleteSelectedAccountTreatsTheStoresCleanupPendingErrorAsRemoved() async throws {
+        let remaining = deletionTestAccount(id: "acc_remaining", email: "remaining@example.com")
+        let deleted = deletionTestAccount(id: "acc_gmail", email: "ada@gmail.com")
+        let pending = AccountDeletionCleanupPendingError(accountID: deleted.id, operationError: TestError.failed)
+        let deletion = AccountDeletionTestState(
+            accounts: [remaining, deleted], failure: pending, removesBeforeFailure: true)
+        let viewModel = AccountSetupViewModel(
+            setup: RecordingAccountSetupService(),
+            account: deleted,
+            accounts: [remaining, deleted],
+            accountsProvider: deletion.loadAccounts,
+            accountDeleter: deletion.delete
+        )
+
+        await viewModel.deleteSelectedAccount()
+
+        XCTAssertEqual(viewModel.accounts.map(\.id), [remaining.id])
+        XCTAssertEqual(viewModel.account?.id, remaining.id)
+        XCTAssertEqual(viewModel.accountDeletionMessageKind, .success)
+        XCTAssertEqual(
+            viewModel.accountDeletionMessage,
+            "Account deleted from Plainpost. Local audit cleanup will finish automatically.")
+    }
+
+    /// A cleanup pending whose account rows are still there (the core purged the mail, the local part failed)
+    /// isn't called done: the page says Remove again finishes it.
+    @MainActor
+    func testDeleteSelectedAccountCleanupPendingWithTheAccountStillListedSaysItIsUnfinished() async throws {
+        let account = deletionTestAccount(id: "acc_gmail", email: "ada@gmail.com")
+        let pending = AccountDeletionCleanupPendingError(accountID: account.id, operationError: TestError.failed)
+        let deletion = AccountDeletionTestState(accounts: [account], failure: pending)
+        let viewModel = AccountSetupViewModel(
+            setup: RecordingAccountSetupService(),
+            account: account,
+            accounts: [account],
+            accountsProvider: deletion.loadAccounts,
+            accountDeleter: deletion.delete
+        )
+        var removals = 0
+        viewModel.lastAccountRemoved = { removals += 1 }
+
+        await viewModel.deleteSelectedAccount()
+
+        XCTAssertEqual(viewModel.accounts.map(\.id), [account.id])
+        XCTAssertEqual(viewModel.accountDeletionMessageKind, .warning)
+        XCTAssertEqual(
+            viewModel.accountDeletionMessage,
+            "Plainpost removed this account’s mail but couldn’t finish removing the account. Remove it again, or it finishes the next time Plainpost opens.")
+        XCTAssertEqual(removals, 0)
+    }
+
+    /// "Not found" while the account is still listed isn't a removal: the failure says so.
+    @MainActor
+    func testDeleteSelectedAccountNotFoundButStillListedIsAFailure() async {
+        let account = deletionTestAccount(id: "acc_still", email: "still@example.com")
+        let deletion = AccountDeletionTestState(accounts: [account], failure: PlainpostError.notFound("Account not found."))
+        let viewModel = AccountSetupViewModel(
+            setup: RecordingAccountSetupService(), account: account, accounts: [account],
+            accountsProvider: deletion.loadAccounts, accountDeleter: deletion.delete)
+        var removals = 0
+        viewModel.lastAccountRemoved = { removals += 1 }
+
+        await viewModel.deleteSelectedAccount()
+
+        XCTAssertEqual(viewModel.accounts.map(\.id), [account.id])
+        XCTAssertEqual(viewModel.accountDeletionMessageKind, .warning)
+        XCTAssertEqual(viewModel.accountDeletionMessage, "Account could not be deleted from Plainpost. Try again.")
+        XCTAssertEqual(removals, 0)
+    }
+
+    /// An account another window removed already is simply gone.
+    @MainActor
+    func testDeleteSelectedAccountThatIsAlreadyGoneReloads() async {
+        let remaining = deletionTestAccount(id: "acc_remaining", email: "remaining@example.com")
+        let deleted = deletionTestAccount(id: "acc_gone", email: "gone@example.com")
+        let deletion = AccountDeletionTestState(
+            accounts: [remaining, deleted], failure: PlainpostError.notFound("Account not found."),
+            removesBeforeFailure: true)
+        let viewModel = AccountSetupViewModel(
+            setup: RecordingAccountSetupService(),
+            account: deleted,
+            accounts: [remaining, deleted],
+            accountsProvider: deletion.loadAccounts,
+            accountDeleter: deletion.delete
+        )
+
+        await viewModel.deleteSelectedAccount()
+
+        XCTAssertEqual(viewModel.accounts.map(\.id), [remaining.id])
+        XCTAssertNil(viewModel.accountDeletionMessage)
+    }
+
+    /// The runtime's snooze-failure wrapper lets the store's cleanup-pending error through as it is, after
+    /// forgetting the account's seen failures.
+    func testForgettingSnoozeFailuresPassesTheStoresCleanupPendingErrorThrough() async throws {
+        let accountID = AccountID("acc_gmail")
+        let pending = AccountDeletionCleanupPendingError(accountID: accountID, operationError: TestError.failed)
+        let deleter = PlainpostAppRuntime.forgettingSnoozeFailures(after: { _ in throw pending })
+        do {
+            try await deleter(accountID)
+            XCTFail("the deletion's error was swallowed")
+        } catch {
+            XCTAssertTrue(error is AccountDeletionCleanupPendingError)
+        }
     }
 
     @MainActor
@@ -886,7 +1035,8 @@ final class AccountSetupViewModelTests: XCTestCase {
         viewModel.imapPassword = "new-imap-secret"
         viewModel.smtpPassword = "new-smtp-secret"
 
-        await viewModel.saveAccountPasswords()
+        let saved = await viewModel.saveAccountPasswords()
+        XCTAssertTrue(saved, "A saved password closes the Change Password sheet")
 
         XCTAssertEqual(recorder.accountID, account.id)
         XCTAssertEqual(recorder.imapPassword, "new-imap-secret")
@@ -894,6 +1044,35 @@ final class AccountSetupViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.imapPassword, "")
         XCTAssertEqual(viewModel.smtpPassword, "")
         XCTAssertEqual(viewModel.credentialSettingsMessage, "Passwords updated.")
+        XCTAssertEqual(viewModel.credentialSettingsMessageKind, .success)
+    }
+
+    @MainActor
+    func testCredentialReplacementResetsAndReportsAFailedSave() async {
+        let account = Account(
+            id: AccountID("acc_personal"),
+            displayName: "Personal",
+            email: EmailAddress("me@example.com"),
+            imapHost: "imap.example.com",
+            smtpHost: "smtp.example.com"
+        )
+        let viewModel = AccountSetupViewModel(
+            setup: RecordingAccountSetupService(),
+            account: account,
+            accounts: [account],
+            accountCredentialSaver: { _, _, _ in throw PlainpostError.permissionDenied("no") }
+        )
+        viewModel.imapPassword = "incoming"
+        viewModel.smtpPassword = "outgoing"
+        let saved = await viewModel.saveAccountPasswords()
+        XCTAssertFalse(saved, "A failed save keeps the sheet open")
+        XCTAssertEqual(viewModel.credentialSettingsMessageKind, .warning)
+        XCTAssertEqual(viewModel.imapPassword, "incoming", "The drafts stay to correct")
+
+        viewModel.resetCredentialReplacement()
+        XCTAssertEqual(viewModel.imapPassword, "")
+        XCTAssertEqual(viewModel.smtpPassword, "")
+        XCTAssertNil(viewModel.credentialSettingsMessage)
     }
 
     @MainActor
@@ -995,7 +1174,7 @@ final class AccountSetupViewModelTests: XCTestCase {
 
         XCTAssertEqual(recorder.imapPassword, recorder.smtpPassword)
         XCTAssertEqual(recorder.accountID, account.id)
-        XCTAssertEqual(viewModel.credentialSettingsMessage, "Passwords updated.")
+        XCTAssertEqual(viewModel.credentialSettingsMessage, "Password updated.")
     }
 
     @MainActor
@@ -1363,6 +1542,78 @@ final class AccountSetupViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.lastSyncError, "Sync preferences could not be saved.")
     }
 
+    // MARK: A saved sync preference starts a sync (P4-f2, both apps)
+
+    func testWhichSyncASavedAccountPreferenceAsksFor() {
+        let id = AccountID("acc_personal")
+        let base = MailSyncPreferences(accountID: id, downloadCompleteHistory: false, recentMessageLimit: 100)
+        func with(_ complete: Bool, _ limit: Int, realTime: Bool = true) -> MailSyncPreferences {
+            MailSyncPreferences(accountID: id, downloadCompleteHistory: complete, recentMessageLimit: limit,
+                                realTimeMonitoringEnabled: realTime)
+        }
+        XCTAssertEqual(SyncPreferenceSync.after(saving: with(true, 100), over: base), .historicalSync)
+        XCTAssertEqual(SyncPreferenceSync.after(saving: with(false, 500), over: base), .syncNow)
+        XCTAssertEqual(SyncPreferenceSync.after(saving: with(false, 50), over: base), .syncNow)
+        XCTAssertNil(SyncPreferenceSync.after(saving: with(false, 100), over: base), "unchanged")
+        XCTAssertNil(SyncPreferenceSync.after(saving: with(false, 100, realTime: false), over: base), "the real-time switch syncs nothing")
+        XCTAssertNil(SyncPreferenceSync.after(saving: with(false, 100), over: with(true, 100)), "turning complete history off")
+        XCTAssertNil(SyncPreferenceSync.after(saving: with(true, 500), over: with(true, 100)), "the whole mailbox is wanted already")
+        XCTAssertEqual(SyncPreferenceSync.after(saving: with(true, 100), over: nil), .historicalSync)
+        XCTAssertEqual(SyncPreferenceSync.after(saving: base, over: nil), .syncNow)
+    }
+
+    func testWhichSyncASavedMailboxSelectionAsksFor() {
+        func pref(_ mode: MailboxSyncMode) -> MailboxSyncPreference {
+            MailboxSyncPreference(accountID: AccountID("acc_personal"), mailboxPath: "Archive", mode: mode)
+        }
+        XCTAssertEqual(SyncPreferenceSync.after(saving: pref(.recent), over: .off), .syncNow)
+        XCTAssertEqual(SyncPreferenceSync.after(saving: pref(.recent), over: nil), .syncNow)
+        XCTAssertEqual(SyncPreferenceSync.after(saving: pref(.complete), over: .off), .historicalSync)
+        XCTAssertEqual(SyncPreferenceSync.after(saving: pref(.complete), over: .recent), .historicalSync)
+        XCTAssertNil(SyncPreferenceSync.after(saving: pref(.recent), over: .complete))
+        XCTAssertNil(SyncPreferenceSync.after(saving: pref(.off), over: .recent))
+        XCTAssertNil(SyncPreferenceSync.after(saving: pref(.recent), over: .recent))
+    }
+
+    @MainActor
+    func testSavingSyncPreferencesStartsTheSyncTheyAskFor() async {
+        let started = SyncStartRecorder()
+        let viewModel = connectedAccountViewModel(
+            syncPreferencesSaver: { _ in },
+            mailboxPreferences: [.init(accountID: accountID, mailboxPath: "Archive", mode: .off)],
+            mailboxPreferenceSaver: { _ in },
+            preferenceSyncStarter: { accountID, sync in started.record(accountID, sync) }
+        )
+
+        viewModel.updateSyncPreferences(downloadCompleteHistory: true, recentMessageLimit: 100, realTimeMonitoringEnabled: true)
+        await viewModel.preferenceSyncTask?.value
+        viewModel.updateSyncPreferences(downloadCompleteHistory: true, recentMessageLimit: 100, realTimeMonitoringEnabled: false)
+        await viewModel.preferenceSyncTask?.value
+        // Complete history is on, so a selected mailbox wants its whole history.
+        viewModel.setMailboxSelected(true, path: "Archive")
+        await viewModel.preferenceSyncTask?.value
+        viewModel.setMailboxSelected(false, path: "Archive")
+        await viewModel.preferenceSyncTask?.value
+
+        XCTAssertEqual(started.calls.map(\.1), [.historicalSync, .historicalSync])
+        XCTAssertEqual(Set(started.calls.map(\.0)), [accountID])
+    }
+
+    @MainActor
+    func testAFailedPreferenceSaveStartsNoSync() async {
+        let started = SyncStartRecorder()
+        let viewModel = connectedAccountViewModel(
+            syncPreferencesSaver: { _ in throw TestError.failed },
+            mailboxPreferences: [.init(accountID: accountID, mailboxPath: "Archive", mode: .off)],
+            mailboxPreferenceSaver: { _ in throw TestError.failed },
+            preferenceSyncStarter: { accountID, sync in started.record(accountID, sync) }
+        )
+        viewModel.updateSyncPreferences(downloadCompleteHistory: true, recentMessageLimit: 500, realTimeMonitoringEnabled: true)
+        viewModel.setMailboxSelected(true, path: "Archive")
+        XCTAssertNil(viewModel.preferenceSyncTask)
+        XCTAssertTrue(started.calls.isEmpty)
+    }
+
     private var accountID: AccountID { AccountID("acc_personal") }
 
     @MainActor
@@ -1370,7 +1621,8 @@ final class AccountSetupViewModelTests: XCTestCase {
         syncPreferences: MailSyncPreferences? = nil,
         syncPreferencesSaver: (@Sendable (MailSyncPreferences) throws -> Void)? = nil,
         mailboxPreferences: [MailboxSyncPreference] = [],
-        mailboxPreferenceSaver: (@Sendable (MailboxSyncPreference) throws -> Void)? = nil
+        mailboxPreferenceSaver: (@Sendable (MailboxSyncPreference) throws -> Void)? = nil,
+        preferenceSyncStarter: (@Sendable (AccountID, SyncPreferenceSync) async throws -> Void)? = nil
     ) -> AccountSetupViewModel {
         let account = Account(
             id: accountID,
@@ -1392,9 +1644,17 @@ final class AccountSetupViewModelTests: XCTestCase {
             syncPreferencesSaver: syncPreferencesSaver,
             mailboxPreferences: mailboxPreferences,
             availableMailboxPaths: ["Archive", "INBOX"],
-            mailboxPreferenceSaver: mailboxPreferenceSaver
+            mailboxPreferenceSaver: mailboxPreferenceSaver,
+            preferenceSyncStarter: preferenceSyncStarter
         )
     }
+}
+
+private final class SyncStartRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [(AccountID, SyncPreferenceSync)] = []
+    var calls: [(AccountID, SyncPreferenceSync)] { lock.withLock { recorded } }
+    func record(_ accountID: AccountID, _ sync: SyncPreferenceSync) { lock.withLock { recorded.append((accountID, sync)) } }
 }
 
 private enum TestError: Error {
@@ -1460,6 +1720,8 @@ private final class SuspendedAccountDeletionTestState: @unchecked Sendable {
     private var started = false
     private var startedContinuations: [CheckedContinuation<Void, Never>] = []
     private var completion: CheckedContinuation<Void, Never>?
+    /// `succeed()` ran before the deletion parked: it then finishes at once (else that resume was lost, a hang).
+    private var succeeded = false
 
     init(accounts: [Account]) {
         storedAccounts = accounts
@@ -1482,7 +1744,12 @@ private final class SuspendedAccountDeletionTestState: @unchecked Sendable {
             continuations.forEach { $0.resume() }
         }
         await withCheckedContinuation { continuation in
-            lock.withLock { completion = continuation }
+            let resumeNow = lock.withLock { () -> Bool in
+                if succeeded { return true }
+                completion = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
         }
         lock.withLock {
             storedAccounts.removeAll { $0.id == accountID }
@@ -1498,6 +1765,7 @@ private final class SuspendedAccountDeletionTestState: @unchecked Sendable {
 
     func succeed() {
         lock.withLock {
+            succeeded = true
             completion?.resume()
             completion = nil
         }
@@ -1603,7 +1871,7 @@ private final class RecordingAccountSetupService: AccountSetupHandling, @uncheck
         }
         return AccountSetupResult(
             account: Account(
-                id: AccountID("acc_me_example_com"),
+                id: AccountID.stableAccountID(email: EmailAddress("me@example.com"), scope: .personal),
                 displayName: request.displayName,
                 email: request.email,
                 imapHost: request.imapHost,
@@ -1621,6 +1889,53 @@ private final class RecordingAccountSetupService: AccountSetupHandling, @uncheck
         progress: @escaping @Sendable (IMAPSyncProgress) async -> Void
     ) async throws -> IMAPSyncResult {
         IMAPSyncResult(syncedMessageCount: 0)
+    }
+}
+
+// MARK: - Status from the core's sync health (#51)
+
+private final class HealthBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: AccountSyncHealth?
+    var health: AccountSyncHealth? {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+extension AccountSetupViewModelTests {
+    @MainActor
+    func testStatusFollowsTheCoresSyncHealthAfterAFailedPass() async {
+        let account = Account(
+            id: AccountID("acc_me"), displayName: "Me", email: EmailAddress("me@example.com"),
+            imapHost: "imap.example.com", smtpHost: "smtp.example.com"
+        )
+        let box = HealthBox()
+        let viewModel = AccountSetupViewModel(
+            setup: FailingAccountSetupService(), status: .connected(accountID: account.id.rawValue),
+            account: account, accounts: [account],
+            accountSyncHealthProvider: { _ in box.health }
+        )
+        // The host's pass failed before the core kept any health for the account: its words stand in.
+        await viewModel.syncInbox()
+        XCTAssertEqual(viewModel.syncStatusMessage, AccountSetupViewModel.inboxSyncFailedMessage)
+
+        // The core is retrying it: the Status is quiet.
+        box.health = AccountSyncHealth(accountID: account.id, state: .retrying, since: Date(), failures: 1, problem: "other", action: "retry")
+        viewModel.refreshMailboxSyncStatuses()
+        XCTAssertEqual(viewModel.syncStatusMessage, "Not updated yet · Plainpost will retry")
+
+        // The core says failing: its reason and what to do.
+        box.health = AccountSyncHealth(
+            accountID: account.id, state: .failing, since: Date(), failures: 3, problem: "authentication",
+            action: "updatePassword", reason: "Gmail refused the app password for me@example.com.")
+        viewModel.refreshMailboxSyncStatuses()
+        XCTAssertEqual(viewModel.syncStatusMessage, "Gmail refused the app password for me@example.com. Update it in Settings.")
+
+        // Recovered: the stale pass error is gone from the Status.
+        box.health = AccountSyncHealth(accountID: account.id, state: .ok)
+        viewModel.refreshMailboxSyncStatuses()
+        XCTAssertEqual(viewModel.syncStatusMessage, "Not synced yet")
     }
 }
 
@@ -1649,7 +1964,7 @@ extension AccountSetupViewModelTests {
         let setup = RecordingGoogleSetupHandler(verifiedIdentity: "ada@gmail.com")
         let model = AccountSetupViewModel(setup: setup, selectedProvider: .gmail)
         let hints = LoginHintRecorder()
-        model.googleAuthorization = { hint in
+        model.googleAuthorization = { hint, _ in
             hints.values.append(hint)
             return GmailAuthorizationCode(code: "4/code", verifier: String(repeating: "v", count: 43),
                                           redirectURI: "com.googleusercontent.apps.fixture:/oauth2redirect")
@@ -1668,18 +1983,19 @@ extension AccountSetupViewModelTests {
     func testGmailSignInRefusesMismatchedGoogleIdentityWithoutAddingAccount() async {
         let setup = RecordingGoogleSetupHandler(verifiedIdentity: "someone-else@gmail.com")
         let model = AccountSetupViewModel(setup: setup, selectedProvider: .gmail, displayName: "Ada", email: "ada@gmail.com")
-        model.googleAuthorization = { _ in GmailAuthorizationCode(code: "c", verifier: String(repeating: "v", count: 43), redirectURI: "http://127.0.0.1:5000/oauth/mail/google") }
+        model.googleAuthorization = { _, _ in GmailAuthorizationCode(code: "c", verifier: String(repeating: "v", count: 43), redirectURI: "http://127.0.0.1:5000/oauth/mail/google") }
         await model.signInWithGoogle()
         XCTAssertEqual(model.status, .failed(message: "You signed in to Google as someone-else@gmail.com, but this account is ada@gmail.com. Sign in with ada@gmail.com to continue."))
         XCTAssertEqual(setup.addedAccounts, [])
     }
 
     @MainActor
-    func testGmailCardNoLongerAsksForAppPassword() {
+    func testGmailCardAsksForAnAppPassword() {
+        // SPEC-H §8.1: Gmail mail connects with a Google app password; Google sign-in is Calendar's only.
         let model = AccountSetupViewModel(setup: RecordingGoogleSetupHandler(verifiedIdentity: "ada@gmail.com"), selectedProvider: .gmail)
-        XCTAssertFalse(model.gmailSetupRequiresAppPassword)
-        XCTAssertTrue(model.otherIMAPDetail.contains("Gmail App Passwords"))
-        XCTAssertEqual(model.gmailProviderDetail, "Sign in with Google. No App Password needed.")
+        XCTAssertTrue(model.gmailSetupRequiresAppPassword)
+        XCTAssertFalse(model.otherIMAPDetail.contains("Gmail"))
+        XCTAssertEqual(model.gmailProviderDetail, "Connect with a Google app password. Plainpost shows you how to make one.")
     }
 
     @MainActor
@@ -1687,7 +2003,7 @@ extension AccountSetupViewModelTests {
         let setup = RecordingGoogleSetupHandler(verifiedIdentity: "ada@gmail.com")
         let model = AccountSetupViewModel(setup: setup, selectedProvider: .gmail, displayName: "Ada", email: " ada@gmail.com ")
         let hints = LoginHintRecorder()
-        model.googleAuthorization = { hint in
+        model.googleAuthorization = { hint, _ in
             hints.values.append(hint)
             return GmailAuthorizationCode(code: "4/code", verifier: String(repeating: "v", count: 43), redirectURI: "http://127.0.0.1:5000/oauth/mail/google")
         }
@@ -1699,7 +2015,7 @@ extension AccountSetupViewModelTests {
         XCTAssertEqual(hints.values, ["ada@gmail.com"])
         XCTAssertEqual(setup.addedAccounts, ["ada@gmail.com"])
         XCTAssertEqual(setup.receivedCodes, ["4/code"])
-        XCTAssertEqual(model.status, .connected(accountID: "acc_ada_gmail_com"))
+        XCTAssertEqual(model.status, .connected(accountID: AccountID.stableAccountID(email: EmailAddress("ada@gmail.com"), scope: .personal).rawValue))
         XCTAssertEqual(model.gmailSignInState, .idle)
         XCTAssertEqual(model.account?.imapHost, "imap.gmail.com")
         XCTAssertFalse(String(describing: model.status).contains("4/code"))
@@ -1719,7 +2035,7 @@ extension AccountSetupViewModelTests {
         for (error, message) in cases {
             let setup = RecordingGoogleSetupHandler(verifiedIdentity: "ada@gmail.com", failure: error is GoogleOAuthError ? error : nil)
             let model = AccountSetupViewModel(setup: setup, selectedProvider: .gmail, displayName: "Ada", email: "ada@gmail.com")
-            model.googleAuthorization = { _ in
+            model.googleAuthorization = { _, _ in
                 if error is GmailOAuthAuthorizer.Error { throw error }
                 return GmailAuthorizationCode(code: "c", verifier: "v", redirectURI: "http://127.0.0.1:5000/oauth/mail/google")
             }
@@ -1749,7 +2065,7 @@ extension AccountSetupViewModelTests {
         let setup = RecordingGoogleSetupHandler(verifiedIdentity: "ada@gmail.com")
         let model = AccountSetupViewModel(setup: setup, selectedProvider: .gmail, displayName: "Ada", email: "ada@gmail.com")
         let observed = LoginHintRecorder()
-        model.googleAuthorization = { _ in
+        model.googleAuthorization = { _, _ in
             do {
                 try await Task.sleep(for: .seconds(30))
             } catch {
@@ -1764,7 +2080,7 @@ extension AccountSetupViewModelTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertEqual(model.gmailSignInState, .waitingForBrowser)
-        model.showProviderChooser()
+        model.clearProviderChoice()
         await signIn.value
 
         XCTAssertNil(model.selectedProvider)
@@ -1780,7 +2096,7 @@ extension AccountSetupViewModelTests {
         let setup = LateGoogleSetupHandler()
         let model = AccountSetupViewModel(
             setup: setup, selectedProvider: .gmail, displayName: "Ada", email: "ada@gmail.com")
-        model.googleAuthorization = { _ in
+        model.googleAuthorization = { _, _ in
             GmailAuthorizationCode(code: "code", verifier: String(repeating: "v", count: 43),
                                    redirectURI: "http://127.0.0.1:5000/oauth/mail/google")
         }
@@ -1789,9 +2105,9 @@ extension AccountSetupViewModelTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertTrue(setup.started)
-        model.showProviderChooser()
+        model.clearProviderChoice()
         await signIn.value
-        XCTAssertEqual(setup.discarded, [AccountID("acc_ada_gmail_com")])
+        XCTAssertEqual(setup.discarded, [AccountID.stableAccountID(email: EmailAddress("ada@gmail.com"), scope: .personal)])
         XCTAssertNil(model.account)
         XCTAssertTrue(model.accounts.isEmpty)
         XCTAssertEqual(model.status, .idle)
@@ -1803,7 +2119,7 @@ extension AccountSetupViewModelTests {
         let model = AccountSetupViewModel(
             setup: setup, selectedProvider: .gmail, displayName: "Ada", email: "ada@gmail.com",
             accountsProvider: { setup.persistedAccounts })
-        model.googleAuthorization = { _ in
+        model.googleAuthorization = { _, _ in
             GmailAuthorizationCode(code: "code", verifier: String(repeating: "v", count: 43),
                                    redirectURI: "http://127.0.0.1:5000/oauth/mail/google")
         }
@@ -1812,9 +2128,9 @@ extension AccountSetupViewModelTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertTrue(setup.started)
-        model.showProviderChooser()
+        model.clearProviderChoice()
         await signIn.value
-        XCTAssertEqual(model.accounts.map(\.id), [AccountID("acc_ada_gmail_com")])
+        XCTAssertEqual(model.accounts.map(\.id), [AccountID.stableAccountID(email: EmailAddress("ada@gmail.com"), scope: .personal)])
         XCTAssertNotNil(model.accountSettingsMessage)
         XCTAssertNotNil(model.googleSetupRecoveryMessage)
         XCTAssertEqual(model.status, .idle, "cancelled attempt must not overwrite a later provider selection")
@@ -1826,7 +2142,7 @@ extension AccountSetupViewModelTests {
         let model = AccountSetupViewModel(
             setup: setup, selectedProvider: .gmail, displayName: "Ada", email: "ada@gmail.com",
             accountsProvider: { setup.persistedAccounts })
-        model.googleAuthorization = { _ in
+        model.googleAuthorization = { _, _ in
             GmailAuthorizationCode(code: "code", verifier: String(repeating: "v", count: 43),
                                    redirectURI: "http://127.0.0.1:5000/oauth/mail/google")
         }
@@ -1835,17 +2151,17 @@ extension AccountSetupViewModelTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertTrue(setup.started)
-        model.selectProvider(.icloud)
+        model.clearProviderChoice()
         await signIn.value
-        XCTAssertEqual(model.selectedProvider, .icloud)
+        XCTAssertNil(model.selectedProvider)
         XCTAssertEqual(model.status, .idle)
         XCTAssertNil(model.account)
-        XCTAssertEqual(model.accounts.map(\.id), [AccountID("acc_ada_gmail_com")])
-        XCTAssertEqual(setup.discarded, [AccountID("acc_ada_gmail_com")])
-        XCTAssertEqual(model.googleSetupRecoveryAccountID, AccountID("acc_ada_gmail_com"))
+        XCTAssertEqual(model.accounts.map(\.id), [AccountID.stableAccountID(email: EmailAddress("ada@gmail.com"), scope: .personal)])
+        XCTAssertEqual(setup.discarded, [AccountID.stableAccountID(email: EmailAddress("ada@gmail.com"), scope: .personal)])
+        XCTAssertEqual(model.googleSetupRecoveryAccountID, AccountID.stableAccountID(email: EmailAddress("ada@gmail.com"), scope: .personal))
         XCTAssertNotNil(model.googleSetupRecoveryMessage)
         model.openRecoveredGoogleAccount()
-        XCTAssertEqual(model.account?.id, AccountID("acc_ada_gmail_com"))
+        XCTAssertEqual(model.account?.id, AccountID.stableAccountID(email: EmailAddress("ada@gmail.com"), scope: .personal))
     }
 
     @MainActor
@@ -1855,7 +2171,7 @@ extension AccountSetupViewModelTests {
         let states = AuthenticationStateBox(AccountAuthenticationSummary(method: .googleOAuth, state: .reauthorizationRequired))
         let model = AccountSetupViewModel(
             setup: setup, account: account, accounts: [account],
-            googleAuthorization: { _ in GmailAuthorizationCode(code: "c", verifier: "v", redirectURI: "http://127.0.0.1:5000/oauth/mail/google") },
+            googleAuthorization: { _, _ in GmailAuthorizationCode(code: "c", verifier: "v", redirectURI: "http://127.0.0.1:5000/oauth/mail/google") },
             accountAuthenticationProvider: { _ in states.value }
         )
         setup.onReauthorize = { states.value = AccountAuthenticationSummary(method: .googleOAuth, state: .ready) }
@@ -2000,7 +2316,7 @@ extension AccountSetupViewModelTests {
         let client = RuntimeServiceClientFake()
         let tokens = GoogleOAuthTokenClient(
             client: try XCTUnwrap(GoogleOAuthDesktopClient(clientID: "123-desktop.apps.googleusercontent.com", clientSecret: "fixture-secret")),
-            http: SetupGoogleHTTP(email: "someone-else@gmail.com", refreshToken: "1//refresh"))
+            transport: ScriptedProviderTransport(google: SetupGoogleHTTP(email: "someone-else@gmail.com", refreshToken: "1//refresh")))
         let adapter = PlainpostServiceAccountSetupAdapter(serviceClient: client, googleOAuthTokens: tokens)
         let code = GmailAuthorizationCode(code: "c", verifier: String(repeating: "v", count: 43), redirectURI: "http://127.0.0.1:5000/oauth/mail/google")
 
@@ -2018,7 +2334,7 @@ extension AccountSetupViewModelTests {
             serviceClient: client,
             googleOAuthTokens: GoogleOAuthTokenClient(
                 client: try XCTUnwrap(GoogleOAuthDesktopClient(clientID: "123-desktop.apps.googleusercontent.com", clientSecret: "fixture-secret")),
-                http: SetupGoogleHTTP(email: "ada@gmail.com", refreshToken: "1//refresh")))
+                transport: ScriptedProviderTransport(google: SetupGoogleHTTP(email: "ada@gmail.com", refreshToken: "1//refresh"))))
         let result = try await matching.addGoogleAccount(displayName: "Ada", email: EmailAddress("ada@gmail.com"), authorization: code, progress: { _ in })
         XCTAssertEqual(result.account.imapHost, "imap.gmail.com")
         try await matching.reauthorizeGoogleAccount(accountID: result.account.id, email: EmailAddress("ada@gmail.com"), authorization: code)
@@ -2029,7 +2345,7 @@ extension AccountSetupViewModelTests {
             serviceClient: client,
             googleOAuthTokens: GoogleOAuthTokenClient(
                 client: try XCTUnwrap(GoogleOAuthDesktopClient(clientID: "123-desktop.apps.googleusercontent.com", clientSecret: "fixture-secret")),
-                http: SetupGoogleHTTP(email: "ada@gmail.com", refreshToken: nil)))
+                transport: ScriptedProviderTransport(google: SetupGoogleHTTP(email: "ada@gmail.com", refreshToken: nil))))
         do {
             _ = try await withoutRefresh.addGoogleAccount(displayName: "Ada", email: EmailAddress("ada@gmail.com"), authorization: code, progress: { _ in })
             XCTFail("a grant without a refresh token was accepted")
@@ -2170,7 +2486,7 @@ private final class AuthenticationStateBox: @unchecked Sendable {
 
 /// Google token and profile endpoints for the app-side exchange. Token values
 /// are fixtures; nothing is recorded.
-private struct SetupGoogleHTTP: GoogleOAuthHTTP {
+private struct SetupGoogleHTTP: ProviderHTTPScript {
     let email: String
     let refreshToken: String?
 
@@ -2242,4 +2558,74 @@ private func postMailStoreChangeSignal(_ scope: MailStoreChangeScope, on center:
         object: nil,
         userInfo: [MailStoreChangeSignal.scopeUserInfoKey: scope.rawValue]
     )
+}
+
+// MARK: - Microsoft sign-in on the Mac
+
+extension AccountSetupViewModelTests {
+    @MainActor
+    func testMacMicrosoftSignInUnavailableWithoutClient() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("plainpost-ms-ui-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let contents = root.appendingPathComponent("Plainpost.app/Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleIdentifier": "com.olhapi.fixture.\(UUID().uuidString)", "CFBundlePackageType": "APPL"],
+            format: .xml, options: 0
+        ).write(to: contents.appendingPathComponent("Info.plist"))
+        XCTAssertNil(PlainpostMicrosoftSignIn.production(bundle: try XCTUnwrap(Bundle(url: root.appendingPathComponent("Plainpost.app")))))
+
+        let client = RuntimeServiceClientFake()
+        let model = AccountSetupViewModel(
+            setup: PlainpostServiceAccountSetupAdapter(serviceClient: client), selectedProvider: .microsoft,
+            displayName: "Ada", email: "ada@outlook.com", microsoftAuthorization: nil)
+        XCTAssertEqual(model.microsoftSignInState, .unavailable)
+        XCTAssertEqual(model.microsoftSignInReadinessMessage, "Outlook sign-in isn't available in this build yet.")
+        await model.signInWithMicrosoft()
+        XCTAssertEqual(model.status, .failed(message: "Outlook sign-in isn't available in this build yet."))
+        let sent = await client.snapshot()
+        XCTAssertEqual(sent.foregroundOperationKinds, [])
+    }
+
+    @MainActor
+    func testMacMicrosoftSignInSucceedsThroughAdapter() async throws {
+        let client = RuntimeServiceClientFake()
+        let redirect = "http://127.0.0.1:53123/oauth/mail/microsoft"
+        let model = AccountSetupViewModel(
+            setup: PlainpostServiceAccountSetupAdapter(serviceClient: client), selectedProvider: .microsoft,
+            displayName: "Ada", email: "ada@outlook.com",
+            microsoftAuthorization: { hint in
+                XCTAssertEqual(hint, "ada@outlook.com")
+                return MicrosoftAuthorizationCode(
+                    code: "M.C-code", verifier: String(repeating: "v", count: 43), redirectURI: redirect)
+            })
+
+        await model.signInWithMicrosoft()
+
+        XCTAssertEqual(model.status, .connected(accountID: "acc-runtime-service-fake"))
+        XCTAssertEqual(model.account?.imapHost, "outlook.office365.com")
+        XCTAssertEqual(model.lastConnectedEmail, "ada@outlook.com")
+        let operations = await client.performedOperations()
+        guard case .microsoftAccountAdd(let payload)? = operations.first else {
+            return XCTFail("the code never reached the service: \(operations)")
+        }
+        XCTAssertEqual(operations.count, 1)
+        XCTAssertEqual(payload.code, "M.C-code")
+        XCTAssertEqual(payload.redirectURI, redirect)
+        XCTAssertEqual(payload.email, "ada@outlook.com")
+
+        try await PlainpostServiceAccountSetupAdapter(serviceClient: client).reauthorizeMicrosoftAccount(
+            accountID: AccountID("acc-runtime-service-fake"), email: EmailAddress("ada@outlook.com"),
+            authorization: MicrosoftAuthorizationCode(code: "M.C-again", verifier: String(repeating: "v", count: 43), redirectURI: redirect))
+        try await PlainpostServiceAccountSetupAdapter(serviceClient: client).discardAddedMicrosoftAccount(
+            accountID: AccountID("acc-runtime-service-fake"))
+        let kinds = await client.snapshot().foregroundOperationKinds
+        XCTAssertEqual(kinds, [.microsoftAccountAdd, .replaceMicrosoftAccountCredential, .deleteAccount])
+    }
+}
+
+private struct EmptyFirstInboxSync: AccountInboxSyncOrchestrating {
+    func syncInbox(for _: Account, reason _: AccountInboxSyncReason) async throws -> IMAPSyncResult {
+        IMAPSyncResult(syncedMessageCount: 0)
+    }
 }

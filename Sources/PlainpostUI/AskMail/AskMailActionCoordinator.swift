@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PlainpostCore
 
@@ -20,19 +21,16 @@ public final class AskMailActionCoordinator: ObservableObject {
     private var tokens: [String: UUID] = [:]
     private let graceDelay: Duration
     private let sleep: @Sendable (Duration) async throws -> Void
-    private let perform: @MainActor (InboxMailAction, MessageID) async -> Bool
-    private let onBatchSettled: @MainActor () -> Void
+    /// One section's action, the person's (one `PerformAction` for its messages, agent-actions slice 9): how many
+    /// changed.
+    private let perform: @MainActor (InboxMailAction, [MessageID]) async -> Int
 
-    /// - Parameter onBatchSettled: called once after a section's messages have all been attempted
-    ///   (whether or not some failed); never for an action that was undone or replaced.
     public init(graceDelay: Duration = .seconds(5),
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-                perform: @escaping @MainActor (InboxMailAction, MessageID) async -> Bool,
-                onBatchSettled: @escaping @MainActor () -> Void = {}) {
+                perform: @escaping @MainActor (InboxMailAction, [MessageID]) async -> Int) {
         self.graceDelay = graceDelay
         self.sleep = sleep
         self.perform = perform
-        self.onBatchSettled = onBatchSettled
     }
 
     /// Schedules `action` for each section after the grace delay. Re-applying to a key that is
@@ -61,9 +59,7 @@ public final class AskMailActionCoordinator: ObservableObject {
                 do { try await sleep(graceDelay) } catch { return }
                 guard let self, !Task.isCancelled, self.tokens[key] == token, self.receipts[key]?.phase == .pending else { return }
                 self.receipts[key]?.phase = .applying
-                var applied = 0
-                for id in section.messageIDs where await self.perform(Self.inboxAction(action), id) { applied += 1 }
-                self.onBatchSettled()
+                let applied = await self.perform(Self.inboxAction(action), section.messageIDs)
                 guard self.tokens[key] == token else { return }
                 self.receipts[key] = AskMailActionReceipt(
                     phase: .done(applied: applied),
@@ -117,7 +113,7 @@ public final class AskMailActionCoordinator: ObservableObject {
         switch action {
         case .markRead: return "Marked \(amount) \(noun) read"
         case .markUnread: return "Marked \(amount) \(noun) unread"
-        case .archive: return "Archived \(amount) \(noun)"
+        case .archive: return "Marked \(amount) \(noun) Done"
         }
     }
 

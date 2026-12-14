@@ -25,6 +25,19 @@ final class InlineImageResolverTests: XCTestCase {
         XCTAssertTrue(resolved.contains("data:image/png;base64,"))
     }
 
+    /// Issue #60: an image its account's sync left for later shows a grey box until it is downloaded.
+    func testAnImageThatWaitsForItsDownloadShowsThePlaceholder() {
+        let html = #"<img src="cid:big@x"><img src="cid:small@x">"#
+        let resolved = InlineImageResolver.resolve(html: html, parts: [
+            .init(contentID: "big@x", filename: "big.png", mimeType: "image/png", data: Data(), isPending: true),
+            .init(contentID: "small@x", filename: "small.png", mimeType: "image/png", data: png),
+        ])
+        XCTAssertEqual(
+            resolved,
+            #"<img src="\#(InlineImageResolver.placeholderURL)"><img src="data:image/png;base64,\#(png.base64EncodedString())">"#)
+        XCTAssertTrue(InlineImageResolver.placeholderURL.hasPrefix("data:image/svg+xml;base64,"))
+    }
+
     func testUnmatchedOrNonImageReferenceIsLeftAlone() {
         let html = #"<img src="cid:missing@x"><img src="cid:doc.pdf@x">"#
         let resolved = InlineImageResolver.resolve(html: html, parts: [

@@ -3,13 +3,15 @@ import CryptoKit
 import GRDB
 import XCTest
 import PlainpostCore
+import PlainpostTestSupport
 @testable import PlainpostDB
+import PlainpostOperations
+import PlainpostNodeSeeding
 
 final class AccountMailSourceTests: XCTestCase {
     func testNodeSendReservationRetainsExactCanonicalBytesAcrossReopen() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-node-send-recovery-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-node-send-recovery")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let owner = account("node-recovery")
@@ -40,9 +42,8 @@ final class AccountMailSourceTests: XCTestCase {
         }
     }
     func testInFlightDirectJobBlocksOnlyItsAccountsSourceTransition() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-direct-job-source-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-direct-job-source-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let first = account("running-direct-a")
@@ -61,7 +62,7 @@ final class AccountMailSourceTests: XCTestCase {
                     INSERT INTO durable_jobs (
                         id, kind, payload_json, state, available_at, idempotency_key,
                         created_at, updated_at, owner_account_id, ownership_kind
-                    ) VALUES (?, 'mailbox-flag', '{}', 'running', 0, ?, 0, 0, ?, 'account')
+                    ) VALUES (?, 'approved-delivery', '{}', 'running', 0, ?, 0, 0, ?, 'account')
                     """,
                 arguments: [jobID, jobID, first.id.rawValue]
             )
@@ -87,11 +88,124 @@ final class AccountMailSourceTests: XCTestCase {
         XCTAssertNoThrow(try store.replaceMailSource(firstNode, expectedGeneration: 1))
     }
 
-    func testDirectIntentMigrationKeepsLegacyCacheReadableWhenOptionalNodeSchemaFails() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-optional-node-migration-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+    /// From an iPhone, 2026-11-03: two accounts moved to their own server at 01:38 were still
+    /// on the iPhone at 02:00 with the server ready. Each switch refused while the account's
+    /// own syncs sat queued for a retry and Smart Inbox work waited for those syncs, so it
+    /// retried every minute without a word. Joining waits only for changes on their way to
+    /// the provider; the account's Direct Smart Inbox runs end (the core runs mail sync, P4-g).
+    func testJoiningTheNodeEndsTheAccountsQueuedDirectWorkInsteadOfWaitingForIt() throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-node-join-job-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let owner = account("node-join-fence")
+        let other = account("node-join-other")
+        for value in [owner, other] {
+            try store.cacheAccountSetup(account: value, inbox: inbox(for: value), source: try AccountMailSource(
+                accountID: value.id, kind: .direct, mode: nil, nodeID: nil,
+                logicalMailboxID: nil, providerIdentity: nil, generation: 1
+            ))
+        }
+        func insertJob(_ kind: String, _ state: String, owner accountID: AccountID?, payload: String = "{}",
+                       leaseExpiresAt: Date? = nil) throws -> String {
+            let jobID = UUID().uuidString
+            try store.databasePool.write { database in
+                try database.execute(
+                    sql: """
+                        INSERT INTO durable_jobs (
+                            id, kind, payload_json, state, available_at, idempotency_key,
+                            created_at, updated_at, owner_account_id, ownership_kind, lease_expires_at, lease_token
+                        ) VALUES (?, ?, ?, ?, 0, ?, 0, 0, ?, ?, ?, ?)
+                        """,
+                    arguments: [jobID, kind, payload, state, jobID, accountID?.rawValue, accountID == nil ? "shared" : "account",
+                                leaseExpiresAt?.timeIntervalSince1970, leaseExpiresAt == nil ? nil : "lease"]
+                )
+            }
+            return jobID
+        }
+        func state(_ jobID: String) throws -> String? {
+            try store.databasePool.read { try String.fetchOne($0, sql: "SELECT state FROM durable_jobs WHERE id = ?", arguments: [jobID]) }
+        }
+        func smartInbox(_ account: Account) throws -> String {
+            String(decoding: try JSONEncoder().encode(PlainpostAIOperationInput(
+                operation: .recategorizeInbox, recordID: "", accountID: account.id, expectedDirectSourceGeneration: 1,
+                providerID: "deterministic",
+                smartInboxRunRequest: .init(mode: .incremental, scope: .account(account.id), requestedLabelID: nil),
+                smartInboxRequestID: UUID().uuidString
+            )), as: UTF8.self)
+        }
+        let organizing = try insertJob("ai-operation", "queued", owner: owner.id, payload: try smartInbox(owner))
+        let paused = try insertJob("ai-operation", "paused", owner: owner.id, payload: try smartInbox(owner))
+        let shared = try insertJob("ai-operation", "queued", owner: nil)
+        let othersRun = try insertJob("ai-operation", "queued", owner: other.id, payload: try smartInbox(other))
+        let node = try store.mailSource(accountID: owner.id).nodeBacked(
+            nodeID: "a5be1f45-6473-4d29-bc58-18b63f13b1ea",
+            logicalMailboxID: String(repeating: "A", count: 43),
+            providerIdentity: owner.email.rawValue
+        )
+
+        XCTAssertNoThrow(try store.replaceMailSource(node, expectedGeneration: 1))
+        XCTAssertEqual(try store.mailSource(accountID: owner.id).kind, .nodeBacked)
+        XCTAssertEqual(try state(organizing), "cancelled")
+        XCTAssertEqual(try state(paused), "cancelled")
+        XCTAssertEqual(try state(shared), "queued", "shared work isn't the account's")
+        XCTAssertEqual(try state(othersRun), "queued")
+    }
+
+    func testANodeAccountsFallbackAndReturnWaitOnlyForItsProviderChanges() throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-node-mode-job-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let owner = account("node-mode-fence")
+        let direct = try AccountMailSource(
+            accountID: owner.id, kind: .direct, mode: nil, nodeID: nil,
+            logicalMailboxID: nil, providerIdentity: nil, generation: 1
+        )
+        try store.cacheAccountSetup(account: owner, inbox: inbox(for: owner), source: direct)
+        let node = try store.replaceMailSource(direct.nodeBacked(
+            nodeID: "a5be1f45-6473-4d29-bc58-18b63f13b1ea",
+            logicalMailboxID: String(repeating: "A", count: 43),
+            providerIdentity: owner.email.rawValue
+        ), expectedGeneration: 1)
+        func insertJob(_ kind: String, _ state: String, owner accountID: AccountID?) throws -> String {
+            let jobID = UUID().uuidString
+            try store.databasePool.write { database in
+                try database.execute(
+                    sql: """
+                        INSERT INTO durable_jobs (
+                            id, kind, payload_json, state, available_at, idempotency_key,
+                            created_at, updated_at, owner_account_id, ownership_kind
+                        ) VALUES (?, ?, '{}', ?, 0, ?, 0, 0, ?, ?)
+                        """,
+                    arguments: [jobID, kind, state, jobID, accountID?.rawValue, accountID == nil ? "shared" : "account"]
+                )
+            }
+            return jobID
+        }
+        _ = try insertJob("ai-operation", "running", owner: owner.id)
+        _ = try insertJob("ai-operation", "queued", owner: nil)
+        // Leaving the Sync Node altogether still waits for every job.
+        XCTAssertThrowsError(try store.replaceMailSource(node.revertedToDirect(), expectedGeneration: node.generation)) { error in
+            XCTAssertEqual(error as? NodeMailModeStoreError, .operationUnresolved)
+        }
+        let fallback = try store.replaceMailSource(node.withMode(.fallback), expectedGeneration: node.generation)
+        let flag = try insertJob("approved-delivery", "running", owner: owner.id)
+        XCTAssertThrowsError(try store.replaceMailSource(fallback.withMode(.node), expectedGeneration: fallback.generation)) { error in
+            XCTAssertEqual(error as? NodeMailModeStoreError, .operationUnresolved)
+        }
+        try store.databasePool.write { database in
+            try database.execute(sql: "UPDATE durable_jobs SET state = 'completed' WHERE id = ?", arguments: [flag])
+        }
+        XCTAssertNoThrow(try store.replaceMailSource(fallback.withMode(.node), expectedGeneration: fallback.generation))
+        XCTAssertEqual(try store.mailSource(accountID: owner.id).mode, .node)
+    }
+
+    func testDirectIntentMigrationKeepsLegacyCacheReadableWhenOptionalNodeSchemaFails() throws {
+        // Runs pre-split migrations or reads the app DB's own schema: an unsplit store (P4-f0).
+        let url = SQLiteTestFiles.databaseURL("plainpost-optional-node-migration")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path, coreStore: .none)
         try store.migrate()
         try store.databasePool.write { database in
             // Recreate an old cache whose independent Node migration fails at
@@ -109,7 +223,7 @@ final class AccountMailSourceTests: XCTestCase {
                 """)
         }
 
-        let reopened = try SQLiteMailStore(path: url.path)
+        let reopened = try SQLiteMailStore(path: url.path, coreStore: .none)
         try reopened.migrate()
         XCTAssertEqual(try reopened.nodeModeSchemaStatus(), .absent)
         XCTAssertNoThrow(try reopened.databasePool.read { database in
@@ -118,9 +232,8 @@ final class AccountMailSourceTests: XCTestCase {
     }
 
     func testNodeSendReservationFencesOnlyItsAccountAndGenerationUntilTerminalResult() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-node-send-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-node-send-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let first = account("node-send-a")
@@ -212,9 +325,8 @@ final class AccountMailSourceTests: XCTestCase {
     }
 
     func testAIDraftCommitRejectsStaleDirectGenerationWithoutPersistingDraft() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-source-fence-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-ai-source-fence")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let owner = account("ai-source")
@@ -244,10 +356,83 @@ final class AccountMailSourceTests: XCTestCase {
         XCTAssertThrowsError(try store.draft(id: draft.id))
     }
 
+    /// Every AI result that reads only the mirrored message and is kept only in this database
+    /// (a summary, an answer, a classification, a local reply draft) is kept for a Sync Node
+    /// account at the generation it started under, as a translation is. A source change since
+    /// still refuses it. Smart Inbox runs and index rebuilds keep their Direct rule.
+    func testAIResultsAreKeptForASyncNodeAccountAtTheGenerationTheyStartedUnder() throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-ai-node-results")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let owner = account("ai-node")
+        let direct = try AccountMailSource(accountID: owner.id, kind: .direct, mode: nil,
+                                           nodeID: nil, logicalMailboxID: nil,
+                                           providerIdentity: nil, generation: 1)
+        try store.cacheAccountSetup(account: owner, inbox: inbox(for: owner), source: direct)
+        let message = MessageSummary(id: MessageID("ai-node-message"), threadID: nil,
+                                     from: EmailAddress("sender@example.com"), subject: "Plans",
+                                     preview: "Lunch on Friday?", body: "Lunch on Friday?", smartCategory: .personal)
+        try store.cacheMessageReliably(message)
+        try store.recordCachedUID(accountID: owner.id, mailboxPath: "INBOX", uidValidity: 1,
+                                  uid: 1, messageID: message.id)
+        let node = try store.replaceMailSource(direct.nodeBacked(
+            nodeID: "A5BE1F45-6473-4D29-BC58-18B63F13B1EA",
+            logicalMailboxID: String(repeating: "A", count: 43),
+            providerIdentity: owner.email.rawValue
+        ), expectedGeneration: 1)
+        let actor = Actor(id: "local-operation-agent", kind: .system,
+                          displayName: "Local Operation Agent", permissions: .guiUser)
+
+        let draft = Draft(id: DraftID("drf_ai_node"), accountID: owner.id, from: owner.email,
+                          to: [EmailAddress("sender@example.com")], cc: [], bcc: [],
+                          subject: "Re: Plans", bodyPlain: "Friday works.", createdBy: actor.id,
+                          aiGenerated: true, sourceThreadID: nil)
+        XCTAssertThrowsError(try store.createAIDraft(draft, actor: actor, expectedDirectSourceGeneration: direct.generation),
+                             "a reply drafted before the switch is refused")
+        XCTAssertNoThrow(try store.createAIDraft(draft, actor: actor, expectedDirectSourceGeneration: node.generation),
+                         "your server account's reply is kept as its local draft")
+
+        let record = message.id.rawValue
+        let cases: [(PlainpostAIOperationKind, PlainpostLocalAIArtifactPayload)] = [
+            (.summarizeMessage, .init(text: "Lunch", resultRecordID: record)),
+            (.summarizeThread, .init(text: "Lunch", resultRecordID: record)),
+            (.answerThreadQuestion, .init(text: "Friday", resultRecordID: record)),
+            (.classifyMessage, .init(resultRecordID: record, category: "personal")),
+            (.draftReply, .init(resultRecordID: draft.id.rawValue)),
+            (.answerMailboxQuestion, .init(text: "Friday")),
+        ]
+        for (operation, payload) in cases {
+            for (generation, kept) in [(direct.generation, false), (node.generation, true)] {
+                let input = PlainpostAIOperationInput(
+                    operation: operation,
+                    recordID: operation == .answerMailboxQuestion ? "mailbox" : record,
+                    conversationReferenceKind: operation == .answerMailboxQuestion || operation == .draftReply
+                        ? (operation == .draftReply ? .message : nil) : .message,
+                    accountID: owner.id, expectedDirectSourceGeneration: generation,
+                    providerID: "deterministic", question: "When?", retrievalScope: .allMail,
+                    enqueueOnly: false
+                )
+                let artifact = DurableOperationArtifact(
+                    id: "ai-node-\(operation.rawValue)-\(generation)", kind: operation.rawValue, recordID: input.recordID,
+                    payloadJSON: String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+                )
+                if kept {
+                    XCTAssertNoThrow(try store.saveTypedAIOperationArtifact(artifact, input: input),
+                                     "\(operation.rawValue) is kept for your server account")
+                } else {
+                    XCTAssertThrowsError(try store.saveTypedAIOperationArtifact(artifact, input: input),
+                                         "\(operation.rawValue) from before the switch is refused") { error in
+                        XCTAssertEqual(error as? NodeMailModeStoreError, .generationConflict)
+                    }
+                }
+            }
+        }
+    }
+
     func testAITranslationCommitRejectsStaleDirectGenerationWithoutPersistingCache() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-ai-translation-source-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-ai-translation-source")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let owner = account("translation-source")
@@ -281,10 +466,96 @@ final class AccountMailSourceTests: XCTestCase {
         XCTAssertNil(try store.cachedTranslation(messageID: message.id, targetLanguageID: "de"))
     }
 
+    /// A Sync Node account's message is translated from its local mirrored body like a
+    /// Direct one's, so its translation is kept at the source generation it started under.
+    /// An HTML-only message (no text part) is fingerprinted from the text it shows, its
+    /// preview, as the translation read it.
+    func testAITranslationCommitKeepsASyncNodeAccountsHTMLOnlyMessageAtItsGeneration() throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-ai-translation-node")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let owner = account("translation-node")
+        let direct = try AccountMailSource(accountID: owner.id, kind: .direct, mode: nil,
+                                           nodeID: nil, logicalMailboxID: nil,
+                                           providerIdentity: nil, generation: 1)
+        try store.cacheAccountSetup(account: owner, inbox: inbox(for: owner), source: direct)
+        let message = MessageSummary(id: MessageID("translation-node-message"), threadID: nil,
+                                     from: EmailAddress("sender@example.com"), subject: "Club",
+                                     preview: "Neue Sneaker", smartCategory: .personal, labels: [], isSeen: false,
+                                     mailboxPath: "INBOX", isDeleted: false, body: "",
+                                     bodyHTML: "<p>Neue Sneaker f\u{fc}r den Herbst</p>")
+        try store.cacheMessageReliably(message)
+        try store.recordCachedUID(accountID: owner.id, mailboxPath: "INBOX", uidValidity: 1,
+                                  uid: 1, messageID: message.id)
+        let node = try store.replaceMailSource(direct.nodeBacked(
+            nodeID: "A5BE1F45-6473-4D29-BC58-18B63F13B1EA",
+            logicalMailboxID: String(repeating: "A", count: 43),
+            providerIdentity: owner.email.rawValue
+        ), expectedGeneration: 1)
+        let read = try XCTUnwrap(store.messageSummary(id: message.id))
+        let fingerprint = MailTranslationFingerprint.message(read)
+        let translation = CachedMessageTranslation(
+            messageID: message.id, targetLanguageID: "en", sourceFingerprint: fingerprint,
+            providerID: "foundation", modelID: "model", contractVersion: "message-translation-v1",
+            bodyKind: .html, translatedBody: "<p>New sneakers for autumn</p>", createdAt: Date(), updatedAt: Date()
+        )
+        XCTAssertEqual(try store.compareAndSaveCachedTranslation(
+            translation, expectedSourceFingerprint: fingerprint, expectedDirectSourceGeneration: node.generation
+        ), .saved)
+        XCTAssertNotNil(try store.cachedTranslation(messageID: message.id, targetLanguageID: "en"))
+        XCTAssertThrowsError(try store.compareAndSaveCachedTranslation(
+            translation, expectedSourceFingerprint: fingerprint, expectedDirectSourceGeneration: node.generation - 1
+        )) { error in
+            XCTAssertEqual(error as? NodeMailModeStoreError, .generationConflict, "a source change since still refuses")
+        }
+    }
+
+    /// An account added before `account_mail_sources` existed has no source row, so every Direct action on it was
+    /// refused (the Mac's "could not mark this message as read"). The writer hosts' adopt stores the Direct source
+    /// account setup would have, once, and leaves stored sources and accounts being deleted alone.
+    func testAccountsWithoutASourceRowGetTheirDirectSourceOnce() throws {
+        let url = SQLiteTestFiles.databaseURL("plainpost-implicit-direct-sources")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
+        let store = try SQLiteMailStore(path: url.path)
+        try store.migrate()
+        let legacy = account("legacy-direct")
+        let deleting = account("legacy-deleting")
+        let node = account("node-backed")
+        let direct = try AccountMailSource(
+            accountID: node.id, kind: .direct, mode: nil, nodeID: nil,
+            logicalMailboxID: nil, providerIdentity: nil, generation: 1)
+        try store.cacheAccountSetup(account: node, inbox: inbox(for: node), source: direct)
+        try store.replaceMailSource(direct.nodeBacked(
+            nodeID: "a5be1f45-6473-4d29-bc58-18b63f13b1ea", logicalMailboxID: String(repeating: "A", count: 43),
+            providerIdentity: node.email.rawValue), expectedGeneration: 1)
+        // As the Node-mode migration left them: an accounts row and no source.
+        try store.cacheAccounts([legacy, deleting])
+        // A deletion under way is the core's record (CR-10): the registry leaves the account out.
+        try Self.executeOnCore(store, "INSERT INTO core_account_deletions (account_id, created_at) VALUES ('\(deleting.id.rawValue)', 0)")
+        XCTAssertNil(try store.explicitMailSource(accountID: legacy.id))
+        XCTAssertThrowsError(try store.requireDirectMailSource(accountID: legacy.id)) { error in
+            XCTAssertEqual(error as? NodeMailModeStoreError, .schemaUnavailable)
+        }
+        XCTAssertThrowsError(try store.requireDirectSyncSource(accountID: legacy.id))
+
+        XCTAssertEqual(try store.adoptImplicitDirectSources(), [legacy.id])
+
+        let adopted = try XCTUnwrap(try store.explicitMailSource(accountID: legacy.id))
+        XCTAssertEqual(adopted.kind, .direct)
+        XCTAssertEqual(adopted.generation, 1)
+        try store.requireDirectMailSource(accountID: legacy.id)
+        try store.requireDirectSyncSource(accountID: legacy.id)
+        XCTAssertNil(try store.explicitMailSource(accountID: deleting.id), "a deletion under way keeps its source gone")
+        let nodeSource = try store.mailSource(accountID: node.id)
+        XCTAssertEqual(nodeSource.kind, .nodeBacked)
+        XCTAssertEqual(nodeSource.generation, 2)
+        XCTAssertEqual(try store.adoptImplicitDirectSources(), [], "a second run finds every source stored")
+    }
+
     func testOAuthDirectAccountPublishesSourceAndAuthenticationTogether() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-oauth-source-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-oauth-source")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         let value = account("oauth")
@@ -301,9 +572,8 @@ final class AccountMailSourceTests: XCTestCase {
     }
 
     func testConfirmedSentMembershipUsesOwningAccountAndConfiguredPathAfterRestart() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-sent-projection-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-sent-projection")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let writer = try SQLiteMailStore(path: url.path)
         try writer.migrate()
         let actor = Actor(id: "user", kind: .user, displayName: "User", permissions: .guiUser)
@@ -343,9 +613,8 @@ final class AccountMailSourceTests: XCTestCase {
     }
 
     func testExplicitDirectSourcePersistsAndFencesProviderAccessAfterNodeHandover() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mail-source-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-mail-source")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
 
@@ -381,9 +650,8 @@ final class AccountMailSourceTests: XCTestCase {
     }
 
     func testSourceOwnershipIsAccountKeyedEvenWithMatchingMessageUIDs() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-mail-source-\(UUID().uuidString).sqlite")
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = SQLiteTestFiles.databaseURL("plainpost-mail-source")
+        addTeardownBlock { FileManager.default.removeSQLiteDatabase(at: url) }
         let store = try SQLiteMailStore(path: url.path)
         try store.migrate()
 
@@ -444,5 +712,12 @@ final class AccountMailSourceTests: XCTestCase {
               to: [EmailAddress("recipient@example.com")], cc: [], bcc: [],
               subject: "Sent \(id)", bodyPlain: "Body \(id)", createdBy: actor.id,
               aiGenerated: false, sourceThreadID: nil)
+    }
+
+    /// Writes the test store's core file directly (seeding a core fact no store call writes).
+    private static func executeOnCore(_ store: SQLiteMailStore, _ sql: String) throws {
+        let queue = try DatabaseQueue(path: try XCTUnwrap(store.coreStorePath))
+        try queue.write { try $0.execute(sql: sql) }
+        try queue.close()
     }
 }

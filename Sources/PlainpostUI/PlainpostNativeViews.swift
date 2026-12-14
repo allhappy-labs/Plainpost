@@ -22,15 +22,21 @@ public struct PlainpostSidebar: View {
     /// The account folder the mail list is narrowed to, if any.
     var selectedFolder: MailFolderRef?
     var openFolder: (MailFolderRef) -> Void = { _ in }
+    /// Starred (starred conversations across accounts) is the mail list's selection.
+    var showsStarred = false
+    var openStarred: () -> Void = {}
+    /// How many conversations Starred lists.
+    var starredCount: StarredCountModel?
+    /// Scheduled and Follow-ups, when a Sync Node account offers them, with their counts.
+    var scheduledMailDestinations: [PlainpostDestination] = []
+    var scheduledMailCounts: [PlainpostDestination: Int] = [:]
+    @AppStorage(CollapsedMailboxAccounts.storageKey) private var collapsedAccounts = CollapsedMailboxAccounts()
 
     private let favoriteDestinations: [PlainpostDestination] = [
         .smartInbox
     ]
-    private let accountDestinations: [PlainpostDestination] = [
-        .personal, .notifications, .newsletters
-    ]
     private let libraryDestinations: [PlainpostDestination] = [
-        .drafts, .sent, .archive, .trash, .labels
+        .drafts, .sent, .archive, .trash
     ]
     private let agentDestinations: [PlainpostDestination] = [
         .approvalQueue, .aiIndexStatus
@@ -107,8 +113,18 @@ public struct PlainpostSidebar: View {
         smartInboxEnabled: Bool = true,
         accountSections: [MailboxAccountSection] = [],
         selectedFolder: MailFolderRef? = nil,
-        openFolder: @escaping (MailFolderRef) -> Void = { _ in }
+        openFolder: @escaping (MailFolderRef) -> Void = { _ in },
+        showsStarred: Bool = false,
+        openStarred: @escaping () -> Void = {},
+        starredCount: StarredCountModel? = nil,
+        scheduledMailDestinations: [PlainpostDestination] = [],
+        scheduledMailCounts: [PlainpostDestination: Int] = [:]
     ) {
+        self.showsStarred = showsStarred
+        self.openStarred = openStarred
+        self.starredCount = starredCount
+        self.scheduledMailDestinations = scheduledMailDestinations
+        self.scheduledMailCounts = scheduledMailCounts
         self.accountSections = accountSections
         self.selectedFolder = selectedFolder
         self.openFolder = openFolder
@@ -126,9 +142,9 @@ public struct PlainpostSidebar: View {
     public var body: some View {
         VStack(spacing: 0) {
             List(selection: Binding<PlainpostSidebarItem?>(
-                get: { PlainpostSidebarItem.current(destination: selection, folder: selectedFolder) },
+                get: { PlainpostSidebarItem.current(destination: selection, folder: selectedFolder, starred: showsStarred) },
                 set: { item in
-                    item?.apply(selectDestination: { selection = $0 }, openFolder: openFolder)
+                    item?.apply(selectDestination: { selection = $0 }, openFolder: openFolder, openStarred: openStarred)
                 }
             )) {
                 Section("Favorites") {
@@ -138,6 +154,9 @@ public struct PlainpostSidebar: View {
                         }
                     }
                     sidebarRow(.allInboxes)
+                    // Starred conversations of every account, wherever they're filed.
+                    StarredSidebarRow(model: starredCount)
+                        .tag(PlainpostSidebarItem.starred)
                     #if os(macOS)
                     if showsCalendar {
                         sidebarRow(.calendar)
@@ -146,8 +165,13 @@ public struct PlainpostSidebar: View {
                 }
 
                 Section("Smart Mailboxes") {
-                    ForEach(accountDestinations) { destination in
-                        sidebarRow(destination)
+                    ForEach(scheduledMailDestinations) { destination in
+                        Label(destination.title, systemImage: destination.systemImage)
+                            .symbolRenderingMode(.hierarchical)
+                            .badge(scheduledMailCounts[destination] ?? 0)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("sidebar.\(destination.rawValue)")
+                            .tag(PlainpostSidebarItem.destination(destination))
                     }
                 }
 
@@ -164,7 +188,11 @@ public struct PlainpostSidebar: View {
                 }
 
                 ForEach(Self.listedAccountSections(accountSections)) { section in
-                    Section {
+                    // The sidebar's disclosure control, as in Mail; remembered like the iPhone's.
+                    Section(isExpanded: Binding(
+                        get: { !collapsedAccounts.contains(section.id) },
+                        set: { collapsedAccounts.setCollapsed(!$0, for: section.id) }
+                    )) {
                         ForEach(section.folders) { folder in
                             folderRow(folder)
                         }
@@ -175,11 +203,11 @@ public struct PlainpostSidebar: View {
                                 Label(status, systemImage: "exclamationmark.triangle.fill")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("mailbox.sidebar.account-status.\(section.id.rawValue)")
+                                    .accessibilityIdentifier("mailboxes.account-status.\(section.id.rawValue)")
                             }
                         }
                         .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("mailbox.sidebar.account.\(section.id.rawValue)")
+                        .accessibilityIdentifier("mailboxes.account.\(section.id.rawValue)")
                     }
                 }
             }
@@ -202,7 +230,7 @@ public struct PlainpostSidebar: View {
                 Divider()
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: PlainpostTokens.Spacing.s) {
                 Image(systemName: "lock.shield.fill")
                     .font(.title3)
                     .foregroundStyle(.tint)
@@ -390,6 +418,17 @@ final class MailboxNativeScrollViewRuntime {
         applyPendingRestoration()
     }
 
+    /// Asks the table for the height of the rows on screen, and a screenful below, again. Rows
+    /// above are left to scrolling: growing them here would push the top row down the list.
+    func remeasureVisibleRows() {
+        guard let scrollView, let table = scrollView.documentView as? NSTableView, table.numberOfRows > 0 else { return }
+        let visible = table.rows(in: scrollView.contentView.bounds)
+        let lower = max(0, visible.location)
+        let upper = min(table.numberOfRows, visible.location + visible.length * 2)
+        guard lower < upper else { return }
+        table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: lower..<upper))
+    }
+
     func restore(
         to contentOffsetY: CGFloat,
         using token: MailboxScrollContextToken
@@ -420,6 +459,18 @@ final class MailboxNativeScrollViewRuntime {
     }
 }
 
+/// Makes the list's table the first time it's asked for.
+@MainActor
+final class MacMailListTableBox {
+    private var made: MacMailListTableController?
+    var controller: MacMailListTableController {
+        if let made { return made }
+        let controller = MacMailListTableController()
+        made = controller
+        return controller
+    }
+}
+
 private struct MailboxNativeScrollViewReader: NSViewRepresentable {
     let install: @MainActor (NSScrollView) -> Void
 
@@ -435,27 +486,29 @@ private struct MailboxNativeScrollViewReader: NSViewRepresentable {
 
     private func resolveScrollView(from view: NSView) {
         DispatchQueue.main.async {
-            var ancestor: NSView? = view
-            while let current = ancestor {
-                if let scrollView = Self.descendantScrollView(in: current) {
-                    install(scrollView)
-                    return
-                }
-                ancestor = current.superview
-            }
+            if let scrollView = Self.listScrollView(for: view) { install(scrollView) }
         }
     }
 
-    private static func descendantScrollView(in view: NSView) -> NSScrollView? {
-        if let scrollView = view as? NSScrollView {
-            return scrollView
-        }
-        for subview in view.subviews {
-            if let scrollView = descendantScrollView(in: subview) {
-                return scrollView
+    /// The list's scroll view: the nearest one around this reader, which sits on the list. A
+    /// neighbour's scroll view (the pinned folder drawer beside the list) never counts, so the
+    /// list's position isn't restored onto the drawer.
+    static func listScrollView(for view: NSView) -> NSScrollView? {
+        let anchor = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        var ancestor: NSView? = view
+        while let current = ancestor {
+            let candidates = descendantScrollViews(in: current)
+            if let containing = candidates.first(where: { $0.convert($0.bounds, to: nil).contains(anchor) }) {
+                return containing
             }
+            ancestor = current.superview
         }
         return nil
+    }
+
+    private static func descendantScrollViews(in view: NSView) -> [NSScrollView] {
+        if let scrollView = view as? NSScrollView { return [scrollView] }
+        return view.subviews.flatMap(descendantScrollViews(in:))
     }
 }
 #endif
@@ -561,39 +614,92 @@ private struct MailboxListHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(MailDesign.primaryText)
+            .font(PlainpostTokens.Typography.sheetTitle)
+            .foregroundStyle(PlainpostTokens.Palette.primaryText)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, PlainpostTokens.Spacing.l)
+            .padding(.vertical, PlainpostTokens.Spacing.s)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("mailbox.list.header")
     }
 }
 #endif
 
+/// A width kept by reference: setting it redraws nothing.
+final class MailboxListWidthBox {
+    var width: CGFloat = .greatestFiniteMagnitude
+}
+
+/// The column compares by what it shows, so a window update that changes none of it (Ask Mail
+/// opening, a toolbar or inspector state) doesn't make its list diff every row again: with a
+/// few hundred conversations that took 15 to 30 ms each time, several times per open.
+/// Closures aren't compared; they reach state through shared storage, not values that go stale.
+extension MailMessageListColumn: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        MainActor.assumeIsolated {
+            // What the column reads of the mailbox, not the open thread InboxViewModel's own
+            // == also compares. Arrays with unchanged storage compare at once.
+            lhs.viewModel.contentRevision == rhs.viewModel.contentRevision
+                && lhs.viewModel.classicRows == rhs.viewModel.classicRows
+                && lhs.viewModel.sentRows == rhs.viewModel.sentRows
+                && lhs.viewModel.hasMoreRows == rhs.viewModel.hasMoreRows
+                && lhs.viewModel.hasMoreSentRows == rhs.viewModel.hasMoreSentRows
+                && lhs.destination == rhs.destination
+                && lhs.searchQuery == rhs.searchQuery
+                && lhs.selectedMessageID == rhs.selectedMessageID
+                && lhs.mailActions === rhs.mailActions
+                && lhs.labelActions === rhs.labelActions
+                && lhs.quickActionFocus === rhs.quickActionFocus
+                && lhs.isLoadingMore == rhs.isLoadingMore
+                && lhs.olderMailFooter == rhs.olderMailFooter
+                && lhs.olderMailTrigger == rhs.olderMailTrigger
+                && lhs.disabledMailboxSync == rhs.disabledMailboxSync
+                && lhs.activeContext == rhs.activeContext
+                && lhs.emptyState == rhs.emptyState
+                && lhs.inboxPlaceholder == rhs.inboxPlaceholder
+                && lhs.mutedSenders == rhs.mutedSenders
+                && lhs.keyRequest == rhs.keyRequest
+                && lhs.selectedMessageIDs == rhs.selectedMessageIDs
+        }
+    }
+}
+
 struct MailMessageListColumn: View {
     @State private var widthClass: MailboxListWidthClass = .wide
+    /// The list's own width, kept without redrawing the list each time it changes.
+    @State private var listWidth = MailboxListWidthBox()
+    /// The part of the list a panel over it covers (Ask Mail on the Mac): rows stay clear of it.
+    @Environment(\.mailboxTrailingOverlayInset) private var overlayInset
+    @Environment(\.mailboxRowsUncapped) private var rowsUncapped
+    @Environment(\.mailAccessibilityPreviewOverrides) private var previewOverrides
+    #if os(macOS)
+    @Environment(\.mailReplyDraftKeys) private var replyDraftKeys
+    @Environment(\.mailAutoDraftKeys) private var autoDraftKeys
+    @Environment(\.colorScheme) private var colorScheme
+    /// What the date headers are counted from.
+    @Environment(\.plainpostNow) private var plainpostNow
+    @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
+    #endif
     @State private var scrollPosition = ScrollPosition(idType: String.self)
     @State private var scrollRuntime: MailboxScrollRuntime
     @State private var restorationRuntime = MailboxScrollRestorationRuntime()
 #if os(macOS)
     @State private var nativeScrollViewRuntime = MailboxNativeScrollViewRuntime()
+    /// The list's table, made once with the column (a box, so a new column value made on
+    /// every parent update doesn't make a table it then throws away).
+    @State private var table = MacMailListTableBox()
+    /// What the rows leave empty at their trailing side on a wide window, so a row is never
+    /// wider than `MailboxListMetrics.maxRowWidth` (whole points; it changes only past the cap).
+    @State private var rowWidthCapInset: CGFloat = 0
 #endif
     @State private var settledAnchorMeasurementRequest:
         MailboxSettledAnchorMeasurementRequest?
     @State private var scrollContextToken: MailboxScrollContextToken?
     @State private var trackedListContext: MailboxListContext?
 
-    enum ContentPresentation: Equatable {
-        case triage
-        case unreadCards
-        case flatList
-    }
-
     let viewModel: InboxViewModel
     let destination: PlainpostDestination
-    @Binding var selectedInboxMode: String
     let searchQuery: String
     @Binding var selectedMessageID: String?
     @ObservedObject var mailActions: InboxMailActionViewModel
@@ -603,13 +709,16 @@ struct MailMessageListColumn: View {
     let performMessageAction: (InboxMailAction, String) -> Void
     let isLoadingMore: Bool
     let loadMore: () -> Void
+    /// The footer about the list's older mail (scroll past the window), from the list's model; nil when the list
+    /// has a next page or is whole. `loadOlderMail(force)` asks the model: false when the footer shows, true on a tap.
+    let olderMailFooter: OlderMailFooter?
+    /// What makes the footer ask again while it stays on screen (`OlderMailFooterView`).
+    let olderMailTrigger: OlderMailFooterTrigger
+    let loadOlderMail: (_ force: Bool) -> Void
     let disabledMailboxSync: DisabledMailboxSyncPresentation?
     let enableMailboxSync: () -> Void
     let activeContext: MailboxListContext
-    let activeSmartInboxBundle: SmartInboxDisplayBundle?
     let openMessage: (String, MailboxListContext) -> Void
-    let openBundle: (SmartInboxDisplayBundle) -> Void
-    let closeBundle: () -> Void
     let reportOrderedScrollItems: ([MailboxScrollItem]) -> Void
     let reportScrollLocation: (MailboxListContext, MailboxScrollLocation) -> Void
     let resolveRestoration: (
@@ -618,11 +727,27 @@ struct MailMessageListColumn: View {
         [String],
         Bool
     ) -> MailboxScrollRestoration?
+    /// Whether the list is scrolling: background mailbox reads wait until it stops.
+    let reportScrolling: (Bool) -> Void
+    /// What an empty list says instead of "No messages": the Done view's own empty state.
+    let emptyState: MailboxUtilityState?
+    /// The split Inbox's empty list: skeleton rows while the first sync runs, else "You're all
+    /// done"; nil for every other list.
+    let inboxPlaceholder: MailListInboxPlaceholder?
+    /// The Muted view's senders, listed above its conversations, and what Unmute does for one.
+    let mutedSenders: [MutedSender]
+    let unmuteSender: (MutedSender) -> Void
+    /// The Mac's single keys: J/K and ⌘↑/⌘↓ scroll their row into view, ↩ opens it.
+    let keyRequest: MailboxListKeyRequest?
+    /// The Mac's bulk selection: while it holds any row, every row shows its checkbox.
+    let selectedMessageIDs: Set<String>
+    /// ⌘-click toggles a row in or out of the selection, ⇧-click (`extending`) selects the
+    /// range from the anchor; nil where the list has no bulk selection.
+    let selectRow: ((_ messageID: String, _ extending: Bool) -> Void)?
 
     init(
         viewModel: InboxViewModel,
         destination: PlainpostDestination,
-        selectedInboxMode: Binding<String>,
         searchQuery: String,
         selectedMessageID: Binding<String?>,
         mailActions: InboxMailActionViewModel,
@@ -632,13 +757,13 @@ struct MailMessageListColumn: View {
         performMessageAction: @escaping (InboxMailAction, String) -> Void,
         isLoadingMore: Bool,
         loadMore: @escaping () -> Void,
+        olderMailFooter: OlderMailFooter? = nil,
+        olderMailTrigger: OlderMailFooterTrigger = OlderMailFooterTrigger(),
+        loadOlderMail: @escaping (_ force: Bool) -> Void = { _ in },
         disabledMailboxSync: DisabledMailboxSyncPresentation?,
         enableMailboxSync: @escaping () -> Void,
-        activeContext: MailboxListContext = .smartInboxOverview,
-        activeSmartInboxBundle: SmartInboxDisplayBundle? = nil,
+        activeContext: MailboxListContext = .mailbox(destination: .smartInbox),
         openMessage: @escaping (String, MailboxListContext) -> Void = { _, _ in },
-        openBundle: @escaping (SmartInboxDisplayBundle) -> Void = { _ in },
-        closeBundle: @escaping () -> Void = {},
         reportOrderedScrollItems: @escaping ([MailboxScrollItem]) -> Void = { _ in },
         reportScrollLocation: @escaping (
             MailboxListContext,
@@ -650,11 +775,18 @@ struct MailMessageListColumn: View {
             [String],
             Bool
         ) -> MailboxScrollRestoration? = { _, _, _, _ in nil },
-        scrollRuntime: MailboxScrollRuntime? = nil
+        reportScrolling: @escaping (Bool) -> Void = { _ in },
+        scrollRuntime: MailboxScrollRuntime? = nil,
+        emptyState: MailboxUtilityState? = nil,
+        inboxPlaceholder: MailListInboxPlaceholder? = nil,
+        mutedSenders: [MutedSender] = [],
+        unmuteSender: @escaping (MutedSender) -> Void = { _ in },
+        keyRequest: MailboxListKeyRequest? = nil,
+        selectedMessageIDs: Set<String> = [],
+        selectRow: ((String, Bool) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.destination = destination
-        self._selectedInboxMode = selectedInboxMode
         self.searchQuery = searchQuery
         self._selectedMessageID = selectedMessageID
         self.mailActions = mailActions
@@ -664,75 +796,43 @@ struct MailMessageListColumn: View {
         self.performMessageAction = performMessageAction
         self.isLoadingMore = isLoadingMore
         self.loadMore = loadMore
+        self.olderMailFooter = olderMailFooter
+        self.olderMailTrigger = olderMailTrigger
+        self.loadOlderMail = loadOlderMail
         self.disabledMailboxSync = disabledMailboxSync
         self.enableMailboxSync = enableMailboxSync
         self.activeContext = activeContext
-        self.activeSmartInboxBundle = activeSmartInboxBundle
         self.openMessage = openMessage
-        self.openBundle = openBundle
-        self.closeBundle = closeBundle
         self.reportOrderedScrollItems = reportOrderedScrollItems
         self.reportScrollLocation = reportScrollLocation
         self.resolveRestoration = resolveRestoration
+        self.reportScrolling = reportScrolling
+        self.emptyState = emptyState
+        self.inboxPlaceholder = inboxPlaceholder
+        self.mutedSenders = mutedSenders
+        self.unmuteSender = unmuteSender
+        self.keyRequest = keyRequest
+        self.selectedMessageIDs = selectedMessageIDs
+        self.selectRow = selectRow
         self._scrollRuntime = State(
             initialValue: scrollRuntime ?? MailboxScrollRuntime()
         )
     }
 
-    private var inboxMode: InboxDisplayMode {
-        InboxDisplayMode(rawValue: selectedInboxMode) ?? .focusedList
-    }
-
     private var rows: [MessageRowModel] {
-        let availableRows = viewModel.rows(for: destination, matching: searchQuery)
-        return inboxMode.visibleRows(from: availableRows, destination: destination)
+        viewModel.rows(for: destination, matching: searchQuery)
     }
 
     var headerPresentation: MailboxHeaderPresentation {
-        MailboxHeaderPresentation.make(
-            title: destination.title,
-            availableRows: viewModel.rows(
-                for: destination,
-                matching: searchQuery
-            ),
-            mode: inboxMode,
-            destination: destination
-        )
+        MailboxHeaderPresentation.make(title: destination.title, availableRows: rows)
     }
 
-    var contentPresentation: ContentPresentation {
-        Self.presentation(
-            destination: destination,
-            mode: inboxMode,
-            searchQuery: searchQuery
-        )
-    }
-
-    var triagePaginationFooter: InboxPaginationFooterPresentation {
+    var paginationFooterPresentation: InboxPaginationFooterPresentation {
         InboxPaginationFooterPresentation.make(
             hasMoreRows: destination == .sent ? viewModel.hasMoreSentRows : viewModel.hasMoreRows,
             isLoadingMore: isLoadingMore,
             isMailboxSyncDisabled: disabledMailboxSync != nil
         )
-    }
-
-    static func presentation(
-        destination: PlainpostDestination,
-        mode: InboxDisplayMode,
-        searchQuery: String
-    ) -> ContentPresentation {
-        guard destination.usesSmartGrouping else { return .flatList }
-        if mode == .focusedList,
-           searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .triage
-        }
-        return mode == .unreadCards ? .unreadCards : .flatList
-    }
-
-    static func rowActionSurface(
-        for presentation: ContentPresentation
-    ) -> MessageRowActionSurface {
-        MailMessageListRow.actionSurface
     }
 
     var body: some View {
@@ -742,212 +842,75 @@ struct MailMessageListColumn: View {
                 MailboxListHeader(title: destination.title)
                 #endif
                 Group {
-                    switch contentPresentation {
-                    case .triage:
-                        SmartInboxTriageView(
-                            rows: viewModel.rows(for: .smartInbox),
-                            contentRevision: viewModel.contentRevision,
-                            selectedMessageID: $selectedMessageID,
-                            widthClass: widthClass,
-                            activeBundle: activeSmartInboxBundle,
-                            mailActions: mailActions,
-                            labelActions: labelActions,
-                            quickActionFocus: quickActionFocus,
-                            openLabelCommandCenter: openLabelCommandCenter,
-                            performMessageAction: performMessageAction,
-                            paginationPresentation: SmartInboxTriagePaginationPresentation(
-                                footer: triagePaginationFooter
-                            ),
-                            loadMore: loadMore,
-                            openBundle: { bundle in
-                                persistScrollLocation(
-                                    for: activeContext,
-                                    reason: .navigationBoundary
-                                )
-                                openBundle(bundle)
-                            },
-                            closeBundle: {
-                                persistScrollLocation(
-                                    for: activeContext,
-                                    reason: .navigationBoundary
-                                )
-                                closeBundle()
-                            },
-                            openMessage: { messageID, context in
-                                selectedMessageID = messageID
-                                persistScrollLocation(
-                                    for: context,
-                                    reason: .navigationBoundary
-                                )
-                                openMessage(messageID, context)
-                            },
-                            scrollPosition: $scrollPosition,
-                            reportScrollGeometry: {
-                                [callbackToken = scrollContextToken] geometry in
-                                guard let callbackToken else { return }
-                                handleScrollGeometry(
-                                    geometry,
-                                    using: callbackToken
-                                )
-                            },
-                            reportVisibleIDs: {
-                                [callbackToken = scrollContextToken] ids in
-                                guard let callbackToken else { return }
-                                handleVisibleIDs(
-                                    ids,
-                                    using: callbackToken
-                                )
-                            },
-                            reportScrollPhase: {
-                                [callbackToken = scrollContextToken] phase in
-                                guard let callbackToken else { return }
-                                handleScrollPhase(
-                                    phase,
-                                    using: callbackToken
-                                )
-                            },
-                            settledAnchorMeasurementRequest:
-                                settledAnchorMeasurementRequest,
-                            reportSettledAnchorFrame: {
-                                [callbackToken = scrollContextToken]
-                                request,
-                                frame in
-                                guard let callbackToken else { return }
-                                handleSettledAnchorFrame(
-                                    request,
-                                    frame,
-                                    using: callbackToken
-                                )
-                            },
-                            reportOrderedItems: handleOrderedItems
+                    listSurface
+                    .onAppear {
+                        handleOrderedItems(
+                            activeContext,
+                            flatScrollItems,
+                            rows.map(\.id)
                         )
-                        .id(scrollContextToken)
-                        .background {
-#if os(macOS)
-                            if let scrollContextToken {
-                                MailboxNativeScrollViewReader { scrollView in
-                                    nativeScrollViewRuntime.install(
-                                        scrollView,
-                                        using: scrollContextToken
-                                    )
-                                }
-                            }
-#endif
-                        }
-                    case .unreadCards:
-                        trackedScrollSurface(
-                            List(selection: $selectedMessageID) {
-                                ForEach(unreadCards) { card in
-                                    Section {
-                                        ForEach(card.messages) { row in
-                                            nativeMessageRow(row)
-                                        }
-                                    } header: {
-                                        Label(card.title, systemImage: card.systemImage)
-                                    }
-                                }
-                                paginationFooter
-                            }
+                    }
+                    .onChange(of: rows.map(\.id)) { _, _ in
+                        #if os(macOS)
+                        MailPerfProbe.listRowsChanged()
+                        #endif
+                        handleOrderedItems(
+                            activeContext,
+                            flatScrollItems,
+                            rows.map(\.id)
                         )
-                        .onAppear {
-                            handleOrderedItems(
-                                activeContext,
-                                unreadCardScrollItems,
-                                unreadCardRows.map(\.id)
-                            )
-                        }
-                        .onChange(of: unreadCardRows.map(\.id)) { _, _ in
-                            handleOrderedItems(
-                                activeContext,
-                                unreadCardScrollItems,
-                                unreadCardRows.map(\.id)
-                            )
-                        }
-                        .onChange(of: activeContext) { _, _ in
-                            handleOrderedItems(
-                                activeContext,
-                                unreadCardScrollItems,
-                                unreadCardRows.map(\.id)
-                            )
-                        }
-                    case .flatList:
-                        trackedScrollSurface(
-                            List(selection: $selectedMessageID) {
-                                #if os(iOS)
-                                ForEach(rows) { row in
-                                    nativeMessageRow(row)
-                                }
-                                #else
-                                Section {
-                                    ForEach(rows) { row in
-                                        nativeMessageRow(row)
-                                    }
-                                } header: {
-                                    Text(destination.title)
-                                }
-                                #endif
-                                paginationFooter
-                            }
+                    }
+                    .onChange(of: activeContext) { _, _ in
+                        handleOrderedItems(
+                            activeContext,
+                            flatScrollItems,
+                            rows.map(\.id)
                         )
-                        .onAppear {
-                            handleOrderedItems(
-                                activeContext,
-                                flatScrollItems,
-                                rows.map(\.id)
-                            )
-                        }
-                        .onChange(of: rows.map(\.id)) { _, _ in
-                            handleOrderedItems(
-                                activeContext,
-                                flatScrollItems,
-                                rows.map(\.id)
-                            )
-                        }
-                        .onChange(of: activeContext) { _, _ in
-                            handleOrderedItems(
-                                activeContext,
-                                flatScrollItems,
-                                rows.map(\.id)
-                            )
-                        }
                     }
                 }
                 .listStyle(.inset)
                 .overlay {
                     if let disabledMailboxSync {
-                        ContentUnavailableView {
-                            Label(disabledMailboxSync.title, systemImage: destination.systemImage)
-                        } description: {
-                            Text(disabledMailboxSync.detail)
-                        } actions: {
+                        EmptyState(disabledMailboxSync.title, systemImage: destination.systemImage,
+                                       message: disabledMailboxSync.detail, tint: MailEmptyStateTint.neutral) {
                             Button(
                                 disabledMailboxSync.isEnabling
                                     ? "Starting sync…"
                                     : disabledMailboxSync.actionTitle,
                                 action: enableMailboxSync
                             )
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.plainpost(.primary))
                             .disabled(disabledMailboxSync.isEnabling)
                         }
                         .mailboxEmptyStateFrame()
-                    } else if rows.isEmpty && contentPresentation != .triage {
-                        ContentUnavailableView(
-                            searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? "No messages"
-                                : "No results",
-                            systemImage: searchQuery.isEmpty ? "tray" : "magnifyingglass",
-                            description: Text(
-                                searchQuery.isEmpty
-                                    ? "Messages appear here after your next inbox sync."
-                                    : "Try another sender, subject, or phrase."
-                            )
+                    } else if rows.isEmpty && mutedSenders.isEmpty && shownOlderMailFooter == nil,
+                              let inboxPlaceholder,
+                              searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        switch inboxPlaceholder {
+                        case .skeleton:
+                            MailListSkeletonRows()
+                        case .loading:
+                            Color.clear
+                        case .allDone(let splitTitle):
+                            MailListEmptyState(splitTitle: splitTitle)
+                        }
+                    } else if rows.isEmpty && mutedSenders.isEmpty && shownOlderMailFooter == nil,
+                              let emptyState, searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        EmptyState(emptyState.title, systemImage: emptyState.symbol, message: emptyState.detail)
+                            .mailboxEmptyStateFrame()
+                    } else if rows.isEmpty && mutedSenders.isEmpty && shownOlderMailFooter == nil {
+                        let searching = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        EmptyState(
+                            searching ? "No Results" : "No Messages",
+                            systemImage: searching ? "magnifyingglass" : "tray",
+                            message: searching
+                                ? "Try another sender, subject, or phrase."
+                                : "Messages appear here after your next inbox sync.",
+                            tint: searching ? MailEmptyStateTint.neutral : MailEmptyStateTint.mail
                         )
                         .mailboxEmptyStateFrame()
                     }
                 }
-                #if os(macOS)
-                .scrollEdgeEffectStyle(.hard, for: .top)
-                #endif
                 #if os(macOS)
                 .onMoveCommand(perform: moveKeyboardSelection)
                 #endif
@@ -965,36 +928,70 @@ struct MailMessageListColumn: View {
                     return .handled
                 }
             } else {
-                ContentUnavailableView {
-                    Label(destination.utilityState.title, systemImage: destination.utilityState.symbol)
-                } description: {
-                    Text(destination.utilityState.detail)
-                }
-                .mailboxEmptyStateFrame()
+                EmptyState(destination.utilityState.title, systemImage: destination.utilityState.symbol,
+                               message: destination.utilityState.detail)
+                    .mailboxEmptyStateFrame()
             }
         }
         .mailboxCanvas()
-        .onGeometryChange(for: MailboxListWidthClass.self) { geometry in
-            MailboxListWidthClass.resolve(availableWidth: geometry.size.width)
-        } action: { newClass in
-            widthClass = newClass
-        }
-    }
-
-    private var unreadCards: [SmartInboxCardModel] {
-        SmartInboxCardModel.cards(from: rows).filter { !$0.messages.isEmpty }
-    }
-
-    private var unreadCardRows: [MessageRowModel] {
-        unreadCards.flatMap(\.messages)
-    }
-
-    private var unreadCardScrollItems: [MailboxScrollItem] {
-        MailboxScrollItemFactory.unreadCards(
-            unreadCards.map {
-                (sectionID: $0.id, messageIDs: $0.messages.map(\.id))
+        // A list that goes away mid-scroll never reports that it stopped.
+        .onDisappear { reportScrolling(false) }
+        .onChange(of: keyRequest) { _, request in
+            guard let request else { return }
+            if request.opens {
+                // As Return on the list itself does.
+                guard scrollRuntime.orderedMessageIDs.contains(request.messageID) else { return }
+                persistScrollLocation(for: activeContext, reason: .navigationBoundary)
+                openMessage(request.messageID, activeContext)
+            } else {
+                #if os(macOS)
+                table.controller.reveal(request.messageID)
+                #else
+                scrollPosition.scrollTo(id: MailboxScrollID.message(request.messageID))
+                #endif
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.width
+        } action: { width in
+            listWidth.width = width
+            updateWidthClass()
+        }
+        .onChange(of: overlayInset) { _, _ in updateWidthClass() }
+        .onChange(of: rowsUncapped) { _, _ in updateWidthClass() }
+    }
+
+    #if os(macOS)
+    /// Where the rows stop at their trailing side: clear of a panel over the list, and no wider
+    /// than `MailboxListMetrics.maxRowWidth`.
+    private var rowTrailingInset: CGFloat { overlayInset + rowWidthCapInset }
+    #endif
+
+    /// The layout for the width the rows have: the list's, less what a panel over it covers.
+    private func updateWidthClass() {
+        #if os(macOS)
+        let capInset = MailboxListMetrics.rowWidthCapInset(
+            rowsWidth: listWidth.width - overlayInset - 2 * MacMailRowNativePainter.rowInset,
+            uncapped: rowsUncapped
         )
+        if capInset != rowWidthCapInset { rowWidthCapInset = capInset }
+        #endif
+        let newClass = MailboxListWidthClass.resolve(availableWidth: listWidth.width - overlayInset)
+        guard newClass != widthClass else { return }
+        widthClass = newClass
+        remeasureRowsAfterWidthClassChange()
+    }
+
+    /// A new width class (Ask Mail opening or closing beside the list) changes every row's
+    /// height, and AppKit kept the old height for rows it had laid out, clipping them. Once the
+    /// resize is over, the table measures the rows on screen again; the rest are measured as
+    /// they scroll in. Making the list afresh instead crashed SwiftUI mid-resize.
+    private func remeasureRowsAfterWidthClassChange() {
+        #if os(macOS)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [nativeScrollViewRuntime] in
+            nativeScrollViewRuntime.remeasureVisibleRows()
+        }
+        #endif
     }
 
     private var flatScrollItems: [MailboxScrollItem] {
@@ -1003,6 +1000,9 @@ struct MailMessageListColumn: View {
 
     private func trackedScrollSurface<Content: View>(_ content: Content) -> some View {
         let callbackToken = scrollContextToken
+        #if os(macOS)
+        let content = content.hidesNativeSelectionHighlight()
+        #endif
         return content
             .scrollTargetLayout()
             .scrollPosition($scrollPosition)
@@ -1107,6 +1107,13 @@ struct MailMessageListColumn: View {
         }
 
         if installsNewSurface {
+            #if os(macOS)
+            // The table is there already: the restoration waits only for its rows.
+            if let restoration = resolveRestoration(context, orderedScrollItems, orderedMessageIDs, false) {
+                apply(restoration)
+            }
+            return
+            #endif
             restorationRuntime.deferInitialRestoration(
                 MailboxScrollSurfaceRestorationInput(
                     context: context,
@@ -1164,25 +1171,32 @@ struct MailMessageListColumn: View {
             selectedMessageID = selectedID
             restorationRuntime.clearViewportOffsetAdjustment()
 #if os(macOS)
-            if let scrollContextToken {
-                nativeScrollViewRuntime.restore(
-                    to: CGFloat(contentOffsetY),
-                    using: scrollContextToken
-                )
-            }
+            table.controller.scroll(toOffset: CGFloat(contentOffsetY), expecting: scrollRuntime.orderedMessageIDs)
 #else
             scrollPosition.scrollTo(y: CGFloat(contentOffsetY))
 #endif
         case let .anchor(id, viewportOffset, selectedID):
             selectedMessageID = selectedID
+#if os(macOS)
+            table.controller.scroll(
+                toRow: MailboxScrollRuntime.messageID(from: id) ?? id,
+                viewportOffset: CGFloat(viewportOffset),
+                expecting: scrollRuntime.orderedMessageIDs
+            )
+#else
             scrollPosition.scrollTo(id: id, anchor: .top)
             restorationRuntime.scheduleViewportOffsetAdjustment(
                 viewportOffset
             )
+#endif
         case let .top(selectedID):
             selectedMessageID = selectedID
             restorationRuntime.clearViewportOffsetAdjustment()
+#if os(macOS)
+            table.controller.scroll(toOffset: 0, expecting: scrollRuntime.orderedMessageIDs)
+#else
             scrollPosition.scrollTo(edge: .top)
+#endif
         }
     }
 
@@ -1230,6 +1244,7 @@ struct MailMessageListColumn: View {
         ) else {
             return
         }
+        reportScrolling(phase != .idle)
         guard phase == .idle else {
             settledAnchorMeasurementRequest = nil
             return
@@ -1302,9 +1317,199 @@ struct MailMessageListColumn: View {
     }
     #endif
 
+    @ViewBuilder
+    private var listSurface: some View {
+        #if os(macOS)
+        macListTable
+        #else
+        trackedScrollSurface(
+            List(selection: $selectedMessageID) {
+                MutedSendersSection(senders: mutedSenders, unmute: unmuteSender)
+                ForEach(rows) { row in
+                    nativeMessageRow(row)
+                }
+                paginationFooter
+                olderMailFooterRow
+            }
+        )
+        #endif
+    }
+
+    #if os(macOS)
+    /// The list's rows for its table: the muted senders, the messages under their date headers
+    /// (`MailListDateGrouping`), the "Loading more" footer.
+    private var tableItems: [MacMailListItem] {
+        var items: [MacMailListItem] = []
+        if !mutedSenders.isEmpty {
+            items.append(MacMailListItem(id: "muted-header", kind: .mutedHeader, height: 30))
+            items += mutedSenders.map { MacMailListItem(id: "muted-\($0.id)", kind: .mutedSender($0), height: 32) }
+        }
+        let height = MailboxListMetrics.resolve(widthClass).fixedRowHeight
+        let ticking = !selectedMessageIDs.isEmpty
+        let sections = MailListDateGrouping.sections(rows, now: plainpostNow(), calendar: calendar, locale: locale)
+        for section in sections {
+            if let title = section.title {
+                items.append(MacMailListItem(
+                    id: section.id, kind: .dateHeader(title),
+                    height: MailListDateHeaderMetrics.height(isFirst: items.isEmpty), look: rowTrailingInset
+                ))
+            }
+            items += section.rows.map { row in
+                MacMailListItem(
+                    id: row.id, kind: .message(row), height: height,
+                    look: [AnyHashable(row.id == selectedMessageID), selectedMessageIDs.contains(row.id), ticking, widthClass, rowTrailingInset,
+                           mailActions.isPending(messageID: row.id)]
+                )
+            }
+        }
+        let footer = paginationFooterPresentation
+        if footer.isVisible {
+            items.append(MacMailListItem(id: "pagination-footer", kind: .footer, height: 44, look: footer.label))
+        } else if let olderMailFooter = shownOlderMailFooter {
+            items.append(MacMailListItem(
+                id: Self.olderMailFooterID, kind: .footer, height: 52, look: [AnyHashable(olderMailFooter), olderMailTrigger]
+            ))
+        }
+        return items
+    }
+
+    private var macListTable: some View {
+        let token = scrollContextToken
+        return MacMailListTable(
+            controller: table.controller,
+            items: tableItems,
+            environmentKey: [AnyHashable(replyDraftKeys), autoDraftKeys, colorScheme, rowTrailingInset, activeContext,
+                             previewOverrides.suppressesRowHover],
+            cell: { item in tableCell(item) },
+            onScroll: { report in
+                guard let token else { return }
+                scrollRuntime.updateContentOffset(report.contentOffsetY, using: token)
+                _ = scrollRuntime.updateVisibleIDs(report.topVisibleID.map { [MailboxScrollID.message($0)] } ?? [], using: token)
+            },
+            onScrollActivity: { active in
+                guard let token,
+                      scrollRuntime.updateScrollActivity(active ? .active : .idle, using: token) else { return }
+                reportScrolling(active)
+                guard !active, let request = scrollRuntime.requestSettledAnchorMeasurement(using: token) else { return }
+                let report = table.controller.currentReport()
+                handleSettledAnchorFrame(
+                    request,
+                    CGRect(x: 0, y: report.topViewportOffset, width: 0, height: 0),
+                    using: token
+                )
+            },
+            onMove: { direction in
+                selectedMessageID = MailboxRowKeyboardNavigation.nextID(
+                    current: selectedMessageID, direction: direction, orderedIDs: scrollRuntime.orderedMessageIDs
+                )
+                if let selectedMessageID { table.controller.reveal(selectedMessageID) }
+            },
+            onReturn: {
+                guard let selectedMessageID, scrollRuntime.orderedMessageIDs.contains(selectedMessageID) else { return false }
+                persistScrollLocation(for: activeContext, reason: .navigationBoundary)
+                openMessage(selectedMessageID, activeContext)
+                return true
+            },
+            selectedID: selectedMessageID,
+            onSelect: { selectedMessageID = $0 },
+            onActivate: { id, flags in
+                switch MailRowClick.resolve(command: flags.contains(.command), shift: flags.contains(.shift), selects: selectRow != nil) {
+                case .toggle: selectRow?(id, false)
+                case .extend: selectRow?(id, true)
+                case .open:
+                    selectedMessageID = id
+                    persistScrollLocation(for: activeContext, reason: .navigationBoundary)
+                    openMessage(id, activeContext)
+                }
+            },
+            accessibility: { item in
+                if case .dateHeader(let title) = item.kind { return (title, "") }
+                guard case .message(let row) = item.kind else { return nil }
+                let presentation = MessageRowPersistentAccessibilityPresentation.resolve(
+                    row: row,
+                    senderIdentity: MailSenderIdentity(sender: row.sender, displayName: row.senderDisplayName),
+                    selected: row.id == selectedMessageID,
+                    replyDraftKeys: replyDraftKeys, autoDraftKeys: autoDraftKeys
+                )
+                return (presentation.label, presentation.value)
+            },
+            nativeLook: { item in
+                guard case .message(let row) = item.kind,
+                      MacMailRowNativePainter.canDraw(row, widthClass: widthClass, ticking: !selectedMessageIDs.isEmpty,
+                                                      replyDraftKeys: replyDraftKeys, autoDraftKeys: autoDraftKeys)
+                else { return nil }
+                let selected = row.id == selectedMessageID
+                // At rest, the selected row too: the actions come under the pointer (the table
+                // draws the hovered row with them) or when the keyboard asks for them (live).
+                return MacMailRowNativePainter.Look(
+                    selected: selected, inSelection: selectedMessageIDs.contains(row.id),
+                    overlayInset: rowTrailingInset, readStateDisabled: mailActions.isPending(messageID: row.id)
+                )
+            },
+            quickActionFocus: quickActionFocus,
+            headerOverlayInset: rowTrailingInset,
+            hoverSuppressed: previewOverrides.suppressesRowHover
+        )
+        .accessibilityIdentifier("mailbox.list")
+    }
+
+    @MainActor
+    private func tableCell(_ item: MacMailListItem) -> AnyView {
+        switch item.kind {
+        case .mutedHeader:
+            return AnyView(
+                Text("Muted senders")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.horizontal, PlainpostTokens.Spacing.m)
+                    .padding(.bottom, PlainpostTokens.Spacing.xs)
+            )
+        case .mutedSender(let sender):
+            return AnyView(MutedSenderRow(sender: sender, unmute: unmuteSender).padding(.trailing, rowTrailingInset))
+        case .message(let row):
+            // The inset list's margins, which the rows' fills and selection bar sit inside.
+            return AnyView(nativeMessageRowContent(row).padding(.horizontal, 9).padding(.trailing, rowTrailingInset))
+        case .dateHeader(let title):
+            // Painted natively (`MacMailRowNativePainter.paintHeader`); this is the same header.
+            return AnyView(MailListDateHeader(title: title).padding(.horizontal, 9).padding(.trailing, rowTrailingInset))
+        case .footer where item.id == Self.olderMailFooterID:
+            return AnyView(olderMailFooterRow.padding(.trailing, rowTrailingInset))
+        case .footer:
+            return AnyView(paginationFooter)
+        }
+    }
+    #endif
+
+    /// A message row as the list shows it, without the `List`'s own modifiers.
+    private func nativeMessageRowContent(_ row: MessageRowModel) -> MailMessageListRow {
+        MailMessageListRow(
+            row: row,
+            selected: row.id == selectedMessageID,
+            widthClass: widthClass,
+            mailActions: mailActions,
+            labelActions: labelActions,
+            quickActionFocus: quickActionFocus,
+            openMessage: { messageID in
+                selectedMessageID = messageID
+                persistScrollLocation(
+                    for: activeContext,
+                    reason: .navigationBoundary
+                )
+                openMessage(messageID, activeContext)
+            },
+            openLabelCommandCenter: openLabelCommandCenter,
+            performMessageAction: performMessageAction,
+            check: MailRowCheck.bulkSelection(row.id, selectedIDs: selectedMessageIDs, selectRow: selectRow),
+            inSelection: selectedMessageIDs.contains(row.id),
+            selectRow: selectRow
+        )
+    }
+
     private func nativeMessageRow(_ row: MessageRowModel) -> some View {
         let scrollID = MailboxScrollID.message(row.id)
         let callbackToken = scrollContextToken
+        let inSelection = selectedMessageIDs.contains(row.id)
         return MailMessageListRow(
             row: row,
             selected: row.id == selectedMessageID,
@@ -1321,8 +1526,17 @@ struct MailMessageListColumn: View {
                 openMessage(messageID, activeContext)
             },
             openLabelCommandCenter: openLabelCommandCenter,
-            performMessageAction: performMessageAction
+            performMessageAction: performMessageAction,
+            check: MailRowCheck.bulkSelection(row.id, selectedIDs: selectedMessageIDs, selectRow: selectRow),
+            inSelection: inSelection,
+            selectRow: selectRow
         )
+        #if os(macOS)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        #endif
+        .padding(.trailing, overlayInset)
         .tag(row.id)
         .id(scrollID)
         .modifier(
@@ -1341,19 +1555,30 @@ struct MailMessageListColumn: View {
         )
     }
 
+    private static let olderMailFooterID = "older-mail-footer"
+
+    /// The older-mail footer, under the last row once the list has no next page; not over a search's rows.
+    private var shownOlderMailFooter: OlderMailFooter? {
+        guard !paginationFooterPresentation.isVisible, disabledMailboxSync == nil,
+              searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return olderMailFooter
+    }
+
+    @ViewBuilder
+    private var olderMailFooterRow: some View {
+        if let footer = shownOlderMailFooter {
+            OlderMailFooterView(footer: footer, trigger: olderMailTrigger, load: loadOlderMail)
+        }
+    }
+
     @ViewBuilder
     private var paginationFooter: some View {
-        let footer = triagePaginationFooter
+        let footer = paginationFooterPresentation
         if footer.isVisible {
-            HStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text(footer.label)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .onAppear(perform: loadMore)
+            LoadingRow(footer.label)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, PlainpostTokens.Spacing.m)
+                .onAppear(perform: loadMore)
         }
     }
 
@@ -1361,21 +1586,50 @@ struct MailMessageListColumn: View {
 
 enum MessageRowContextMenuAction: String, CaseIterable, Equatable, Identifiable, Sendable {
     case archive
+    /// Back to the account's Inbox; shown only for a row the environment's `mailRowMenuActions.notDone`
+    /// answers (Done rows listed in the Done view).
+    case notDone
     case readState
     case flag
+    case snooze
     case move
     case labels
+    case spam
     case separator
     case delete
 
     var id: String { rawValue }
+
+    /// The entries whose label doesn't follow the row's state: Done (Archive on iOS) and
+    /// Not done. Nil for the rest.
+    var title: String? {
+        switch self {
+        case .archive:
+            "Done"
+        case .notDone: "Not done"
+        default: nil
+        }
+    }
+
+    var systemImage: String? {
+        switch self {
+        case .archive:
+            #if os(macOS)
+            "checkmark.circle"
+            #else
+            "archivebox"
+            #endif
+        case .notDone: "tray.and.arrow.up"
+        default: nil
+        }
+    }
 }
 
 struct MessageRowActionSurface: Equatable, Sendable {
     let contextMenuActions: [MessageRowContextMenuAction]
 
     static let standard = MessageRowActionSurface(
-        contextMenuActions: [.archive, .readState, .flag, .move, .labels, .separator, .delete]
+        contextMenuActions: [.archive, .notDone, .readState, .flag, .snooze, .move, .labels, .spam, .separator, .delete]
     )
 }
 
@@ -1383,15 +1637,19 @@ struct MessageRowPersistentAccessibilityPresentation: Equatable, Sendable {
     let label: String
     let value: String
 
+    /// The row's name, and the value both apps read (`MailRowContent.accessibilityValue`).
     @MainActor
     static func resolve(
         row: MessageRowModel,
         senderIdentity: MailSenderIdentity,
-        selected: Bool
+        selected: Bool,
+        replyDraftKeys: Set<String> = [],
+        autoDraftKeys: Set<String> = []
     ) -> Self {
         Self(
             label: "\(senderIdentity.displayName), \(row.subject)",
-            value: MessageListRow.accessibilityValue(for: row, selected: selected)
+            value: MailRowContent.conversation(row, replyDraftKeys: replyDraftKeys, autoDraftKeys: autoDraftKeys)
+                .accessibilityValue(selected: selected)
         )
     }
 }
@@ -1400,6 +1658,9 @@ struct MailboxRowTrailingMetadataPresentation: Equatable, Sendable {
     let signals: SmartInboxSignalSet
     let isPinned: Bool
     var isFlagged = false
+    var isReturnedReminder = false
+    /// When the reminder came back, for the row's reminder chip (`ReminderRowMark`); nil for none.
+    var reminderLabel: String?
     let threadMessageCount: Int?
     let dateLabel: String
     let showsQuickActions: Bool
@@ -1434,13 +1695,13 @@ enum MailboxRowForegroundRole: Equatable, Sendable {
     var color: Color {
         switch self {
         case .adaptivePrimary:
-            MailDesign.primaryText
+            PlainpostTokens.Palette.primaryText
         case .adaptiveSecondary:
-            MailDesign.secondaryText
+            PlainpostTokens.Palette.secondaryText
         case .accent:
-            Color.accentColor
+            PlainpostTokens.Palette.accent
         case .warning:
-            Color.orange
+            PlainpostTokens.Palette.statusWarning
         }
     }
 }
@@ -1482,7 +1743,7 @@ enum MailboxRowQuickAction: String, CaseIterable, Hashable, Identifiable, Sendab
     func accessibilityLabel(hasEffectiveLabels: Bool) -> String {
         switch self {
         case .archive:
-            "Archive"
+            "Done"
         case .labels:
             hasEffectiveLabels ? "Add or remove labels" : "Add a label"
         case .delete:
@@ -1534,13 +1795,521 @@ enum MessageLabelMenuControl: Equatable, Identifiable, Sendable {
 }
 
 extension EnvironmentValues {
+    /// The list rows' Move to, Spam, Not done and Unmute; nil offers none of them.
+    @Entry var mailRowMenuActions: MailRowMenuActions? = nil
+    /// Remind Me… for listed messages; nil hides the item.
+    @Entry var mailSnoozeActions: MailSnoozeRowActions? = nil
+}
+
+/// The list rows' menu items that read the window's state, as one object that stays the same between updates. A
+/// closure in the environment is a new value on every update, so SwiftUI revisited every view under the window's root
+/// on each change of it: 12-20 ms a pass on the Mac with 2,000 rows, several passes per archive (#47). The root
+/// hands it its current closures as it updates (`connected`); the rows call through it.
+@MainActor
+final class MailRowMenuActions {
     /// The folders a listed message can move to (its account's, minus the one shown).
-    @Entry var mailMoveDestinations: @MainActor (String) -> [MailFolderRef] = { _ in [] }
+    private(set) var moveDestinations: @MainActor (String) -> [MailFolderRef] = { _ in [] }
+    /// Mark as Spam or Not Spam for a listed message; nil hides the item.
+    private(set) var spamAction: @MainActor (String) -> SpamRowAction? = { _ in nil }
+    /// Not done for a list row: runs the move back to its account's Inbox (tagged Not done for
+    /// its toast), or nil where the row isn't a Done row in the Done view.
+    private(set) var notDone: @MainActor (String) -> (@MainActor () -> Void)? = { _ in nil }
+    /// Unmute for a list row of the Muted view: runs it, or nil where the row isn't muted.
+    private(set) var unmute: @MainActor (String) -> (@MainActor () -> Void)? = { _ in nil }
+
+    /// Takes the window's current closures and returns itself, the same object, for the environment.
+    func connected(
+        moveDestinations: @escaping @MainActor (String) -> [MailFolderRef],
+        spamAction: @escaping @MainActor (String) -> SpamRowAction?,
+        notDone: (@MainActor (String) -> (@MainActor () -> Void)?)? = nil,
+        unmute: (@MainActor (String) -> (@MainActor () -> Void)?)? = nil
+    ) -> MailRowMenuActions {
+        self.moveDestinations = moveDestinations
+        self.spamAction = spamAction
+        self.notDone = notDone ?? { _ in nil }
+        self.unmute = unmute ?? { _ in nil }
+        return self
+    }
+}
+
+/// The list rows' Remind Me…, from the session: the entry to show, and what asks for its time. One per session, so
+/// the environment value stays the same object between updates.
+@MainActor
+final class MailSnoozeRowActions {
+    private weak var session: MailSession?
+
+    init(session: MailSession) {
+        self.session = session
+    }
+
+    func entry(for row: MessageRowModel) -> MessageMenuEntry? { session?.snoozeRowEntry(for: row) }
+    func request(_ row: MessageRowModel) { session?.requestSnooze(for: row) }
+    #if os(macOS)
+    var anchors: RemindMeAnchors? { session?.snoozedMail?.remindMeAnchors }
+    #endif
+}
+
+/// A mail row's text, inside the row's fixed height. Wide: one line, the sender column then
+/// subject and preview. Narrow, on the Mac: two lines, the sender and signals, then subject and
+/// preview run on as one line of text. On the iPad: the sender, the subject, then up to two lines
+/// of preview, the read dot centred on the sender's line.
+struct MailboxRowLines: View {
+    let row: MessageRowModel
+    let senderIdentity: MailSenderIdentity
+    let widthClass: MailboxListWidthClass
+    let signals: SmartInboxSignalSet
+    let selected: Bool
+    let showsReadState: Bool
+    /// A returned reminder's mark (`ReminderRowMark`), which the Mac's wide row sets at the end
+    /// of the label chips' slot (`MailboxRowReminderPlacement`).
+    var reminderLabel: String? = nil
+    @Environment(\.mailReplyDraftKeys) private var replyDraftKeys
+    @Environment(\.mailAutoDraftKeys) private var autoDraftKeys
+
+    private var metrics: MailboxListMetrics { MailboxListMetrics.resolve(widthClass) }
+
+    /// The thread's message count beside the sender, past one.
+    private var threadCount: Int? { row.threadMessageCount > 1 ? row.threadMessageCount : nil }
+
+    /// "Draft" or "Auto Draft" before the subject, as the iPhone's row shows it
+    /// (`MailRowContent.draftMarker`).
+    @ViewBuilder
+    private var draftMarker: some View {
+        if let marker = MailRowContent.draftMarker(for: row, replyDraftKeys: replyDraftKeys, autoDraftKeys: autoDraftKeys) {
+            Text(marker.title)
+                .font(PlainpostTokens.Typography.footnote.weight(.semibold))
+                .foregroundStyle(selected ? foregroundPresentation.primary.color : PlainpostTokens.Palette.accent)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityIdentifier(marker.identifier)
+        }
+    }
+
+    private var foregroundPresentation: MailboxRowForegroundPresentation {
+        MailboxRowForegroundPresentation.resolve(selected: selected)
+    }
+
+    /// The subject's colour: on the Mac, full primary while unread and dimmed once read, so
+    /// unread rows stand out by colour as well as weight (`MailboxRowStyle`).
+    private var titleColor: Color {
+        #if os(macOS)
+        MailboxRowStyle.subjectColor(unread: row.isUnread)
+        #else
+        foregroundPresentation.primary.color
+        #endif
+    }
+
+    /// The sender's colour: on the Mac a step dimmer than the subject once read.
+    private var senderColor: Color {
+        #if os(macOS)
+        MailboxRowStyle.senderColor(unread: row.isUnread)
+        #else
+        foregroundPresentation.primary.color
+        #endif
+    }
+
+    private var previewColor: Color {
+        #if os(macOS)
+        MailboxRowStyle.previewColor(unread: row.isUnread)
+        #else
+        foregroundPresentation.secondary.color
+        #endif
+    }
+
+    /// The read dot's gutter; no avatar. On the Mac the dot is a plain accent dot in a fixed
+    /// gutter before the sender; elsewhere it is the read-state toggle's placeholder, centred on
+    /// the sender's line.
+    @ViewBuilder
+    private var leadingIdentity: some View {
+        #if os(macOS)
+        if showsReadState {
+            MailboxUnreadDot(isUnread: row.isUnread)
+                // On the narrow row's first line, centred on the sender.
+                .frame(height: widthClass == .narrow ? Self.narrowFirstLineHeight : nil)
+                .padding(.trailing, MailboxListMetrics.unreadGutterSpacing)
+        }
+        #else
+        if showsReadState {
+            unreadIndicatorPlaceholder
+                .alignmentGuide(.mailRowSenderLine) { $0[VerticalAlignment.center] }
+        }
+        #endif
+    }
+
+    /// The Mac narrow row's first line (13 pt), where its read dot centres.
+    static let narrowFirstLineHeight: CGFloat = 16
+
+    var body: some View {
+        switch widthClass {
+        case .wide:
+            #if os(macOS)
+            // The dot's gutter, the fixed 150 pt sender column, 16 pt, then the subject: every
+            // row's subject starts on one x (`MacMailRowNativePainter` draws the same).
+            HStack(spacing: 0) {
+                leadingIdentity
+                MailRowSenderLabel(name: senderIdentity.displayName, count: threadCount, isUnread: row.isUnread)
+                    .frame(width: metrics.senderColumnWidth, alignment: .leading)
+                    .padding(.trailing, MailboxListMetrics.senderSubjectGap)
+                subjectAndPreview
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(MailboxRowLayoutPriority.subjectAndPreview)
+                // The chips right-aligned before the star's lane, only on rows that have them:
+                // a chip-less row's preview runs on to the lanes.
+                let chipSlot = MailRowChipSlot(
+                    chips: MailRowLabelChips(row.labelTitles),
+                    reminderLabel: MailboxRowReminderPlacement.inChipSlot(widthClass) ? reminderLabel : nil
+                )
+                if !chipSlot.isEmpty {
+                    chipSlot
+                        .padding(.leading, MailboxListMetrics.chipSlotGap)
+                        .layoutPriority(MailboxRowLayoutPriority.trailingMetadata)
+                }
+            }
+            #else
+            HStack(spacing: MailboxListMetrics.contentSpacing) {
+                leadingIdentity
+                Text(senderIdentity.displayName)
+                .font(PlainpostTokens.Typography.body.weight(row.isUnread ? .semibold : .regular))
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+                .frame(
+                    minWidth: metrics.senderMinimumWidth,
+                    idealWidth: metrics.senderColumnWidth,
+                    maxWidth: metrics.senderColumnWidth,
+                    alignment: .leading
+                )
+                .layoutPriority(MailboxRowLayoutPriority.sender)
+                subjectAndPreview
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(MailboxRowLayoutPriority.subjectAndPreview)
+                labelChips
+            }
+            #endif
+        case .narrow:
+            HStack(alignment: Self.narrowAlignment, spacing: Self.narrowLeadingSpacing) {
+                leadingIdentity
+                VStack(alignment: .leading, spacing: MailboxListMetrics.narrowLineSpacing) {
+                    HStack(spacing: PlainpostTokens.Spacing.s) {
+                        #if os(macOS)
+                        MailRowSenderLabel(name: senderIdentity.displayName, count: threadCount, isUnread: row.isUnread)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
+                        #else
+                        Text(senderIdentity.displayName)
+                            .font(narrowPrimaryFont)
+                            .foregroundStyle(senderColor)
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        #endif
+                        SmartInboxSignalIcons(signals: signals, selected: selected)
+                        Spacer(minLength: 6)
+                    }
+                    .alignmentGuide(.mailRowSenderLine) { $0[VerticalAlignment.center] }
+                    #if os(iOS)
+                    // The phone's row grows to fit, so it keeps subject and preview on lines of their own.
+                    Text(row.subject)
+                        .font(narrowPrimaryFont)
+                        .foregroundStyle(foregroundPresentation.primary.color)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(row.preview)
+                        .font(narrowSecondaryFont)
+                        .foregroundStyle(foregroundPresentation.secondary.color)
+                        .lineLimit(2)
+                    #else
+                    HStack(spacing: PlainpostTokens.Spacing.xs) {
+                        draftMarker
+                        narrowSubjectAndPreview
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        labelChips
+                    }
+                    #endif
+                }
+            }
+        }
+    }
+
+    /// The narrow row's space after its leading gutter: the Mac's dot gutter carries its own.
+    /// The Mac's dot sits in its first line's frame at the top; elsewhere the dot centres on the
+    /// sender's line, however many lines follow.
+    #if os(macOS)
+    private static let narrowLeadingSpacing: CGFloat = 0
+    private static let narrowAlignment: VerticalAlignment = .top
+    #else
+    private static let narrowLeadingSpacing: CGFloat = MailboxListMetrics.contentSpacing
+    private static let narrowAlignment: VerticalAlignment = .mailRowSenderLine
+    #endif
+
+    /// The thread's labels before the date, as the iPhone's row shows them: two chips and "+N",
+    /// each cut short past `MailRowLabelChips.titleLimit`. `MacMailRowNativePainter` draws the same.
+    @ViewBuilder
+    private var labelChips: some View {
+        if !row.labelTitles.isEmpty {
+            MailRowLabelChipsView(chips: MailRowLabelChips(row.labelTitles), truncatesTitles: true)
+                .fixedSize()
+                .layoutPriority(MailboxRowLayoutPriority.trailingMetadata)
+        }
+    }
+
+    /// Subject then preview as one text, so the preview takes what the subject leaves.
+    private var narrowSubjectAndPreview: Text {
+        Text(Self.oneLine(row.subject, limit: 200))
+            .font(PlainpostTokens.Typography.body.weight(MailboxRowStyle.subjectWeight(unread: row.isUnread)))
+            .foregroundStyle(titleColor)
+            + Text("  ")
+            + Text(Self.oneLine(row.preview, limit: 300))
+            .font(narrowSecondaryFont)
+            .foregroundStyle(previewColor)
+    }
+
+    private var narrowPrimaryFont: Font {
+        #if os(iOS)
+        return .subheadline.weight(row.isUnread ? .semibold : .medium)
+        #else
+        return PlainpostTokens.Typography.body.weight(row.isUnread ? .semibold : .medium)
+        #endif
+    }
+
+    private var narrowSecondaryFont: Font {
+        #if os(iOS)
+        return .footnote
+        #else
+        return PlainpostTokens.Typography.footnote
+        #endif
+    }
+
+    private var subjectAndPreview: some View {
+        MailRowSubjectPreviewLayout(spacing: MailboxListMetrics.subjectPreviewSpacing) {
+            draftMarker
+            Text(Self.oneLine(row.subject, limit: 200))
+                .fontWeight(row.isUnread ? Self.unreadSubjectWeight : Self.readSubjectWeight)
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+            Text(Self.oneLine(row.preview, limit: 300))
+                .foregroundStyle(previewColor)
+                .lineLimit(1)
+                // Clipped: a preview with no room left draws nothing, not its first letter.
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipShape(MailRowHorizontalClip())
+        }
+    }
+
+    /// As much of `text` as one line of the widest list can show, on one line, its cut-short
+    /// ending one "…" (`MailPreviewText.oneLine`). A row measures its texts several times as it
+    /// lays out, each time the whole string: a long preview cost milliseconds a row.
+    static func oneLine(_ text: String, limit: Int) -> String {
+        MailPreviewText.oneLine(text, limit: limit)
+    }
+
+    /// The subject's weight on the Mac follows `MailboxRowStyle.subjectWeight` (medium unread,
+    /// regular read: the sender alone is semibold); the iPad keeps semibold and medium.
+    #if os(macOS)
+    static let readSubjectWeight: Font.Weight = MailboxRowStyle.subjectWeight(unread: false)
+    static let unreadSubjectWeight: Font.Weight = MailboxRowStyle.subjectWeight(unread: true)
+    #else
+    static let readSubjectWeight: Font.Weight = .medium
+    static let unreadSubjectWeight: Font.Weight = .semibold
+    #endif
+
+    private var unreadIndicatorPlaceholder: some View {
+        Color.clear
+            .frame(
+                width: MailboxListMetrics.unreadDotWidth,
+                height: MailboxListMetrics.unreadDotWidth
+            )
+            .anchorPreference(key: MailboxReadStateIndicatorAnchorKey.self, value: .bounds) { $0 }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The Mac row's read dot: a 6 pt accent dot in the row's fixed leading gutter while the
+/// message is unread, the gutter empty once read. The row's spoken value says unread.
+struct MailboxUnreadDot: View {
+    let isUnread: Bool
+
+    var body: some View {
+        Circle()
+            .fill(PlainpostTokens.Palette.accent)
+            .frame(width: MailboxListMetrics.unreadDotDiameter, height: MailboxListMetrics.unreadDotDiameter)
+            .opacity(isUnread ? 1 : 0)
+            .frame(width: MailboxListMetrics.unreadGutterWidth)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A date group's header in the Mac list ("Today", "October"): a quiet 12 pt medium label at the
+/// foot of its row, where the rows' avatars start, with no rule. The list paints it natively
+/// (`MacMailRowNativePainter.paintHeader`) as this lays it out.
+struct MailListDateHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(PlainpostTokens.Typography.footnote.weight(.medium))
+            .foregroundStyle(MailListDateHeaderMetrics.color)
+            .lineLimit(1)
+            .frame(height: MailListDateHeaderMetrics.lineHeight)
+            .padding(.leading, MailListDateHeaderMetrics.leadingInset)
+            .padding(.trailing, MailboxListMetrics.horizontalPadding)
+            .padding(.bottom, MailListDateHeaderMetrics.spaceBelow)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A row's subject then its preview, by the rules `MacMailRowNativePainter` draws them with: any
+/// leading marks at their own size, then the subject at its full width or cut short at the
+/// line's end, then the preview in what's left after 11 pt, or none when 4 pt or less is left.
+/// (An `HStack` kept the preview's first letter in view by cutting the subject shorter, at
+/// some widths only, so a row shifted as the pointer reached it.)
+struct MailRowSubjectPreviewLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+        if let width = proposal.width { return CGSize(width: width, height: height) }
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
+        return CGSize(width: ideal.reduce(0, +) + spacing * CGFloat(max(subviews.count - 1, 0)), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 2 else {
+            subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                                  proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+            return
+        }
+        var x = bounds.minX
+        for mark in subviews.dropLast(2) {
+            let size = mark.sizeThatFits(.unspecified)
+            mark.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width + spacing
+        }
+        let subject = subviews[subviews.count - 2], preview = subviews[subviews.count - 1]
+        let subjectWidth = max(0, min(subject.sizeThatFits(.unspecified).width, bounds.maxX - x))
+        subject.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
+                      proposal: ProposedViewSize(width: subjectWidth, height: bounds.height))
+        let previewLeft = x + subjectWidth + spacing
+        let previewWidth = bounds.maxX - previewLeft > 4 ? bounds.maxX - previewLeft : 0
+        preview.place(at: CGPoint(x: min(previewLeft, bounds.maxX), y: bounds.midY), anchor: .leading,
+                      proposal: ProposedViewSize(width: previewWidth, height: bounds.height))
+    }
+}
+
+/// Clips left and right only: a tall glyph (an emoji) keeps its top and bottom.
+struct MailRowHorizontalClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -rect.height))
+    }
+}
+
+/// A row's sender, then the thread's message count right after the name ("Priya Shah 2"),
+/// quiet and small, as Superhuman sets it: the count belongs to the conversation, not to a
+/// far column of its own. The name truncates to leave the count room (`MailRowSenderCountLayout`);
+/// `MacMailRowNativePainter` draws the same. The inbox, search and the special lists use it.
+struct MailRowSenderLabel: View {
+    let name: String
+    let count: Int?
+    let isUnread: Bool
+
+    var body: some View {
+        MailRowSenderCountLayout(gap: MailboxRowStyle.countGap) {
+            Text(name)
+                .font(PlainpostTokens.Typography.body.weight(MailboxRowStyle.senderWeight(unread: isUnread)))
+                .foregroundStyle(MailboxRowStyle.senderColor(unread: isUnread))
+                .lineLimit(1)
+            if let count {
+                Text("\(count)")
+                    .font(PlainpostTokens.Typography.footnote.monospacedDigit())
+                    .foregroundStyle(MailboxRowStyle.countColor)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityLabel("\(count) messages")
+            }
+        }
+    }
+}
+
+/// The sender at its own width, cut short where the count after it wouldn't fit, then the
+/// count `gap` after it, both centred on the row.
+struct MailRowSenderCountLayout: Layout {
+    let gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let height = sizes.map(\.height).max() ?? 0
+        let ideal = sizes.map(\.width).reduce(0, +) + gap * CGFloat(max(subviews.count - 1, 0))
+        return CGSize(width: proposal.width.map { min($0, ideal) } ?? ideal, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let sender = subviews.first else { return }
+        let count = subviews.count > 1 ? subviews[1] : nil
+        let countWidth = count.map { $0.sizeThatFits(.unspecified).width + gap } ?? 0
+        let senderWidth = max(0, min(sender.sizeThatFits(.unspecified).width, bounds.width - countWidth))
+        sender.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                     proposal: ProposedViewSize(width: senderWidth, height: bounds.height))
+        count?.place(at: CGPoint(x: bounds.minX + senderWidth + gap, y: bounds.midY), anchor: .leading,
+                     proposal: .unspecified)
+    }
+}
+
+/// Where a returned reminder's mark sits. On the Mac's wide row it ends the label chips' slot,
+/// so the star and time stay in their fixed lanes and the chips and the mark end on one x row
+/// to row (r8 panel: in the state slot it pushed the slot left and ended 8 pt past the chips).
+/// Elsewhere it stays in the state slot.
+enum MailboxRowReminderPlacement {
+    static func inChipSlot(_ widthClass: MailboxListWidthClass) -> Bool {
+        #if os(macOS)
+        widthClass == .wide
+        #else
+        false
+        #endif
+    }
+}
+
+/// The row's resting state at its trailing edge: the reminder's mark and the pin when it has
+/// them, then the star's lane and the time's, both fixed. The hover actions take this slot's
+/// place (`MailboxRowTrailingSlotPresentation`).
+struct MailboxRowStateLanes: View {
+    var reminderLabel: String?
+    var isPinned = false
+    let isFlagged: Bool
+    let dateLabel: String
+
+    var body: some View {
+        HStack(spacing: MailboxRowStyle.clusterSpacing) {
+            if let reminderLabel {
+                ReminderRowMark(label: reminderLabel)
+            }
+            if isPinned {
+                Image(systemName: "pin.fill")
+                    .accessibilityLabel("Pinned")
+            }
+            Group {
+                if isFlagged {
+                    Image(systemName: "star.fill")
+                        .font(PlainpostTokens.Typography.glyph(MailboxRowStyle.starSize))
+                        .foregroundStyle(MailboxRowStyle.starColor)
+                        .accessibilityLabel("Starred")
+                } else {
+                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                }
+            }
+            .frame(width: MailboxRowStyle.starLaneWidth, alignment: .trailing)
+            Text(dateLabel)
+                .font(PlainpostTokens.Typography.footnote.monospacedDigit())
+                .fixedSize()
+                .frame(minWidth: MailboxRowStyle.dateLaneWidth, alignment: .trailing)
+        }
+    }
 }
 
 struct MailMessageListRow: View {
     @Environment(\.mailAccessibilityPreviewOverrides) private var previewOverrides
-    @Environment(\.mailMoveDestinations) private var moveDestinations
+    @Environment(\.plainpostNow) private var plainpostNow
+    @Environment(\.mailRowMenuActions) private var rowMenuActions
+    @Environment(\.mailSnoozeActions) private var snoozeActions
     let row: MessageRowModel
     let selected: Bool
     let widthClass: MailboxListWidthClass
@@ -1550,8 +2319,23 @@ struct MailMessageListRow: View {
     let openMessage: (String) -> Void
     let openLabelCommandCenter: (MessageRowModel) -> Void
     let performMessageAction: (InboxMailAction, String) -> Void
+    /// A checkbox before the row, for a list whose messages are ticked (Ask Mail's, or the Mac
+    /// list's bulk selection); nil for none.
+    var check: MailRowCheck? = nil
+    /// The row is in the Mac list's bulk selection: it gets the selected fill (the leading
+    /// bar stays on the focused row).
+    var inSelection = false
+    /// ⌘-click and ⇧-click (`extending`) select instead of opening; nil where they open.
+    var selectRow: ((_ messageID: String, _ extending: Bool) -> Void)? = nil
+    /// Whether the row offers its own actions (hover buttons, context menu, read toggle). Off
+    /// in Ask Mail's list, where changes go through the chat.
+    var allowsActions = true
+    /// Whether the row shows if its message is read (the dot and its toggle).
+    var showsReadState = MailboxListMetrics.showsReadDot
     private let senderIdentity: MailSenderIdentity
     let persistentAccessibilityPresentation: MessageRowPersistentAccessibilityPresentation
+    @Environment(\.mailReplyDraftKeys) private var replyDraftKeys
+    @Environment(\.mailAutoDraftKeys) private var autoDraftKeys
     @State private var isHovering = false
     @State private var hasQuickActionFocus = false
 
@@ -1567,8 +2351,18 @@ struct MailMessageListRow: View {
         quickActionFocus: MailboxRowQuickActionFocusCoordinator = .init(),
         openMessage: @escaping (String) -> Void = { _ in },
         openLabelCommandCenter: @escaping (MessageRowModel) -> Void = { _ in },
-        performMessageAction: @escaping (InboxMailAction, String) -> Void
+        performMessageAction: @escaping (InboxMailAction, String) -> Void,
+        check: MailRowCheck? = nil,
+        inSelection: Bool = false,
+        selectRow: ((String, Bool) -> Void)? = nil,
+        allowsActions: Bool = true,
+        showsReadState: Bool = MailboxListMetrics.showsReadDot
     ) {
+        self.showsReadState = showsReadState
+        self.check = check
+        self.inSelection = inSelection
+        self.selectRow = selectRow
+        self.allowsActions = allowsActions
         self.row = row
         self.selected = selected
         self.widthClass = widthClass
@@ -1628,6 +2422,8 @@ struct MailMessageListRow: View {
             signals: metadataSignals,
             isPinned: row.isPinned,
             isFlagged: row.isFlagged,
+            isReturnedReminder: row.isReturnedReminder,
+            reminderLabel: MailRowReminder.label(returnedAt: row.returnedReminderAt, now: plainpostNow()),
             threadMessageCount: row.threadMessageCount > 1 ? row.threadMessageCount : nil,
             dateLabel: row.dateLabel,
             showsQuickActions: showsQuickActions
@@ -1649,12 +2445,13 @@ struct MailMessageListRow: View {
     }
 
     private var showsQuickActions: Bool {
-        Self.resolveShowsQuickActions(
-            selected: selected,
+        guard !previewOverrides.suppressesRowHover else { return false }
+        return Self.resolveShowsQuickActions(
             hovered: isRowHoveredForPresentation,
-            hasQuickActionFocus: hasQuickActionFocus
+            hasQuickActionFocus: hasQuickActionFocus,
+            allowsActions: allowsActions
         )
-            || quickActionFocus.requestedLabelMessageID == row.id
+            || (allowsActions && quickActionFocus.requestedLabelMessageID == row.id)
     }
 
     private var isRowHoveredForPresentation: Bool {
@@ -1664,64 +2461,108 @@ struct MailMessageListRow: View {
         return isHovering
     }
 
+    /// The actions show under the pointer, or while the keyboard is in them (the label
+    /// center's close hands focus back to them). The selected row shows its resting state: E,
+    /// H and S act on it from the keyboard.
     static func resolveShowsQuickActions(
-        selected: Bool,
         hovered: Bool,
-        hasQuickActionFocus: Bool
+        hasQuickActionFocus: Bool,
+        allowsActions: Bool = true
     ) -> Bool {
-        selected || hovered || hasQuickActionFocus
+        allowsActions && (hovered || hasQuickActionFocus)
     }
 
     var body: some View {
         HStack(spacing: MailboxListMetrics.quickActionSpacing) {
-            ZStack(alignment: widthClass == .wide ? .leading : .topLeading) {
-                Button(action: activate) {
-                    rowContent
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel(persistentAccessibilityPresentation.label)
-                .accessibilityValue(persistentAccessibilityPresentation.value)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityHint(Text(controlPresentation.accessibilityHint))
-
-                MailboxReadStateToggle(
-                    presentation: readStateTogglePresentation,
-                    unreadColor: foregroundPresentation.unread.color,
-                    isRowHovered: isRowHoveredForPresentation,
-                    forceDirectHover: forcesReadStateToggleHover,
-                    isDisabled: readStateToggleIsDisabled,
-                    action: toggleReadState
-                )
-                .offset(
-                    x: MailboxReadStateToggleLayout.horizontalOffset,
-                    y: widthClass == .narrow
-                        ? MailboxReadStateToggleLayout.narrowVerticalOffset
-                        : 0
-                )
+            if let check {
+                Toggle(isOn: Binding(get: { check.isOn }, set: { _ in check.toggle() })) { EmptyView() }
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #endif
+                    .labelsHidden()
+                    .accessibilityLabel(Text("\(check.title) \(senderIdentity.displayName), \(row.subject)"))
+                    .accessibilityIdentifier("mail.row.check.\(row.id)")
             }
+            Button(action: activate) {
+                rowContent
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(persistentAccessibilityPresentation.label)
+            .accessibilityValue(
+                MailRowContent.conversation(row, replyDraftKeys: replyDraftKeys, autoDraftKeys: autoDraftKeys)
+                    .accessibilityValue(selected: selected)
+            )
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityHint(Text(controlPresentation.accessibilityHint))
+            .overlayPreferenceValue(MailboxReadStateIndicatorAnchorKey.self) { anchor in
+                // Centre the toggle on the placeholder's laid-out frame so it
+                // tracks the sender's line however the row's text sizes itself.
+                GeometryReader { proxy in
+                    if let anchor {
+                        let indicator = proxy[anchor]
+                        MailboxReadStateToggle(
+                            presentation: readStateTogglePresentation,
+                            unreadColor: foregroundPresentation.unread.color,
+                            isRowHovered: isRowHoveredForPresentation,
+                            forceDirectHover: forcesReadStateToggleHover,
+                            isDisabled: readStateToggleIsDisabled || !allowsActions,
+                            action: toggleReadState
+                        )
+                        .position(x: indicator.midX, y: indicator.midY)
+                    }
+                }
+            }
 
             trailingSlot
         }
-        .padding(.horizontal, MailboxListMetrics.horizontalPadding)
+        .padding(.leading, MailboxListMetrics.leadingPadding)
+        .padding(.trailing, MailboxListMetrics.horizontalPadding)
+        #if os(iOS)
         .background(
-            selected ? MailDesign.selectionSoft : Color.clear,
-            in: RoundedRectangle(cornerRadius: MailDesign.Radius.control)
+            selected ? PlainpostTokens.Palette.selectionFill : Color.clear,
+            in: RoundedRectangle(cornerRadius: PlainpostTokens.Radius.control)
         )
+        #else
+        .background {
+            if let anchors = snoozeActions?.anchors {
+                RemindMeAnchorMarker(anchor: .rowFrame(row.id), anchors: anchors)
+            }
+        }
+        // The neutral fill and accent bar replace the native highlight, which the list hides;
+        // the row under the pointer gets a quieter fill of the same grey (`listRowChrome`).
+        .listRowChrome(
+            selected: selected, inSelection: inSelection, hovered: $isHovering,
+            hoverOverride: previewOverrides.hoveredMailboxRowID.map { $0 == row.id },
+            suppressesHover: !allowsActions || previewOverrides.suppressesRowHover
+        )
+        #endif
+        #if os(iOS)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(MailDesign.stroke.opacity(0.42))
+                .fill(PlainpostTokens.Palette.hairline.opacity(0.42))
                 .frame(height: 1)
         }
+        #endif
+        // The Mac list has no row rules: rows are told apart by their air, as in Superhuman.
         .contentShape(Rectangle())
+        #if os(iOS)
+        // The pointer's hover (an iPad's) shows the row's actions; the Mac's comes from `listRowChrome`.
         .onHover { isHovering = $0 }
+        #endif
         .contextMenu {
-            ForEach(Self.actionSurface.contextMenuActions) { action in
-                contextMenuControl(action)
+            if allowsActions {
+                if let unmute = rowMenuActions?.unmute(row.id) {
+                    Button("Unmute", systemImage: "bell") { unmute() }
+                        .accessibilityIdentifier("mailbox.row.unmute")
+                    Divider()
+                }
+                ForEach(Self.actionSurface.contextMenuActions) { action in
+                    contextMenuControl(action)
+                }
+                .disabled(mailActions.isPending(messageID: row.id))
             }
-            .disabled(mailActions.isPending(messageID: row.id))
         }
         #if os(iOS)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -1746,126 +2587,68 @@ struct MailMessageListRow: View {
 
     @ViewBuilder
     private var rowContent: some View {
-        switch widthClass {
-        case .wide:
-            HStack(spacing: MailboxListMetrics.contentSpacing) {
-                unreadIndicatorPlaceholder
-                MailSenderAvatar(identity: senderIdentity, size: metrics.avatarSize)
-                Text(senderIdentity.displayName)
-                .font(.system(size: 13, weight: row.isUnread ? .semibold : .medium))
-                .foregroundStyle(foregroundPresentation.primary.color)
-                .lineLimit(1)
-                .frame(
-                    minWidth: metrics.senderMinimumWidth,
-                    idealWidth: metrics.senderColumnWidth,
-                    maxWidth: metrics.senderColumnWidth,
-                    alignment: .leading
-                )
-                .layoutPriority(MailboxRowLayoutPriority.sender)
-                subjectAndPreview
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(MailboxRowLayoutPriority.subjectAndPreview)
-            }
-            .frame(height: metrics.fixedRowHeight)
-        case .narrow:
-            HStack(alignment: .top, spacing: MailboxListMetrics.contentSpacing) {
-                unreadIndicatorPlaceholder
-                    .padding(.top, 13)
-                MailSenderAvatar(identity: senderIdentity, size: metrics.avatarSize)
-                VStack(alignment: .leading, spacing: MailboxListMetrics.narrowLineSpacing) {
-                    HStack(spacing: 8) {
-                        Text(senderIdentity.displayName)
-                            .font(narrowPrimaryFont)
-                            .foregroundStyle(foregroundPresentation.primary.color)
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                        SmartInboxSignalIcons(
-                            signals: trailingMetadataPresentation.signals,
-                            selected: selected
-                        )
-                        Spacer(minLength: 6)
-                    }
-                    Text(row.subject)
-                        .font(narrowPrimaryFont)
-                        .foregroundStyle(foregroundPresentation.primary.color)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(row.preview)
-                        .font(narrowSecondaryFont)
-                        .foregroundStyle(foregroundPresentation.secondary.color)
-                        .lineLimit(1)
-                }
-            }
-            #if os(iOS)
-            .frame(minHeight: metrics.fixedRowHeight)
-            #else
-            .frame(height: metrics.fixedRowHeight)
-            #endif
-        }
-    }
-
-    private var narrowPrimaryFont: Font {
+        let lines = MailboxRowLines(
+            row: row, senderIdentity: senderIdentity, widthClass: widthClass,
+            signals: trailingMetadataPresentation.signals, selected: selected, showsReadState: showsReadState,
+            reminderLabel: trailingMetadataPresentation.reminderLabel
+        )
         #if os(iOS)
-        return .subheadline.weight(row.isUnread ? .semibold : .medium)
+        if widthClass == .narrow {
+            lines.frame(minHeight: metrics.fixedRowHeight)
+        } else {
+            lines.frame(height: metrics.fixedRowHeight)
+        }
         #else
-        return .system(size: 13, weight: row.isUnread ? .semibold : .medium)
+        lines.frame(height: metrics.fixedRowHeight)
         #endif
     }
 
-    private var narrowSecondaryFont: Font {
-        #if os(iOS)
-        return .footnote
-        #else
-        return .system(size: 12)
-        #endif
-    }
-
-    private var subjectAndPreview: some View {
-        HStack(spacing: MailboxListMetrics.subjectPreviewSpacing) {
-            Text(row.subject)
-                .fontWeight(row.isUnread ? .semibold : .medium)
-                .foregroundStyle(foregroundPresentation.primary.color)
-                .lineLimit(1)
-                .layoutPriority(1)
-            Text(row.preview)
-                .foregroundStyle(foregroundPresentation.secondary.color)
-                .lineLimit(1)
-        }
-    }
-
-    private var unreadIndicatorPlaceholder: some View {
-        Color.clear
-            .frame(
-                width: MailboxListMetrics.unreadDotWidth,
-                height: MailboxListMetrics.unreadDotWidth
-            )
-            .accessibilityHidden(true)
-    }
-
-    private func trailingMetadata(showsSignals: Bool) -> some View {
+    /// The resting lanes against the row's trailing edge, 8 pt apart: the signals, then the
+    /// state slot (reminder, pin, star, time), which the hover actions replace in place. The
+    /// thread's count sits beside the sender (`MailRowSenderLabel`).
+    private func trailingMetadata(showsSignals: Bool, showsActions: Bool) -> some View {
         let presentation = trailingMetadataPresentation
-        return HStack(spacing: 8) {
-            if showsSignals {
+        return HStack(spacing: MailboxRowStyle.clusterSpacing) {
+            // None at all without signals: an empty one still took the cluster's 8 pt spacing.
+            if showsSignals, !presentation.signals.items.isEmpty {
                 SmartInboxSignalIcons(signals: presentation.signals, selected: selected)
             }
-            if presentation.isPinned {
-                Image(systemName: "pin.fill")
-                    .foregroundStyle(foregroundPresentation.pinned.color)
+            MailboxRowStateLanes(
+                reminderLabel: MailboxRowReminderPlacement.inChipSlot(widthClass) ? nil : presentation.reminderLabel,
+                isPinned: presentation.isPinned,
+                isFlagged: presentation.isFlagged, dateLabel: presentation.dateLabel
+            )
+            // Hidden, not gone, under the actions: the slot keeps its width, so nothing moves.
+            .opacity(showsActions ? 0 : 1)
+            .accessibilityHidden(showsActions)
+            .frame(minWidth: MailboxListMetrics.trailingActionSlotWidth, alignment: .trailing)
+            // The time opens the row, as the rest of it does.
+            .contentShape(Rectangle())
+            .onTapGesture(perform: activate)
+            .overlay(alignment: .trailing) {
+                if showsActions { hoverActionBar }
             }
-            if presentation.isFlagged {
-                Image(systemName: "flag.fill")
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel("Flagged")
-            }
-            if let threadMessageCount = presentation.threadMessageCount {
-                Text("\(threadMessageCount)")
-            }
-            Text(presentation.dateLabel)
-                .frame(minWidth: 62, alignment: .trailing)
         }
         .font(.caption)
         .foregroundStyle(foregroundPresentation.secondary.color)
+        .lineLimit(1)
+        .fixedSize()
         .layoutPriority(MailboxRowLayoutPriority.trailingMetadata)
+    }
+
+    private var hoverActionBar: some View {
+        MailboxRowHoverActionBar(
+            actions: MailboxRowHoverActions.all,
+            isStarred: row.isFlagged,
+            rowID: row.id,
+            actionsDisabled: mailActions.isPending(messageID: row.id),
+            focusRequest: quickActionFocus.requestedLabelMessageID == row.id,
+            consumeFocusRequest: {
+                _ = quickActionFocus.consumeLabelFocusRequest(for: row.id)
+            },
+            onFocusChange: { hasQuickActionFocus = $0 },
+            perform: performHoverAction
+        )
     }
 
     private var trailingSlot: some View {
@@ -1876,7 +2659,7 @@ struct MailMessageListRow: View {
             Text(trailingMetadataPresentation.dateLabel)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            HStack(spacing: 4) {
+            HStack(spacing: PlainpostTokens.Spacing.xs) {
                 if trailingMetadataPresentation.isPinned {
                     Image(systemName: "pin.fill")
                 }
@@ -1892,30 +2675,14 @@ struct MailMessageListRow: View {
         let presentation = MailboxRowTrailingSlotPresentation.resolve(
             showsQuickActions: showsQuickActions
         )
-        return Group {
-            if presentation.content == .quickActions {
-                MailboxRowQuickActionCapsule(
-                    messageID: row.id,
-                    hasEffectiveLabels: row.hasEffectiveLabels,
-                    actionsDisabled: mailActions.isPending(messageID: row.id),
-                    focusCoordinator: quickActionFocus,
-                    archive: { perform(.archive) },
-                    openLabels: openLabels,
-                    delete: { perform(.delete) },
-                    onFocusChange: { hasQuickActionFocus = $0 }
-                )
-                .transition(.opacity)
-            } else {
-                trailingMetadata(showsSignals: widthClass == .wide)
-                    .transition(.opacity)
-            }
-        }
-        .frame(
-            width: presentation.reservedWidth,
-            alignment: .trailing
-        )
-        .animation(.easeOut(duration: 0.12), value: showsQuickActions)
-        .layoutPriority(MailboxRowLayoutPriority.trailingMetadata)
+        // The row's text runs to 16 pt before the lanes (4 pt of the row's spacing, 12 here). No
+        // fade: the painted row the pointer reaches shows the actions at once, and this row must
+        // match it.
+        // The wide row's chip slot ends 8 pt before the lanes (`MailRowChipSlot`).
+        let gap = widthClass == .wide ? MailboxListMetrics.chipSlotGap : MailboxListMetrics.trailingTextGap
+        return trailingMetadata(showsSignals: widthClass == .wide, showsActions: !presentation.showsStateLanes)
+            .padding(.leading, gap - MailboxListMetrics.quickActionSpacing)
+            .layoutPriority(MailboxRowLayoutPriority.trailingMetadata)
         #endif
     }
 
@@ -1923,8 +2690,15 @@ struct MailMessageListRow: View {
     private func contextMenuControl(_ action: MessageRowContextMenuAction) -> some View {
         switch action {
         case .archive:
-            Button("Archive", systemImage: "archivebox") {
+            Button(action.title ?? "", systemImage: action.systemImage ?? "") {
                 perform(.archive)
+            }
+        case .notDone:
+            if let markNotDone = rowMenuActions?.notDone(row.id) {
+                Button(action.title ?? "", systemImage: action.systemImage ?? "") {
+                    markNotDone()
+                }
+                .accessibilityIdentifier("mailbox.row.notDone")
             }
         case .readState:
             Button(
@@ -1934,11 +2708,19 @@ struct MailMessageListRow: View {
                 perform(row.isUnread ? .markRead : .markUnread)
             }
         case .flag:
-            Button(row.isFlagged ? "Unflag" : "Flag", systemImage: row.isFlagged ? "flag.slash" : "flag") {
+            Button(row.isFlagged ? "Unstar" : "Star", systemImage: row.isFlagged ? "star.slash" : "star") {
                 perform(row.isFlagged ? .unflag : .flag)
             }
+        case .snooze:
+            if let snoozeActions, let entry = snoozeActions.entry(for: row) {
+                Button { snoozeActions.request(row) } label: {
+                    MessageMenuEntryLabel(entry: entry)
+                }
+                .disabled(!entry.isEnabled)
+                .accessibilityIdentifier("mailbox.row.snooze")
+            }
         case .move:
-            let folders = moveDestinations(row.id)
+            let folders = rowMenuActions?.moveDestinations(row.id) ?? []
             Menu("Move to", systemImage: "folder") {
                 ForEach(folders, id: \.path) { folder in
                     Button(folder.name, systemImage: MailboxFolder.systemImage(for: folder.role)) {
@@ -1954,48 +2736,20 @@ struct MailMessageListRow: View {
                     labelActions: labelActions
                 )
             }
+        case .spam:
+            if let spam = rowMenuActions?.spamAction(row.id) {
+                Button(spam.entry.title, systemImage: spam.entry.systemImage) {
+                    if let action = spam.mailAction { perform(action) }
+                }
+                .disabled(spam.mailAction == nil)
+                .accessibilityIdentifier("mailbox.row.spam")
+            }
         case .separator:
             Divider()
         case .delete:
             Button("Delete", systemImage: "trash", role: .destructive) {
                 perform(.delete)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func labelMenuControl(_ control: MessageLabelMenuControl) -> some View {
-        switch control {
-        case .loading, .empty:
-            Text(control.title)
-        case .retry:
-            Button(control.title, systemImage: control.systemImage ?? "arrow.clockwise") {
-                Task {
-                    await labelActions.retry(messageID: row.id)
-                }
-            }
-        case .item(let item):
-            labelButton(item)
-        }
-    }
-
-    @ViewBuilder
-    private func labelButton(_ item: MessageLabelMenuItem) -> some View {
-        let button = Button {
-            Task {
-                await labelActions.setLabel(
-                    item.id,
-                    on: row.id,
-                    selected: !item.hasUserOrSmartInboxOwnership
-                )
-            }
-        } label: {
-            Label(item.title, systemImage: item.isEffective ? "checkmark" : "tag")
-        }
-        if let help = item.ownershipHelp {
-            button.help(help)
-        } else {
-            button
         }
     }
 
@@ -2008,11 +2762,37 @@ struct MailMessageListRow: View {
     }
 
     func activate() {
+        #if os(macOS)
+        let flags = NSApp.currentEvent?.modifierFlags ?? []
+        switch MailRowClick.resolve(command: flags.contains(.command), shift: flags.contains(.shift), selects: selectRow != nil) {
+        case .toggle: selectRow?(row.id, false)
+        case .extend: selectRow?(row.id, true)
+        case .open: openMessage(row.id)
+        }
+        #else
         openMessage(row.id)
+        #endif
     }
 
     func openLabels() {
         openLabelCommandCenter(row)
+    }
+
+    private func performHoverAction(_ action: MailboxRowHoverAction) {
+        switch action {
+        case .done:
+            if let mailAction = MailboxRowHoverActions.mailAction(for: action, isStarred: row.isFlagged) {
+                perform(mailAction)
+            }
+        case .snooze:
+            if let snoozeActions, snoozeActions.entry(for: row)?.isEnabled == true {
+                snoozeActions.request(row)
+            }
+        case .star:
+            if let mailAction = MailboxRowHoverActions.mailAction(for: action, isStarred: row.isFlagged) {
+                perform(mailAction)
+            }
+        }
     }
 }
 
@@ -2067,12 +2847,15 @@ private struct MessageLabelMenuContents: View {
     @ViewBuilder
     private func labelButton(_ item: MessageLabelMenuItem) -> some View {
         let button = Button {
+            let labels = labelActions
+            let messageID = messageID
             Task {
-                await labelActions.setLabel(
-                    item.id,
-                    on: messageID,
-                    selected: !item.hasUserOrSmartInboxOwnership
-                )
+                // "Labeled Work · Undo", as the label palette leaves it, once the change took.
+                if let change = await labels.toggle(
+                    labelID: item.id, title: item.title, on: !item.hasUserOrSmartInboxOwnership, messageIDs: [messageID]
+                ) {
+                    MailLabelUndo.offer(change, labels: labels)
+                }
             }
         } label: {
             Label(item.title, systemImage: item.isEffective ? "checkmark" : "tag")
@@ -2092,72 +2875,24 @@ struct MessageLabelRowRefreshKey: Equatable, Hashable, Sendable {
 
 struct ApprovalQueueListColumn: View {
     @ObservedObject var viewModel: ApprovalQueueViewModel
+    var heldChanges: HeldChangesModel?
     @Binding var selectedFilter: ApprovalQueueFilter
     @Binding var selectedRequestID: String?
 
     private var items: [ApprovalQueueItemModel] {
-        viewModel.items.filter { selectedFilter.matches($0) }
+        viewModel.items(matching: selectedFilter)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Filter", selection: $selectedFilter) {
-                ForEach(ApprovalQueueFilter.defaultFilters) { filter in
-                    Text(filter.title).tag(filter)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(12)
-
-            List(items, selection: $selectedRequestID) { item in
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text(item.subject)
-                            .fontWeight(.semibold)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(item.status.capitalized)
-                            .font(.caption)
-                            .foregroundStyle(item.status.lowercased() == "failed" ? .red : .secondary)
-                    }
-                    Text(item.recipientSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    HStack(spacing: 6) {
-                        Text(item.agentName)
-                        if item.requiresAuthentication {
-                            Label("Authentication", systemImage: "lock.shield")
-                        }
-                        if item.hasAttachments {
-                            Image(systemName: "paperclip")
-                        }
-                    }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 5)
-                .tag(item.id)
-            }
-            .listStyle(.inset)
-            .overlay {
-                if items.isEmpty {
-                    ContentUnavailableView(
-                        "No requests",
-                        systemImage: "checkmark.seal",
-                        description: Text("Approval requests matching this filter appear here.")
-                    )
-                }
-            }
-        }
-        .navigationTitle("Approvals")
+        ApprovalsListBody(approvalQueue: viewModel, heldChanges: heldChanges, filter: $selectedFilter, selection: $selectedRequestID)
+        .navigationTitle(ApprovalsCopy.title)
         #if os(macOS)
         .navigationSubtitle("\(items.count) \(items.count == 1 ? "request" : "requests")")
         #endif
         .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 500)
         .task {
             try? await viewModel.refresh()
+            await heldChanges?.refresh()
             resolveSelection()
         }
         .onChange(of: selectedFilter) { _, _ in
@@ -2179,16 +2914,70 @@ struct ApprovalQueueListColumn: View {
 enum PlainpostSidebarItem: Hashable {
     case destination(PlainpostDestination)
     case folder(MailFolderRef)
+    case starred
 
-    /// The row the sidebar shows as selected: an open folder, else the destination.
-    static func current(destination: PlainpostDestination, folder: MailFolderRef?) -> PlainpostSidebarItem {
-        folder.map(PlainpostSidebarItem.folder) ?? .destination(destination)
+    /// The row the sidebar shows as selected: an open folder or Starred, else the destination.
+    static func current(destination: PlainpostDestination, folder: MailFolderRef?, starred: Bool = false) -> PlainpostSidebarItem {
+        if starred { return .starred }
+        return folder.map(PlainpostSidebarItem.folder) ?? .destination(destination)
     }
 
-    func apply(selectDestination: (PlainpostDestination) -> Void, openFolder: (MailFolderRef) -> Void) {
+    func apply(
+        selectDestination: (PlainpostDestination) -> Void, openFolder: (MailFolderRef) -> Void,
+        openStarred: () -> Void = {}
+    ) {
         switch self {
         case .destination(let destination): selectDestination(destination)
         case .folder(let folder): openFolder(folder)
+        case .starred: openStarred()
         }
+    }
+}
+
+/// The sidebar's Starred row, with how many conversations it lists.
+private struct StarredSidebarRow: View {
+    @ObservedObject var model: StarredCountModel
+
+    init(model: StarredCountModel?) {
+        self.model = model ?? StarredCountModel()
+    }
+
+    var body: some View {
+        Label("Starred", systemImage: "star")
+            .symbolRenderingMode(.hierarchical)
+            .badge(model.count ?? 0)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("sidebar.starred")
+    }
+}
+
+/// A list row's checkbox: whether its message is ticked, how to change that, and the verb
+/// VoiceOver reads before the row ("Include", or "Select" in the Mac list).
+struct MailRowCheck {
+    let isOn: Bool
+    let toggle: () -> Void
+    var title = "Include"
+
+    /// The Mac list's bulk-selection checkbox for a row: shown on every row while any is
+    /// selected; nil otherwise, or where the list has no bulk selection.
+    static func bulkSelection(
+        _ messageID: String, selectedIDs: Set<String>, selectRow: ((String, Bool) -> Void)?
+    ) -> MailRowCheck? {
+        guard !selectedIDs.isEmpty, let selectRow else { return nil }
+        return MailRowCheck(isOn: selectedIDs.contains(messageID), toggle: { selectRow(messageID, false) }, title: "Select")
+    }
+}
+
+/// What a click on a list row does, by the modifier keys held.
+enum MailRowClick: Equatable {
+    case open, toggle, extend
+
+    /// ⌘-click toggles the row in the selection, ⇧-click selects up to it; a plain click opens.
+    /// Without a bulk selection every click opens.
+    static func resolve(command: Bool, shift: Bool, selects: Bool) -> MailRowClick {
+        guard selects else { return .open }
+        if command { return .toggle }
+        if shift { return .extend }
+        return .open
     }
 }

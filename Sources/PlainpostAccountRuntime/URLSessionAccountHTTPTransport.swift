@@ -1,9 +1,11 @@
 import Foundation
 import PlainpostAccountProtocol
 
-/// The production transport blocks redirects. Account bootstrap messages are
-/// signed for their exact authority and must never be replayed to a redirect.
+/// The production transport blocks redirects: a link request is bound to its exact
+/// server and must never be replayed to a redirect.
 public final class URLSessionAccountHTTPTransport: NSObject, AccountHTTPTransport, @unchecked Sendable {
+    /// The largest response body any caller may ask for.
+    public static let maximumResponseBytes = AccountWireCodec.maxTrustStatePageBodyBytes
     private let session: URLSession
     public override init() {
         let configuration = URLSessionConfiguration.ephemeral
@@ -23,10 +25,10 @@ public final class URLSessionAccountHTTPTransport: NSObject, AccountHTTPTranspor
     }
     deinit { session.invalidateAndCancel() }
     public func send(_ request: URLRequest) async throws -> AccountHTTPResponse {
-        try await send(request, maximumResponseBytes: AccountAPIClient.maximumTransportResponseBytes)
+        try await send(request, maximumResponseBytes: Self.maximumResponseBytes)
     }
     public func send(_ request: URLRequest, maximumResponseBytes: Int) async throws -> AccountHTTPResponse {
-        guard maximumResponseBytes > 0, maximumResponseBytes <= AccountAPIClient.maximumTransportResponseBytes else { throw AccountRuntimeError.transportFailure }
+        guard maximumResponseBytes > 0, maximumResponseBytes <= Self.maximumResponseBytes else { throw AccountRuntimeError.transportFailure }
         do {
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw AccountRuntimeError.transportFailure }

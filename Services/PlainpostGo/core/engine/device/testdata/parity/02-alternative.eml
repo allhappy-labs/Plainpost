@@ -1,0 +1,25 @@
+From: Carol Writer <carol@example.test>
+To: me@example.test
+Cc: Dave <dave@example.test>
+Subject: Quarterly notes
+Date: Thu, 01 Oct 2026 11:15:00 +0000
+Message-ID: <alt-2@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="alt-boundary-2"
+
+--alt-boundary-2
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+The quarterly notes are attached below =E2=80=94 revenue is up 12% and the =
+roadmap stays as planned.
+
+Caf=C3=A9 meeting at 3pm.
+--alt-boundary-2
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+PHA+VGhlIHF1YXJ0ZXJseSBub3RlcyBhcmUgYXR0YWNoZWQgYmVsb3cg4oCU
+IDxiPnJldmVudWUgaXMgdXAgMTIlPC9iPiBhbmQgdGhlIHJvYWRtYXAgc3RheXMgYXMgcGxhbm5l
+ZC48L3A+PHA+Q2Fmw6kgbWVldGluZyBhdCAzcG0uPC9wPjwvYm9keT48L2h0bWw+
+--alt-boundary-2--

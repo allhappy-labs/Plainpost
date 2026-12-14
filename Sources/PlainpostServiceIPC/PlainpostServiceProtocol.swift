@@ -43,6 +43,28 @@ public struct PlainpostVaultStatus: Equatable, Sendable {
     }
 }
 
+extension PlainpostServiceClientError: MailActionFailureDescribing {
+    /// What the Mac app tells the person when its service failed a mail action this way.
+    public var mailActionFailureKind: MailActionFailureKind? {
+        switch self {
+        case .timedOut: return .timedOut
+        case .nodeSession(let failure):
+            switch failure {
+            case .unavailable, .transportFailure: return .nodeUnreachable
+            // Sent, and maybe applied: never "couldn't reach".
+            case .transportFailureAfterDispatch, .transportCancellationAfterDispatch, .applicationResultUncertain:
+                return .mayHaveGoneThrough
+            default: return nil
+            }
+        case .mailActionRefused(let refusal):
+            return refusal.failureKind
+        default: return nil
+        }
+    }
+
+    public var mailActionDiagnosticCode: String { "\(self)" }
+}
+
 public enum PlainpostServiceClientError: Error, Equatable, Sendable {
     case vaultLocked
     case authorizationCancelled
@@ -61,6 +83,29 @@ public enum PlainpostServiceClientError: Error, Equatable, Sendable {
     case nodeSession(PlainpostNodeSessionFailure)
     /// An archive or delete the service refused, with its reason.
     case mailActionRefused(MailActionRefusal)
+    /// An AI request the provider refused or failed, with its reason.
+    case aiProviderFailed(AIProviderFailure)
+    /// Microsoft sign-in or setup the service refused, with its reason.
+    case microsoftSetupFailed(MicrosoftSetupFailure)
+    /// "Use an App Password" the service refused, with its reason.
+    case appPasswordSwitchFailed(GoogleAppPasswordSwitchFailure)
+    /// A send that may have gone out (the core's `sendUncertain`, `sentNotRecorded` or
+    /// `alreadySubmitted`): the composer shows it as uncertain, never as failed (R4 M2).
+    case deliveryUncertain
+    /// Reset Mail Storage found calendar writes still under way and changed nothing (`MailStorageCalendarBusy`):
+    /// the app offers Reset anyway (phase 7 decision 6).
+    case calendarBusy
+    /// The service's core found its mail storage damaged (`store_corrupt`, `MailStorageDamaged`; STO-5): the app
+    /// offers Reset Mail Storage.
+    case storeCorrupt
+
+    /// `operationFailed`'s detail for `deliveryUncertain` (apart from the refusal, AI and
+    /// Microsoft details).
+    public static let deliveryUncertainDetail = 301
+    /// `operationFailed`'s detail for `calendarBusy`.
+    public static let calendarBusyDetail = 302
+    /// `operationFailed`'s detail for `storeCorrupt`.
+    public static let storeCorruptDetail = 303
 
     public init(dto: PlainpostXPCErrorDTO) {
         switch dto.code {
@@ -83,7 +128,25 @@ public enum PlainpostServiceClientError: Error, Equatable, Sendable {
         case .invalidRequest:
             self = .invalidRequest
         case .operationFailed:
-            self = MailActionRefusal(rawValue: dto.detail).map { .mailActionRefused($0) } ?? .operationFailed
+            if dto.detail == Self.deliveryUncertainDetail {
+                self = .deliveryUncertain
+            } else if dto.detail == Self.calendarBusyDetail {
+                self = .calendarBusy
+            } else if dto.detail == Self.storeCorruptDetail {
+                self = .storeCorrupt
+                // The app's damaged-storage prompt follows its service's cores too.
+                MailStorageDamageMonitor.shared.report()
+            } else if let refusal = MailActionRefusal(rawValue: dto.detail) {
+                self = .mailActionRefused(refusal)
+            } else if let failure = AIProviderFailure(rawValue: dto.detail) {
+                self = .aiProviderFailed(failure)
+            } else if let failure = MicrosoftSetupFailure(rawValue: dto.detail) {
+                self = .microsoftSetupFailed(failure)
+            } else if let failure = GoogleAppPasswordSwitchFailure(rawValue: dto.detail) {
+                self = .appPasswordSwitchFailed(failure)
+            } else {
+                self = .operationFailed
+            }
         case .accountDeletionCleanupPending:
             self = .accountDeletionCleanupPending
         case .accountDeletionCompensationFailed:
@@ -121,168 +184,6 @@ public struct PlainpostBackgroundJobResult: Equatable, Sendable {
             schemaVersion: 1,
             recoveredJobCount: recoveredJobCount,
             processedJobCount: processedJobCount
-        ) else {
-            throw PlainpostServiceClientError.operationFailed
-        }
-        return result
-    }
-}
-
-public enum PlainpostSmartInboxBatchContract {
-    public static let maximumAffectedMessageCount = 1_024
-    public static let categories: Set<String> = [
-        "personal",
-        "notification",
-        "newsletter",
-        "seen",
-    ]
-    public static let actions: Set<String> = ["archive_read"]
-}
-
-public struct PlainpostSmartInboxBatchRequest: Equatable, Sendable {
-    public let accountID: String
-    public let category: String
-    public let action: String
-    public let archiveMailbox: String
-
-    public init(
-        accountID: String,
-        category: String,
-        action: String,
-        archiveMailbox: String
-    ) {
-        self.accountID = accountID
-        self.category = category
-        self.action = action
-        self.archiveMailbox = archiveMailbox
-    }
-
-    public init(dto: PlainpostSmartInboxBatchRequestDTO) throws {
-        guard dto.schemaVersion == 1,
-              PlainpostSmartInboxBatchContract.categories.contains(
-                  dto.category
-              ),
-              PlainpostSmartInboxBatchContract.actions.contains(dto.action)
-        else {
-            throw PlainpostServiceClientError.invalidRequest
-        }
-        self.init(
-            accountID: dto.accountID,
-            category: dto.category,
-            action: dto.action,
-            archiveMailbox: dto.archiveMailbox
-        )
-    }
-
-    public func dto() throws -> PlainpostSmartInboxBatchRequestDTO {
-        guard PlainpostSmartInboxBatchContract.categories.contains(category),
-              PlainpostSmartInboxBatchContract.actions.contains(action),
-              let request = PlainpostSmartInboxBatchRequestDTO(
-                  schemaVersion: 1,
-                  accountID: accountID,
-                  category: category,
-                  action: action,
-                  archiveMailbox: archiveMailbox
-              )
-        else {
-            throw PlainpostServiceClientError.invalidRequest
-        }
-        return request
-    }
-}
-
-public struct PlainpostSmartInboxBatchResult: Equatable, Sendable {
-    public let accountID: String
-    public let category: String
-    public let action: String
-    public let affectedMessageIDs: [String]
-    public let archiveMailbox: String
-
-    public init(
-        accountID: String,
-        category: String,
-        action: String,
-        affectedMessageIDs: [String],
-        archiveMailbox: String
-    ) {
-        self.accountID = accountID
-        self.category = category
-        self.action = action
-        self.affectedMessageIDs = affectedMessageIDs
-        self.archiveMailbox = archiveMailbox
-    }
-
-    init(dto: PlainpostSmartInboxBatchResultDTO) throws {
-        guard dto.schemaVersion == 1,
-              PlainpostSmartInboxBatchContract.categories.contains(
-                  dto.category
-              ),
-              PlainpostSmartInboxBatchContract.actions.contains(dto.action),
-              dto.affectedMessageIDs.count
-                  <= PlainpostSmartInboxBatchContract
-                      .maximumAffectedMessageCount,
-              Set(dto.affectedMessageIDs).count
-                  == dto.affectedMessageIDs.count
-        else {
-            throw PlainpostServiceClientError.serviceUnavailable
-        }
-        self.init(
-            accountID: dto.accountID,
-            category: dto.category,
-            action: dto.action,
-            affectedMessageIDs: dto.affectedMessageIDs,
-            archiveMailbox: dto.archiveMailbox
-        )
-    }
-
-    public func dto() throws -> PlainpostSmartInboxBatchResultDTO {
-        guard PlainpostSmartInboxBatchContract.categories.contains(category),
-              PlainpostSmartInboxBatchContract.actions.contains(action),
-              affectedMessageIDs.count
-                  <= PlainpostSmartInboxBatchContract
-                      .maximumAffectedMessageCount,
-              Set(affectedMessageIDs).count == affectedMessageIDs.count,
-              let result = PlainpostSmartInboxBatchResultDTO(
-                  schemaVersion: 1,
-                  accountID: accountID,
-                  category: category,
-                  action: action,
-                  affectedMessageIDs: affectedMessageIDs,
-                  archiveMailbox: archiveMailbox
-              )
-        else {
-            throw PlainpostServiceClientError.operationFailed
-        }
-        return result
-    }
-}
-
-public struct PlainpostBrowserApprovedReplyResult: Equatable, Sendable {
-    public let requestID: String
-    public let jobID: String
-    public let state: String
-
-    public init(requestID: String, jobID: String, state: String) {
-        self.requestID = requestID
-        self.jobID = jobID
-        self.state = state
-    }
-
-    init(dto: PlainpostBrowserApprovedReplyResultDTO) throws {
-        guard dto.schemaVersion == 1 else {
-            throw PlainpostServiceClientError.serviceUnavailable
-        }
-        requestID = dto.requestID
-        jobID = dto.jobID
-        state = dto.state
-    }
-
-    public func dto() throws -> PlainpostBrowserApprovedReplyResultDTO {
-        guard let result = PlainpostBrowserApprovedReplyResultDTO(
-            schemaVersion: 1,
-            requestID: requestID,
-            jobID: jobID,
-            state: state
         ) else {
             throw PlainpostServiceClientError.operationFailed
         }
@@ -336,14 +237,15 @@ public protocol PlainpostServiceClientProtocol: Sendable {
     /// sign-ins a lost vault key can no longer open, then unlocks a fresh
     /// vault. The service refuses unless the key is missing.
     func startOverAfterVaultKeyLoss(reason: String) async throws
+    /// Reset Mail Storage (app only, R4-F4): the service's writer core starts its storage over, the
+    /// storage update runs into it, and the held drafts and outbox come back. Throws when it didn't
+    /// finish; the caller then restarts the service either way only on success.
+    func resetMailStorage() async throws
+    /// Reset Mail Storage's "Reset anyway" (app only): the same reset, not waiting for calendar writes under way
+    /// (`calendarBusy` from `resetMailStorage()`); they are carried over as uncertain.
+    func resetMailStorageAnyway() async throws
     func lock() async throws
     func processBackgroundJobs() async throws -> PlainpostBackgroundJobResult
-    func performSmartInboxBatch(
-        _ request: PlainpostSmartInboxBatchRequest
-    ) async throws -> PlainpostSmartInboxBatchResult
-    func sendBrowserApprovedReply(
-        jobID: String
-    ) async throws -> PlainpostBrowserApprovedReplyResult
     func syncDraftToServer(
         draftID: String,
         mailbox: String
@@ -355,14 +257,12 @@ public protocol PlainpostServiceClientProtocol: Sendable {
     func performNodeSessionRequest(
         _ request: PlainpostNodeSessionRequest
     ) async throws -> PlainpostNodeSessionResponse
-    /// Drops the broker's resolved Node session after enrollment, activation
-    /// or replacement committed in the app.
-    func invalidateNodeSession() async throws
-    func nodeSessionIdentityReadiness() async throws
-        -> PlainpostNodeSessionIdentityReadiness
-    /// The service's Sync Node mail-mode status (app only). The app renders
-    /// it and holds no Node session of its own for mail.
-    func nodeMailModeStatus() async throws -> PlainpostNodeMailModeStatus
+    /// The Mac's accounts on its Sync Node (app only): move one to the Node, read the
+    /// pending switches, check them now, or release every Node account.
+    func performNodeAccountCommand(_ command: PlainpostNodeAccountCommand) async throws -> PlainpostNodeAccountReply
+    /// A trust action on the Mac's Node account (app only). The service holds the Node
+    /// session, so the app has no Node transport of its own for these.
+    func performNodeTrustCommand(_ command: PlainpostNodeTrustCommand) async throws -> PlainpostNodeTrustReply
     /// The running service's bundle path and build stamp; nil when the
     /// service runs outside a bundle.
     func serviceIdentity() async throws -> PlainpostServiceBuildIdentity?
@@ -374,23 +274,17 @@ extension PlainpostServiceClientProtocol {
         throw PlainpostServiceClientError.operationFailed
     }
 
+    public func resetMailStorage() async throws {
+        throw PlainpostServiceClientError.operationFailed
+    }
+
+    public func resetMailStorageAnyway() async throws {
+        throw PlainpostServiceClientError.operationFailed
+    }
+
     public func processBackgroundJobs() async throws
         -> PlainpostBackgroundJobResult
     {
-        throw PlainpostServiceClientError.operationFailed
-    }
-
-    public func performSmartInboxBatch(
-        _ request: PlainpostSmartInboxBatchRequest
-    ) async throws -> PlainpostSmartInboxBatchResult {
-        _ = request
-        throw PlainpostServiceClientError.operationFailed
-    }
-
-    public func sendBrowserApprovedReply(
-        jobID: String
-    ) async throws -> PlainpostBrowserApprovedReplyResult {
-        _ = jobID
         throw PlainpostServiceClientError.operationFailed
     }
 
@@ -417,17 +311,13 @@ extension PlainpostServiceClientProtocol {
         throw PlainpostServiceClientError.operationFailed
     }
 
-    public func invalidateNodeSession() async throws {
+    public func performNodeAccountCommand(_ command: PlainpostNodeAccountCommand) async throws -> PlainpostNodeAccountReply {
+        _ = command
         throw PlainpostServiceClientError.operationFailed
     }
 
-    public func nodeSessionIdentityReadiness() async throws
-        -> PlainpostNodeSessionIdentityReadiness
-    {
-        throw PlainpostServiceClientError.operationFailed
-    }
-
-    public func nodeMailModeStatus() async throws -> PlainpostNodeMailModeStatus {
+    public func performNodeTrustCommand(_ command: PlainpostNodeTrustCommand) async throws -> PlainpostNodeTrustReply {
+        _ = command
         throw PlainpostServiceClientError.operationFailed
     }
 
@@ -439,14 +329,6 @@ extension PlainpostServiceClientProtocol {
 extension PlainpostVaultStatusDTO: @retroactive @unchecked Sendable {}
 extension PlainpostXPCErrorDTO: @retroactive @unchecked Sendable {}
 extension PlainpostBackgroundJobResultDTO: @retroactive @unchecked Sendable {}
-extension PlainpostSmartInboxBatchRequestDTO:
-    @retroactive @unchecked Sendable {}
-extension PlainpostSmartInboxBatchResultDTO:
-    @retroactive @unchecked Sendable {}
-extension PlainpostBrowserApprovedReplyRequestDTO:
-    @retroactive @unchecked Sendable {}
-extension PlainpostBrowserApprovedReplyResultDTO:
-    @retroactive @unchecked Sendable {}
 extension PlainpostDraftSyncRequestDTO: @retroactive @unchecked Sendable {}
 extension PlainpostDraftSyncResultDTO: @retroactive @unchecked Sendable {}
 extension PlainpostForegroundOperationRequestDTO: @retroactive @unchecked Sendable {}

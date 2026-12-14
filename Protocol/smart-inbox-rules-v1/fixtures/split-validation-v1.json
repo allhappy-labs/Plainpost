@@ -1,0 +1,819 @@
+{
+  "kind": "smart-inbox-rules-v1.vectors",
+  "schemaVersion": 1,
+  "description": "InboxSplit.validated: a split as it's saved (trimmed title, normalised filter values) or why it's refused. Captured from Swift; since P5-T2a the core's (ValidateInboxSplit): read by Services/PlainpostGo/core/policy/triage (ValidateSplit) and, through the C archive, Tests/PlainpostCoreBridgeTests/CoreSmartInboxRulesVectorTests.swift.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "validate-category",
+      "doc": "A category split is saved as is, categories sorted.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "category",
+          "categories": [
+            "travel",
+            "finance",
+            "travel"
+          ]
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "categories": [
+              "finance",
+              "travel"
+            ],
+            "kind": "category"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-empty-categories",
+      "doc": "A category split needs a category.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "category",
+          "categories": []
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "emptyCategories"
+        }
+      }
+    },
+    {
+      "id": "validate-label",
+      "doc": "A label split is saved as is.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "label",
+          "labelID": "trips"
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "kind": "label",
+            "labelID": "trips"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-title-trimmed",
+      "doc": "The title is trimmed.",
+      "input": {
+        "id": "work",
+        "title": "  Trips \n",
+        "source": {
+          "kind": "label",
+          "labelID": "trips"
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "kind": "label",
+            "labelID": "trips"
+          },
+          "title": "Trips"
+        }
+      }
+    },
+    {
+      "id": "validate-title-missing",
+      "doc": "A blank title is refused.",
+      "input": {
+        "id": "work",
+        "title": "   ",
+        "source": {
+          "kind": "label",
+          "labelID": "trips"
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "missingTitle"
+        }
+      }
+    },
+    {
+      "id": "validate-title-at-limit",
+      "doc": "32 characters are allowed.",
+      "input": {
+        "id": "work",
+        "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+        "source": {
+          "kind": "label",
+          "labelID": "trips"
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "kind": "label",
+            "labelID": "trips"
+          },
+          "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+        }
+      }
+    },
+    {
+      "id": "validate-title-too-long",
+      "doc": "33 characters are too many.",
+      "input": {
+        "id": "work",
+        "title": "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+        "source": {
+          "kind": "label",
+          "labelID": "trips"
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "titleTooLong"
+        }
+      }
+    },
+    {
+      "id": "validate-title-counts-characters",
+      "doc": "The limit counts characters, not UTF-16 units.",
+      "input": {
+        "id": "work",
+        "title": "👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍",
+        "source": {
+          "kind": "label",
+          "labelID": "trips"
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "kind": "label",
+            "labelID": "trips"
+          },
+          "title": "👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍"
+        }
+      }
+    },
+    {
+      "id": "validate-reserved-id",
+      "doc": "important is the fixed first tab's id, checked before the title.",
+      "input": {
+        "id": "important",
+        "title": "",
+        "source": {
+          "kind": "label",
+          "labelID": "trips"
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "reservedID"
+        }
+      }
+    },
+    {
+      "id": "validate-no-criteria",
+      "doc": "A filter needs a criterion.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": []
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "noCriteria"
+        }
+      }
+    },
+    {
+      "id": "validate-criteria-at-limit",
+      "doc": "Eight criteria are allowed.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "label",
+              "value": "l0"
+            },
+            {
+              "field": "label",
+              "value": "l1"
+            },
+            {
+              "field": "label",
+              "value": "l2"
+            },
+            {
+              "field": "label",
+              "value": "l3"
+            },
+            {
+              "field": "label",
+              "value": "l4"
+            },
+            {
+              "field": "label",
+              "value": "l5"
+            },
+            {
+              "field": "label",
+              "value": "l6"
+            },
+            {
+              "field": "label",
+              "value": "l7"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "criteria": [
+              {
+                "field": "label",
+                "value": "l0"
+              },
+              {
+                "field": "label",
+                "value": "l1"
+              },
+              {
+                "field": "label",
+                "value": "l2"
+              },
+              {
+                "field": "label",
+                "value": "l3"
+              },
+              {
+                "field": "label",
+                "value": "l4"
+              },
+              {
+                "field": "label",
+                "value": "l5"
+              },
+              {
+                "field": "label",
+                "value": "l6"
+              },
+              {
+                "field": "label",
+                "value": "l7"
+              }
+            ],
+            "kind": "filter"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-too-many-criteria",
+      "doc": "Nine are too many.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "label",
+              "value": "l0"
+            },
+            {
+              "field": "label",
+              "value": "l1"
+            },
+            {
+              "field": "label",
+              "value": "l2"
+            },
+            {
+              "field": "label",
+              "value": "l3"
+            },
+            {
+              "field": "label",
+              "value": "l4"
+            },
+            {
+              "field": "label",
+              "value": "l5"
+            },
+            {
+              "field": "label",
+              "value": "l6"
+            },
+            {
+              "field": "label",
+              "value": "l7"
+            },
+            {
+              "field": "label",
+              "value": "l8"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "tooManyCriteria"
+        }
+      }
+    },
+    {
+      "id": "validate-sender-normalised",
+      "doc": "A sender is the address inside any display name, lowercased.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "sender",
+              "value": " Anna <Anna@X.com> "
+            }
+          ]
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "criteria": [
+              {
+                "field": "sender",
+                "value": "anna@x.com"
+              }
+            ],
+            "kind": "filter"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-sender-not-an-address",
+      "doc": "A sender needs an @.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "sender",
+              "value": "anna"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "sender"
+        }
+      }
+    },
+    {
+      "id": "validate-sender-two-at-signs",
+      "doc": "A sender has one @.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "sender",
+              "value": "a@b@x.com"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "sender"
+        }
+      }
+    },
+    {
+      "id": "validate-sender-space-in-local-part",
+      "doc": "No whitespace in the local part.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "sender",
+              "value": "an na@x.com"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "sender"
+        }
+      }
+    },
+    {
+      "id": "validate-sender-empty-local-part",
+      "doc": "The local part can't be empty.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "sender",
+              "value": "@x.com"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "sender"
+        }
+      }
+    },
+    {
+      "id": "validate-sender-undotted-domain",
+      "doc": "The domain needs a dot.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "sender",
+              "value": "anna@localhost"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "sender"
+        }
+      }
+    },
+    {
+      "id": "validate-sender-domain-trailing-dot",
+      "doc": "The domain can't end in a dot.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "sender",
+              "value": "anna@x.com."
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "sender"
+        }
+      }
+    },
+    {
+      "id": "validate-domain-lowercased",
+      "doc": "A domain is trimmed and lowercased.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "domain",
+              "value": " Work.TEST "
+            }
+          ]
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "criteria": [
+              {
+                "field": "domain",
+                "value": "work.test"
+              }
+            ],
+            "kind": "filter"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-domain-with-at",
+      "doc": "A domain can't contain @.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "domain",
+              "value": "@work.test"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "domain"
+        }
+      }
+    },
+    {
+      "id": "validate-domain-leading-dot",
+      "doc": "A domain can't start with a dot.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "domain",
+              "value": ".work.test"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "domain"
+        }
+      }
+    },
+    {
+      "id": "validate-recipient",
+      "doc": "A recipient is normalised like a sender.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "recipient",
+              "value": "Team@List.TEST"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "criteria": [
+              {
+                "field": "recipient",
+                "value": "team@list.test"
+              }
+            ],
+            "kind": "filter"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-subject-trimmed",
+      "doc": "Subject text is trimmed, case kept.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "subjectContains",
+              "value": "  Budget "
+            }
+          ]
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "criteria": [
+              {
+                "field": "subjectContains",
+                "value": "Budget"
+              }
+            ],
+            "kind": "filter"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-subject-blank",
+      "doc": "Blank subject text is refused.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "subjectContains",
+              "value": "  "
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "subjectContains"
+        }
+      }
+    },
+    {
+      "id": "validate-label-criterion-blank",
+      "doc": "A blank label criterion is refused.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "label",
+              "value": ""
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "label"
+        }
+      }
+    },
+    {
+      "id": "validate-query",
+      "doc": "A query criterion must parse.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "query",
+              "value": " from:alice has:attachment "
+            }
+          ]
+        }
+      },
+      "expect": {
+        "split": {
+          "id": "work",
+          "source": {
+            "criteria": [
+              {
+                "field": "query",
+                "value": "from:alice has:attachment"
+              }
+            ],
+            "kind": "filter"
+          },
+          "title": "Work"
+        }
+      }
+    },
+    {
+      "id": "validate-query-unparseable",
+      "doc": "An unparseable query is refused.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "query",
+              "value": "from:("
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "query"
+        }
+      }
+    },
+    {
+      "id": "validate-query-unknown-field",
+      "doc": "A query with an unknown field is refused.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "query",
+              "value": "foo:bar"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "query"
+        }
+      }
+    },
+    {
+      "id": "validate-first-bad-criterion-reported",
+      "doc": "The first invalid criterion is the one reported.",
+      "input": {
+        "id": "work",
+        "title": "Work",
+        "source": {
+          "kind": "filter",
+          "criteria": [
+            {
+              "field": "domain",
+              "value": "ok.test"
+            },
+            {
+              "field": "sender",
+              "value": "nope"
+            },
+            {
+              "field": "domain",
+              "value": "@bad"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "error": {
+          "code": "invalidCriterion",
+          "field": "sender"
+        }
+      }
+    }
+  ]
+}

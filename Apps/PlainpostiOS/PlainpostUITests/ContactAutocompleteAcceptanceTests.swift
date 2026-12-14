@@ -10,7 +10,7 @@ final class ContactAutocompleteAcceptanceTests: XCTestCase {
         app.launch()
 
         if isPhone {
-            XCTAssertTrue(app.navigationBars["Smart Inbox"].waitForExistence(timeout: 60), app.debugDescription)
+            XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 60), app.debugDescription)
         } else {
             XCTAssertTrue(app.staticTexts["Analytical engine notes"].waitForExistence(timeout: 60), app.debugDescription)
         }

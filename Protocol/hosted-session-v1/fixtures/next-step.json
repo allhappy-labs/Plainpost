@@ -1,0 +1,362 @@
+{
+  "kind": "hosted-session-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The sign-in sheet's next step (email-passkey sign-in design §8): a step and Central's answer (a document kind, a hosted problem code, or cancelled for the system sheet) → the next step and its message ({address} is the masked address). Steps: choose, code, no-account, offer-passkey, done, methods (Settings › Sign-in methods), step-up. Readers: Swift HostedSignInNextStepVectorTests (the shared HostedSignInFlow table, Tests/PlainpostUITests, macOS and iOS); Go TestVectorHostedSessionNextStep checks that every answer is one Central sends.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "next-choose-email-challenge",
+      "doc": "An email begin answered: enter the code.",
+      "input": {
+        "step": "choose",
+        "answer": "hosted.email-sign-in-challenge.v1"
+      },
+      "expect": {
+        "step": "code",
+        "message": "We sent a code to {address}."
+      }
+    },
+    {
+      "id": "next-choose-email-invalid",
+      "doc": "An address Central can't send to.",
+      "input": {
+        "step": "choose",
+        "answer": "email_invalid"
+      },
+      "expect": {
+        "step": "choose",
+        "message": "Check that address and try again."
+      }
+    },
+    {
+      "id": "next-choose-email-unavailable",
+      "doc": "Central's mail is down; the code was dropped.",
+      "input": {
+        "step": "choose",
+        "answer": "email_unavailable"
+      },
+      "expect": {
+        "step": "choose",
+        "message": "That didn’t work. Try again in a little while."
+      }
+    },
+    {
+      "id": "next-choose-rate-limited",
+      "doc": "Too many begins for the address or the network.",
+      "input": {
+        "step": "choose",
+        "answer": "rate_limited"
+      },
+      "expect": {
+        "step": "choose",
+        "message": "Too many tries. Try again later."
+      }
+    },
+    {
+      "id": "next-choose-unavailable",
+      "doc": "Central didn't answer.",
+      "input": {
+        "step": "choose",
+        "answer": "unavailable"
+      },
+      "expect": {
+        "step": "choose",
+        "message": "Couldn’t reach Plainpost Sync."
+      }
+    },
+    {
+      "id": "next-choose-session",
+      "doc": "A passkey or Apple sign-in answered with a session.",
+      "input": {
+        "step": "choose",
+        "answer": "hosted.session.v1",
+        "accountCreated": false
+      },
+      "expect": {
+        "step": "done",
+        "message": null
+      }
+    },
+    {
+      "id": "next-choose-session-created",
+      "doc": "Apple made the account: offer a passkey (Q4).",
+      "input": {
+        "step": "choose",
+        "answer": "hosted.session.v1",
+        "accountCreated": true
+      },
+      "expect": {
+        "step": "offer-passkey",
+        "message": "Add a passkey so you can sign in with Face ID or Touch ID."
+      }
+    },
+    {
+      "id": "next-choose-passkey-refused",
+      "doc": "An unknown passkey or a bad assertion: offer email.",
+      "input": {
+        "step": "choose",
+        "answer": "sign_in_refused"
+      },
+      "expect": {
+        "step": "choose",
+        "message": "That passkey doesn’t work here. Continue with email instead."
+      }
+    },
+    {
+      "id": "next-choose-cancelled",
+      "doc": "The person closed the system sheet.",
+      "input": {
+        "step": "choose",
+        "answer": "cancelled"
+      },
+      "expect": {
+        "step": "choose",
+        "message": "Sign-in was cancelled."
+      }
+    },
+    {
+      "id": "next-code-session",
+      "doc": "The code signed in to an existing account.",
+      "input": {
+        "step": "code",
+        "answer": "hosted.session.v1",
+        "accountCreated": false
+      },
+      "expect": {
+        "step": "done",
+        "message": null
+      }
+    },
+    {
+      "id": "next-code-session-created",
+      "doc": "Defensive: a created account from the code step offers a passkey.",
+      "input": {
+        "step": "code",
+        "answer": "hosted.session.v1",
+        "accountCreated": true
+      },
+      "expect": {
+        "step": "offer-passkey",
+        "message": "Add a passkey so you can sign in with Face ID or Touch ID."
+      }
+    },
+    {
+      "id": "next-code-no-account",
+      "doc": "The address is proven and unknown: ask before creating (Q6).",
+      "input": {
+        "step": "code",
+        "answer": "hosted.email-sign-in-no-account.v1"
+      },
+      "expect": {
+        "step": "no-account",
+        "message": "No Plainpost account uses this address."
+      }
+    },
+    {
+      "id": "next-code-invalid",
+      "doc": "A wrong code: try again.",
+      "input": {
+        "step": "code",
+        "answer": "email_code_invalid"
+      },
+      "expect": {
+        "step": "code",
+        "message": "That code doesn’t work."
+      }
+    },
+    {
+      "id": "next-code-expired",
+      "doc": "The code ran out of time or tries.",
+      "input": {
+        "step": "code",
+        "answer": "email_code_expired"
+      },
+      "expect": {
+        "step": "code",
+        "message": "That code has expired. Send a new one."
+      }
+    },
+    {
+      "id": "next-code-rate-limited",
+      "doc": "The address is locked after too many wrong codes.",
+      "input": {
+        "step": "code",
+        "answer": "rate_limited"
+      },
+      "expect": {
+        "step": "code",
+        "message": "Too many tries. Try again later."
+      }
+    },
+    {
+      "id": "next-code-unavailable",
+      "doc": "Central didn't answer.",
+      "input": {
+        "step": "code",
+        "answer": "unavailable"
+      },
+      "expect": {
+        "step": "code",
+        "message": "Couldn’t reach Plainpost Sync."
+      }
+    },
+    {
+      "id": "next-no-account-created",
+      "doc": "Create account: the session that made it, then the passkey offer.",
+      "input": {
+        "step": "no-account",
+        "answer": "hosted.session.v1",
+        "accountCreated": true
+      },
+      "expect": {
+        "step": "offer-passkey",
+        "message": "Add a passkey so you can sign in with Face ID or Touch ID."
+      }
+    },
+    {
+      "id": "next-no-account-expired",
+      "doc": "The ticket ran out: start again.",
+      "input": {
+        "step": "no-account",
+        "answer": "email_code_expired"
+      },
+      "expect": {
+        "step": "choose",
+        "message": "That code has expired. Send a new one."
+      }
+    },
+    {
+      "id": "next-no-account-unavailable",
+      "doc": "Central didn't answer: keep the choice.",
+      "input": {
+        "step": "no-account",
+        "answer": "unavailable"
+      },
+      "expect": {
+        "step": "no-account",
+        "message": "Couldn’t reach Plainpost Sync."
+      }
+    },
+    {
+      "id": "next-offer-passkey-added",
+      "doc": "The passkey was registered.",
+      "input": {
+        "step": "offer-passkey",
+        "answer": "hosted.sign-in-methods.v1"
+      },
+      "expect": {
+        "step": "done",
+        "message": null
+      }
+    },
+    {
+      "id": "next-offer-passkey-cancelled",
+      "doc": "Skipped or cancelled: signed in all the same.",
+      "input": {
+        "step": "offer-passkey",
+        "answer": "cancelled"
+      },
+      "expect": {
+        "step": "done",
+        "message": null
+      }
+    },
+    {
+      "id": "next-offer-passkey-unavailable",
+      "doc": "Registration failed: signed in all the same; Settings offers it again.",
+      "input": {
+        "step": "offer-passkey",
+        "answer": "unavailable"
+      },
+      "expect": {
+        "step": "done",
+        "message": null
+      }
+    },
+    {
+      "id": "next-methods-changed",
+      "doc": "A method was added or removed.",
+      "input": {
+        "step": "methods",
+        "answer": "hosted.sign-in-methods.v1"
+      },
+      "expect": {
+        "step": "methods",
+        "message": null
+      }
+    },
+    {
+      "id": "next-methods-identity-in-use",
+      "doc": "The method belongs to another account; nothing merges.",
+      "input": {
+        "step": "methods",
+        "answer": "identity_in_use"
+      },
+      "expect": {
+        "step": "methods",
+        "message": "This sign-in method already belongs to another Plainpost account."
+      }
+    },
+    {
+      "id": "next-methods-last-method",
+      "doc": "The last way in, or the last strong one while only email remains.",
+      "input": {
+        "step": "methods",
+        "answer": "last_sign_in_method"
+      },
+      "expect": {
+        "step": "methods",
+        "message": "Add another way to sign in before you remove this one."
+      }
+    },
+    {
+      "id": "next-methods-step-up",
+      "doc": "A change needs a recent strong sign-in.",
+      "input": {
+        "step": "methods",
+        "answer": "recent_sign_in_required"
+      },
+      "expect": {
+        "step": "step-up",
+        "message": "Sign in again with a passkey or Apple to do this."
+      }
+    },
+    {
+      "id": "next-methods-code-invalid",
+      "doc": "Linking an email address: a wrong code.",
+      "input": {
+        "step": "methods",
+        "answer": "email_code_invalid"
+      },
+      "expect": {
+        "step": "methods",
+        "message": "That code doesn’t work."
+      }
+    },
+    {
+      "id": "next-step-up-session",
+      "doc": "The step-up sign-in answered: back to the change.",
+      "input": {
+        "step": "step-up",
+        "answer": "hosted.session.v1",
+        "accountCreated": false
+      },
+      "expect": {
+        "step": "methods",
+        "message": null
+      }
+    },
+    {
+      "id": "next-step-up-cancelled",
+      "doc": "The step-up was cancelled.",
+      "input": {
+        "step": "step-up",
+        "answer": "cancelled"
+      },
+      "expect": {
+        "step": "methods",
+        "message": "Sign-in was cancelled."
+      }
+    }
+  ]
+}

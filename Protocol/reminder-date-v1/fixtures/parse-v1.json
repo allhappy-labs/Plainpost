@@ -1,0 +1,2195 @@
+{
+  "kind": "reminder-date-v1.vectors",
+  "schemaVersion": 1,
+  "description": "ReminderDateParser: text typed in Remind Me's field, with now, an IANA time zone and a locale, to the time it means (UTC, plus the local wall clock for reading), empty, or unparseable. Captured from the Swift parser (deleted in P5-S2b); read through the core by Tests/PlainpostDBTests/CoreReminderDateVectorTests.swift, and by Services/PlainpostGo/core/policy/reminderdate (TestVectorReminderDate), the Go core's port.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "empty",
+      "doc": "Nothing typed is empty, not unparseable.",
+      "input": {
+        "text": "",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "empty"
+      }
+    },
+    {
+      "id": "only-separators",
+      "doc": "Spaces and commas alone are empty.",
+      "input": {
+        "text": " , ,  ",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "empty"
+      }
+    },
+    {
+      "id": "unknown-word",
+      "doc": "A word the parser doesn't know is unparseable.",
+      "input": {
+        "text": "someday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "partial-parse-refused",
+      "doc": "Every word must be understood: no partial parse.",
+      "input": {
+        "text": "tomorrow maybe",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "non-ascii-refused",
+      "doc": "Non-ASCII letters are unparseable.",
+      "input": {
+        "text": "morgen früh",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "punctuation-refused",
+      "doc": "Punctuation other than ':' and '/' is unparseable.",
+      "input": {
+        "text": "tomorrow!",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "case-insensitive",
+      "doc": "Words fold case.",
+      "input": {
+        "text": "TOMORROW",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T07:00:00Z",
+        "local": "2026-11-05T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tomorrow-default-hour",
+      "doc": "A day without a time is 08:00.",
+      "input": {
+        "text": "tomorrow",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T07:00:00Z",
+        "local": "2026-11-05T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tmrw",
+      "doc": "tmrw is tomorrow.",
+      "input": {
+        "text": "tmrw",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T07:00:00Z",
+        "local": "2026-11-05T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "today-later",
+      "doc": "today is 08:00 today, so it's gone by 10:00.",
+      "input": {
+        "text": "today",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "today-early",
+      "doc": "today before 08:00 is 08:00 today.",
+      "input": {
+        "text": "today",
+        "now": "2026-11-04T05:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T07:00:00Z",
+        "local": "2026-11-04T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "today-with-time",
+      "doc": "today with a later time.",
+      "input": {
+        "text": "today 5pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T16:00:00Z",
+        "local": "2026-11-04T17:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "today-time-passed",
+      "doc": "A day that names today doesn't roll when its time has passed.",
+      "input": {
+        "text": "today 9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "tonight",
+      "doc": "tonight is 20:00 today.",
+      "input": {
+        "text": "tonight",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T19:00:00Z",
+        "local": "2026-11-04T20:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tonight-with-time",
+      "doc": "tonight takes an evening time.",
+      "input": {
+        "text": "tonight 9pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T20:00:00Z",
+        "local": "2026-11-04T21:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tonight-at-time",
+      "doc": "tonight takes 'at'.",
+      "input": {
+        "text": "tonight at 7:30pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T18:30:00Z",
+        "local": "2026-11-04T19:30:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tonight-afternoon-time",
+      "doc": "tonight with a time before 17:00 contradicts itself.",
+      "input": {
+        "text": "tonight 3pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "tonight-at-five",
+      "doc": "17:00 is the earliest tonight.",
+      "input": {
+        "text": "tonight 5pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T16:00:00Z",
+        "local": "2026-11-04T17:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tonight-passed",
+      "doc": "tonight after 20:00 is gone and doesn't roll.",
+      "input": {
+        "text": "tonight",
+        "now": "2026-11-04T19:30:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "tonight-twice",
+      "doc": "tonight once only.",
+      "input": {
+        "text": "tonight tonight",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "tonight-with-day",
+      "doc": "tonight can't take another day.",
+      "input": {
+        "text": "tonight tomorrow",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "eod",
+      "doc": "eod is 17:00 today.",
+      "input": {
+        "text": "eod",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T16:00:00Z",
+        "local": "2026-11-04T17:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "eod-passed",
+      "doc": "eod after 17:00 is gone.",
+      "input": {
+        "text": "eod",
+        "now": "2026-11-04T16:30:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "eod-with-time",
+      "doc": "eod can't take a time.",
+      "input": {
+        "text": "eod 3pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "tomorrow-meridian",
+      "doc": "tomorrow 9am.",
+      "input": {
+        "text": "tomorrow 9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T08:00:00Z",
+        "local": "2026-11-05T09:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tomorrow-at-meridian",
+      "doc": "'at' may precede a time.",
+      "input": {
+        "text": "tomorrow at 9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T08:00:00Z",
+        "local": "2026-11-05T09:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "time-first",
+      "doc": "A time may come before the day.",
+      "input": {
+        "text": "9am tomorrow",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T08:00:00Z",
+        "local": "2026-11-05T09:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tomorrow-bare-number",
+      "doc": "'tomorrow 9' could be morning or evening: unparseable.",
+      "input": {
+        "text": "tomorrow 9",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "tomorrow-bare-number-24h",
+      "doc": "A bare number isn't a time even on a 24-hour clock.",
+      "input": {
+        "text": "tomorrow 9",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "de_DE"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "clock-12h-ambiguous",
+      "doc": "'9:30' on a 12-hour clock could be either: unparseable.",
+      "input": {
+        "text": "tomorrow 9:30",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_US"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "clock-24h",
+      "doc": "'9:30' on a 24-hour clock is 09:30.",
+      "input": {
+        "text": "tomorrow 9:30",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T08:30:00Z",
+        "local": "2026-11-05T09:30:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "clock-24h-de",
+      "doc": "German uses a 24-hour clock.",
+      "input": {
+        "text": "tomorrow 21:15",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "de_DE"
+      },
+      "expect": {
+        "date": "2026-11-05T20:15:00Z",
+        "local": "2026-11-05T21:15:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "clock-leading-zero-12h",
+      "doc": "A leading zero makes '09:30' a 24-hour time anywhere.",
+      "input": {
+        "text": "tomorrow 09:30",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-11-05T08:30:00Z",
+        "local": "2026-11-05T09:30:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "clock-afternoon-12h",
+      "doc": "An hour from 13 is unambiguous anywhere.",
+      "input": {
+        "text": "tomorrow 13:45",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-11-05T12:45:00Z",
+        "local": "2026-11-05T13:45:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "clock-with-meridian-12h",
+      "doc": "'9:30pm' is unambiguous.",
+      "input": {
+        "text": "tomorrow 9:30pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-11-05T20:30:00Z",
+        "local": "2026-11-05T21:30:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "clock-minute-out-of-range",
+      "doc": "Minutes stop at 59.",
+      "input": {
+        "text": "tomorrow 9:60",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "clock-hour-24",
+      "doc": "24:00 isn't a time.",
+      "input": {
+        "text": "tomorrow 24:00",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "clock-one-digit-minute",
+      "doc": "Minutes have two digits.",
+      "input": {
+        "text": "tomorrow 9:5",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "meridian-hour-13",
+      "doc": "13pm isn't a time.",
+      "input": {
+        "text": "tomorrow 13pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "meridian-hour-0",
+      "doc": "0am isn't a time.",
+      "input": {
+        "text": "tomorrow 0am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "twelve-am",
+      "doc": "12am is midnight.",
+      "input": {
+        "text": "tomorrow 12am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T23:00:00Z",
+        "local": "2026-11-05T00:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "twelve-pm",
+      "doc": "12pm is noon.",
+      "input": {
+        "text": "tomorrow 12pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T11:00:00Z",
+        "local": "2026-11-05T12:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "noon",
+      "doc": "noon is 12:00.",
+      "input": {
+        "text": "tomorrow noon",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T11:00:00Z",
+        "local": "2026-11-05T12:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "at-noon",
+      "doc": "'at noon' too.",
+      "input": {
+        "text": "tomorrow at noon",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T11:00:00Z",
+        "local": "2026-11-05T12:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "midnight-rolls",
+      "doc": "midnight alone is 00:00, already past today, so tomorrow's.",
+      "input": {
+        "text": "midnight",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T23:00:00Z",
+        "local": "2026-11-05T00:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "time-only-later-today",
+      "doc": "A time alone is today when it's still ahead.",
+      "input": {
+        "text": "5pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T16:00:00Z",
+        "local": "2026-11-04T17:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "time-only-rolls-to-tomorrow",
+      "doc": "A time alone that has passed is tomorrow's.",
+      "input": {
+        "text": "9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T08:00:00Z",
+        "local": "2026-11-05T09:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "two-times",
+      "doc": "Two times are refused.",
+      "input": {
+        "text": "9am 10am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "two-days",
+      "doc": "Two days are refused.",
+      "input": {
+        "text": "tomorrow friday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "at-alone",
+      "doc": "'at' needs a time.",
+      "input": {
+        "text": "tomorrow at",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "on-not-understood",
+      "doc": "'on' isn't part of the grammar.",
+      "input": {
+        "text": "on friday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "this-morning-passed",
+      "doc": "this morning at 10:00 is gone and doesn't roll.",
+      "input": {
+        "text": "this morning",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "this-afternoon",
+      "doc": "this afternoon is 13:00 today.",
+      "input": {
+        "text": "this afternoon",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T12:00:00Z",
+        "local": "2026-11-04T13:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "this-evening",
+      "doc": "this evening is 18:00 today.",
+      "input": {
+        "text": "this evening",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T17:00:00Z",
+        "local": "2026-11-04T18:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tomorrow-morning",
+      "doc": "morning is 08:00.",
+      "input": {
+        "text": "tomorrow morning",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T07:00:00Z",
+        "local": "2026-11-05T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tomorrow-afternoon",
+      "doc": "afternoon is 13:00.",
+      "input": {
+        "text": "tomorrow afternoon",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T12:00:00Z",
+        "local": "2026-11-05T13:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tomorrow-evening",
+      "doc": "evening is 18:00.",
+      "input": {
+        "text": "tomorrow evening",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T17:00:00Z",
+        "local": "2026-11-05T18:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tomorrow-night",
+      "doc": "night is 20:00.",
+      "input": {
+        "text": "tomorrow night",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T19:00:00Z",
+        "local": "2026-11-05T20:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "morning-alone-rolls",
+      "doc": "A daypart alone that has passed is tomorrow's.",
+      "input": {
+        "text": "morning",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T07:00:00Z",
+        "local": "2026-11-05T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "evening-alone",
+      "doc": "A daypart alone still ahead is today's.",
+      "input": {
+        "text": "evening",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T17:00:00Z",
+        "local": "2026-11-04T18:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "at-daypart-refused",
+      "doc": "Dayparts don't take 'at'.",
+      "input": {
+        "text": "tomorrow at morning",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "weekday-later-this-week",
+      "doc": "A bare weekday is the next one.",
+      "input": {
+        "text": "friday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-06T07:00:00Z",
+        "local": "2026-11-06T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-short",
+      "doc": "fri is friday.",
+      "input": {
+        "text": "fri",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-06T07:00:00Z",
+        "local": "2026-11-06T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-abbreviations",
+      "doc": "thurs is thursday.",
+      "input": {
+        "text": "thurs",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T07:00:00Z",
+        "local": "2026-11-05T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-earlier-this-week",
+      "doc": "A weekday already gone this week is next week's.",
+      "input": {
+        "text": "monday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-09T07:00:00Z",
+        "local": "2026-11-09T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-today-no-time",
+      "doc": "A bare weekday that is today means next week's.",
+      "input": {
+        "text": "wednesday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-11T07:00:00Z",
+        "local": "2026-11-11T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-today-with-later-time",
+      "doc": "Today's weekday with a time still ahead is today.",
+      "input": {
+        "text": "wednesday 5pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T16:00:00Z",
+        "local": "2026-11-04T17:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-today-with-past-time",
+      "doc": "Today's weekday with a time already gone rolls a week.",
+      "input": {
+        "text": "wednesday 9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-11T08:00:00Z",
+        "local": "2026-11-11T09:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "this-weekday",
+      "doc": "this friday is this week's.",
+      "input": {
+        "text": "this friday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-06T07:00:00Z",
+        "local": "2026-11-06T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "this-weekday-today",
+      "doc": "this wednesday is today at 08:00, gone by 10:00.",
+      "input": {
+        "text": "this wednesday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "next-weekday",
+      "doc": "next friday is next week's friday.",
+      "input": {
+        "text": "next friday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-13T07:00:00Z",
+        "local": "2026-11-13T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-weekday-monday",
+      "doc": "next monday is next week's monday.",
+      "input": {
+        "text": "next monday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-09T07:00:00Z",
+        "local": "2026-11-09T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-with-time",
+      "doc": "A weekday and a time.",
+      "input": {
+        "text": "friday 3pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-06T14:00:00Z",
+        "local": "2026-11-06T15:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-time-first",
+      "doc": "A time, then a weekday.",
+      "input": {
+        "text": "3pm friday",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-06T14:00:00Z",
+        "local": "2026-11-06T15:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekend",
+      "doc": "weekend is Saturday 08:00.",
+      "input": {
+        "text": "weekend",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-07T07:00:00Z",
+        "local": "2026-11-07T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "this-weekend",
+      "doc": "this weekend is the same.",
+      "input": {
+        "text": "this weekend",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-07T07:00:00Z",
+        "local": "2026-11-07T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekend-on-saturday-passed",
+      "doc": "On Saturday after 08:00 weekend rolls to the next Saturday.",
+      "input": {
+        "text": "weekend",
+        "now": "2026-11-07T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-14T07:00:00Z",
+        "local": "2026-11-14T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekend-on-sunday",
+      "doc": "On Sunday weekend is next Saturday.",
+      "input": {
+        "text": "weekend",
+        "now": "2026-11-08T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-14T07:00:00Z",
+        "local": "2026-11-14T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-week",
+      "doc": "next week is next Monday 08:00.",
+      "input": {
+        "text": "next week",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-09T07:00:00Z",
+        "local": "2026-11-09T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-week-from-sunday",
+      "doc": "From a Sunday, next week is tomorrow.",
+      "input": {
+        "text": "next week",
+        "now": "2026-11-08T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-09T07:00:00Z",
+        "local": "2026-11-09T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-week-from-monday",
+      "doc": "From a Monday, next week is seven days on.",
+      "input": {
+        "text": "next week",
+        "now": "2026-11-09T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-16T07:00:00Z",
+        "local": "2026-11-16T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-week-with-time",
+      "doc": "next week with a time.",
+      "input": {
+        "text": "next week 9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-09T08:00:00Z",
+        "local": "2026-11-09T09:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-month",
+      "doc": "next month is the same day a month on, 08:00.",
+      "input": {
+        "text": "next month",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-12-04T07:00:00Z",
+        "local": "2026-12-04T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-month-clamps",
+      "doc": "A month on from 31 January is 28 February.",
+      "input": {
+        "text": "next month",
+        "now": "2027-01-31T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2027-02-28T07:00:00Z",
+        "local": "2027-02-28T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "next-alone",
+      "doc": "next needs week, month or a weekday.",
+      "input": {
+        "text": "next",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "next-year-refused",
+      "doc": "next year isn't understood.",
+      "input": {
+        "text": "next year",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-hours-exact",
+      "doc": "Hours are added exactly.",
+      "input": {
+        "text": "in 2 hours",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T11:00:00Z",
+        "local": "2026-11-04T12:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-minutes",
+      "doc": "in 30 minutes.",
+      "input": {
+        "text": "in 30 minutes",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T09:30:00Z",
+        "local": "2026-11-04T10:30:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-one-minute",
+      "doc": "One minute ahead is the shortest allowed.",
+      "input": {
+        "text": "in 1 min",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T09:01:00Z",
+        "local": "2026-11-04T10:01:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-an-hour",
+      "doc": "'an' counts one.",
+      "input": {
+        "text": "in an hour",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T10:00:00Z",
+        "local": "2026-11-04T11:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-count-word",
+      "doc": "Count words up to twelve.",
+      "input": {
+        "text": "in three days",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-07T07:00:00Z",
+        "local": "2026-11-07T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-days-at-default-hour",
+      "doc": "Days land at 08:00.",
+      "input": {
+        "text": "in 2 days",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-06T07:00:00Z",
+        "local": "2026-11-06T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-days-with-time",
+      "doc": "Days take a time.",
+      "input": {
+        "text": "in 2 days at 5pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-06T16:00:00Z",
+        "local": "2026-11-06T17:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-hours-with-time",
+      "doc": "Hours can't take a time.",
+      "input": {
+        "text": "in 2 hours 9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-week",
+      "doc": "in a week.",
+      "input": {
+        "text": "in a week",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-11T07:00:00Z",
+        "local": "2026-11-11T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-weeks",
+      "doc": "in 2 weeks.",
+      "input": {
+        "text": "in 2 weeks",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-18T07:00:00Z",
+        "local": "2026-11-18T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-months",
+      "doc": "in 3 months.",
+      "input": {
+        "text": "in 3 months",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2027-02-04T07:00:00Z",
+        "local": "2027-02-04T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-zero",
+      "doc": "A count must be positive.",
+      "input": {
+        "text": "in 0 days",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-no-unit",
+      "doc": "A count needs a unit.",
+      "input": {
+        "text": "in 3",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-unknown-unit",
+      "doc": "Years aren't a unit.",
+      "input": {
+        "text": "in 2 years",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "short-hours",
+      "doc": "'2h' needs no 'in'.",
+      "input": {
+        "text": "2h",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-04T11:00:00Z",
+        "local": "2026-11-04T12:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "short-days",
+      "doc": "'3d' lands at 08:00.",
+      "input": {
+        "text": "3d",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-07T07:00:00Z",
+        "local": "2026-11-07T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "short-week",
+      "doc": "'1w'.",
+      "input": {
+        "text": "1w",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-11T07:00:00Z",
+        "local": "2026-11-11T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "short-minutes-refused",
+      "doc": "'30m' could be minutes or months: not a short unit.",
+      "input": {
+        "text": "30m",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-24-months",
+      "doc": "24 months is within the two-year limit.",
+      "input": {
+        "text": "in 24 months",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2028-11-04T07:00:00Z",
+        "local": "2028-11-04T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "in-25-months",
+      "doc": "25 months is past it.",
+      "input": {
+        "text": "in 25 months",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-days-past-limit",
+      "doc": "800 days is past two years.",
+      "input": {
+        "text": "in 800 days",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-days-way-past-limit",
+      "doc": "Absurd counts are refused.",
+      "input": {
+        "text": "in 99999 days",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "in-hours-overflow",
+      "doc": "A count whose seconds overflow is refused.",
+      "input": {
+        "text": "in 9999999999999999 hours",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "number-too-big",
+      "doc": "A number past 64 bits is unreadable.",
+      "input": {
+        "text": "in 99999999999999999999 days",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "month-day",
+      "doc": "nov 20 is this year's.",
+      "input": {
+        "text": "nov 20",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-20T07:00:00Z",
+        "local": "2026-11-20T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "month-day-ordinal",
+      "doc": "nov 20th.",
+      "input": {
+        "text": "nov 20th",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-20T07:00:00Z",
+        "local": "2026-11-20T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "month-day-wrong-ordinal",
+      "doc": "nov 20st isn't an ordinal of 20.",
+      "input": {
+        "text": "nov 20st",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "month-day-full-name",
+      "doc": "Full month names.",
+      "input": {
+        "text": "december 1",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-12-01T07:00:00Z",
+        "local": "2026-12-01T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "day-month",
+      "doc": "20 nov.",
+      "input": {
+        "text": "20 nov",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-20T07:00:00Z",
+        "local": "2026-11-20T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "day-ordinal-of-month",
+      "doc": "3rd of dec.",
+      "input": {
+        "text": "3rd of dec",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-12-03T07:00:00Z",
+        "local": "2026-12-03T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "day-of-month-needs-ordinal",
+      "doc": "'3 of dec' needs the ordinal.",
+      "input": {
+        "text": "3 of dec",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "month-day-past-rolls-year",
+      "doc": "A date already gone this year is next year's.",
+      "input": {
+        "text": "nov 1",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2027-11-01T07:00:00Z",
+        "local": "2027-11-01T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "month-day-today-passed",
+      "doc": "Today's date at 08:00, gone by 10:00, is next year's.",
+      "input": {
+        "text": "nov 4",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2027-11-04T07:00:00Z",
+        "local": "2027-11-04T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "month-day-with-time",
+      "doc": "A date and a time.",
+      "input": {
+        "text": "nov 20 3pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-20T14:00:00Z",
+        "local": "2026-11-20T15:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "month-then-time-is-not-a-day",
+      "doc": "nov 3pm is a month and a time: no day.",
+      "input": {
+        "text": "nov 3pm",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "month-day-year",
+      "doc": "nov 3 2027.",
+      "input": {
+        "text": "nov 3 2027",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2027-11-03T07:00:00Z",
+        "local": "2027-11-03T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "month-day-past-year",
+      "doc": "A past year doesn't roll.",
+      "input": {
+        "text": "nov 3 2026",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "month-day-year-too-far",
+      "doc": "Past two years ahead is refused.",
+      "input": {
+        "text": "nov 3 2029",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "month-day-short-year",
+      "doc": "A two-digit year isn't a year.",
+      "input": {
+        "text": "nov 3 27",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "feb-30",
+      "doc": "30 February doesn't exist.",
+      "input": {
+        "text": "feb 30",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "feb-29-not-leap",
+      "doc": "29 February 2027 doesn't exist, so it isn't rolled into.",
+      "input": {
+        "text": "feb 29",
+        "now": "2027-01-10T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "feb-29-leap",
+      "doc": "29 February 2028 exists.",
+      "input": {
+        "text": "feb 29",
+        "now": "2028-01-10T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2028-02-29T07:00:00Z",
+        "local": "2028-02-29T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-checks-date",
+      "doc": "A weekday before a date checks it.",
+      "input": {
+        "text": "fri nov 13",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-13T07:00:00Z",
+        "local": "2026-11-13T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "weekday-contradicts-date",
+      "doc": "A weekday that disagrees with the date is refused.",
+      "input": {
+        "text": "thu nov 13",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "weekday-day-month",
+      "doc": "fri, 13 nov with a comma.",
+      "input": {
+        "text": "fri, 13 nov",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-13T07:00:00Z",
+        "local": "2026-11-13T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "fraction-day-first",
+      "doc": "3/4 is 3 April outside the US.",
+      "input": {
+        "text": "3/4",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2027-04-03T06:00:00Z",
+        "local": "2027-04-03T08:00:00+02:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "fraction-month-first",
+      "doc": "3/4 is 4 March in the US.",
+      "input": {
+        "text": "3/4",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2027-03-04T07:00:00Z",
+        "local": "2027-03-04T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "fraction-invalid-month",
+      "doc": "25/12 in the US has no month 25.",
+      "input": {
+        "text": "25/12",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_US"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "fraction-day-first-christmas",
+      "doc": "25/12 is Christmas day-first.",
+      "input": {
+        "text": "25/12",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "de_DE"
+      },
+      "expect": {
+        "date": "2026-12-25T07:00:00Z",
+        "local": "2026-12-25T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "fraction-three-parts",
+      "doc": "3/4/5 is refused.",
+      "input": {
+        "text": "3/4/5",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "fraction-with-time",
+      "doc": "A numeric date and a time.",
+      "input": {
+        "text": "25/12 9am",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-12-25T08:00:00Z",
+        "local": "2026-12-25T09:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "new-york-tomorrow",
+      "doc": "tomorrow is local: 08:00 in New York.",
+      "input": {
+        "text": "tomorrow",
+        "now": "2026-11-04T09:00:00Z",
+        "timeZone": "America/New_York",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-11-05T13:00:00Z",
+        "local": "2026-11-05T08:00:00-05:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "late-evening-tomorrow-is-local-day",
+      "doc": "At 23:30 local, tomorrow is the next local day even if UTC has rolled.",
+      "input": {
+        "text": "tomorrow",
+        "now": "2026-11-04T22:30:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T07:00:00Z",
+        "local": "2026-11-05T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "tokyo-tomorrow",
+      "doc": "Tokyo is ahead of UTC.",
+      "input": {
+        "text": "tomorrow",
+        "now": "2026-11-04T16:00:00Z",
+        "timeZone": "Asia/Tokyo",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-11-05T23:00:00Z",
+        "local": "2026-11-06T08:00:00+09:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "berlin-spring-forward-skipped-time",
+      "doc": "02:30 doesn't exist in Berlin on 29 March 2026: unparseable.",
+      "input": {
+        "text": "tomorrow 2:30",
+        "now": "2026-03-28T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "berlin-spring-forward-after-gap",
+      "doc": "03:30 that day exists, at +02:00.",
+      "input": {
+        "text": "tomorrow 3:30",
+        "now": "2026-03-28T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-03-29T01:30:00Z",
+        "local": "2026-03-29T03:30:00+02:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "berlin-spring-forward-default-hour",
+      "doc": "08:00 on the short day is 06:00 UTC.",
+      "input": {
+        "text": "tomorrow",
+        "now": "2026-03-28T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-03-29T06:00:00Z",
+        "local": "2026-03-29T08:00:00+02:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "berlin-spring-forward-hours-exact",
+      "doc": "Hours stay exact across the change.",
+      "input": {
+        "text": "in 24 hours",
+        "now": "2026-03-28T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-03-29T10:00:00Z",
+        "local": "2026-03-29T12:00:00+02:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "berlin-spring-forward-day-keeps-wall-clock",
+      "doc": "A day later keeps 08:00 local across the change.",
+      "input": {
+        "text": "in 1 day",
+        "now": "2026-03-28T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-03-29T06:00:00Z",
+        "local": "2026-03-29T08:00:00+02:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "berlin-fall-back-repeated-time",
+      "doc": "02:30 happens twice in Berlin on 25 October 2026.",
+      "input": {
+        "text": "tomorrow 2:30",
+        "now": "2026-10-24T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-10-25T00:30:00Z",
+        "local": "2026-10-25T02:30:00+02:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "berlin-fall-back-default-hour",
+      "doc": "08:00 on the long day is 07:00 UTC.",
+      "input": {
+        "text": "tomorrow",
+        "now": "2026-10-24T10:00:00Z",
+        "timeZone": "Europe/Berlin",
+        "locale": "en_GB"
+      },
+      "expect": {
+        "date": "2026-10-25T07:00:00Z",
+        "local": "2026-10-25T08:00:00+01:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "new-york-spring-forward-skipped-time",
+      "doc": "2:30am doesn't exist in New York on 8 March 2026.",
+      "input": {
+        "text": "tomorrow 2:30am",
+        "now": "2026-03-07T15:00:00Z",
+        "timeZone": "America/New_York",
+        "locale": "en_US"
+      },
+      "expect": {
+        "result": "unparseable"
+      }
+    },
+    {
+      "id": "new-york-spring-forward-after-gap",
+      "doc": "3:30am that day exists, at -04:00.",
+      "input": {
+        "text": "tomorrow 3:30am",
+        "now": "2026-03-07T15:00:00Z",
+        "timeZone": "America/New_York",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-03-08T07:30:00Z",
+        "local": "2026-03-08T03:30:00-04:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "new-york-fall-back-repeated-time",
+      "doc": "1:30am happens twice in New York on 1 November 2026.",
+      "input": {
+        "text": "tomorrow 1:30am",
+        "now": "2026-10-31T15:00:00Z",
+        "timeZone": "America/New_York",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-11-01T05:30:00Z",
+        "local": "2026-11-01T01:30:00-04:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "new-york-fall-back-next-week",
+      "doc": "next week across the change keeps 08:00 local.",
+      "input": {
+        "text": "next week",
+        "now": "2026-10-31T15:00:00Z",
+        "timeZone": "America/New_York",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-11-02T13:00:00Z",
+        "local": "2026-11-02T08:00:00-05:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "new-york-fall-back-hours-exact",
+      "doc": "in 2 hours across 01:00 EDT adds exactly two hours.",
+      "input": {
+        "text": "in 2 hours",
+        "now": "2026-11-01T05:30:00Z",
+        "timeZone": "America/New_York",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-11-01T07:30:00Z",
+        "local": "2026-11-01T02:30:00-05:00",
+        "result": "date"
+      }
+    },
+    {
+      "id": "new-york-time-rolls-across-gap",
+      "doc": "A time alone that has passed rolls to tomorrow even on the short day.",
+      "input": {
+        "text": "9am",
+        "now": "2026-03-07T15:00:00Z",
+        "timeZone": "America/New_York",
+        "locale": "en_US"
+      },
+      "expect": {
+        "date": "2026-03-08T13:00:00Z",
+        "local": "2026-03-08T09:00:00-04:00",
+        "result": "date"
+      }
+    }
+  ]
+}

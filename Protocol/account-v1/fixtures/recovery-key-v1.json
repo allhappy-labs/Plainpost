@@ -1,0 +1,10 @@
+{
+  "agreementKey" : "BEhT71xhI9nc4ZYJTpKUEsDhjhheSF2VtNS0k1R87rdTh-uP0kZKuyqTDdRB7JlMkDhb71RM1UuRlfxMK-9wljI",
+  "agreementScalar" : "q1LozIANccoe5iTE4Fo9fb6GqBQg1cpM9EHXPubyIWQ",
+  "description" : "Test-only recovery key: a known seed and what it derives (RecoveryKeyTests); the Go Node checks it too.",
+  "deviceID" : "4a2a19bd-6d89-4cdf-a82c-f36799f094fa",
+  "seed" : "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "signingKey" : "BHWqFCc4CMfFCKmt6RsdiBMkS2Wxr1oAU6Fycq_PInxnzrutkjSQc2FenX3V9d-pm1VdRS6_PrIzgjuz_pqZFqk",
+  "signingScalar" : "XPsHjSVx-bJ3A1IOxYZXwgiUwE_OrESx3HgKr5lJt24",
+  "words" : "abandon amount liar amount expire adjust cage candy arch gather drum bullet absurd math era live bid rhythm alien crouch range attend journey unaware"
+}

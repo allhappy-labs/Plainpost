@@ -1,0 +1,947 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The outbox and ownership requests through pp_core_call / pp_core_submit (Spec A phase 5, P5-r4): Drafts, ReplyDraftThreads, SendRequests, DirectSendIntents, MessageOwners and AccountDeletionFacts on a fresh core: roles, selector and bound refusals, and empty answers. Their SQL over stored rows is pinned by core/store/sqlite's query-fixture-outbox (Swift's capture), read by query_outbox_test.go and, through the ABI on a reader and a writer, reads_outbox_test.go. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "drafts-ids-call",
+      "doc": "P5-r4: Drafts by ids is a read call: those stored, by id (none on a fresh store).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ids": [
+              "drf_dev_1",
+              "drf_dev_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftsResult",
+          "drafts": []
+        }
+      }
+    },
+    {
+      "id": "drafts-ids-submit",
+      "doc": "Drafts answers by submit too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ids": [
+              "drf_dev_1"
+            ],
+            "answers": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftsResult",
+          "drafts": []
+        }
+      }
+    },
+    {
+      "id": "drafts-scope",
+      "doc": "Drafts by scope (drafts(requiredIDPrefix:requiredCreatorID:accountID:limit:)).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "scope": {
+              "idPrefix": "drf_dev_",
+              "createdBy": "device",
+              "accountID": "acc",
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftsResult",
+          "drafts": []
+        }
+      }
+    },
+    {
+      "id": "drafts-owned-by",
+      "doc": "Drafts an account owns (account deletion's).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ownedBy": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftsResult",
+          "drafts": []
+        }
+      }
+    },
+    {
+      "id": "drafts-ids-revision",
+      "doc": "#77: each draft names its stored revision (one more per save that changed its content), so a composer restoring it names that as its first save's baseRevision.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "SaveDraft",
+              "draft": {
+                "id": "drf_vector",
+                "accountID": "acc_vector",
+                "from": "me@example.com",
+                "to": [
+                  "you@example.com"
+                ],
+                "subject": "Hello",
+                "bodyPlain": "Hi there",
+                "createdBy": "user",
+                "aiGenerated": false
+              }
+            }
+          },
+          {
+            "request": {
+              "kind": "SaveDraft",
+              "draft": {
+                "id": "drf_vector",
+                "accountID": "acc_vector",
+                "from": "me@example.com",
+                "to": [
+                  "you@example.com"
+                ],
+                "subject": "Hello",
+                "bodyPlain": "Hi again",
+                "createdBy": "user",
+                "aiGenerated": false
+              }
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ids": [
+              "drf_vector"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftsResult",
+          "drafts": [
+            {
+              "id": "drf_vector",
+              "payloadJSON": "{\"id\":\"drf_vector\",\"accountID\":\"acc_vector\",\"from\":\"me@example.com\",\"to\":[\"you@example.com\"],\"cc\":[],\"bcc\":[],\"subject\":\"Hello\",\"bodyPlain\":\"Hi again\",\"createdBy\":\"user\",\"aiGenerated\":false,\"attachments\":[]}",
+              "ownerAccountID": "acc_vector",
+              "ownershipKind": "account",
+              "revision": 2
+            }
+          ]
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "drafts-scope-revision",
+      "doc": "#77: a scope read names each draft's revision too (1 after its first save).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "SaveDraft",
+              "draft": {
+                "id": "drf_vector",
+                "accountID": "acc_vector",
+                "from": "me@example.com",
+                "to": [
+                  "you@example.com"
+                ],
+                "subject": "Hello",
+                "bodyPlain": "Hi there",
+                "createdBy": "user",
+                "aiGenerated": false
+              }
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "scope": {
+              "idPrefix": "drf_",
+              "createdBy": "user",
+              "accountID": "acc_vector",
+              "limit": 50
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DraftsResult",
+          "drafts": [
+            {
+              "id": "drf_vector",
+              "payloadJSON": "{\"id\":\"drf_vector\",\"accountID\":\"acc_vector\",\"from\":\"me@example.com\",\"to\":[\"you@example.com\"],\"cc\":[],\"bcc\":[],\"subject\":\"Hello\",\"bodyPlain\":\"Hi there\",\"createdBy\":\"user\",\"aiGenerated\":false,\"attachments\":[]}",
+              "ownerAccountID": "acc_vector",
+              "ownershipKind": "account",
+              "revision": 1
+            }
+          ]
+        },
+        "events": [
+          "MailboxChanged"
+        ]
+      }
+    },
+    {
+      "id": "drafts-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ids": [
+              "drf_dev_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "drafts-no-selector",
+      "doc": "Drafts names exactly one of ids, scope and ownedBy: none is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "drafts-two-selectors",
+      "doc": "Drafts with ids and ownedBy is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ids": [],
+            "ownedBy": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "drafts-answers-without-ids",
+      "doc": "answers comes only with ids.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ownedBy": "acc",
+            "answers": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "drafts-scope-limit-over",
+      "doc": "A scope's limit is at most 1000.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "scope": {
+              "idPrefix": "drf_",
+              "createdBy": "device",
+              "accountID": "acc",
+              "limit": 1001
+            }
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "drafts-owned-by-empty",
+      "doc": "ownedBy names an account (minLength 1).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ownedBy": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "drafts-id-over",
+      "doc": "An id is at most 256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "Drafts",
+            "ids": [
+              "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "reply-draft-threads",
+      "doc": "ReplyDraftThreads is a read call (none on a fresh store).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ReplyDraftThreads",
+            "idPrefix": "drf_dev_",
+            "createdBy": "device"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ReplyDraftThreadsResult",
+          "threads": []
+        }
+      }
+    },
+    {
+      "id": "reply-draft-threads-prefix-over",
+      "doc": "idPrefix is at most 256 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ReplyDraftThreads",
+            "idPrefix": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "createdBy": "device"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-requests-all",
+      "doc": "SendRequests all: the approval queue's rows (none on a fresh store).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendRequests",
+            "all": true
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SendRequestsResult",
+          "sendRequests": []
+        }
+      }
+    },
+    {
+      "id": "send-requests-ids-submit",
+      "doc": "SendRequests by ids, by submit.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SendRequests",
+            "ids": [
+              "req_1"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SendRequestsResult",
+          "sendRequests": []
+        }
+      }
+    },
+    {
+      "id": "send-requests-owned-by",
+      "doc": "SendRequests an account owns.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendRequests",
+            "ownedBy": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SendRequestsResult",
+          "sendRequests": []
+        }
+      }
+    },
+    {
+      "id": "send-requests-all-false",
+      "doc": "all: false selects nothing, so the request names no selector.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendRequests",
+            "all": false
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-requests-two-selectors",
+      "doc": "ids and all together are refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendRequests",
+            "ids": [
+              "req_1"
+            ],
+            "all": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "send-requests-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SendRequests",
+            "all": true
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "direct-send-intents-revision",
+      "doc": "DirectSendIntents for one revision: at most one intent (none here).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DirectSendIntents",
+            "draftID": "drf_dev_1",
+            "contentHash": "h1"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DirectSendIntentsResult",
+          "intents": []
+        }
+      }
+    },
+    {
+      "id": "direct-send-intents-unsettled",
+      "doc": "An account's intents still submitting or uncertain.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DirectSendIntents",
+            "unsettledAccountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DirectSendIntentsResult",
+          "intents": []
+        }
+      }
+    },
+    {
+      "id": "direct-send-intents-draft-without-hash",
+      "doc": "draftID comes with contentHash.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DirectSendIntents",
+            "draftID": "drf_dev_1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "direct-send-intents-both",
+      "doc": "A revision and unsettledAccountID together are refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DirectSendIntents",
+            "draftID": "d",
+            "contentHash": "h",
+            "unsettledAccountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "direct-send-intents-none",
+      "doc": "No selector is refused.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DirectSendIntents"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "message-owners-empty",
+      "doc": "MessageOwners with no lists answers four empty lists.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessageOwners"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessageOwnersResult",
+          "messages": [],
+          "threads": [],
+          "labels": [],
+          "conversations": []
+        }
+      }
+    },
+    {
+      "id": "message-owners-fresh",
+      "doc": "On a fresh store nothing is stored; every conversation still answers, in order.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "MessageOwners",
+            "messageIDs": [
+              "m1"
+            ],
+            "threadIDs": [
+              "thr_1"
+            ],
+            "labelIDs": [
+              "lab"
+            ],
+            "conversations": [
+              {
+                "key": "thr_1",
+                "accountID": "acc"
+              },
+              {
+                "key": "message_m1"
+              },
+              {
+                "key": "legacy_subject_lunch",
+                "accountID": "acc"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "MessageOwnersResult",
+          "messages": [],
+          "threads": [],
+          "labels": [],
+          "conversations": [
+            {
+              "key": "thr_1",
+              "accountID": "acc",
+              "owners": [],
+              "exists": false
+            },
+            {
+              "key": "message_m1",
+              "owners": [],
+              "exists": false
+            },
+            {
+              "key": "legacy_subject_lunch",
+              "accountID": "acc",
+              "owners": [],
+              "exists": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "message-owners-key-over",
+      "doc": "A conversation key is at most 2048 characters.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessageOwners",
+            "conversations": [
+              {
+                "key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "message-owners-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "MessageOwners"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "account-deletion-facts",
+      "doc": "AccountDeletionFacts on a fresh store: the three tables' descriptor issues, in order, and nothing else.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountDeletionFacts",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AccountDeletionFactsResult",
+          "descriptorIssues": [
+            {
+              "table": "drafts",
+              "ambiguous": false,
+              "invalid": false
+            },
+            {
+              "table": "send_requests",
+              "ambiguous": false,
+              "invalid": false
+            },
+            {
+              "table": "mail_rule_run_items",
+              "ambiguous": false,
+              "invalid": false
+            }
+          ],
+          "mailboxIDs": [],
+          "threadIDs": [],
+          "labelIDs": [],
+          "drafts": [],
+          "sendRequests": [],
+          "orphanMembership": false,
+          "messages": [],
+          "retainedMailboxes": [],
+          "ruleRunItems": []
+        }
+      }
+    },
+    {
+      "id": "account-deletion-facts-submit",
+      "doc": "AccountDeletionFacts answers by submit too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "AccountDeletionFacts",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "AccountDeletionFactsResult",
+          "descriptorIssues": [
+            {
+              "table": "drafts",
+              "ambiguous": false,
+              "invalid": false
+            },
+            {
+              "table": "send_requests",
+              "ambiguous": false,
+              "invalid": false
+            },
+            {
+              "table": "mail_rule_run_items",
+              "ambiguous": false,
+              "invalid": false
+            }
+          ],
+          "mailboxIDs": [],
+          "threadIDs": [],
+          "labelIDs": [],
+          "drafts": [],
+          "sendRequests": [],
+          "orphanMembership": false,
+          "messages": [],
+          "retainedMailboxes": [],
+          "ruleRunItems": []
+        }
+      }
+    },
+    {
+      "id": "account-deletion-facts-empty-account",
+      "doc": "accountID names an account (minLength 1).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountDeletionFacts",
+            "accountID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "account-deletion-facts-reader-before-the-writer",
+      "doc": "A reader whose file doesn't exist yet answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AccountDeletionFacts",
+            "accountID": "acc"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    }
+  ]
+}

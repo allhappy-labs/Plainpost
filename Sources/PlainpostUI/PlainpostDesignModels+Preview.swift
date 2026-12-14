@@ -200,11 +200,11 @@ public struct MessageLabelsSubmenuDesignPreview: View {
             }
         }
         .frame(width: 330, alignment: .topLeading)
-        .background(MailDesign.panel)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(PlainpostTokens.Palette.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: PlainpostTokens.Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(MailDesign.stroke)
+            RoundedRectangle(cornerRadius: PlainpostTokens.Radius.card, style: .continuous)
+                .stroke(PlainpostTokens.Palette.hairline)
         )
         .padding(24)
     }

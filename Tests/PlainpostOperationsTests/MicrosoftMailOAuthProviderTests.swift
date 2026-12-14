@@ -1,17 +1,18 @@
 import Foundation
 import XCTest
 @testable import PlainpostAccounts
+import PlainpostTestSupport
 
 final class MicrosoftMailOAuthProviderTests: XCTestCase {
     private let clientID = "00000000-1111-4222-8333-444444444444"
-    private let redirectURI = "com.plainpost.mail:/oauth/microsoft"
+    private let redirectURI = "msauth.com.plainpost.mail://auth"
 
     func testAuthorizationRequestsPKCEGraphAndExchangeConsentWithoutAClientSecret() throws {
         let client = try XCTUnwrap(MicrosoftOAuthPublicClient(
             clientID: clientID, redirectURI: redirectURI,
-            registeredSchemes: ["com.plainpost.mail"], supportsPersonalAccounts: true
+            registeredSchemes: ["msauth.com.plainpost.mail"], supportsPersonalAccounts: true
         ))
-        let provider = MicrosoftMailOAuthProvider(client: client, http: MicrosoftScriptedHTTP([]))
+        let provider = MicrosoftMailOAuthProvider(client: client, transport: ScriptedProviderTransport(MicrosoftScriptedHTTP([])))
         let challenge = String(repeating: "C", count: 43)
         let url = try provider.authorizationURL(
             state: "opaque-state", codeChallenge: challenge, loginHint: "person@outlook.com"
@@ -29,13 +30,15 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
         XCTAssertEqual(fields["state"], "opaque-state")
         XCTAssertEqual(fields["login_hint"], "person@outlook.com")
         XCTAssertEqual(Set(fields["scope"]!.split(separator: " ").map(String.init)), Set([
-            "offline_access", "https://graph.microsoft.com/User.Read",
+            "offline_access", "https://graph.microsoft.com/User.Read", "https://graph.microsoft.com/Mail.Send",
             "https://outlook.office.com/IMAP.AccessAsUser.All", "https://outlook.office.com/SMTP.Send",
         ]))
+        XCTAssertEqual(MicrosoftMailOAuthProvider.graphScope,
+                       "https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send")
         XCTAssertNil(fields["client_secret"])
         XCTAssertNil(MicrosoftOAuthPublicClient(
             clientID: clientID, redirectURI: redirectURI,
-            registeredSchemes: ["com.plainpost.mail"], supportsPersonalAccounts: false
+            registeredSchemes: ["msauth.com.plainpost.mail"], supportsPersonalAccounts: false
         ))
     }
 
@@ -52,7 +55,7 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
             )),
             .profile(200, #"{"mail":"Person@Outlook.com","userPrincipalName":"different@example.com"}"#),
         ])
-        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), http: http)
+        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
 
         let grant = try await provider.exchangeAndVerify(
             MicrosoftAuthorizationCode(code: "auth-code", verifier: String(repeating: "v", count: 43), redirectURI: redirectURI),
@@ -62,6 +65,7 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
         XCTAssertEqual(grant.email, "person@outlook.com")
         XCTAssertEqual(grant.exchangeAccessToken, "exchange-access")
         XCTAssertEqual(grant.refreshToken, "refresh-graph")
+        XCTAssertEqual(grant.graphMailSend, .missing)
         let requests = await http.requests
         XCTAssertEqual(requests.map(\.url), [
             "https://login.microsoftonline.com/common/oauth2/v2.0/token",
@@ -82,6 +86,53 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
         XCTAssertFalse(String(reflecting: grant).contains("exchange-access"))
     }
 
+    func testGraphTokenSaysWhetherItMaySendMail() async throws {
+        for (returned, expected) in [
+            ("https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send", MicrosoftGraphMailSend.granted),
+            // Graph is the default resource: Microsoft may drop the prefix, and case varies.
+            ("User.Read Mail.Send openid profile", .granted),
+            ("https://graph.microsoft.com/user.read https://graph.microsoft.com/mail.send", .granted),
+            ("https://graph.microsoft.com/User.Read", .missing),
+            ("User.Read", .missing),
+            (nil, .unknown),
+        ] as [(String?, MicrosoftGraphMailSend)] {
+            var fields: [String: Any] = ["access_token": "graph-access", "expires_in": 3600, "token_type": "Bearer"]
+            if let returned { fields["scope"] = returned }
+            let body = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+            let http = MicrosoftScriptedHTTP([.token(200, body)])
+            let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
+            let token = try await provider.refreshGraphToken(refreshToken: "refresh")
+            XCTAssertEqual(token.graphMailSend, expected, returned ?? "no scope")
+            let form = await http.requests.first?.form
+            XCTAssertEqual(form?["scope"], "https://graph.microsoft.com/User.Read https://graph.microsoft.com/Mail.Send")
+        }
+        // Mail.Send alone may send (as on the Node), but cannot prove the identity.
+        let http = MicrosoftScriptedHTTP([.token(200, tokenJSON(
+            value: "graph-access", returnedScopes: "https://graph.microsoft.com/Mail.Send", refresh: nil))])
+        let sendOnly = try await MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
+            .refreshGraphToken(refreshToken: "refresh")
+        XCTAssertEqual(sendOnly.graphMailSend, .granted)
+        XCTAssertFalse(sendOnly.graphReadsIdentity)
+    }
+
+    func testSetupNeedsAGraphTokenThatReadsTheIdentity() async throws {
+        let http = MicrosoftScriptedHTTP([
+            .token(200, tokenJSON(
+                value: "opaque-exchange-token",
+                returnedScopes: "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
+                refresh: "refresh-exchange")),
+            .token(200, tokenJSON(value: "graph-access", returnedScopes: "https://graph.microsoft.com/Mail.Send", refresh: nil)),
+        ])
+        do {
+            _ = try await MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http)).exchangeAndVerify(
+                MicrosoftAuthorizationCode(code: "auth-code", verifier: String(repeating: "v", count: 43), redirectURI: redirectURI),
+                expectedEmail: "person@outlook.com")
+            XCTFail("Expected missing User.Read")
+        } catch { XCTAssertEqual(error as? MicrosoftOAuthError, .scopeMissing) }
+        let seen = await http.requests
+        XCTAssertEqual(seen.count, 2, "no /me request without User.Read")
+    }
+
     func testWrongAudienceOrMissingExchangeScopeIsRejectedBeforeGraphRequest() async throws {
         for (returnedScopes, expectedError) in [
             ("https://graph.microsoft.com/User.Read", MicrosoftOAuthError.wrongAudience),
@@ -91,7 +142,7 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
                 value: "opaque-exchange-token", returnedScopes: returnedScopes,
                 refresh: "refresh"
             ))])
-            let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), http: http)
+            let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
             do {
                 _ = try await provider.exchangeAndVerify(
                     MicrosoftAuthorizationCode(code: "auth-code", verifier: String(repeating: "v", count: 43), redirectURI: redirectURI),
@@ -124,7 +175,7 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
                 .profile(200, profile),
             ])
             do {
-                _ = try await MicrosoftMailOAuthProvider(client: try configuredClient(), http: http)
+                _ = try await MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
                     .exchangeAndVerify(
                         MicrosoftAuthorizationCode(code: "auth-code", verifier: String(repeating: "v", count: 43), redirectURI: redirectURI),
                         expectedEmail: "person@outlook.com"
@@ -145,7 +196,7 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
             )),
             .token(400, #"{"error":"invalid_grant","error_description":"sensitive provider detail"}"#),
         ])
-        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), http: http)
+        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
         let token = try await provider.refreshExchangeToken(refreshToken: "old-refresh")
         XCTAssertEqual(token.value, "exchange-access")
         XCTAssertEqual(token.rotatedRefreshToken, "rotated-refresh")
@@ -164,10 +215,10 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
             returnedScopes: MicrosoftMailOAuthProvider.exchangeScope,
             refresh: nil
         ))])
-        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), http: http)
+        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
         do {
             _ = try await provider.exchangeAndVerify(
-                MicrosoftAuthorizationCode(code: "auth-code", verifier: String(repeating: "v", count: 43), redirectURI: "other:/oauth/microsoft"),
+                MicrosoftAuthorizationCode(code: "auth-code", verifier: String(repeating: "v", count: 43), redirectURI: "msauth.other://auth"),
                 expectedEmail: "person@outlook.com"
             )
             XCTFail("Expected callback mismatch")
@@ -189,7 +240,7 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
             .token(200, String(repeating: "x", count: 65 * 1024)),
             .cancelled,
         ])
-        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), http: http)
+        let provider = MicrosoftMailOAuthProvider(client: try configuredClient(), transport: ScriptedProviderTransport(http))
         for _ in 0..<2 {
             do {
                 _ = try await provider.refreshExchangeToken(refreshToken: "sensitive-refresh")
@@ -207,7 +258,7 @@ final class MicrosoftMailOAuthProviderTests: XCTestCase {
     private func configuredClient() throws -> MicrosoftOAuthPublicClient {
         try XCTUnwrap(MicrosoftOAuthPublicClient(
             clientID: clientID, redirectURI: redirectURI,
-            registeredSchemes: ["com.plainpost.mail"], supportsPersonalAccounts: true
+            registeredSchemes: ["msauth.com.plainpost.mail"], supportsPersonalAccounts: true
         ))
     }
 }
@@ -220,7 +271,7 @@ private func tokenJSON(value: String, returnedScopes: String, refresh: String?) 
     return String(decoding: data, as: UTF8.self)
 }
 
-private actor MicrosoftScriptedHTTP: MicrosoftOAuthHTTP {
+private actor MicrosoftScriptedHTTP: ProviderHTTPScript {
     enum Step: Sendable { case token(Int, String), profile(Int, String), cancelled }
     struct Seen: Sendable {
         let url: String

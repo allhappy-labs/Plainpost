@@ -1,0 +1,22 @@
+From: Weekly Digest <news@news.example.test>
+To: me@example.test
+Subject: This week in gardening
+Date: Mon, 05 Oct 2026 06:00:00 +0000
+Message-ID: <digest-9@news.example.test>
+List-Unsubscribe: <https://news.example.test/unsubscribe?u=42>, <mailto:unsubscribe@news.example.test?subject=unsubscribe>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+List-Id: Weekly Digest <digest.news.example.test>
+Precedence: bulk
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="news-boundary-9"
+
+--news-boundary-9
+Content-Type: text/plain; charset=utf-8
+
+This week: tomatoes, autumn pruning and our seed sale.
+Unsubscribe: https://news.example.test/unsubscribe?u=42
+--news-boundary-9
+Content-Type: text/html; charset=utf-8
+
+<html><body><h1>This week in gardening</h1><p>Tomatoes, autumn pruning and our seed sale.</p><p><a href="https://news.example.test/unsubscribe?u=42">Unsubscribe</a></p></body></html>
+--news-boundary-9--

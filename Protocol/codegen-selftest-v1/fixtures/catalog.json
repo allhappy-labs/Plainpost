@@ -1,0 +1,112 @@
+{
+  "kind": "codegen-selftest-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The action catalogue protocol-codegen generates from actions.schema.json's x-plainpost-action annotations: Swift CodegenSelftestActions.catalog and Go codegenselftestactions.Catalog(), encoded as JSON, must equal expect.entries (compared as JSON values; optional fields left out when absent). Read by Tests/PlainpostProtocolTypesTests/CodegenSelftestVectorTests.swift and Services/PlainpostGo/protocol/gen/codegenselftest/roundtrip_test.go (TestVectorCodegenSelftestCatalog).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "catalog-lists-every-action-in-schema-order",
+      "doc": "Every $def with an x-plainpost-action is one entry, in $defs order, with each annotation field as written.",
+      "input": {},
+      "expect": {
+        "entries": [
+          {
+            "id": "mail.archive",
+            "toolName": "archive",
+            "capability": "change",
+            "effect": "core",
+            "targets": {
+              "kind": "messages",
+              "max": 500
+            },
+            "confirm": "policy",
+            "undo": {
+              "kind": "inverse"
+            },
+            "readsUntrusted": false
+          },
+          {
+            "id": "read.message",
+            "toolName": "read_message",
+            "capability": "read",
+            "qualifiers": [
+              "body",
+              "attachments"
+            ],
+            "effect": "core",
+            "targets": {
+              "kind": "messages",
+              "max": 1
+            },
+            "confirm": "policy",
+            "undo": {
+              "kind": "none"
+            },
+            "readsUntrusted": true
+          },
+          {
+            "id": "draft.send",
+            "toolName": "send_draft",
+            "capability": "send",
+            "effect": "core",
+            "targets": {
+              "kind": "draft",
+              "max": 1
+            },
+            "confirm": "always",
+            "undo": {
+              "kind": "cancel",
+              "windowSeconds": 30
+            },
+            "readsUntrusted": false
+          },
+          {
+            "id": "draft.create",
+            "toolName": "create_draft",
+            "capability": "draft",
+            "effect": "core",
+            "targets": {
+              "kind": "account",
+              "max": 1
+            },
+            "confirm": "policy",
+            "undo": {
+              "kind": "inverse",
+              "windowSeconds": 600
+            },
+            "readsUntrusted": false
+          },
+          {
+            "id": "mail.erase",
+            "toolName": "erase",
+            "capability": "erase",
+            "effect": "core",
+            "targets": {
+              "kind": "messages",
+              "max": 500
+            },
+            "confirm": "always",
+            "undo": {
+              "kind": "none"
+            },
+            "readsUntrusted": false
+          },
+          {
+            "id": "ui.search",
+            "toolName": "show_search",
+            "capability": "read",
+            "effect": "shell",
+            "targets": {
+              "kind": "none"
+            },
+            "confirm": "policy",
+            "undo": {
+              "kind": "none"
+            },
+            "readsUntrusted": false
+          }
+        ]
+      }
+    }
+  ]
+}

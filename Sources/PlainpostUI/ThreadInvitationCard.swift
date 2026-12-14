@@ -3,10 +3,18 @@ import Foundation
 import PlainpostAccountRuntime
 import PlainpostNodeTransport
 import SwiftUI
+import PlainpostCore
 
 /// Pure presentation for invitation cards; invitation text, links and
 /// addresses are untrusted and rendered verbatim.
 @MainActor enum ThreadInvitationPresentation {
+    /// Whether a thread shows invitation cards: the Node offers Calendar, or the calendar covers a Direct account,
+    /// whose calendar is this device's own whatever the Node says (P7-u3). The model then asks each message's account.
+    static func hostsCards(authority: (any AccountCalendar)?, availability: CalendarAvailability) -> Bool {
+        guard let authority else { return false }
+        return availability.showsCalendar || !authority.directAccountIDs.isEmpty
+    }
+
     /// The resolved calendar event is authoritative; otherwise the invitation's
     /// own payload details are shown, so unseen invitations still render.
     static func title(_ card: ThreadInvitationCardModel) -> String {
@@ -43,8 +51,9 @@ import SwiftUI
     }
 
     static func status(_ card: ThreadInvitationCardModel) -> String? {
+        if card.outcomeUnknown { return ThreadInvitationViewModel.abandonedText(receipt: card.receipt) }
         if let receipt = card.receipt { return ThreadInvitationViewModel.statusText(receipt: receipt) }
-        if card.isSubmitting { return "Sending response to your Sync Node…" }
+        if card.isSubmitting { return "Sending response to \(NodeWording.current.yourName)…" }
         guard let response = card.event?.response else { return nil }
         switch response {
         case .accepted: return "Calendar shows Accepted"
@@ -82,9 +91,16 @@ import SwiftUI
         return nil
     }
 
+    private static func instant(_ value: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions.insert(.withFractionalSeconds)
+        return formatter.date(from: value)
+    }
+
     private static func occurrenceLabel(_ recurrenceID: String, calendar: Calendar) -> String? {
-        guard !recurrenceID.isEmpty,
-              let date = CalendarWeekLayout.date(.init(kind: .dateTime, value: recurrenceID, timezone: ""), calendar: calendar) else { return nil }
+        // A recurrence ID is the occurrence's original instant (RFC 3339), not a calendar time: no zone rule applies.
+        guard !recurrenceID.isEmpty, let date = Self.instant(recurrenceID) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US"); formatter.timeZone = calendar.timeZone
         formatter.dateFormat = "EEEE, MMMM d, HH:mm z"
@@ -92,8 +108,8 @@ import SwiftUI
     }
 }
 
-#if os(macOS)
-/// Every invitation carried by one message, above that message's body.
+/// Every invitation carried by one message, above that message's body: the Mac's reader and the iPhone's
+/// conversation show the same cards.
 struct ThreadInvitationCards: View {
     @ObservedObject var model: ThreadInvitationViewModel
     let messageID: String
@@ -104,7 +120,7 @@ struct ThreadInvitationCards: View {
     var body: some View {
         let cards = model.cards(forMessageID: messageID)
         if !cards.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.m) {
                 ForEach(cards) { card in
                     ThreadInvitationCard(
                         card: card,
@@ -123,17 +139,78 @@ struct ThreadInvitationCards: View {
     static func scrollID(messageID: String) -> String { "calendar-invitations-" + messageID }
 }
 
-/// Owns one account's thread invitation model for the reader it wraps.
-struct ThreadInvitationHost<Content: View>: View {
-    @StateObject private var model: ThreadInvitationViewModel
-    let content: (ThreadInvitationViewModel) -> Content
-    init(authority: PlainpostCalendarAuthority, appDataRoot: URL, @ViewBuilder content: @escaping (ThreadInvitationViewModel) -> Content) {
-        _model = StateObject(wrappedValue: ThreadInvitationViewModel(
-            service: authority,
-            intents: CalendarResponseIntentStore.shared(cache: CalendarSnapshotCache(accountID: authority.accountID, appDataRoot: appDataRoot))))
-        self.content = content
+/// A thread reader with the invitation cards it may show, the same on both apps: the device calendar's model when
+/// it hosts cards (`ThreadInvitationPresentation.hostsCards`), else none. Each message's invitations are its own
+/// mail account's (`MailSession.menuAccount(forMessageID:)`). The reader is one view whatever the calendar does: a
+/// calendar that turns up after the thread shows adds its cards without rebuilding the reader (its scroll, folds
+/// and bodies stay). A new calendar starts a new model.
+struct ThreadInvitationReaderHost<Content: View>: View {
+    let session: MailSession
+    let authority: (any AccountCalendar)?
+    let availability: CalendarAvailability
+    @ViewBuilder let content: (ThreadInvitationViewModel?) -> Content
+    // Kept for the host's life (a plain class: it publishes nothing).
+    @State private var slot = ThreadInvitationModelSlot()
+
+    var body: some View {
+        content(slot.model(authority: authority, availability: availability) { [session] in
+            session.menuAccount(forMessageID: $0)?.id.rawValue
+        })
     }
-    var body: some View { content(model) }
+}
+
+/// The reader's invitation model: one per calendar, kept while that calendar hosts cards. It changes only with the
+/// inputs the host's body reads, so it needs no publishing of its own.
+@MainActor
+final class ThreadInvitationModelSlot {
+    private var current: (accountID: String, model: ThreadInvitationViewModel)?
+    private let makeIntents: (any AccountCalendar) -> CalendarResponseIntentStore
+
+    init(intents: @escaping (any AccountCalendar) -> CalendarResponseIntentStore = { CalendarResponseIntentStore.shared(for: $0) }) {
+        makeIntents = intents
+    }
+
+    /// The model for this calendar, the same one while it stays; nil when there are no cards to host. A model let go
+    /// stops, so its late reads land nowhere.
+    func model(
+        authority: (any AccountCalendar)?, availability: CalendarAvailability,
+        messageAccount: @escaping @MainActor (String) -> String?
+    ) -> ThreadInvitationViewModel? {
+        guard let authority, ThreadInvitationPresentation.hostsCards(authority: authority, availability: availability) else {
+            release()
+            return nil
+        }
+        if let current, current.accountID == authority.accountID { return current.model }
+        release()
+        let model = ThreadInvitationViewModel(service: authority, intents: makeIntents(authority))
+        model.messageAccount = messageAccount
+        current = (authority.accountID, model)
+        return model
+    }
+
+    /// Lets the model go. It stops after this view update: a body never publishes changes.
+    private func release() {
+        guard let gone = current?.model else { return }
+        current = nil
+        Task { @MainActor in gone.stop() }
+    }
+}
+
+extension View {
+    /// Reads a thread's invitations while it shows, and stops when it goes: both readers call it. A model that arrives
+    /// (or changes) while the thread shows reads it too.
+    func threadInvitations(_ invitations: ThreadInvitationViewModel?, messageIDs: [String]) -> some View {
+        task(id: ThreadInvitationRead(model: invitations.map(ObjectIdentifier.init), messageIDs: messageIDs)) {
+            await invitations?.prepare(messageIDs: messageIDs)
+        }
+        .onDisappear { invitations?.stop() }
+    }
+}
+
+/// What a thread's invitation read depends on: the model and the messages.
+private struct ThreadInvitationRead: Equatable {
+    let model: ObjectIdentifier?
+    let messageIDs: [String]
 }
 
 struct ThreadInvitationCard: View {
@@ -145,47 +222,46 @@ struct ThreadInvitationCard: View {
     var chooseDestination: ((String) -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "calendar").foregroundStyle(MailDesign.accentBlue).accessibilityHidden(true)
-                Text(ThreadInvitationPresentation.title(card)).font(.headline).lineLimit(2)
+        VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.s) {
+            HStack(alignment: .firstTextBaseline, spacing: PlainpostTokens.Spacing.s) {
+                Image(systemName: "calendar").foregroundStyle(PlainpostTokens.Palette.accent).accessibilityHidden(true)
+                Text(ThreadInvitationPresentation.title(card)).font(PlainpostTokens.Typography.headline).lineLimit(2)
             }
-            Text(ThreadInvitationPresentation.timeLabel(card, calendar: calendar)).font(.callout)
+            Text(ThreadInvitationPresentation.timeLabel(card, calendar: calendar)).font(PlainpostTokens.Typography.callout)
             if let timezone = ThreadInvitationPresentation.originalTimezone(card, calendar: calendar) {
-                Text(timezone).font(.caption).foregroundStyle(.secondary)
+                Text(timezone).font(PlainpostTokens.Typography.caption).foregroundStyle(PlainpostTokens.Palette.secondaryText)
             }
             let location = ThreadInvitationPresentation.location(card)
             if !location.isEmpty {
-                Label(location, systemImage: "mappin.and.ellipse").font(.callout).textSelection(.enabled)
+                Label(location, systemImage: "mappin.and.ellipse").font(PlainpostTokens.Typography.callout).textSelection(.enabled)
             }
             if let link = ThreadInvitationPresentation.meetingLink(card), let host = link.host {
-                Link(destination: link) { Text(verbatim: "Join meeting (" + host + ")") }.font(.callout)
+                Link(destination: link) { Text(verbatim: "Join meeting (" + host + ")") }.font(PlainpostTokens.Typography.callout)
             }
             details
             if case let .explanation(text) = card.availability {
-                Label(text, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                StatusMessage(.neutral, text, systemImage: "info.circle")
             }
             if let status = ThreadInvitationPresentation.status(card) {
-                Text(status).font(.callout.weight(.medium))
+                Text(status).font(PlainpostTokens.Typography.callout.weight(.medium))
                     .accessibilityLabel("Response status: " + status)
                     .accessibilityIdentifier("calendar.invitation.status")
             }
             if let message = card.message ?? reachability {
-                Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(message).font(PlainpostTokens.Typography.caption).foregroundStyle(PlainpostTokens.Palette.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
             actions
         }
-        .padding(12)
+        .padding(PlainpostTokens.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .mailControlBackground(cornerRadius: MailDesign.Radius.control)
+        .plainpostSurface(.inset)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Calendar invitation: " + ThreadInvitationPresentation.title(card))
         .accessibilityIdentifier("calendar.invitation." + card.id)
     }
 
     @ViewBuilder private var details: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: PlainpostTokens.Spacing.xs) {
             if !card.invitation.organizer.isEmpty { LabeledContent("Organizer", value: card.invitation.organizer) }
             if !card.invitation.attendeeAddress.isEmpty { LabeledContent("Responding as", value: card.invitation.attendeeAddress) }
             let options = ThreadInvitationViewModel.destinationOptions(card)
@@ -199,14 +275,15 @@ struct ThreadInvitationCard: View {
             } else if let destination = ThreadInvitationViewModel.destination(card) {
                 LabeledContent("Saves to", value: destination)
             }
-            if let scope = ThreadInvitationPresentation.scope(card) { Text(scope).foregroundStyle(.secondary) }
+            if let scope = ThreadInvitationPresentation.scope(card) { Text(scope).foregroundStyle(PlainpostTokens.Palette.secondaryText) }
         }
-        .font(.caption)
+        .font(PlainpostTokens.Typography.caption)
     }
 
     @ViewBuilder private var actions: some View {
         let respondable = if case .respond = card.availability { true } else { false }
-        HStack(spacing: 8) {
+        // One line on the Mac; on a phone Show in calendar wraps under the answers.
+        FlowLayout(spacing: PlainpostTokens.Spacing.s, lineSpacing: PlainpostTokens.Spacing.s, stretchesLast: false) {
             if respondable {
                 responseButton("Accept", .accepted, symbol: "checkmark")
                 responseButton("Maybe", .tentative, symbol: "questionmark")
@@ -217,7 +294,10 @@ struct ThreadInvitationCard: View {
                     .accessibilityIdentifier("calendar.invitation.show")
             }
         }
+        // Touch targets stay full size on a phone.
+        #if os(macOS)
         .controlSize(.small)
+        #endif
     }
 
     private func responseButton(_ title: String, _ response: NodeCalendarParticipation, symbol: String) -> some View {
@@ -226,16 +306,15 @@ struct ThreadInvitationCard: View {
             Label(title, systemImage: selected ? symbol + ".circle.fill" : symbol)
         }
         .buttonStyle(.bordered)
-        .tint(selected ? MailDesign.accentBlue : nil)
+        .tint(selected ? PlainpostTokens.Palette.accent : nil)
         .disabled(!ThreadInvitationViewModel.canRespond(card, response: response))
         .accessibilityLabel(title)
         .accessibilityValue(selected ? "Selected" : "")
         .accessibilityIdentifier("calendar.invitation.respond." + response.rawValue)
     }
 }
-#endif
 
-#if DEBUG && os(macOS)
+#if DEBUG
 @_spi(DesignPreview)
 public enum ThreadInvitationDesignPreview {
     /// Synthetic invitation cards rendered by the production card view.
@@ -250,10 +329,14 @@ public enum ThreadInvitationDesignPreview {
             ScrollView {
                 ThreadInvitationCards(model: model, messageID: "design-message", showInCalendar: { _ in })
                     .frame(maxWidth: 640, alignment: .leading)
+                    #if os(iOS)
+                    .padding(16)
+                    #else
                     .padding(24)
+                    #endif
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(MailDesign.workArea)
+            .background(PlainpostTokens.Palette.canvas)
             .task { await model.prepare(messageIDs: ["design-message"]) }
         )
     }

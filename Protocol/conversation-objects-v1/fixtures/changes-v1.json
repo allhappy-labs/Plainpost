@@ -1,0 +1,1055 @@
+{
+  "kind": "conversation-objects-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The changes feed (POST /v1/conversation-objects/changes): writes in order, then pages asked by a principal. Go readers: core/policy/convobjects TestVectorConversationObjectChanges (the pure store), internal/node/postgres TestVectorLiveConversationObjectChanges (the Node's store, live).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "empty-scope-starts-at-zero",
+      "doc": "A scope nothing was written to answers an empty page at revision 0.",
+      "input": {
+        "steps": [],
+        "requests": [
+          {
+            "principal": "mem_alice",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "0",
+              "limit": 10
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [],
+              "revision": "0",
+              "more": false
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "pages-in-revision-order",
+      "doc": "Records come in revision order; a full page says more and names its last revision, the next one ends at the head.",
+      "input": {
+        "steps": [
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:01:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:02:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.089854f13633d6b9ca8e5d650aa782775a907b77",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "labels",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJsYWJlbElEcyI6WyJsYmwtdmlwIl19"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:03:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "a.6f1d2c3b-4a5e-4f60-8172-839405162738",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "comment",
+              "owner": "mem_alice",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJib2R5TWFya2Rvd24iOiJPbiBpdCIsIm1lbnRpb25zIjpbXX0"
+            }
+          }
+        ],
+        "requests": [
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "0",
+              "limit": 2
+            }
+          },
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "2",
+              "limit": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "status",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "1",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:01:00Z",
+                  "updatedAt": "2026-11-19T10:01:00Z",
+                  "deleted": false,
+                  "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+                },
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.089854f13633d6b9ca8e5d650aa782775a907b77",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "labels",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "2",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:02:00Z",
+                  "updatedAt": "2026-11-19T10:02:00Z",
+                  "deleted": false,
+                  "payload": "eyJsYWJlbElEcyI6WyJsYmwtdmlwIl19"
+                }
+              ],
+              "revision": "2",
+              "more": true
+            }
+          },
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "a.6f1d2c3b-4a5e-4f60-8172-839405162738",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "comment",
+                  "owner": "mem_alice",
+                  "visibility": "scope",
+                  "revision": "3",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:03:00Z",
+                  "updatedAt": "2026-11-19T10:03:00Z",
+                  "deleted": false,
+                  "payload": "eyJib2R5TWFya2Rvd24iOiJPbiBpdCIsIm1lbnRpb25zIjpbXX0"
+                }
+              ],
+              "revision": "3",
+              "more": false
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "owner-only-hidden-cursor-passes",
+      "doc": "A teammate's page leaves out another's owner-only pin, and the cursor still passes it; the owner gets it.",
+      "input": {
+        "steps": [
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:01:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.44d1b153c2ef080abdefe96a0a35e335b16a7d7f",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "pin",
+              "owner": "mem_alice",
+              "visibility": "owner",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "e30"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:02:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          }
+        ],
+        "requests": [
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "0",
+              "limit": 1
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "0",
+              "limit": 1
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "status",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "2",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:02:00Z",
+                  "updatedAt": "2026-11-19T10:02:00Z",
+                  "deleted": false,
+                  "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+                }
+              ],
+              "revision": "2",
+              "more": false
+            }
+          },
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.44d1b153c2ef080abdefe96a0a35e335b16a7d7f",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "pin",
+                  "owner": "mem_alice",
+                  "visibility": "owner",
+                  "revision": "1",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:01:00Z",
+                  "updatedAt": "2026-11-19T10:01:00Z",
+                  "deleted": false,
+                  "payload": "e30"
+                }
+              ],
+              "revision": "1",
+              "more": true
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "hidden-tail-moves-cursor-to-head",
+      "doc": "When the records after a page are all hidden from the reader, the page ends at the head and says no more.",
+      "input": {
+        "steps": [
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:01:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:02:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.089854f13633d6b9ca8e5d650aa782775a907b77",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "labels",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJsYWJlbElEcyI6WyJsYmwtdmlwIl19"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:03:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.44d1b153c2ef080abdefe96a0a35e335b16a7d7f",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "pin",
+              "owner": "mem_alice",
+              "visibility": "owner",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "e30"
+            }
+          }
+        ],
+        "requests": [
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "0",
+              "limit": 2
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "status",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "1",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:01:00Z",
+                  "updatedAt": "2026-11-19T10:01:00Z",
+                  "deleted": false,
+                  "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+                },
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.089854f13633d6b9ca8e5d650aa782775a907b77",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "labels",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "2",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:02:00Z",
+                  "updatedAt": "2026-11-19T10:02:00Z",
+                  "deleted": false,
+                  "payload": "eyJsYWJlbElEcyI6WyJsYmwtdmlwIl19"
+                }
+              ],
+              "revision": "3",
+              "more": false
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "tombstone-in-feed",
+      "doc": "A delete reaches the feed as a tombstone with no payload, from any cursor before it.",
+      "input": {
+        "steps": [
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:01:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          },
+          {
+            "principal": "mem_bob",
+            "at": "2026-11-19T10:02:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "1",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": true,
+              "payload": ""
+            }
+          }
+        ],
+        "requests": [
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "0",
+              "limit": 10
+            }
+          },
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "1",
+              "limit": 10
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "status",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "2",
+                  "baseRevision": "1",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:01:00Z",
+                  "updatedAt": "2026-11-19T10:02:00Z",
+                  "deleted": true,
+                  "payload": ""
+                }
+              ],
+              "revision": "2",
+              "more": false
+            }
+          },
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "status",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "2",
+                  "baseRevision": "1",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:01:00Z",
+                  "updatedAt": "2026-11-19T10:02:00Z",
+                  "deleted": true,
+                  "payload": ""
+                }
+              ],
+              "revision": "2",
+              "more": false
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "updated-record-moves-to-its-new-revision",
+      "doc": "An update moves the record to its new revision: the feed lists it once, after what was written in between.",
+      "input": {
+        "steps": [
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:01:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:02:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.089854f13633d6b9ca8e5d650aa782775a907b77",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "labels",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJsYWJlbElEcyI6WyJsYmwtdmlwIl19"
+            }
+          },
+          {
+            "principal": "mem_bob",
+            "at": "2026-11-19T10:03:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "1",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6ImRvbmUiLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          }
+        ],
+        "requests": [
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "0",
+              "limit": 10
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.089854f13633d6b9ca8e5d650aa782775a907b77",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "labels",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "2",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:02:00Z",
+                  "updatedAt": "2026-11-19T10:02:00Z",
+                  "deleted": false,
+                  "payload": "eyJsYWJlbElEcyI6WyJsYmwtdmlwIl19"
+                },
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+                  "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "status",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "3",
+                  "baseRevision": "1",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:01:00Z",
+                  "updatedAt": "2026-11-19T10:03:00Z",
+                  "deleted": false,
+                  "payload": "eyJzdGF0ZSI6ImRvbmUiLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+                }
+              ],
+              "revision": "3",
+              "more": false
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "scopes-have-own-heads",
+      "doc": "Each scope has its own revision counter and feed.",
+      "input": {
+        "steps": [
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:01:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:02:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.089854f13633d6b9ca8e5d650aa782775a907b77",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "labels",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJsYWJlbElEcyI6WyJsYmwtdmlwIl19"
+            }
+          },
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:03:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.6bbfacb81744ccfb81f0cd39f37b513212225282",
+              "scope": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          }
+        ],
+        "requests": [
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+              "since": "0",
+              "limit": 10
+            }
+          },
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "2",
+              "limit": 10
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [
+                {
+                  "kind": "conversation-object.v1",
+                  "objectID": "s.6bbfacb81744ccfb81f0cd39f37b513212225282",
+                  "scope": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+                  "conversationKey": "cv1_1111111111111111111111111111111111111111",
+                  "keys": [
+                    "cv1_1111111111111111111111111111111111111111"
+                  ],
+                  "objectKind": "status",
+                  "owner": "team_support",
+                  "visibility": "scope",
+                  "revision": "1",
+                  "baseRevision": "0",
+                  "actor": {
+                    "principal": "mem_alice",
+                    "device": "dev-1",
+                    "placeholder": "issue-24"
+                  },
+                  "createdAt": "2026-11-19T10:03:00Z",
+                  "updatedAt": "2026-11-19T10:03:00Z",
+                  "deleted": false,
+                  "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+                }
+              ],
+              "revision": "1",
+              "more": false
+            }
+          },
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [],
+              "revision": "2",
+              "more": false
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    },
+    {
+      "id": "stale-cursor-refused",
+      "doc": "A cursor ahead of the scope's head is stale_cursor: the reader starts over from 0.",
+      "input": {
+        "steps": [
+          {
+            "principal": "mem_alice",
+            "at": "2026-11-19T10:01:00Z",
+            "write": {
+              "kind": "conversation-object-write.v1",
+              "objectID": "s.b74666fa1a9567849b12b4d7f8e724bfd8d80d87",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "conversationKey": "cv1_1111111111111111111111111111111111111111",
+              "keys": [
+                "cv1_1111111111111111111111111111111111111111"
+              ],
+              "objectKind": "status",
+              "owner": "team_support",
+              "visibility": "scope",
+              "baseRevision": "0",
+              "actor": {
+                "principal": "mem_alice",
+                "device": "dev-1",
+                "placeholder": "issue-24"
+              },
+              "deleted": false,
+              "payload": "eyJzdGF0ZSI6IndhaXRpbmciLCJyZW9wZW5PblJlcGx5Ijp0cnVlfQ"
+            }
+          }
+        ],
+        "requests": [
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "2",
+              "limit": 10
+            }
+          },
+          {
+            "principal": "mem_bob",
+            "request": {
+              "kind": "conversation-object-changes-request.v1",
+              "scope": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+              "since": "1",
+              "limit": 10
+            }
+          }
+        ]
+      },
+      "expect": {
+        "pages": [
+          {
+            "error": {
+              "category": "stale_cursor",
+              "reason": "since"
+            }
+          },
+          {
+            "page": {
+              "kind": "conversation-object-changes-result.v1",
+              "objects": [],
+              "revision": "1",
+              "more": false
+            }
+          }
+        ]
+      },
+      "pending": {
+        "swift": "no Swift reader yet: the apps read conversation objects through core-api-v1 (slice 8)"
+      }
+    }
+  ]
+}

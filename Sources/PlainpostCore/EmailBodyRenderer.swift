@@ -22,12 +22,65 @@ public struct RenderedEmailBody: Equatable, Sendable {
         self.safeHTML = safeHTML
         self.blockedRemoteImageURLs = blockedRemoteImageURLs
     }
+
+    /// Whether a reader has anything to show: text, or for HTML an image, drawing or
+    /// background. A subject-only message (Gmail sends `<div dir="ltr"><br></div>`) has none,
+    /// and neither has one whose only image is a tracking pixel. What a sender's stylesheet
+    /// hides only the rendered page knows: the reader's height script reports such a page as
+    /// blank (`HTMLMessageDocument.heightObserverScript`).
+    public var hasVisibleContent: Bool {
+        let blank = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"))
+        if !safeText.unicodeScalars.allSatisfy(blank.contains) { return true }
+        guard kind == .html, let safeHTML else { return false }
+        let range = NSRange(safeHTML.startIndex..<safeHTML.endIndex, in: safeHTML)
+        let markup = Self.trackingPixelRegex?.stringByReplacingMatches(
+            in: safeHTML, range: range, withTemplate: ""
+        ) ?? safeHTML
+        return Self.visualMarkupRegex?.firstMatch(
+            in: markup,
+            range: NSRange(markup.startIndex..<markup.endIndex, in: markup)
+        ) != nil
+    }
+
+    /// An image that declares itself at most 2 px wide or tall, by attribute or style (not a
+    /// `border-width` or `max-height`).
+    private static let trackingPixelRegex = try? NSRegularExpression(
+        pattern: #"(?is)<img\b[^>]*?(?<![-\w])(?:width|height)\s*[=:]\s*["']?\s*[0-2](?:\.\d+)?(?:px)?(?![\d.%])[^>]*>"#
+    )
+
+    private static let visualMarkupRegex = try? NSRegularExpression(
+        pattern: #"(?i)<(img|svg|video|audio|picture|canvas|hr|input|button|select|textarea)\b|\bbackground(-image)?\s*[:=]"#
+    )
 }
 
 public enum EmailBodyRenderer {
     private static let remoteImageRegex = try? NSRegularExpression(
         pattern: #"(?is)<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>"#
     )
+
+    /// What a model reads of a message: its text, else what its HTML shows, else its preview.
+    public static func promptText(body: String, html: String?, preview: String, maximumHTMLCharacters: Int = 262_144) -> String {
+        func isBlank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard isBlank(body) else { return body }
+        if let html, !isBlank(html) {
+            let text = render(.html(String(html.prefix(maximumHTMLCharacters)))).safeText
+            if !isBlank(text) { return text }
+        }
+        return preview
+    }
+
+    /// The text a reply or forward quotes: what a person reads in the message, never its
+    /// markup. Some senders put their HTML in the plain-text part, and some send only HTML;
+    /// either is quoted as the text the HTML shows, its paragraphs and lines kept.
+    public static func quotableText(_ text: String, html: String? = nil) -> String {
+        if MailPreviewNormalizer.isMarkup(text) { return render(.html(text)).safeText }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let html,
+           !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return render(.html(html)).safeText
+        }
+        return text
+    }
 
     public static func render(_ input: EmailBodyInput) -> RenderedEmailBody {
         switch input {
@@ -92,8 +145,11 @@ private struct Rule: @unchecked Sendable {
     }
 
     /// Comments and merge tags. Most mail has no merge tag, and the line pattern is one of
-    /// the slowest passes on a large body.
+    /// the slowest passes on a large body. A stylesheet wrapped in a comment (Outlook's, and
+    /// many others') loses only the comment's markers, which CSS ignores; one that would hide
+    /// the stylesheet's end is a comment like any other.
     static let generatedMarkup = [
+        Rule(#"(?is)(<style\b[^>]*>\s*)<!--((?:(?!</style)(?!<!--).)*?)-->(\s*</style)"#, "$1$2$3", literal: "<!--"),
         Rule(#"(?is)<!--.*?-->"#, literal: "<!--"),
         Rule(#"(?im)^.*\*\|[^|]+\|\*.*$"#, literal: "*|"),
         Rule(#"(?is)\*\|[^|]+\|\*"#, literal: "*|"),
@@ -194,5 +250,13 @@ private extension String {
             normalized.removeLast()
         }
         return normalized.joined(separator: "\n")
+    }
+}
+
+public extension MessageSummary {
+    /// What a model reads of this message (`EmailBodyRenderer.promptText`); empty when there's
+    /// nothing to read yet.
+    var promptText: String {
+        EmailBodyRenderer.promptText(body: body, html: bodyHTML, preview: preview)
     }
 }

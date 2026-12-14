@@ -3,6 +3,7 @@ import type {
   DraftResult,
   PlainpostClient,
   MessageDetail,
+  PairingCode,
   UnreadMessage,
 } from '../api/contracts';
 import { PlainpostAPIError } from '../api/client';
@@ -69,6 +70,12 @@ export interface VersionMismatchState {
   message: string;
 }
 
+/** Plainpost hasn't approved this extension (or its approval ended): its pairing code, to paste in Plainpost (#81). */
+export interface NotApprovedState {
+  kind: 'notApproved';
+  pairing: PairingCode;
+}
+
 export type PopupState =
   | ConnectingState
   | ListState
@@ -77,7 +84,8 @@ export type PopupState =
   | SentState
   | InterruptedSendState
   | UnavailableState
-  | VersionMismatchState;
+  | VersionMismatchState
+  | NotApprovedState;
 
 interface PopupControllerOptions {
   debounceMilliseconds?: number;
@@ -234,6 +242,7 @@ export class PopupController {
         generation !== this.openMessageGeneration
         || intentGeneration !== this.replyIntentGeneration
       ) return;
+      if (this.showsApproval(error)) return;
       const updatedList = {
         ...(this.listSnapshot ?? list),
         actionError: errorMessage(error),
@@ -542,7 +551,7 @@ export class PopupController {
   }
 
   async retry(): Promise<void> {
-    if (this.state.kind === 'unavailable' || this.state.kind === 'versionMismatch') {
+    if (this.state.kind === 'unavailable' || this.state.kind === 'versionMismatch' || this.state.kind === 'notApproved') {
       await this.open();
       return;
     }
@@ -577,6 +586,7 @@ export class PopupController {
       });
     } catch (error) {
       if (generation !== this.openGeneration || !this.listSnapshot) return;
+      if (this.showsApproval(error)) return;
       this.updateListSnapshot({
         ...this.listSnapshot,
         isRefreshing: false,
@@ -785,6 +795,7 @@ export class PopupController {
   }
 
   private setConnectionFailure(error: unknown): void {
+    if (this.showsApproval(error)) return;
     const message = errorMessage(error);
     if (error instanceof PlainpostAPIError && (
       error.code === 'CLIENT_UPDATE_REQUIRED' || error.code === 'SERVER_UPDATE_REQUIRED'
@@ -793,6 +804,13 @@ export class PopupController {
       return;
     }
     this.setState({ kind: 'unavailable', message });
+  }
+
+  /** A refusal that carries the host's pairing code puts its approval in front of whatever the popup showed. */
+  private showsApproval(error: unknown): boolean {
+    if (!(error instanceof PlainpostAPIError) || !error.pairing) return false;
+    this.setState({ kind: 'notApproved', pairing: error.pairing });
+    return true;
   }
 
   private isCurrentDraftSession(generation: number): this is this & { state: ReplyState } {

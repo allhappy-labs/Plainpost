@@ -1,14 +1,29 @@
 import XCTest
 import PlainpostCore
 @testable import PlainpostUI
+import PlainpostDB
 #if os(macOS)
 import AppKit
 import SwiftUI
 
-/// The Mac composer's From row: a picker for a new message when there is more than one
-/// account, the fixed address for a reply, nothing with one account.
+/// The Mac composer's From, on a row of its own: a choice for a new message when there is
+/// more than one account, the fixed address for a reply, nothing with one account.
 @MainActor
 final class MacComposerFromRowTests: XCTestCase {
+    private struct Fields: View {
+        let composer: ComposerViewModel
+        @StateObject private var suggestions = RecipientSuggestionProvider(contacts: nil, history: { .empty })
+        @FocusState private var focus: ComposeField?
+        @State private var showsCc = false
+        @State private var showsBcc = false
+        @State private var choosesFrom = false
+
+        var body: some View {
+            ComposeRecipientFields(composer: composer, suggestions: suggestions, focus: $focus,
+                                   showsCc: $showsCc, showsBcc: $showsBcc, choosesFrom: $choosesFrom, focusBody: {})
+        }
+    }
+
     private func account(_ id: String) -> Account {
         Account(id: AccountID(id), displayName: id, email: EmailAddress("\(id)@example.com"),
                 imapHost: "imap.example.com", smtpHost: "smtp.example.com")
@@ -27,7 +42,7 @@ final class MacComposerFromRowTests: XCTestCase {
     }
 
     private func host(_ composer: ComposerViewModel) -> AcceptanceHost {
-        AcceptanceHost(ComposerFromRow(viewModel: composer).frame(width: 520), size: NSSize(width: 560, height: 120))
+        AcceptanceHost(Fields(composer: composer).frame(width: 640), size: NSSize(width: 680, height: 160))
     }
 
     func testNewMessageWithTwoAccountsShowsAFromPicker() async throws {

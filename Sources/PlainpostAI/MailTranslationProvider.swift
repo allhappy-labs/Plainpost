@@ -55,6 +55,15 @@ extension AIProvider {
             localOnly: generation.localOnly
         )
     }
+
+    public func translate(
+        _ request: AITranslationRequest,
+        onSegment: @escaping @Sendable (AITranslatedSegment) -> Void
+    ) async throws -> AITranslationResponse {
+        let response = try await translate(request)
+        response.segments.forEach(onSegment)
+        return response
+    }
 }
 
 func translationPrompt(_ request: AITranslationRequest) -> String {

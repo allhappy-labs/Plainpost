@@ -1,6 +1,8 @@
 import XCTest
+import GRDB
 import PlainpostAccountProtocol
 import PlainpostCore
+import PlainpostProtocolTypes
 @testable import PlainpostDB
 @testable import PlainpostUI
 
@@ -11,7 +13,7 @@ final class NotificationNavigationTests: XCTestCase {
         try runtime.store.cacheAccounts([Self.account])
         try runtime.store.cacheMessageReliably(Self.message)
         let trace = ProjectionSQLTrace()
-        try trace.install(on: runtime.store)
+        try await trace.install(on: runtime.store)
 
         let destination = await runtime.resolveNotificationOpen(
             NotificationOpaqueIdentities.messageToken(for: Self.message.id.rawValue)
@@ -29,7 +31,7 @@ final class NotificationNavigationTests: XCTestCase {
             let runtime = try makeRuntime()
             try runtime.store.cacheAccounts([Self.account])
             try await runtime.store.databasePool.write { database in
-                try database.execute(sql: """
+                try database.executeAppMail(sql: """
                     WITH RECURSIVE fixture(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM fixture WHERE n < ?)
                     INSERT INTO messages(id, from_email, subject, preview, body_text, smart_category)
                     SELECT printf('synthetic-%06d', n), 'sender@example.test', 'Synthetic', '',
@@ -37,7 +39,7 @@ final class NotificationNavigationTests: XCTestCase {
                     """, arguments: [count])
             }
             let trace = ProjectionSQLTrace()
-            try trace.install(on: runtime.store)
+            try await trace.install(on: runtime.store)
             let destination = await runtime.resolveNotificationOpen("unknown-synthetic-token")
             XCTAssertEqual(destination, .allInboxes)
             XCTAssertEqual(trace.bodyReads, 0)
@@ -47,7 +49,7 @@ final class NotificationNavigationTests: XCTestCase {
             print("TASK5_TRACE fixture=\(count) identity_batches=\(trace.messageReads) body_reads=\(trace.bodyReads) main_thread_sql=\(trace.mainThreadReads) unbounded_queries=\(trace.unboundedMessageReads)")
 
             let heartbeat = expectation(description: "MainActor runs while the waiting-intent SQL is held")
-            let inboxTrace = ProjectionSQLTrace(trigger: "from mail_intent_journal") {
+            let inboxTrace = ProjectionSQLTrace(trigger: ProjectionSQLTrace.waitingIntentTrigger) {
                 let released = DispatchSemaphore(value: 0)
                 Task { @MainActor in
                     heartbeat.fulfill()
@@ -56,7 +58,7 @@ final class NotificationNavigationTests: XCTestCase {
                 XCTAssertEqual(released.wait(timeout: .now() + 5), .success,
                                "the waiting-intent read must not synchronously hold MainActor")
             }
-            try inboxTrace.install(on: runtime.store)
+            try await inboxTrace.install(on: runtime.store)
             let inbox = await runtime.makeInboxSelectionViewModelAsync(selectedMessageID: nil)
             await fulfillment(of: [heartbeat], timeout: 1)
             XCTAssertEqual(inbox.totalRowCount, count)
@@ -73,7 +75,10 @@ final class NotificationNavigationTests: XCTestCase {
     func testNotificationReadFailureFailsClosedEvenForKnownAccountToken() async throws {
         let runtime = try makeRuntime()
         try runtime.store.cacheAccounts([Self.account])
-        try await runtime.store.databasePool.write { try $0.execute(sql: "DROP TABLE messages") }
+        // Every copy: the app DB's and, with the core's file attached (P4-f0), the core's.
+        try await runtime.store.databasePool.write {
+            try $0.execute(sql: "DROP TABLE IF EXISTS main.messages; DROP TABLE IF EXISTS core.messages")
+        }
         let destination = await runtime.resolveNotificationOpen(
             NotificationOpaqueIdentities.accountInboxToken(for: Self.account.id.rawValue)
         )
@@ -92,7 +97,8 @@ final class NotificationNavigationTests: XCTestCase {
         let accountID = Self.account.id.rawValue
         try await runtime.store.databasePool.write { database in
             try database.execute(sql: "UPDATE messages SET account_id = ?", arguments: [accountID])
-            try database.execute(sql: "DELETE FROM accounts")
+            // Removed: the core's registry row (the account list, CR-6; the app DB has none since v117, CR-10).
+            try database.execute(sql: "DELETE FROM core.core_accounts")
         }
         let destination = await runtime.resolveNotificationOpen(NotificationOpaqueIdentities.messageToken(
             for: Self.message.id.rawValue, accountID: Self.account.id.rawValue, sourceKind: "direct", sourceGeneration: 0
@@ -243,8 +249,10 @@ final class NotificationNavigationTests: XCTestCase {
         XCTAssertNil(model.notificationOpenRequest)
         model.start()
 
-        for _ in 0..<100 where model.notificationOpenRequest == nil {
-            await Task.yield()
+        // By time, not by yields: the runtime starts off the main actor, later under load.
+        let end = Date().addingTimeInterval(10)
+        while model.notificationOpenRequest == nil, Date() < end {
+            try? await Task.sleep(for: .milliseconds(5))
         }
         XCTAssertEqual(
             model.notificationOpenRequest?.destination,
@@ -340,6 +348,9 @@ final class ProjectionSQLTrace: @unchecked Sendable {
     private var action: (@Sendable () -> Void)?
     private let trigger: String?
 
+    /// Triggers on the core's waiting-intent read (`MailIntents` with `waitingForNode`).
+    static let waitingIntentTrigger = "waitingForNode"
+
     init(trigger: String? = nil, action: (@Sendable () -> Void)? = nil) {
         self.trigger = trigger
         self.action = action
@@ -351,10 +362,87 @@ final class ProjectionSQLTrace: @unchecked Sendable {
     var unboundedMessageReads: Int { lock.withLock { unbounded } }
     var waitingReads: Int { lock.withLock { waiting } }
 
-    func install(on store: SQLiteMailStore) throws {
-        try store.databasePool.read { database in
+    /// Traces every connection the store's pool reads through: the writer and each of its
+    /// readers. A read lands on whichever reader is free, so tracing one reader saw the code
+    /// under test only when it happened to get that one (the iPhone simulator often didn't).
+    func install(on store: SQLiteMailStore) async throws {
+        let pool = store.databasePool
+        try await pool.writeWithoutTransaction { database in
             database.trace { [self] event in record(String(describing: event)) }
         }
+        try await Task.detached { [self] in try traceEveryReader(of: pool) }.value
+        // Since P5-r1 the message reads go to the store's core: record its requests too.
+        RecordingCoreReader.install(on: store) { [self] kind, request in
+            recordCore(kind, limited: kind == "Messages" || request["limit"] != nil,
+                       waitingIntents: kind == "MailIntents" && request["waitingForNode"] != nil)
+        }
+    }
+
+    /// A core request: the message reads (`Messages`, `MessagesQuery`) and the reader's open (`ConversationOpen`,
+    /// plus a `MessageBody` per large body, since client-runtime C2) read bodies; `NotificationMessages` pages
+    /// are bounded by their limit; a `MessagesQuery` without one is unbounded.
+    /// A trigger on `body_text` fires on the core's body reads too, and one on `from messages` on its list reads
+    /// (MailboxPage, MailboxCount, UnreadCounts: the GRDB list SQL until P5-r2). A `MailIntents` request with
+    /// `waitingForNode` is the waiting-intent read (the GRDB `mail_intent_journal` SQL until P6-q); the
+    /// `waitingForNode` trigger fires on it.
+    private func recordCore(_ kind: String, limited: Bool, waitingIntents: Bool) {
+        let callback = lock.withLock { () -> (@Sendable () -> Void)? in
+            if Thread.isMainThread { mainReads += 1 }
+            switch kind {
+            case "Messages", "MessagesQuery":
+                bodies += 1
+                messages += 1
+                if !limited { unbounded += 1 }
+            case "ConversationOpen", "MessageBody":
+                bodies += 1
+            case "NotificationMessages", "MessageAccount":
+                messages += 1
+            default:
+                break
+            }
+            if waitingIntents { waiting += 1 }
+            let readsBodies = ["Messages", "MessagesQuery", "ThreadDetail", "ConversationOpen", "MessageBody"].contains(kind)
+            let readsLists = ["MailboxPage", "MailboxCount", "UnreadCounts"].contains(kind)
+            guard (trigger == "body_text" && readsBodies) || (trigger == "from messages" && readsLists)
+                    || (trigger == Self.waitingIntentTrigger && waitingIntents) else { return nil }
+            defer { action = nil }
+            return action
+        }
+        callback?()
+    }
+
+    /// Opens every reader the pool allows at once, each held until all have arrived, so each
+    /// one is a different connection, and traces it.
+    private func traceEveryReader(of pool: DatabasePool) throws {
+        let count = pool.configuration.maximumReaderCount
+        let arrived = DispatchGroup(), finished = DispatchGroup()
+        let failures = LockedCount()
+        for _ in 0..<count { arrived.enter() }
+        for _ in 0..<count {
+            finished.enter()
+            DispatchQueue.global().async { [self] in
+                defer { finished.leave() }
+                do {
+                    try pool.read { database in
+                        database.trace { [self] event in record(String(describing: event)) }
+                        arrived.leave()
+                        if arrived.wait(timeout: .now() + 10) == .timedOut { failures.increment() }
+                    }
+                } catch { failures.increment() }
+            }
+        }
+        guard finished.wait(timeout: .now() + 20) == .success, failures.value == 0 else {
+            throw TraceInstallError.readersUnavailable
+        }
+    }
+
+    private enum TraceInstallError: Error { case readersUnavailable }
+
+    private final class LockedCount: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.withLock { count } }
+        func increment() { lock.withLock { count += 1 } }
     }
 
     private func record(_ sql: String) {
@@ -375,5 +463,43 @@ final class ProjectionSQLTrace: @unchecked Sendable {
             return nil
         }
         callback?()
+    }
+}
+
+/// A core reader that reports each request (its kind and members) before passing it on: since P5-r1 the store's
+/// message reads are core requests, which an app-DB SQL trace doesn't see.
+struct RecordingCoreReader: CoreMailStoreReading {
+    /// The core file's test reader core, looked up on every request: it closes and reopens with the stores on
+    /// the file, so holding one would outlive it.
+    let coreFile: String
+    let record: @Sendable (_ kind: String, _ request: [String: Any]) -> Void
+
+    private func inner() throws -> any CoreMailStoreReading {
+        guard let reader = try TestCoreReaders.reader(forCoreFile: coreFile) else {
+            throw CoreReadBoundaryError.noCoreReader(function: #function)
+        }
+        return reader
+    }
+
+    func callRaw(_ request: Data) throws -> Data {
+        note(request)
+        return try inner().callRaw(request)
+    }
+
+    func submitRaw(_ request: Data) async throws -> CoreAPIV1.ResponseEnvelope {
+        note(request)
+        return try await inner().submitRaw(request)
+    }
+
+    private func note(_ envelope: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: envelope) as? [String: Any],
+              let request = object["request"] as? [String: Any], let kind = request["kind"] as? String else { return }
+        record(kind, request)
+    }
+
+    /// Installs a recorder for `store`'s core file, over its test reader core.
+    static func install(on store: SQLiteMailStore, record: @escaping @Sendable (String, [String: Any]) -> Void) {
+        guard let coreFile = store.coreStorePath else { return }
+        CoreMailStoreReaders.install(RecordingCoreReader(coreFile: coreFile, record: record), forCoreFile: URL(fileURLWithPath: coreFile))
     }
 }

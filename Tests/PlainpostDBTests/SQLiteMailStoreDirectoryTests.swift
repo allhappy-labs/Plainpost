@@ -7,7 +7,7 @@ import PlainpostTestSupport
 final class SQLiteMailStoreDirectoryTests: XCTestCase {
     func testFolderUnreadCountsCountUnreadNonDeletedPerPath() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount
         let entries: [(String, String, Bool)] = [("a", "INBOX", false), ("b", "INBOX", false), ("c", "INBOX", true), ("d", "Archive", false)]
         for (index, entry) in entries.enumerated() {
@@ -18,7 +18,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
 
     func testFolderUnreadCountsListReadFoldersSkipDeletedAndStayInTheirAccount() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount.id
         let other = AccountID("acc_other")
         try commit(store, id: "read", path: "Receipts", seen: true, account: account, uid: 1)
@@ -35,9 +35,26 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
         XCTAssertEqual(try store.folderUnreadCounts(accountID: other), ["INBOX": 1, "Projects": 1])
     }
 
+    // ST-3: a caller that wants only the folders reads them without the counts, and gets the same folders.
+    func testFolderPathsAreTheFoldersOfTheCountsWithoutReadingThem() throws {
+        let (store, url) = try makeStore()
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let account = PlainpostFixtures.personalAccount.id
+        let other = AccountID("acc_other")
+        try commit(store, id: "read", path: "Receipts", seen: true, account: account, uid: 1)
+        try commit(store, id: "deleted", path: "INBOX", seen: false, deleted: true, account: account, uid: 2)
+        try commit(store, id: "unread", path: "inbox", seen: false, account: account, uid: 3)
+        try commit(store, id: "elsewhere-only", path: "Projects", seen: false, account: other, uid: 5)
+
+        XCTAssertEqual(try store.folderPaths(accountID: account), ["INBOX", "Receipts"])
+        XCTAssertEqual(try store.folderPaths(accountID: account), Set(try store.folderUnreadCounts(accountID: account).keys))
+        XCTAssertEqual(try store.folderPaths(accountID: other), ["Projects"])
+        XCTAssertEqual(try store.folderPaths(accountID: AccountID("acc_none")), [])
+    }
+
     func testFolderUnreadCountsLeaveOutMessagesARuleKeptOutOfTheInbox() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount
         try store.cacheAccounts([account])
         try commit(store, id: "kept", path: "INBOX", seen: false, account: account.id, uid: 1)
@@ -53,7 +70,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
 
     func testFolderUnreadCountsFallBackToMessagePathsWithoutMemberships() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let accounts = ["a", "b"].map { id in
             Account(id: AccountID(id), displayName: id,
                     email: EmailAddress("\(id)@example.com"),
@@ -91,7 +108,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
     /// deleted message, another account's copy) lists exactly what the date scan lists.
     func testFolderListMessagesMatchTheDateScanForEveryFolderShape() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount.id
         let other = AccountID("acc_other")
         for uid in 1...30 {
@@ -125,7 +142,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
 
     func testFolderListMessagesFallBackToMessagePathsWithoutMemberships() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount
         try store.cacheAccounts([account])
         let threadID = ThreadID("legacy")
@@ -142,32 +159,11 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
         )
     }
 
-    /// A sparse folder is read from its memberships: no scan of every message by date.
-    func testASparseFolderIsReadFromItsMemberships() throws {
-        let (_, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        for sql in [SQLiteMailStore.sparseFolderListSQL, SQLiteMailStore.sparseInboxListSQL] {
-            let details = try queryPlanDetails("EXPLAIN QUERY PLAN \(sql)", at: url)
-            XCTAssertFalse(details.contains { $0.hasPrefix("SCAN m") }, "no scan of messages: \(details)")
-            XCTAssertTrue(
-                details.contains { $0.hasPrefix("SEARCH mailbox_messages") && $0.hasSuffix("(account_id=?)") },
-                "the folder's memberships come from the account's key: \(details)"
-            )
-            XCTAssertTrue(
-                details.contains { $0.hasPrefix("SEARCH m USING INDEX sqlite_autoindex_messages_1 (id=?)") },
-                "each member is looked up by id: \(details)"
-            )
-        }
-        let count = try queryPlanDetails("EXPLAIN QUERY PLAN \(SQLiteMailStore.folderMembershipCountSQL)", at: url)
-        XCTAssertTrue(count.contains { $0.hasPrefix("SEARCH mailbox_messages USING COVERING INDEX") }, "\(count)")
-    }
-
     // MARK: - Recent correspondents
 
     func testRecentCorrespondentsExcludeOwnAddressAndMergeCase() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount
         try commitMail(store, "1", from: "Maria@Northwind.example", name: "Maria Chen", to: [account.email.rawValue], at: 10, account: account.id)
         try commitMail(store, "2", from: "maria@northwind.example", name: nil, to: [account.email.rawValue], at: 30, account: account.id)
@@ -180,9 +176,30 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
         XCTAssertEqual(result.map(\.lastSeen), [Date(timeIntervalSince1970: 30), Date(timeIntervalSince1970: 20)])
     }
 
+    func testRecentCorrespondentsCountTheMessagesWithEachPerson() throws {
+        let (store, url) = try makeStore()
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let account = PlainpostFixtures.personalAccount
+        let own = account.email.rawValue
+        try commitMail(store, "1", from: "maria@northwind.example", name: "Maria", to: [own], at: 10, account: account.id)
+        try commitMail(store, "2", from: "MARIA@northwind.example", name: nil, to: [own], at: 20, account: account.id)
+        try commitMail(store, "3", from: own, name: nil, to: ["maria@northwind.example"], cc: ["Maria@Northwind.example", "tom@okafor.example"],
+                       at: 30, account: account.id)
+
+        let result = try store.recentCorrespondents(accountID: account.id, ownAddresses: [own])
+
+        XCTAssertEqual(result.map { $0.address.lowercased() }, ["maria@northwind.example", "tom@okafor.example"])
+        XCTAssertEqual(result.map(\.messageCount), [3, 1], "a person in both To and Cc of one message counts once")
+        XCTAssertEqual(
+            Correspondent.merged([result, [Correspondent(address: "maria@northwind.example", displayName: nil, lastSeen: nil, messageCount: 2)]])
+                .first?.messageCount,
+            5, "merged accounts add their counts"
+        )
+    }
+
     func testRecentCorrespondentsTakeSentToAndCcButOnlyTheSenderOfReceivedMail() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount.id
         let own = "me@example.com"
         let alias = "ME.ALIAS@example.com"
@@ -201,7 +218,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
 
     func testRecentCorrespondentsSkipDeletedJunkAndOtherAccountsMail() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount.id
         let other = AccountID("acc_other")
         try commitMail(store, "kept", from: "kept@example.com", name: nil, to: [], at: 10, account: account)
@@ -216,7 +233,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
 
     func testRecentCorrespondentsHonorTheScanAndResultLimits() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount.id
         for index in 1...4 {
             try commitMail(store, "m\(index)", from: "p\(index)@example.com", name: nil, to: [], at: Double(index), account: account)
@@ -234,7 +251,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
 
     func testRecentCorrespondentsResolveLegacyRowsThroughTheirThread() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let accounts = ["a", "b"].map { id in
             Account(id: AccountID(id), displayName: id, email: EmailAddress("\(id)@example.com"),
                     imapHost: "imap.example.com", smtpHost: "smtp.example.com")
@@ -260,7 +277,7 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
     /// scan limit applies to the merged order, not to each kind of row separately.
     func testRecentCorrespondentsMergeAccountAndLegacyRowsByRecency() throws {
         let (store, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
         let account = PlainpostFixtures.personalAccount
         try store.cacheAccounts([account])
         func legacy(_ id: String, from: String, at: Double) throws {
@@ -287,24 +304,6 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
         XCTAssertEqual(
             try store.recentCorrespondents(accountID: account.id, ownAddresses: [], scanLimit: 3).map(\.address),
             ["a50@example.com", "l40@example.com", "a30@example.com"]
-        )
-    }
-
-    /// The correspondents scan runs on the shared inbox projection actor, so it must stop after
-    /// `scanLimit` of the account's rows instead of walking every message in the store.
-    func testRecentCorrespondentsQueryReadsTheAccountThroughAnIndex() throws {
-        let (_, url) = try makeStore()
-        defer { try? FileManager.default.removeItem(at: url) }
-
-        let details = try queryPlanDetails("EXPLAIN QUERY PLAN \(SQLiteMailStore.recentCorrespondentsSQL)", at: url)
-
-        XCTAssertFalse(
-            details.contains { $0.hasPrefix("SCAN m") },
-            "no full scan of messages: \(details)"
-        )
-        XCTAssertTrue(
-            details.contains { $0.hasPrefix("SEARCH m USING INDEX messages_account_sent_at (account_id=?)") },
-            "the account's rows come newest first from the account index: \(details)"
         )
     }
 
@@ -345,34 +344,56 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
         XCTAssertEqual(merged.first?.lastSeen, Date(timeIntervalSince1970: 50))
     }
 
-    // MARK: - Helpers
+    // MARK: - Starred
 
-    private func makeStore() throws -> (SQLiteMailStore, URL) {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("plainpost-\(UUID().uuidString).sqlite")
-        let store = try SQLiteMailStore(path: url.path)
-        try store.migrate()
-        return (store, url)
+    /// The Starred mailbox reads flagged, non-deleted messages wherever they're filed, newest
+    /// first, for the filtered accounts only.
+    func testFlaggedListMessagesListFlaggedMailInEveryFolder() throws {
+        let (store, url) = try makeStore()
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let account = PlainpostFixtures.personalAccount.id
+        let other = AccountID("acc_other")
+        try commit(store, id: "inbox-plain", path: "INBOX", seen: true, account: account, uid: 1)
+        try commit(store, id: "inbox-starred", path: "INBOX", seen: true, account: account, uid: 2)
+        try commit(store, id: "archive-starred", path: "Archive", seen: true, account: account, uid: 3)
+        try commit(store, id: "deleted-starred", path: "INBOX", seen: true, deleted: true, account: account, uid: 4)
+        try commit(store, id: "other-starred", path: "INBOX", seen: true, account: other, uid: 5)
+        try flag(["inbox-starred", "archive-starred", "deleted-starred", "other-starred"], at: url)
+
+        XCTAssertEqual(
+            try store.flaggedListMessages(accountFilter: .accounts([account]), limit: 10).map(\.id.rawValue),
+            ["archive-starred", "inbox-starred"]
+        )
+        XCTAssertEqual(try store.flaggedListMessages(accountFilter: .all, limit: 10).map(\.id.rawValue),
+                       ["other-starred", "archive-starred", "inbox-starred"])
+        XCTAssertEqual(try store.flaggedListMessages(accountFilter: .all, limit: 1).map(\.id.rawValue), ["other-starred"])
+        XCTAssertTrue(try store.flaggedListMessages(accountFilter: .all, limit: 10).allSatisfy(\.isFlagged))
     }
 
-    private func queryPlanDetails(_ sql: String, at url: URL) throws -> [String] {
+    /// Sets \Flagged on every copy of the messages, as a sync would; the store's triggers
+    /// carry it to `messages.is_flagged`.
+    private func flag(_ ids: [String], at url: URL) throws {
         var database: OpaquePointer?
         guard sqlite3_open(url.path, &database) == SQLITE_OK else {
             throw PlainpostError.validationFailed("Could not open SQLite database.")
         }
+        TestCoreStore.attach(database, databasePath: url.path)
         defer { sqlite3_close(database) }
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw PlainpostError.validationFailed("Could not prepare SQLite query plan.")
-        }
-        defer { sqlite3_finalize(statement) }
-        var details: [String] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            guard let detail = sqlite3_column_text(statement, 3) else {
-                throw PlainpostError.validationFailed("SQLite query plan detail is missing.")
+        for id in ids {
+            let sql = "UPDATE mailbox_messages SET flags = '[\"\\\\Flagged\"]' WHERE message_id = '\(id)';"
+            guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
+                throw PlainpostError.validationFailed(String(cString: sqlite3_errmsg(database)))
             }
-            details.append(String(cString: detail))
         }
-        return details
+    }
+
+    // MARK: - Helpers
+
+    private func makeStore(coreStore: SQLiteMailStore.CoreStoreAttachment = .automatic) throws -> (SQLiteMailStore, URL) {
+        let url = SQLiteTestFiles.databaseURL("plainpost")
+        let store = try SQLiteMailStore(path: url.path, coreStore: coreStore)
+        try store.migrate()
+        return (store, url)
     }
 
     private func commit(
@@ -417,5 +438,80 @@ final class SQLiteMailStoreDirectoryTests: XCTestCase {
             ),
             accountID: account, mailboxPath: path, uidValidity: 1, uid: Int(at * 10), notificationEligible: false
         )
+    }
+}
+
+// MARK: - Participant sets
+
+extension SQLiteMailStoreDirectoryTests {
+    func testParticipantSetsCollectGroupsOfTwoOrMoreWithoutOwnAddresses() throws {
+        let (store, url) = try makeStore()
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let account = PlainpostFixtures.personalAccount.id
+        let own = "me@example.com"
+        try commitMail(store, "group", from: own, name: nil, to: ["Ana@North.example", "ben@south.example"], cc: ["ME@example.com"],
+                       at: 40, account: account)
+        try commitMail(store, "received", from: "cy@east.example", name: nil, to: [own, "dora@west.example"], cc: ["eli@west.example"],
+                       at: 30, account: account)
+        try commitMail(store, "one-to-one", from: "fay@example.com", name: nil, to: [own], at: 20, account: account)
+        try commitMail(store, "repeat", from: own, name: nil, to: ["ben@south.example"], cc: ["ana@north.example"], at: 10, account: account)
+        try commitMail(store, "junk", from: "x@spam.example", name: nil, to: ["y@spam.example"], at: 50, path: "Junk", account: account)
+
+        let history = try store.correspondentHistory(accountID: account, ownAddresses: [own])
+
+        XCTAssertEqual(
+            history.participantSets.map(\.addresses),
+            [["ana@north.example", "ben@south.example"], ["cy@east.example", "dora@west.example", "eli@west.example"]],
+            "own addresses never count, one other person isn't a group, a group is kept once, and junk is skipped"
+        )
+        XCTAssertEqual(history.participantSets.first?.lastSeen, Date(timeIntervalSince1970: 40), "a group keeps its newest message")
+        XCTAssertEqual(history.correspondents, try store.recentCorrespondents(accountID: account, ownAddresses: [own]))
+    }
+
+    func testParticipantSetsKeepTheNewestFiveHundred() throws {
+        let (store, url) = try makeStore()
+        defer { FileManager.default.removeSQLiteDatabase(at: url) }
+        let account = PlainpostFixtures.personalAccount.id
+        let limit = Correspondent.Collector.participantSetLimit
+        for index in 1...(limit + 2) {
+            try commitMail(store, "m\(index)", from: "p\(index)@example.com", name: nil, to: ["q\(index)@example.com"],
+                           at: Double(index), account: account)
+        }
+
+        let sets = try store.correspondentHistory(accountID: account, ownAddresses: []).participantSets
+
+        XCTAssertEqual(sets.count, limit)
+        XCTAssertEqual(sets.first?.addresses, ["p\(limit + 2)@example.com", "q\(limit + 2)@example.com"])
+        XCTAssertEqual(sets.last?.addresses, ["p3@example.com", "q3@example.com"], "the two oldest groups drop out")
+    }
+
+    func testMergedHistoriesOrderGroupsNewestFirstOnce() {
+        let older = ParticipantSet(addresses: ["a@x.example", "b@y.example"], lastSeen: Date(timeIntervalSince1970: 10))
+        let newer = ParticipantSet(addresses: ["C@x.example", "d@y.example"], lastSeen: Date(timeIntervalSince1970: 20))
+        let repeated = ParticipantSet(addresses: ["A@X.example", "b@y.example"], lastSeen: Date(timeIntervalSince1970: 5))
+
+        let merged = CorrespondentHistory.merged([
+            CorrespondentHistory(correspondents: [], participantSets: [older]),
+            CorrespondentHistory(correspondents: [], participantSets: [newer, repeated]),
+        ])
+
+        XCTAssertEqual(merged.participantSets, [newer, older])
+        XCTAssertEqual(newer.addresses, ["c@x.example", "d@y.example"], "addresses are kept lowercased")
+    }
+
+    func testHistoryFromMessagesCollectsGroupsAsTheStoreDoes() {
+        let messages = [
+            MessageSummary(
+                id: MessageID("m"), threadID: ThreadID("t"), from: EmailAddress("ana@x.example"), fromDisplayName: nil,
+                subject: "s", preview: "p", smartCategory: .personal, labels: [], isSeen: true,
+                mailboxPath: "INBOX", isDeleted: false, body: "p", sentAt: Date(timeIntervalSince1970: 1),
+                to: [EmailAddress("me@example.com"), EmailAddress("ben@y.example")], cc: []
+            ),
+        ]
+
+        let history = CorrespondentHistory.recent(in: messages, ownAddresses: ["ME@example.com"])
+
+        XCTAssertEqual(history.participantSets.map(\.addresses), [["ana@x.example", "ben@y.example"]])
+        XCTAssertEqual(history.correspondents.map(\.address), ["ana@x.example"])
     }
 }

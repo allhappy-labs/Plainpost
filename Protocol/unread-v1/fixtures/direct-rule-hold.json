@@ -1,0 +1,74 @@
+{
+  "kind": "unread-v1.vectors",
+  "schemaVersion": 1,
+  "description": "A Direct account's rule holds and the unread counts (Spec E, E2): a rule the device runs itself (Skip Inbox, a thread or sender mute, Move to Junk, a block) holds its message out of the Inbox list from the moment the move is queued until it is released, and the Inbox count follows the list. Only the app has this state: the device writes mail_rule_message_actions only for mail it runs rules on itself (Direct accounts; a Node account's rules run on its Node, whose queued rule moves count until the provider moves the mail, unread-v1.json queued-rule-move-still-counts). So there is no Node answer to defer to, and these cases pin today's app behaviour. Reader: Swift Tests/PlainpostDBTests/UnreadVectorTests.swift (FolderUnread.countsTowardUnread and the store's folderUnreadCounts SQL). The Go reader Services/PlainpostGo/core/policy/unread/unread_test.go (TestVectorUnreadDirectRuleHold) checks the file loads and skips its cases, as the Node has no rule holds.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "skip-inbox-hold-leaves-the-inbox-count",
+      "doc": "A Skip Inbox rule's hold (also what a mute is) takes its unseen message out of the inbox count and the badge",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false, "ruleHold": { "action": "skipInbox", "released": false } },
+          { "id": "m2", "in": ["INBOX"], "seen": false }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 1 }, "conversations": { "INBOX": 1 }, "badge": 1 }
+    },
+    {
+      "id": "junk-hold-leaves-the-inbox-count",
+      "doc": "A Move to Junk rule's hold takes its message out of the inbox count too",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [{ "id": "m1", "in": ["INBOX"], "seen": false, "ruleHold": { "action": "moveToJunk", "released": false } }]
+      },
+      "expect": { "unread": { "INBOX": 0 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "released-hold-counts-again",
+      "doc": "A released hold (the user or another client put the message back) counts again",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX"], "seen": false, "ruleHold": { "action": "skipInbox", "released": true } },
+          { "id": "m2", "in": ["INBOX"], "seen": false, "ruleHold": { "action": "moveToJunk", "released": true } }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 2 }, "conversations": { "INBOX": 2 }, "badge": 2 }
+    },
+    {
+      "id": "hold-leaves-only-the-inbox",
+      "doc": "A held message still counts in every other folder it is in",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Receipts", "role": "none" }, { "path": "Junk", "role": "junk" }],
+        "messages": [
+          { "id": "m1", "in": ["INBOX", "Receipts"], "seen": false, "ruleHold": { "action": "skipInbox", "released": false } },
+          { "id": "m2", "in": ["INBOX", "Junk"], "seen": false, "ruleHold": { "action": "moveToJunk", "released": false } }
+        ]
+      },
+      "expect": { "unread": { "INBOX": 0, "Receipts": 1, "Junk": 1 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    },
+    {
+      "id": "hold-matches-the-inbox-in-any-case",
+      "doc": "The inbox path matches in any case, as IMAP's INBOX does",
+      "input": {
+        "folders": [{ "path": "Inbox", "role": "inbox" }],
+        "messages": [
+          { "id": "m1", "in": ["Inbox"], "seen": false, "ruleHold": { "action": "skipInbox", "released": false } },
+          { "id": "m2", "in": ["Inbox"], "seen": false }
+        ]
+      },
+      "expect": { "unread": { "Inbox": 1 }, "conversations": { "Inbox": 1 }, "badge": 1 }
+    },
+    {
+      "id": "held-message-that-is-read-counts-nowhere",
+      "doc": "A hold doesn't add anything back: a held, read message counts nowhere",
+      "input": {
+        "folders": [{ "path": "INBOX", "role": "inbox" }, { "path": "Archive", "role": "archive" }],
+        "messages": [{ "id": "m1", "in": ["INBOX", "Archive"], "seen": true, "ruleHold": { "action": "skipInbox", "released": false } }]
+      },
+      "expect": { "unread": { "INBOX": 0, "Archive": 0 }, "conversations": { "INBOX": 0 }, "badge": 0 }
+    }
+  ]
+}

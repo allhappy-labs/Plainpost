@@ -1,0 +1,22 @@
+From: Design Team <design@example.test>
+To: me@example.test
+Subject: New logo preview
+Date: Fri, 02 Oct 2026 14:00:00 +0000
+Message-ID: <logo-4@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="related-boundary-4"; type="text/html"
+
+--related-boundary-4
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 7bit
+
+<html><body><p>Here is the new logo:</p><img src="cid:logo-4@example.test" alt="logo"><p>Thoughts?</p></body></html>
+--related-boundary-4
+Content-Type: image/png; name="logo.png"
+Content-Disposition: inline; filename="logo.png"
+Content-ID: <logo-4@example.test>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mP438AAAAQBAYD718vx
+AAAAAElFTkSuQmCC
+--related-boundary-4--

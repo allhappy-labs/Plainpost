@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/unread-v1/vectors.schema.json",
+  "title": "unread-v1 case input and expect",
+  "$comment": "Read by Protocol/validate-vectors.mjs. A case is one account's folders and messages; expect is every listed folder's unread count, the inbox folders' unread conversations and the badge (their sum). fixtures/direct-rule-hold.json adds a Direct account's rule holds ($defs[\"direct-rule-hold.input\"]), a state only the app has.",
+  "$defs": {
+    "path": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "folder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "role"],
+      "properties": {
+        "path": { "$ref": "#/$defs/path" },
+        "role": {
+          "description": "The folder's special use. Only inbox matters to the count: the badge is the inbox folders' sum. snoozed is the folder a Node snooze moves mail into.",
+          "enum": ["inbox", "archive", "all", "sent", "drafts", "trash", "junk", "snoozed", "none"]
+        },
+        "epoch": {
+          "description": "The provider mailbox epoch (one per UIDVALIDITY). Default 1. A path listed at two epochs is a UIDVALIDITY change: every epoch but the latest is retired (active false).",
+          "type": "integer", "minimum": 1
+        },
+        "active": {
+          "description": "false for a retired provider mailbox epoch (a UIDVALIDITY change): it lists no count. Default true.",
+          "type": "boolean"
+        }
+      }
+    },
+    "move": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "state"],
+      "properties": {
+        "source": { "description": "The Node feature that queued the move (ingest action source).", "enum": ["bulk_mail", "rules", "snooze"] },
+        "state": { "enum": ["pending", "running", "done", "failed"] }
+      }
+    },
+    "place": {
+      "oneOf": [
+        { "$ref": "#/$defs/path" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "epoch"],
+          "properties": { "path": { "$ref": "#/$defs/path" }, "epoch": { "type": "integer", "minimum": 1 } }
+        }
+      ]
+    },
+    "messageId": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 64 },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "in", "seen"],
+      "properties": {
+        "id": { "$ref": "#/$defs/messageId" },
+        "in": {
+          "description": "Each membership: a folder path (the folder's only listed epoch), or {path, epoch} for a path listed at several epochs. A path listed twice is the provider listing the message twice there. INBOX in any case names the listed INBOX (RFC 3501 section 5.1); every other path matches exactly.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/place" }
+        },
+        "seen": { "type": "boolean" },
+        "deleted": { "description": "The IMAP \\Deleted flag. Default false.", "type": "boolean" },
+        "flagged": { "description": "Starred. Default false.", "type": "boolean" },
+        "removal": {
+          "description": "A Node tombstone: requested (not yet confirmed by the provider) or confirmed. Default none.",
+          "enum": ["none", "requested", "confirmed"]
+        },
+        "moves": { "type": "array", "items": { "$ref": "#/$defs/move" } },
+        "conversation": {
+          "description": "The message's conversation (the Node's node_messages.conversation_key, the device's thread), named within the case. Absent: the message has no key and is a conversation of its own.",
+          "$ref": "#/$defs/messageId"
+        }
+      }
+    },
+    "ruleHold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "released"],
+      "properties": {
+        "action": { "enum": ["skipInbox", "moveToJunk"] },
+        "released": { "type": "boolean" }
+      }
+    },
+    "directMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "in", "seen"],
+      "properties": {
+        "id": { "$ref": "#/$defs/messageId" },
+        "in": { "type": "array", "items": { "$ref": "#/$defs/path" } },
+        "seen": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "flagged": { "type": "boolean" },
+        "ruleHold": { "$ref": "#/$defs/ruleHold" },
+        "conversation": { "$ref": "#/$defs/messageId" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["folders", "messages"],
+      "properties": {
+        "folders": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/folder" } },
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/message" } }
+      }
+    },
+    "direct-rule-hold.input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["folders", "messages"],
+      "properties": {
+        "folders": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/folder" } },
+        "messages": { "type": "array", "items": { "$ref": "#/$defs/directMessage" } }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unread", "conversations", "badge"],
+      "properties": {
+        "unread": {
+          "description": "Every listed folder's unread count, by path. A retired folder isn't listed.",
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "conversations": {
+          "description": "Each listed inbox folder's unread conversations: distinct conversations among its unread messages, a message without one counting alone. An Inbox count shows this (the scroll-past-window design, decision 5).",
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "badge": { "description": "The inbox folders' unread conversations, summed (before the badge's cap of 999): the push badge.", "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

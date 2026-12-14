@@ -1,0 +1,2338 @@
+{
+  "family": "node-client-v1",
+  "file": "lane-v1.json",
+  "description": "The Node session lane over the host's custody, captured from Swift's NodeSessionTransport, SyncNodeEndpointStore and NodeSessionBroker (P6-v1). Kinds: constants (caps and the unreachable pause); appRoute {method, path} -> {allowed} (the app's route allow-list, NodeSessionBroker.appAllows); responseCap {method, path} -> {bytes}; scenario {setup {nextSequence (default 1)}, steps} over the transport; broker {setup {}, steps} over NodeSessionBroker; laneTiming {} -> {longPollYieldGraceMs, urgentFollowUpHoldMs, reconcilePollIntervalMs, reconcilePollAttempts, scheduledJobWindowMs, scheduledJobWindowEntries} (pending, P6-t); scheduledJobWindow {setup {}, steps} over the broker's scheduled-job retry window (pending, P6-r2); lease {setup {}, steps} over the custody lease (pending, P6-a). The wire answers each request from the script, in order (default: 200 with body {}): {status, body?, headers?}; {mutationState} (a mutation result for the request's own key); {problem: node-sequence-consumed|node-sequence-rejected|node-auth-rejected|node-request-too-large|node-sequence-unavailable|about-blank, lastSequence?} (the middleware's fixed problem documents, with Plainpost-Node-Last-Sequence); {malformedMutation}; {fail: afterDispatch|unreachable} (afterDispatch: the Node got the request and the answer was lost; unreachable: nothing was sent, and the wire logs the attempt with the ' (unreachable)' suffix). Scenario ops: script {answers}; send {method, path, body? | mutationKey? (a /v1/mutations body for that key) | deltaAfter?, deltaLimit?, deltaWaitMs? (a mail-delta read)} -> {status} or {error}; stream {method, path} -> {status, bytes} plus custodyBeforeBody; capture {method, path} -> {status, digestIsTheSignedHeader}; reconcile -> {status|null} or {error}; restart (a new process: the custody record survives, memory doesn't); bindClient {clientID} (the transport binds lazily: the record's sequence resets on its next request, not at the bind); setAuthorityEpoch {logicalMailbox, epoch} -> {authorityEpoch (the epoch the transport holds for that mailbox after the call)} or {error}; signMutation {logicalMailbox, key} -> {authorityEpoch, trustEpoch}. Broker ops: script; proxy {caller: app|service, method, path, body?|mutationKey?} -> {status} or {error}; advance {ms} (the pause clock). scheduledJobWindow ops: submit {key, logicalMailbox, variant: schedule|cancel, atSeconds (the window's clock, from 0, never decreasing), answer: lost|applied|conflicted|refused|paused} -> {signed: new|reused} (new: the operation was signed for this submit; reused: the bytes retained from an earlier submit were sent again; lost: no answer, the bytes stay retained; applied/conflicted: the Node's mutation result; refused: a 409 problem with a reason, e.g. the hosted sending cap; paused: a 503 problem with reason hostedPaused). lease ops: lease {holder: join|recovery} -> {leased: true} or {error: leaseHeld} (held by anyone, the lane included); release {holder} -> {released: true, resumed [{status} per parked request, in order]}; send {method, path} -> {status}, or {parked: true} while another holder has the lease; sendHeld {method, path} -> {inFlight: true} (the Node holds its answer: the lane request is reserved and on the wire); answerHeld -> {status} (the Node answers the held request; it settles and the lane gives the lease back). Observations: result?, wire (the requests that arrived: request, sequence, bodySHA256 as signed; lease cases pin request and sequence only), custody {nextSequence, pending {sequence, method, path, replayBody} or null, retainedMutation {idempotencyKey} or null}, atMs (broker), parked (lease: the lane is parked). Errors are NodeSessionError names, broker.<name> for NodeSessionBrokerError, leaseHeld for the lease. The signed-request transcript takes UUIDv4 IDs only, so the lane's session is account 11111111-1111-4111-8111-111111111111, client 33333333-3333-4333-8333-333333333333, the session's Node, trust epoch 1, audience node.example.ts.net:8443 (a mutation body's operation keeps the README's IDs). Pending for Swift, with hand-written expects: the custody lease (P6-a: new; the lane taking it for each request, P6-t, which Swift's broker never does: P6-h2), and the cases on wall-clock timers today's Swift doesn't inject (laneTiming, P6-t; the scheduled-job window, P6-r2). Readers: NodeClientVectorCaptureTests (Swift, macOS), core/nodeclient/session TestVectorLane (Go, P6-t, P6-r2).",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "lane-constants",
+      "doc": "NodeTLSClient's caps, the request body cap and BrokerUnreachablePause (1 s doubling to 30 s).",
+      "input": {
+        "kind": "constants"
+      }
+    },
+    {
+      "id": "app-route-status",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): status.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/status"
+      }
+    },
+    {
+      "id": "app-route-capabilities",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): capabilities.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/capabilities"
+      }
+    },
+    {
+      "id": "app-route-mail-capabilities",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): mail capabilities.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/mail/capabilities"
+      }
+    },
+    {
+      "id": "app-route-the-account-catalog",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): the account catalog.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/mail/accounts"
+      }
+    },
+    {
+      "id": "app-route-legacy-assignments",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): legacy assignments.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/mailboxes/assignments"
+      }
+    },
+    {
+      "id": "app-route-search-v2",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): search v2.",
+      "input": {
+        "kind": "appRoute",
+        "method": "POST",
+        "path": "/v1/search"
+      }
+    },
+    {
+      "id": "app-route-a-calendar-route",
+      "doc": "P7-d: the calendar is the core's own (core/calendar/nodeclient over the lane); no app request reaches /v1/calendar/.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/calendar/events"
+      }
+    },
+    {
+      "id": "app-route-a-calendar-write",
+      "doc": "P7-d: no app calendar write either.",
+      "input": {
+        "kind": "appRoute",
+        "method": "PUT",
+        "path": "/v1/calendar/events/e1"
+      }
+    },
+    {
+      "id": "app-route-the-bare-calendar-family-prefix",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): the bare calendar family prefix.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/calendar/"
+      }
+    },
+    {
+      "id": "app-route-user-records",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): user records.",
+      "input": {
+        "kind": "appRoute",
+        "method": "POST",
+        "path": "/v1/user-records/pull"
+      }
+    },
+    {
+      "id": "app-route-scheduled-job-reads",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): scheduled-job reads.",
+      "input": {
+        "kind": "appRoute",
+        "method": "POST",
+        "path": "/v1/scheduled-jobs/read"
+      }
+    },
+    {
+      "id": "app-route-held-drafts",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): held drafts.",
+      "input": {
+        "kind": "appRoute",
+        "method": "POST",
+        "path": "/v1/held-drafts/read"
+      }
+    },
+    {
+      "id": "app-route-backup",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): backup.",
+      "input": {
+        "kind": "appRoute",
+        "method": "POST",
+        "path": "/v1/operations/backup"
+      }
+    },
+    {
+      "id": "app-route-notification-policy",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): notification policy.",
+      "input": {
+        "kind": "appRoute",
+        "method": "PUT",
+        "path": "/v1/notifications/policy"
+      }
+    },
+    {
+      "id": "app-route-mail-writes-service-only",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): mail writes (service only).",
+      "input": {
+        "kind": "appRoute",
+        "method": "POST",
+        "path": "/v1/mutations"
+      }
+    },
+    {
+      "id": "app-route-mirror-traffic-service-only",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): mirror traffic (service only).",
+      "input": {
+        "kind": "appRoute",
+        "method": "POST",
+        "path": "/v1/mail/deltas"
+      }
+    },
+    {
+      "id": "app-route-search-with-the-wrong-method",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): search with the wrong method.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/search"
+      }
+    },
+    {
+      "id": "app-route-a-query-string",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): a query string.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/status?x=1"
+      }
+    },
+    {
+      "id": "app-route-a-dot-segment",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): a dot segment.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/user-records/../mutations"
+      }
+    },
+    {
+      "id": "app-route-an-empty-segment",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): an empty segment.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/user-records//events"
+      }
+    },
+    {
+      "id": "app-route-a-percent-escape",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): a percent escape.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/user-records/%2e%2e"
+      }
+    },
+    {
+      "id": "app-route-a-relative-path",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): a relative path.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "v1/status"
+      }
+    },
+    {
+      "id": "app-route-a-trailing-slash",
+      "doc": "NodeSessionBroker.appAllows (:53-70, :329-339): a trailing slash.",
+      "input": {
+        "kind": "appRoute",
+        "method": "GET",
+        "path": "/v1/user-records/events/"
+      }
+    },
+    {
+      "id": "response-cap-get-v1-status",
+      "doc": "NodeTLSClient.maximumBufferedResponseBytes (1/8 MiB per route).",
+      "input": {
+        "kind": "responseCap",
+        "method": "GET",
+        "path": "/v1/status"
+      }
+    },
+    {
+      "id": "response-cap-post-v1-mail-deltas",
+      "doc": "NodeTLSClient.maximumBufferedResponseBytes (1/8 MiB per route).",
+      "input": {
+        "kind": "responseCap",
+        "method": "POST",
+        "path": "/v1/mail/deltas"
+      }
+    },
+    {
+      "id": "response-cap-post-v1-mail-snapshot",
+      "doc": "NodeTLSClient.maximumBufferedResponseBytes (1/8 MiB per route).",
+      "input": {
+        "kind": "responseCap",
+        "method": "POST",
+        "path": "/v1/mail/snapshot"
+      }
+    },
+    {
+      "id": "response-cap-get-v1-mail-attachments-x-y",
+      "doc": "NodeTLSClient.maximumBufferedResponseBytes (1/8 MiB per route).",
+      "input": {
+        "kind": "responseCap",
+        "method": "GET",
+        "path": "/v1/mail/attachments/x/y"
+      }
+    },
+    {
+      "id": "response-cap-post-v1-mutations",
+      "doc": "NodeTLSClient.maximumBufferedResponseBytes (1/8 MiB per route).",
+      "input": {
+        "kind": "responseCap",
+        "method": "POST",
+        "path": "/v1/mutations"
+      }
+    },
+    {
+      "id": "response-cap-post-v1-search",
+      "doc": "NodeTLSClient.maximumBufferedResponseBytes (1/8 MiB per route).",
+      "input": {
+        "kind": "responseCap",
+        "method": "POST",
+        "path": "/v1/search"
+      }
+    },
+    {
+      "id": "send-commits-the-sequence",
+      "doc": "A request takes the next sequence and commits it on the answer (testSendSignsExactRequestAndConsumesSequenceBeforeTransport).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "nextSequence": 9
+        },
+        "steps": [
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "settle-commit-without-retain",
+      "doc": "An applied mutation commits and retains nothing.",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "applied"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-applied"
+          }
+        ]
+      }
+    },
+    {
+      "id": "settle-commit-with-retain",
+      "doc": "r1: a mutation answered pending commits and retains its body; a reconcile replays it until it ends (testRetainedPendingMutationReplaysByteIdenticalOperationUntilTerminal).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "pending"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-pending"
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "applied"
+              }
+            ]
+          },
+          {
+            "op": "reconcile"
+          }
+        ]
+      }
+    },
+    {
+      "id": "settle-uncertain-after-dispatch",
+      "doc": "r1: a failure after dispatch keeps the reservation (uncertain); the reconcile replays the exact request on the same sequence (testTransportFailureAfterRequestDispatchIsExplicitlyAmbiguous).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/search",
+            "body": "{\"q\":1}"
+          },
+          {
+            "op": "reconcile"
+          }
+        ]
+      }
+    },
+    {
+      "id": "settle-rollback-on-auth-rejection",
+      "doc": "r1: an authentication refusal rolls the reservation back, digest-fenced, without retry (testAuthenticationRejectionRollsBackReservationWithoutRetry).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-auth-rejected"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "settle-rollback-when-unreachable",
+      "doc": "A request that never reached the Node is given back and says the Node is unreachable (testARequestThatNeverReachedTheNodeIsReleasedAndSaysTheNodeIsUnreachable).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "settle-fast-forward-then-one-retry",
+      "doc": "r1: a client behind the Node fast-forwards past its last sequence and retries once (testAClientBehindTheNodeFastForwardsPastItsLastSequenceAndSucceeds).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "nextSequence": 9
+        },
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-rejected",
+                "lastSequence": 20
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "fast-forward-never-moves-backward",
+      "doc": "A refusal naming a lower sequence never moves the client back (testARefusalNamingALowerSequenceNeverMovesTheClientBackward).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "nextSequence": 9
+        },
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-rejected",
+                "lastSequence": 3
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "fast-forward-retries-only-once",
+      "doc": "Refused again after the fast-forward: no second retry.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "nextSequence": 9
+        },
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-rejected",
+                "lastSequence": 20
+              },
+              {
+                "problem": "node-sequence-rejected",
+                "lastSequence": 40
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "an-ambiguous-retry-is-not-resent-after-fast-forward",
+      "doc": "testAnAmbiguousRetryIsNotResentAfterFastForward: a replayed request refused behind the Node is not sent again.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "nextSequence": 9
+        },
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/search",
+            "body": "{}"
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-rejected",
+                "lastSequence": 12
+              }
+            ]
+          },
+          {
+            "op": "reconcile"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "read-consumed-is-retried-once",
+      "doc": "r1: a fresh read answered sequence-consumed is asked again once on the next sequence (testFreshReadAnsweredSequenceConsumedIsAskedAgainOnceWithTheNextSequence).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-consumed"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "read-consumed-twice-is-uncertain",
+      "doc": "testReadAnsweredSequenceConsumedTwiceIsRetriedOnlyOnce.",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-consumed"
+              },
+              {
+                "problem": "node-sequence-consumed"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mutation-consumed-stays-uncertain",
+      "doc": "testMutationAnsweredSequenceConsumedStaysUncertainWithoutRetry: the body is retained for reconcile.",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-consumed"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-consumed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "about-blank-keeps-the-reservation",
+      "doc": "A pre-admission about:blank 503 never consumed the sequence: the reservation is kept and the same request goes again (testPreAdmissionAnswersKeepTheReservation).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "about-blank"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sequence-unavailable-keeps-the-reservation",
+      "doc": "node-sequence-unavailable (503) is uncertain too (testExactPreConsumptionUnavailableProblemRetriesWithRetainedTimestamp).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-unavailable"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "too-large-is-a-definitive-rejection",
+      "doc": "node-request-too-large rolls back (testExactPreConsumptionMiddlewareProblemsReleaseTheReservation).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-request-too-large"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/search",
+            "body": "{}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "any-application-answer-commits",
+      "doc": "A 409 the application wrote (not a middleware document) commits like any answer (testBareConflictIsAnApplicationResponseThatCommitsTheReservation).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "status": 409,
+                "body": "{\"category\":\"conflict\",\"kind\":\"node-sync.problem.v1\"}"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/search",
+            "body": "{}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delta-body-survives-a-restart",
+      "doc": "r1: a delta request's body is kept as its replay body; after a restart the reconcile replays it byte-identical on its sequence (testLongPollPendingAcrossARestartReplaysExactlyAndTrafficGoesOn).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mail/deltas",
+            "deltaAfter": "c1",
+            "deltaWaitMs": 25000
+          },
+          {
+            "op": "restart"
+          },
+          {
+            "op": "reconcile"
+          }
+        ]
+      }
+    },
+    {
+      "id": "mutation-body-survives-a-restart",
+      "doc": "r1: a mutation's body is kept with its reservation; after a restart it is replayed byte-identical (testRecreatedStoreReconcilesMalformedMutationResponseByteIdentically).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-restart"
+          },
+          {
+            "op": "restart"
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "applied"
+              }
+            ]
+          },
+          {
+            "op": "reconcile"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lost-body-is-abandoned",
+      "doc": "r1: a generic POST whose body lived only in memory is abandoned after a restart: committed, never re-sent, and the stream goes on (testRestartedGenericBodyIsAbandonedAndTheStreamGoesOn).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/search",
+            "body": "{\"q\":1}"
+          },
+          {
+            "op": "restart"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "malformed-mutation-answer-is-ambiguous",
+      "doc": "testPostDispatchMalformedResponseIsExplicitlyAmbiguous: the body stays for reconcile.",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "malformedMutation": true
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ambiguous-assignment-blocks-another-request",
+      "doc": "r1: a retained assignments request is replayed first and a different request is refused uncertain (testAmbiguousAssignmentReplaysBeforeAStatusRequest).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/mailboxes/assignments"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "retained-mutation-is-reconciled-first",
+      "doc": "r1: a retained mutation is settled before a new request reserves a sequence.",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "pending"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-first"
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "applied"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "reconcile-polls-a-pending-mutation",
+      "doc": "r1: the reconcile poll asks again (1 s apart) while the Node answers pending (reconcilePendingRequestUnlocked).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "pending"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-poll"
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "mutationState": "pending"
+              },
+              {
+                "mutationState": "pending"
+              },
+              {
+                "mutationState": "applied"
+              }
+            ]
+          },
+          {
+            "op": "reconcile"
+          }
+        ]
+      }
+    },
+    {
+      "id": "bind-client-with-a-new-id-resets-to-one",
+      "doc": "r1: a device signed in again under a new ID starts its own stream at 1 and drops pending state (testADeviceSignedInAgainUnderANewIDStartsItsOwnStreamAtOne). The binding is lazy by design: the record keeps its old sequence until the transport's next request binds it (NodeSessionTransport.reconcilePendingRequestUnlocked, store.bindClient), so custody after the bindClient step still shows it.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "nextSequence": 9
+        },
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "send",
+            "method": "POST",
+            "path": "/v1/search",
+            "body": "{}"
+          },
+          {
+            "op": "bindClient",
+            "clientID": "44444444-5555-4666-8777-888888888888"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "authority-epochs-only-rise",
+      "doc": "r1: authority epochs install only upward per mailbox, and the signed operation carries the current one (testAuthorityEpochInstallIsMonotonicForOutOfOrderAndConcurrentReads).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "setAuthorityEpoch",
+            "logicalMailbox": "A",
+            "epoch": "10"
+          },
+          {
+            "op": "setAuthorityEpoch",
+            "logicalMailbox": "A",
+            "epoch": "9"
+          },
+          {
+            "op": "signMutation",
+            "logicalMailbox": "A",
+            "key": "k1"
+          },
+          {
+            "op": "setAuthorityEpoch",
+            "logicalMailbox": "A",
+            "epoch": "11"
+          },
+          {
+            "op": "signMutation",
+            "logicalMailbox": "A",
+            "key": "k2"
+          },
+          {
+            "op": "signMutation",
+            "logicalMailbox": "B",
+            "key": "k3"
+          },
+          {
+            "op": "setAuthorityEpoch",
+            "logicalMailbox": "B",
+            "epoch": "0"
+          }
+        ]
+      }
+    },
+    {
+      "id": "capture-returns-the-signed-request-digest",
+      "doc": "r1: a Node-signed trust page binds the SHA-256 of the exact signed header (sendCapturingSignedRequest).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "capture",
+            "method": "GET",
+            "path": "/v1/trust/chain"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stream-commits-before-the-body",
+      "doc": "r1: an attachment stream commits its sequence when the head arrives, before the body is read (NodeSessionTransport.swift:611-619).",
+      "input": {
+        "kind": "scenario",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "status": 200,
+                "body": "attachment bytes"
+              }
+            ]
+          },
+          {
+            "op": "stream",
+            "method": "GET",
+            "path": "/v1/mail/attachments/A/att1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "stream-behind-the-node-fast-forwards-once",
+      "doc": "testAStreamedRequestBehindTheNodeFastForwardsOnce.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "nextSequence": 9
+        },
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "problem": "node-sequence-rejected",
+                "lastSequence": 20
+              },
+              {
+                "status": 200,
+                "body": "x"
+              }
+            ]
+          },
+          {
+            "op": "stream",
+            "method": "GET",
+            "path": "/v1/mail/attachments/A/att1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "proxy-app-route-refused",
+      "doc": "App traffic outside the allow-list is refused before the lane.",
+      "input": {
+        "kind": "broker",
+        "setup": {},
+        "steps": [
+          {
+            "op": "proxy",
+            "caller": "app",
+            "method": "POST",
+            "path": "/v1/mutations"
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "POST",
+            "path": "/v1/mutations",
+            "mutationKey": "k-service"
+          }
+        ]
+      }
+    },
+    {
+      "id": "proxy-replays-the-callers-own-request",
+      "doc": "r1: after transportFailureAfterDispatch the proxy reconciles and returns the replay when it is the caller's route (NodeSessionBroker.swift:207-218).",
+      "input": {
+        "kind": "broker",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              },
+              {
+                "status": 200,
+                "body": "{}"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "app",
+            "method": "GET",
+            "path": "/v1/mail/accounts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "proxy-never-returns-another-routes-replay",
+      "doc": "r1: a replay of another route is settled but never returned to this caller.",
+      "input": {
+        "kind": "broker",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "afterDispatch"
+              },
+              {
+                "fail": "afterDispatch"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "app",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "status": 200,
+                "body": "{}"
+              },
+              {
+                "status": 200,
+                "body": "{}"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "app",
+            "method": "GET",
+            "path": "/v1/mail/accounts"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unreachable-pause-doubles-and-an-answer-ends-it",
+      "doc": "r1: after an unreachable Node the lane fails requests at once for 1 s, doubling to 30 s; any answer ends it (BrokerUnreachablePause, NodeSessionBrokerUnreachableTests).",
+      "input": {
+        "kind": "broker",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 1000
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 1999
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 1
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "unreachable-pause-caps-at-30s",
+      "doc": "Seven failures in a row: 1, 2, 4, 8, 16, 30, 30 s.",
+      "input": {
+        "kind": "broker",
+        "setup": {},
+        "steps": [
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 1000
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 2000
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 4000
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 8000
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 16000
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 30000
+          },
+          {
+            "op": "script",
+            "answers": [
+              {
+                "fail": "unreachable"
+              }
+            ]
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "advance",
+            "ms": 29999
+          },
+          {
+            "op": "proxy",
+            "caller": "service",
+            "method": "GET",
+            "path": "/v1/status"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lane-timing",
+      "doc": "r1 (decision 3): the lane's private timing, which today's Swift keeps in wall-clock timers it doesn't inject: the long-poll yield grace (BrokerLane.yieldGrace :750), the urgent follow-up hold (:748), the reconcile poll (1 s, 120 attempts, NodeSessionTransport.maximumPendingReconciliationAttempts) and the scheduled-job window (120 s, 32 entries, NodeSessionBroker.swift:117-118).",
+      "input": {
+        "kind": "laneTiming"
+      },
+      "expect": {
+        "longPollYieldGraceMs": 1000,
+        "urgentFollowUpHoldMs": 50,
+        "reconcilePollIntervalMs": 1000,
+        "reconcilePollAttempts": 120,
+        "scheduledJobWindowMs": 120000,
+        "scheduledJobWindowEntries": 32
+      },
+      "pending": {
+        "swift": "P6-t"
+      }
+    },
+    {
+      "id": "scheduled-job-window-reuses-the-signed-bytes",
+      "doc": "r1 (M4): a retry within 120 s for the same key, mailbox and variant re-sends the bytes signed first (the Node replays only byte-identical bytes, and issuedAt is signed).",
+      "input": {
+        "kind": "scheduledJobWindow",
+        "setup": {},
+        "steps": [
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 0,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 119,
+            "answer": "lost"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "reused"
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-r2"
+      }
+    },
+    {
+      "id": "scheduled-job-window-expires",
+      "doc": "r1: at 120 s the retained bytes expire and the operation is signed again.",
+      "input": {
+        "kind": "scheduledJobWindow",
+        "setup": {},
+        "steps": [
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 0,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 120,
+            "answer": "lost"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-r2"
+      }
+    },
+    {
+      "id": "scheduled-job-window-needs-the-same-mailbox-and-variant",
+      "doc": "r1: another mailbox or variant under the same key is signed anew.",
+      "input": {
+        "kind": "scheduledJobWindow",
+        "setup": {},
+        "steps": [
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 0,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "B",
+            "variant": "schedule",
+            "atSeconds": 1,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "cancel",
+            "atSeconds": 2,
+            "answer": "lost"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-r2"
+      }
+    },
+    {
+      "id": "scheduled-job-window-is-cleared-by-any-answer",
+      "doc": "r1 (NodeSessionBroker.swift:254-266): any answer ends the window (applied, conflicted, a 409 refusal with a reason, a paused Node's 503); the next submit under that key is signed anew. Only a lost answer keeps the bytes (j5).",
+      "input": {
+        "kind": "scheduledJobWindow",
+        "setup": {},
+        "steps": [
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 0,
+            "answer": "applied"
+          },
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 1,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j2",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 2,
+            "answer": "conflicted"
+          },
+          {
+            "op": "submit",
+            "key": "j2",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 3,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j3",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 4,
+            "answer": "refused"
+          },
+          {
+            "op": "submit",
+            "key": "j3",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 5,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j4",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 6,
+            "answer": "paused"
+          },
+          {
+            "op": "submit",
+            "key": "j4",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 7,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j5",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 8,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j5",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 9,
+            "answer": "lost"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "reused"
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-r2"
+      }
+    },
+    {
+      "id": "scheduled-job-window-evicts-past-32",
+      "doc": "r1 (NodeSessionBroker.retainScheduledJobOperation :285-290): at most 32 operations stay retained; the 33rd (j33) evicts the oldest by signing time (j1). j2, still retained and inside 120 s, is reused; j1 was evicted and is signed again.",
+      "input": {
+        "kind": "scheduledJobWindow",
+        "setup": {},
+        "steps": [
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 1,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j2",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 2,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j3",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 3,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j4",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 4,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j5",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 5,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j6",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 6,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j7",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 7,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j8",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 8,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j9",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 9,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j10",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 10,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j11",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 11,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j12",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 12,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j13",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 13,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j14",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 14,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j15",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 15,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j16",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 16,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j17",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 17,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j18",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 18,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j19",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 19,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j20",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 20,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j21",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 21,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j22",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 22,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j23",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 23,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j24",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 24,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j25",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 25,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j26",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 26,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j27",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 27,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j28",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 28,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j29",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 29,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j30",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 30,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j31",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 31,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j32",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 32,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j33",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 33,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j2",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 40,
+            "answer": "lost"
+          },
+          {
+            "op": "submit",
+            "key": "j1",
+            "logicalMailbox": "A",
+            "variant": "schedule",
+            "atSeconds": 41,
+            "answer": "lost"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "new"
+          },
+          {
+            "signed": "reused"
+          },
+          {
+            "signed": "new"
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-r2"
+      }
+    },
+    {
+      "id": "lease-held-by-join-parks-the-lane",
+      "doc": "r1 (B1): while join (or recovery) holds the custody lease, nodeSessionPrepare refuses laneSuspended; the lane parks the Node without failing callers and resumes on release.",
+      "input": {
+        "kind": "lease",
+        "setup": {},
+        "steps": [
+          {
+            "op": "lease",
+            "holder": "join"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "release",
+            "holder": "join"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "result": {
+              "leased": true
+            },
+            "wire": [],
+            "parked": false
+          },
+          {
+            "result": {
+              "parked": true
+            },
+            "wire": [],
+            "parked": true
+          },
+          {
+            "result": {
+              "released": true,
+              "resumed": [
+                {
+                  "status": 200
+                }
+              ]
+            },
+            "wire": [
+              {
+                "request": "GET /v1/status",
+                "sequence": "1"
+              }
+            ],
+            "parked": false
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-a"
+      }
+    },
+    {
+      "id": "lease-refuses-a-second-holder",
+      "doc": "r1: the lease is exclusive per endpoint record: a second holder is refused while the first holds it.",
+      "input": {
+        "kind": "lease",
+        "setup": {},
+        "steps": [
+          {
+            "op": "lease",
+            "holder": "join"
+          },
+          {
+            "op": "lease",
+            "holder": "recovery"
+          },
+          {
+            "op": "release",
+            "holder": "join"
+          },
+          {
+            "op": "lease",
+            "holder": "recovery"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "result": {
+              "leased": true
+            },
+            "wire": [],
+            "parked": false
+          },
+          {
+            "result": {
+              "error": "leaseHeld"
+            },
+            "wire": [],
+            "parked": false
+          },
+          {
+            "result": {
+              "released": true,
+              "resumed": []
+            },
+            "wire": [],
+            "parked": false
+          },
+          {
+            "result": {
+              "leased": true
+            },
+            "wire": [],
+            "parked": false
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-a"
+      }
+    },
+    {
+      "id": "lease-waits-for-a-lane-request-in-flight",
+      "doc": "P6-t (P6-a review finding 2): the lane holds the custody lease as `lane` for each request's whole slot (reserve, wire, settle), so join or recovery asking while a lane request is in flight is answered leaseHeld and takes custody only after that request settled; while they hold it the lane parks, and it resumes on release.",
+      "input": {
+        "kind": "lease",
+        "setup": {},
+        "steps": [
+          {
+            "op": "sendHeld",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "lease",
+            "holder": "recovery"
+          },
+          {
+            "op": "answerHeld"
+          },
+          {
+            "op": "lease",
+            "holder": "recovery"
+          },
+          {
+            "op": "send",
+            "method": "GET",
+            "path": "/v1/status"
+          },
+          {
+            "op": "release",
+            "holder": "recovery"
+          }
+        ]
+      },
+      "expect": {
+        "trace": [
+          {
+            "result": {
+              "inFlight": true
+            },
+            "wire": [
+              {
+                "request": "GET /v1/status",
+                "sequence": "1"
+              }
+            ],
+            "parked": false
+          },
+          {
+            "result": {
+              "error": "leaseHeld"
+            },
+            "wire": [],
+            "parked": false
+          },
+          {
+            "result": {
+              "status": 200
+            },
+            "wire": [],
+            "parked": false
+          },
+          {
+            "result": {
+              "leased": true
+            },
+            "wire": [],
+            "parked": false
+          },
+          {
+            "result": {
+              "parked": true
+            },
+            "wire": [],
+            "parked": true
+          },
+          {
+            "result": {
+              "released": true,
+              "resumed": [
+                {
+                  "status": 200
+                }
+              ]
+            },
+            "wire": [
+              {
+                "request": "GET /v1/status",
+                "sequence": "2"
+              }
+            ],
+            "parked": false
+          }
+        ]
+      },
+      "pending": {
+        "swift": "P6-h2"
+      }
+    }
+  ]
+}

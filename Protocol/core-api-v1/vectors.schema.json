@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plainpost.app/protocol/core-api-v1/vectors.schema.json",
+  "title": "core-api-v1 case inputs and expects",
+  "$comment": "Read by Protocol/validate-vectors.mjs. messages.json: decode input.json as the generated core-api-v1 type input.type and re-encode it (expect.json, compared as JSON values), or expect.rejected. calls.json: open a core (input.config's role, debugHooks, allowTestAnchors, maxReplyBytes, channelActor and deviceJobs; the reader supplies apiVersion, a fresh dataDir and, unless the config names one, channelActor {origin: human, surface: ui}, the app's person: null opens with none, TF-14; deviceJobs is CR-7's, and the Swift reader doesn't pass it yet, so those cases are pending on Swift), send each request of input.before (if any) through call, each of which must answer ok (seeding: client-runtime B1), then input.request (or the raw bytes input.requestText) through input.via, and compare the responseEnvelope: ok with expect.result (each member of the result named in expect.anyStrings must be a non-empty string, whatever its value: a random epoch; each dotted path named in expect.anyNumbers must be a number, whatever its value: a time the core read from its clock), or not ok with expect.errorCode (the message is free text). expect.events lists the event kinds the request must also emit, besides a submit's CallResult. agent-requests.json: a signed local agent request's canonical body, digest, transcript and signatures (README, \"Agent grants\"; the file's description). open.json: pp_core_open with input.config (an object as JSON, a string as its own bytes; the reader puts a fresh directory where dataDir starts with \"$DATA\") must open, or fail with expect.openError.",
+  "$defs": {
+    "messages.input": {
+      "type": "object", "additionalProperties": false, "required": ["type", "json"],
+      "properties": {
+        "type": { "enum": ["Config", "RequestEnvelope", "ResponseEnvelope", "EventEnvelope", "HostRequest", "HostResponse", "MailRuleRecord"] },
+        "json": true
+      }
+    },
+    "messages.expect": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["json"], "properties": { "json": true } },
+        { "type": "object", "additionalProperties": false, "required": ["rejected"], "properties": { "rejected": { "const": true } } }
+      ]
+    },
+    "calls.input": {
+      "type": "object", "additionalProperties": false, "required": ["config", "via"],
+      "properties": {
+        "config": {
+          "type": "object", "additionalProperties": false, "required": ["role"],
+          "properties": { "role": { "enum": ["writer", "reader"] }, "debugHooks": { "type": "boolean" }, "allowTestAnchors": { "type": "boolean" }, "maxReplyBytes": { "type": "integer" }, "channelActor": { "type": ["object", "null"] }, "deviceJobs": { "type": "array", "items": { "type": "string", "minLength": 1 } } }
+        },
+        "via": { "enum": ["call", "submit"] },
+        "before": { "type": "array", "minItems": 1, "maxItems": 16, "items": true },
+        "request": true,
+        "requestText": { "type": "string" }
+      }
+    },
+    "calls.expect": {
+      "type": "object", "additionalProperties": false, "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "result": true,
+        "errorCode": { "type": "string" },
+        "anyStrings": { "type": "array", "items": { "type": "string" } },
+        "anyNumbers": { "type": "array", "items": { "type": "string" } },
+        "events": { "type": "array", "items": { "enum": ["CalendarChanged", "CoreFault", "Log", "MailboxChanged"] } }
+      }
+    },
+    "agent-requests.input": {
+      "type": "object", "additionalProperties": false, "required": ["privateKey", "request", "sequence", "issuedAt"],
+      "properties": {
+        "privateKey": { "type": "string", "minLength": 43, "maxLength": 43 },
+        "request": { "type": "object" },
+        "sequence": { "type": "integer", "minimum": 1 },
+        "issuedAt": { "type": "string", "minLength": 20, "maxLength": 20 }
+      }
+    },
+    "agent-requests.expect": {
+      "type": "object", "additionalProperties": false,
+      "required": ["canonicalBody", "bodySHA256", "transcript", "publicKey", "signature", "nodeDomainSignature"],
+      "properties": {
+        "canonicalBody": { "type": "string" },
+        "bodySHA256": { "type": "string", "minLength": 43, "maxLength": 43 },
+        "transcript": { "type": "string" },
+        "publicKey": { "type": "string", "minLength": 87, "maxLength": 87 },
+        "signature": { "type": "string", "minLength": 86, "maxLength": 86 },
+        "nodeDomainSignature": { "type": "string", "minLength": 86, "maxLength": 86 }
+      }
+    },
+    "open.input": {
+      "type": "object", "additionalProperties": false, "required": ["config"],
+      "properties": { "config": true }
+    },
+    "open.expect": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["opened"], "properties": { "opened": { "const": true } } },
+        { "type": "object", "additionalProperties": false, "required": ["openError"], "properties": { "openError": { "type": "integer", "maximum": -1 } } }
+      ]
+    }
+  }
+}

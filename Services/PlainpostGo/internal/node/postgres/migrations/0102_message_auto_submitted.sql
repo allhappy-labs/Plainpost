@@ -1,0 +1,12 @@
+-- plainpost:expand
+-- Whether a message is machine mail that answers nobody (classify.AutoSubmitted:
+-- Auto-Submitted other than "no", X-Autoreply/X-Autorespond, Precedence
+-- auto_reply/bulk/junk, a multipart/report). The follow-up and snooze ingest
+-- hooks read it: an out-of-office reply neither satisfies "remind me if no
+-- reply" nor wakes a snooze (CAL-7). Rows stored before this migration stay
+-- false until the provider sync writes them again; a later copy without the
+-- headers never clears a stored true.
+--
+-- Expand: the previous binary never reads or writes the column; its projection
+-- upsert leaves it as it is. A constant default adds no table rewrite.
+ALTER TABLE node_messages ADD COLUMN auto_submitted boolean NOT NULL DEFAULT false;

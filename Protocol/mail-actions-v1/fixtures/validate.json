@@ -1,0 +1,2936 @@
+{
+  "kind": "mail-actions-v1.vectors",
+  "schemaVersion": 1,
+  "description": "An action's arguments: accepted (the action encoded again, equal as JSON to the input) or refused with a reason and the member at fault. Go reader: core/policy/actionpolicy TestVectorMailActionValidate (Validate). Swift reader: MailActionsBridgeVectorTests (PlainpostCoreBridgeTests), through the core (DebugMailActionVector) on macOS and iOS, and each accepted action through MailActionsV1.Action.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "mark-read-accepted",
+      "doc": "mail.mark_read takes message IDs.",
+      "input": {
+        "json": {
+          "kind": "mail.mark_read",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.mark_read",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ]
+        }
+      }
+    },
+    {
+      "id": "mark-unread-accepted",
+      "doc": "mail.mark_unread takes message IDs.",
+      "input": {
+        "json": {
+          "kind": "mail.mark_unread",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.mark_unread",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "flag-accepted",
+      "doc": "mail.flag takes message IDs.",
+      "input": {
+        "json": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "unflag-accepted",
+      "doc": "mail.unflag takes message IDs.",
+      "input": {
+        "json": {
+          "kind": "mail.unflag",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.unflag",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "archive-accepted",
+      "doc": "mail.archive without shownIn.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "archive-shown-in-accepted",
+      "doc": "mail.archive with the folder the copies were shown in.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ],
+          "shownIn": "INBOX"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2"
+          ],
+          "shownIn": "INBOX"
+        }
+      }
+    },
+    {
+      "id": "unarchive-accepted",
+      "doc": "mail.unarchive takes message IDs and shownIn.",
+      "input": {
+        "json": {
+          "kind": "mail.unarchive",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "Archive"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.unarchive",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "Archive"
+        }
+      }
+    },
+    {
+      "id": "move-accepted",
+      "doc": "mail.move needs a destination.",
+      "input": {
+        "json": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": "Receipts",
+          "shownIn": "INBOX"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": "Receipts",
+          "shownIn": "INBOX"
+        }
+      }
+    },
+    {
+      "id": "trash-accepted",
+      "doc": "mail.trash takes message IDs.",
+      "input": {
+        "json": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "INBOX"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "INBOX"
+        }
+      }
+    },
+    {
+      "id": "spam-accepted",
+      "doc": "mail.spam takes message IDs.",
+      "input": {
+        "json": {
+          "kind": "mail.spam",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.spam",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      }
+    },
+    {
+      "id": "not-spam-accepted",
+      "doc": "mail.not_spam takes message IDs.",
+      "input": {
+        "json": {
+          "kind": "mail.not_spam",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "Junk"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.not_spam",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "Junk"
+        }
+      }
+    },
+    {
+      "id": "label-add-accepted",
+      "doc": "mail.label_add needs a labelID.",
+      "input": {
+        "json": {
+          "kind": "mail.label_add",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": "lbl_work"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.label_add",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": "lbl_work"
+        }
+      }
+    },
+    {
+      "id": "label-remove-accepted",
+      "doc": "mail.label_remove needs a labelID.",
+      "input": {
+        "json": {
+          "kind": "mail.label_remove",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": "lbl_work"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.label_remove",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": "lbl_work"
+        }
+      }
+    },
+    {
+      "id": "message-ids-500-accepted",
+      "doc": "500 targets is the most per call.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26",
+            "m27",
+            "m28",
+            "m29",
+            "m30",
+            "m31",
+            "m32",
+            "m33",
+            "m34",
+            "m35",
+            "m36",
+            "m37",
+            "m38",
+            "m39",
+            "m40",
+            "m41",
+            "m42",
+            "m43",
+            "m44",
+            "m45",
+            "m46",
+            "m47",
+            "m48",
+            "m49",
+            "m50",
+            "m51",
+            "m52",
+            "m53",
+            "m54",
+            "m55",
+            "m56",
+            "m57",
+            "m58",
+            "m59",
+            "m60",
+            "m61",
+            "m62",
+            "m63",
+            "m64",
+            "m65",
+            "m66",
+            "m67",
+            "m68",
+            "m69",
+            "m70",
+            "m71",
+            "m72",
+            "m73",
+            "m74",
+            "m75",
+            "m76",
+            "m77",
+            "m78",
+            "m79",
+            "m80",
+            "m81",
+            "m82",
+            "m83",
+            "m84",
+            "m85",
+            "m86",
+            "m87",
+            "m88",
+            "m89",
+            "m90",
+            "m91",
+            "m92",
+            "m93",
+            "m94",
+            "m95",
+            "m96",
+            "m97",
+            "m98",
+            "m99",
+            "m100",
+            "m101",
+            "m102",
+            "m103",
+            "m104",
+            "m105",
+            "m106",
+            "m107",
+            "m108",
+            "m109",
+            "m110",
+            "m111",
+            "m112",
+            "m113",
+            "m114",
+            "m115",
+            "m116",
+            "m117",
+            "m118",
+            "m119",
+            "m120",
+            "m121",
+            "m122",
+            "m123",
+            "m124",
+            "m125",
+            "m126",
+            "m127",
+            "m128",
+            "m129",
+            "m130",
+            "m131",
+            "m132",
+            "m133",
+            "m134",
+            "m135",
+            "m136",
+            "m137",
+            "m138",
+            "m139",
+            "m140",
+            "m141",
+            "m142",
+            "m143",
+            "m144",
+            "m145",
+            "m146",
+            "m147",
+            "m148",
+            "m149",
+            "m150",
+            "m151",
+            "m152",
+            "m153",
+            "m154",
+            "m155",
+            "m156",
+            "m157",
+            "m158",
+            "m159",
+            "m160",
+            "m161",
+            "m162",
+            "m163",
+            "m164",
+            "m165",
+            "m166",
+            "m167",
+            "m168",
+            "m169",
+            "m170",
+            "m171",
+            "m172",
+            "m173",
+            "m174",
+            "m175",
+            "m176",
+            "m177",
+            "m178",
+            "m179",
+            "m180",
+            "m181",
+            "m182",
+            "m183",
+            "m184",
+            "m185",
+            "m186",
+            "m187",
+            "m188",
+            "m189",
+            "m190",
+            "m191",
+            "m192",
+            "m193",
+            "m194",
+            "m195",
+            "m196",
+            "m197",
+            "m198",
+            "m199",
+            "m200",
+            "m201",
+            "m202",
+            "m203",
+            "m204",
+            "m205",
+            "m206",
+            "m207",
+            "m208",
+            "m209",
+            "m210",
+            "m211",
+            "m212",
+            "m213",
+            "m214",
+            "m215",
+            "m216",
+            "m217",
+            "m218",
+            "m219",
+            "m220",
+            "m221",
+            "m222",
+            "m223",
+            "m224",
+            "m225",
+            "m226",
+            "m227",
+            "m228",
+            "m229",
+            "m230",
+            "m231",
+            "m232",
+            "m233",
+            "m234",
+            "m235",
+            "m236",
+            "m237",
+            "m238",
+            "m239",
+            "m240",
+            "m241",
+            "m242",
+            "m243",
+            "m244",
+            "m245",
+            "m246",
+            "m247",
+            "m248",
+            "m249",
+            "m250",
+            "m251",
+            "m252",
+            "m253",
+            "m254",
+            "m255",
+            "m256",
+            "m257",
+            "m258",
+            "m259",
+            "m260",
+            "m261",
+            "m262",
+            "m263",
+            "m264",
+            "m265",
+            "m266",
+            "m267",
+            "m268",
+            "m269",
+            "m270",
+            "m271",
+            "m272",
+            "m273",
+            "m274",
+            "m275",
+            "m276",
+            "m277",
+            "m278",
+            "m279",
+            "m280",
+            "m281",
+            "m282",
+            "m283",
+            "m284",
+            "m285",
+            "m286",
+            "m287",
+            "m288",
+            "m289",
+            "m290",
+            "m291",
+            "m292",
+            "m293",
+            "m294",
+            "m295",
+            "m296",
+            "m297",
+            "m298",
+            "m299",
+            "m300",
+            "m301",
+            "m302",
+            "m303",
+            "m304",
+            "m305",
+            "m306",
+            "m307",
+            "m308",
+            "m309",
+            "m310",
+            "m311",
+            "m312",
+            "m313",
+            "m314",
+            "m315",
+            "m316",
+            "m317",
+            "m318",
+            "m319",
+            "m320",
+            "m321",
+            "m322",
+            "m323",
+            "m324",
+            "m325",
+            "m326",
+            "m327",
+            "m328",
+            "m329",
+            "m330",
+            "m331",
+            "m332",
+            "m333",
+            "m334",
+            "m335",
+            "m336",
+            "m337",
+            "m338",
+            "m339",
+            "m340",
+            "m341",
+            "m342",
+            "m343",
+            "m344",
+            "m345",
+            "m346",
+            "m347",
+            "m348",
+            "m349",
+            "m350",
+            "m351",
+            "m352",
+            "m353",
+            "m354",
+            "m355",
+            "m356",
+            "m357",
+            "m358",
+            "m359",
+            "m360",
+            "m361",
+            "m362",
+            "m363",
+            "m364",
+            "m365",
+            "m366",
+            "m367",
+            "m368",
+            "m369",
+            "m370",
+            "m371",
+            "m372",
+            "m373",
+            "m374",
+            "m375",
+            "m376",
+            "m377",
+            "m378",
+            "m379",
+            "m380",
+            "m381",
+            "m382",
+            "m383",
+            "m384",
+            "m385",
+            "m386",
+            "m387",
+            "m388",
+            "m389",
+            "m390",
+            "m391",
+            "m392",
+            "m393",
+            "m394",
+            "m395",
+            "m396",
+            "m397",
+            "m398",
+            "m399",
+            "m400",
+            "m401",
+            "m402",
+            "m403",
+            "m404",
+            "m405",
+            "m406",
+            "m407",
+            "m408",
+            "m409",
+            "m410",
+            "m411",
+            "m412",
+            "m413",
+            "m414",
+            "m415",
+            "m416",
+            "m417",
+            "m418",
+            "m419",
+            "m420",
+            "m421",
+            "m422",
+            "m423",
+            "m424",
+            "m425",
+            "m426",
+            "m427",
+            "m428",
+            "m429",
+            "m430",
+            "m431",
+            "m432",
+            "m433",
+            "m434",
+            "m435",
+            "m436",
+            "m437",
+            "m438",
+            "m439",
+            "m440",
+            "m441",
+            "m442",
+            "m443",
+            "m444",
+            "m445",
+            "m446",
+            "m447",
+            "m448",
+            "m449",
+            "m450",
+            "m451",
+            "m452",
+            "m453",
+            "m454",
+            "m455",
+            "m456",
+            "m457",
+            "m458",
+            "m459",
+            "m460",
+            "m461",
+            "m462",
+            "m463",
+            "m464",
+            "m465",
+            "m466",
+            "m467",
+            "m468",
+            "m469",
+            "m470",
+            "m471",
+            "m472",
+            "m473",
+            "m474",
+            "m475",
+            "m476",
+            "m477",
+            "m478",
+            "m479",
+            "m480",
+            "m481",
+            "m482",
+            "m483",
+            "m484",
+            "m485",
+            "m486",
+            "m487",
+            "m488",
+            "m489",
+            "m490",
+            "m491",
+            "m492",
+            "m493",
+            "m494",
+            "m495",
+            "m496",
+            "m497",
+            "m498",
+            "m499",
+            "m500"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26",
+            "m27",
+            "m28",
+            "m29",
+            "m30",
+            "m31",
+            "m32",
+            "m33",
+            "m34",
+            "m35",
+            "m36",
+            "m37",
+            "m38",
+            "m39",
+            "m40",
+            "m41",
+            "m42",
+            "m43",
+            "m44",
+            "m45",
+            "m46",
+            "m47",
+            "m48",
+            "m49",
+            "m50",
+            "m51",
+            "m52",
+            "m53",
+            "m54",
+            "m55",
+            "m56",
+            "m57",
+            "m58",
+            "m59",
+            "m60",
+            "m61",
+            "m62",
+            "m63",
+            "m64",
+            "m65",
+            "m66",
+            "m67",
+            "m68",
+            "m69",
+            "m70",
+            "m71",
+            "m72",
+            "m73",
+            "m74",
+            "m75",
+            "m76",
+            "m77",
+            "m78",
+            "m79",
+            "m80",
+            "m81",
+            "m82",
+            "m83",
+            "m84",
+            "m85",
+            "m86",
+            "m87",
+            "m88",
+            "m89",
+            "m90",
+            "m91",
+            "m92",
+            "m93",
+            "m94",
+            "m95",
+            "m96",
+            "m97",
+            "m98",
+            "m99",
+            "m100",
+            "m101",
+            "m102",
+            "m103",
+            "m104",
+            "m105",
+            "m106",
+            "m107",
+            "m108",
+            "m109",
+            "m110",
+            "m111",
+            "m112",
+            "m113",
+            "m114",
+            "m115",
+            "m116",
+            "m117",
+            "m118",
+            "m119",
+            "m120",
+            "m121",
+            "m122",
+            "m123",
+            "m124",
+            "m125",
+            "m126",
+            "m127",
+            "m128",
+            "m129",
+            "m130",
+            "m131",
+            "m132",
+            "m133",
+            "m134",
+            "m135",
+            "m136",
+            "m137",
+            "m138",
+            "m139",
+            "m140",
+            "m141",
+            "m142",
+            "m143",
+            "m144",
+            "m145",
+            "m146",
+            "m147",
+            "m148",
+            "m149",
+            "m150",
+            "m151",
+            "m152",
+            "m153",
+            "m154",
+            "m155",
+            "m156",
+            "m157",
+            "m158",
+            "m159",
+            "m160",
+            "m161",
+            "m162",
+            "m163",
+            "m164",
+            "m165",
+            "m166",
+            "m167",
+            "m168",
+            "m169",
+            "m170",
+            "m171",
+            "m172",
+            "m173",
+            "m174",
+            "m175",
+            "m176",
+            "m177",
+            "m178",
+            "m179",
+            "m180",
+            "m181",
+            "m182",
+            "m183",
+            "m184",
+            "m185",
+            "m186",
+            "m187",
+            "m188",
+            "m189",
+            "m190",
+            "m191",
+            "m192",
+            "m193",
+            "m194",
+            "m195",
+            "m196",
+            "m197",
+            "m198",
+            "m199",
+            "m200",
+            "m201",
+            "m202",
+            "m203",
+            "m204",
+            "m205",
+            "m206",
+            "m207",
+            "m208",
+            "m209",
+            "m210",
+            "m211",
+            "m212",
+            "m213",
+            "m214",
+            "m215",
+            "m216",
+            "m217",
+            "m218",
+            "m219",
+            "m220",
+            "m221",
+            "m222",
+            "m223",
+            "m224",
+            "m225",
+            "m226",
+            "m227",
+            "m228",
+            "m229",
+            "m230",
+            "m231",
+            "m232",
+            "m233",
+            "m234",
+            "m235",
+            "m236",
+            "m237",
+            "m238",
+            "m239",
+            "m240",
+            "m241",
+            "m242",
+            "m243",
+            "m244",
+            "m245",
+            "m246",
+            "m247",
+            "m248",
+            "m249",
+            "m250",
+            "m251",
+            "m252",
+            "m253",
+            "m254",
+            "m255",
+            "m256",
+            "m257",
+            "m258",
+            "m259",
+            "m260",
+            "m261",
+            "m262",
+            "m263",
+            "m264",
+            "m265",
+            "m266",
+            "m267",
+            "m268",
+            "m269",
+            "m270",
+            "m271",
+            "m272",
+            "m273",
+            "m274",
+            "m275",
+            "m276",
+            "m277",
+            "m278",
+            "m279",
+            "m280",
+            "m281",
+            "m282",
+            "m283",
+            "m284",
+            "m285",
+            "m286",
+            "m287",
+            "m288",
+            "m289",
+            "m290",
+            "m291",
+            "m292",
+            "m293",
+            "m294",
+            "m295",
+            "m296",
+            "m297",
+            "m298",
+            "m299",
+            "m300",
+            "m301",
+            "m302",
+            "m303",
+            "m304",
+            "m305",
+            "m306",
+            "m307",
+            "m308",
+            "m309",
+            "m310",
+            "m311",
+            "m312",
+            "m313",
+            "m314",
+            "m315",
+            "m316",
+            "m317",
+            "m318",
+            "m319",
+            "m320",
+            "m321",
+            "m322",
+            "m323",
+            "m324",
+            "m325",
+            "m326",
+            "m327",
+            "m328",
+            "m329",
+            "m330",
+            "m331",
+            "m332",
+            "m333",
+            "m334",
+            "m335",
+            "m336",
+            "m337",
+            "m338",
+            "m339",
+            "m340",
+            "m341",
+            "m342",
+            "m343",
+            "m344",
+            "m345",
+            "m346",
+            "m347",
+            "m348",
+            "m349",
+            "m350",
+            "m351",
+            "m352",
+            "m353",
+            "m354",
+            "m355",
+            "m356",
+            "m357",
+            "m358",
+            "m359",
+            "m360",
+            "m361",
+            "m362",
+            "m363",
+            "m364",
+            "m365",
+            "m366",
+            "m367",
+            "m368",
+            "m369",
+            "m370",
+            "m371",
+            "m372",
+            "m373",
+            "m374",
+            "m375",
+            "m376",
+            "m377",
+            "m378",
+            "m379",
+            "m380",
+            "m381",
+            "m382",
+            "m383",
+            "m384",
+            "m385",
+            "m386",
+            "m387",
+            "m388",
+            "m389",
+            "m390",
+            "m391",
+            "m392",
+            "m393",
+            "m394",
+            "m395",
+            "m396",
+            "m397",
+            "m398",
+            "m399",
+            "m400",
+            "m401",
+            "m402",
+            "m403",
+            "m404",
+            "m405",
+            "m406",
+            "m407",
+            "m408",
+            "m409",
+            "m410",
+            "m411",
+            "m412",
+            "m413",
+            "m414",
+            "m415",
+            "m416",
+            "m417",
+            "m418",
+            "m419",
+            "m420",
+            "m421",
+            "m422",
+            "m423",
+            "m424",
+            "m425",
+            "m426",
+            "m427",
+            "m428",
+            "m429",
+            "m430",
+            "m431",
+            "m432",
+            "m433",
+            "m434",
+            "m435",
+            "m436",
+            "m437",
+            "m438",
+            "m439",
+            "m440",
+            "m441",
+            "m442",
+            "m443",
+            "m444",
+            "m445",
+            "m446",
+            "m447",
+            "m448",
+            "m449",
+            "m450",
+            "m451",
+            "m452",
+            "m453",
+            "m454",
+            "m455",
+            "m456",
+            "m457",
+            "m458",
+            "m459",
+            "m460",
+            "m461",
+            "m462",
+            "m463",
+            "m464",
+            "m465",
+            "m466",
+            "m467",
+            "m468",
+            "m469",
+            "m470",
+            "m471",
+            "m472",
+            "m473",
+            "m474",
+            "m475",
+            "m476",
+            "m477",
+            "m478",
+            "m479",
+            "m480",
+            "m481",
+            "m482",
+            "m483",
+            "m484",
+            "m485",
+            "m486",
+            "m487",
+            "m488",
+            "m489",
+            "m490",
+            "m491",
+            "m492",
+            "m493",
+            "m494",
+            "m495",
+            "m496",
+            "m497",
+            "m498",
+            "m499",
+            "m500"
+          ]
+        }
+      }
+    },
+    {
+      "id": "message-id-1024-code-points-accepted",
+      "doc": "Lengths count Unicode code points: 1024 two-byte characters fit.",
+      "input": {
+        "json": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          ]
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          ]
+        }
+      }
+    },
+    {
+      "id": "unicode-folder-accepted",
+      "doc": "A folder path may be any Unicode.",
+      "input": {
+        "json": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": "Quittungen/Ärzte 🩺"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": "Quittungen/Ärzte 🩺"
+        }
+      }
+    },
+    {
+      "id": "label-id-256-accepted",
+      "doc": "A labelID of 256 characters fits.",
+      "input": {
+        "json": {
+          "kind": "mail.label_add",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+        }
+      },
+      "expect": {
+        "accepted": {
+          "kind": "mail.label_add",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+        }
+      }
+    },
+    {
+      "id": "not-an-object-refused",
+      "doc": "An array is not an action.",
+      "input": {
+        "json": []
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "null-refused",
+      "doc": "null is not an action.",
+      "input": {
+        "json": null
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "string-refused",
+      "doc": "A string is not an action.",
+      "input": {
+        "json": "mail.archive"
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "missing-kind-refused",
+      "doc": "An action names its kind.",
+      "input": {
+        "json": {
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed",
+          "field": "kind"
+        }
+      }
+    },
+    {
+      "id": "kind-not-string-refused",
+      "doc": "kind is a string.",
+      "input": {
+        "json": {
+          "kind": 5,
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed",
+          "field": "kind"
+        }
+      }
+    },
+    {
+      "id": "kind-null-refused",
+      "doc": "kind null is not a kind.",
+      "input": {
+        "json": {
+          "kind": null,
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed",
+          "field": "kind"
+        }
+      }
+    },
+    {
+      "id": "unknown-kind-refused",
+      "doc": "A kind this build doesn't have.",
+      "input": {
+        "json": {
+          "kind": "mail.teleport",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "unknown_action",
+          "field": "kind"
+        }
+      }
+    },
+    {
+      "id": "erase-not-in-v1-refused",
+      "doc": "mail.erase isn't in this slice's catalogue yet.",
+      "input": {
+        "json": {
+          "kind": "mail.erase",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "unknown_action",
+          "field": "kind"
+        }
+      }
+    },
+    {
+      "id": "shell-kind-refused",
+      "doc": "Shell actions aren't decoded by the core.",
+      "input": {
+        "json": {
+          "kind": "ui.search",
+          "query": "x"
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "unknown_action",
+          "field": "kind"
+        }
+      }
+    },
+    {
+      "id": "kind-wrong-case-refused",
+      "doc": "Kinds are exact.",
+      "input": {
+        "json": {
+          "kind": "Mail.Archive",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "unknown_action",
+          "field": "kind"
+        }
+      }
+    },
+    {
+      "id": "missing-message-ids-refused",
+      "doc": "messageIDs is required.",
+      "input": {
+        "json": {
+          "kind": "mail.archive"
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "unknown-member-refused",
+      "doc": "An unknown member is refused, not ignored.",
+      "input": {
+        "json": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ],
+          "permanent": true
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "miscased-member-refused",
+      "doc": "Member names are exact (Go's encoding/json alone would match MessageIDs).",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "MessageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "message-ids-not-array-refused",
+      "doc": "messageIDs is an array.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": "m1"
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "message-id-not-string-refused",
+      "doc": "Each message ID is a string.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            7
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "message-ids-null-refused",
+      "doc": "null is not an empty list.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": null
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed",
+          "field": "messageIDs"
+        }
+      }
+    },
+    {
+      "id": "shown-in-null-refused",
+      "doc": "An optional member is left out, not null.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": null
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed",
+          "field": "shownIn"
+        }
+      }
+    },
+    {
+      "id": "move-missing-destination-refused",
+      "doc": "mail.move needs a destination.",
+      "input": {
+        "json": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "label-add-missing-label-refused",
+      "doc": "mail.label_add needs a labelID.",
+      "input": {
+        "json": {
+          "kind": "mail.label_add",
+          "messageIDs": [
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "destination-on-archive-refused",
+      "doc": "Only mail.move takes a destination.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": "Receipts"
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "shown-in-on-flag-refused",
+      "doc": "The flag and read actions take no shownIn.",
+      "input": {
+        "json": {
+          "kind": "mail.flag",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": "INBOX"
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "malformed"
+        }
+      }
+    },
+    {
+      "id": "message-ids-empty-refused",
+      "doc": "At least one target.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": []
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_few",
+          "field": "messageIDs"
+        }
+      }
+    },
+    {
+      "id": "message-ids-501-refused",
+      "doc": "At most 500 targets per call.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26",
+            "m27",
+            "m28",
+            "m29",
+            "m30",
+            "m31",
+            "m32",
+            "m33",
+            "m34",
+            "m35",
+            "m36",
+            "m37",
+            "m38",
+            "m39",
+            "m40",
+            "m41",
+            "m42",
+            "m43",
+            "m44",
+            "m45",
+            "m46",
+            "m47",
+            "m48",
+            "m49",
+            "m50",
+            "m51",
+            "m52",
+            "m53",
+            "m54",
+            "m55",
+            "m56",
+            "m57",
+            "m58",
+            "m59",
+            "m60",
+            "m61",
+            "m62",
+            "m63",
+            "m64",
+            "m65",
+            "m66",
+            "m67",
+            "m68",
+            "m69",
+            "m70",
+            "m71",
+            "m72",
+            "m73",
+            "m74",
+            "m75",
+            "m76",
+            "m77",
+            "m78",
+            "m79",
+            "m80",
+            "m81",
+            "m82",
+            "m83",
+            "m84",
+            "m85",
+            "m86",
+            "m87",
+            "m88",
+            "m89",
+            "m90",
+            "m91",
+            "m92",
+            "m93",
+            "m94",
+            "m95",
+            "m96",
+            "m97",
+            "m98",
+            "m99",
+            "m100",
+            "m101",
+            "m102",
+            "m103",
+            "m104",
+            "m105",
+            "m106",
+            "m107",
+            "m108",
+            "m109",
+            "m110",
+            "m111",
+            "m112",
+            "m113",
+            "m114",
+            "m115",
+            "m116",
+            "m117",
+            "m118",
+            "m119",
+            "m120",
+            "m121",
+            "m122",
+            "m123",
+            "m124",
+            "m125",
+            "m126",
+            "m127",
+            "m128",
+            "m129",
+            "m130",
+            "m131",
+            "m132",
+            "m133",
+            "m134",
+            "m135",
+            "m136",
+            "m137",
+            "m138",
+            "m139",
+            "m140",
+            "m141",
+            "m142",
+            "m143",
+            "m144",
+            "m145",
+            "m146",
+            "m147",
+            "m148",
+            "m149",
+            "m150",
+            "m151",
+            "m152",
+            "m153",
+            "m154",
+            "m155",
+            "m156",
+            "m157",
+            "m158",
+            "m159",
+            "m160",
+            "m161",
+            "m162",
+            "m163",
+            "m164",
+            "m165",
+            "m166",
+            "m167",
+            "m168",
+            "m169",
+            "m170",
+            "m171",
+            "m172",
+            "m173",
+            "m174",
+            "m175",
+            "m176",
+            "m177",
+            "m178",
+            "m179",
+            "m180",
+            "m181",
+            "m182",
+            "m183",
+            "m184",
+            "m185",
+            "m186",
+            "m187",
+            "m188",
+            "m189",
+            "m190",
+            "m191",
+            "m192",
+            "m193",
+            "m194",
+            "m195",
+            "m196",
+            "m197",
+            "m198",
+            "m199",
+            "m200",
+            "m201",
+            "m202",
+            "m203",
+            "m204",
+            "m205",
+            "m206",
+            "m207",
+            "m208",
+            "m209",
+            "m210",
+            "m211",
+            "m212",
+            "m213",
+            "m214",
+            "m215",
+            "m216",
+            "m217",
+            "m218",
+            "m219",
+            "m220",
+            "m221",
+            "m222",
+            "m223",
+            "m224",
+            "m225",
+            "m226",
+            "m227",
+            "m228",
+            "m229",
+            "m230",
+            "m231",
+            "m232",
+            "m233",
+            "m234",
+            "m235",
+            "m236",
+            "m237",
+            "m238",
+            "m239",
+            "m240",
+            "m241",
+            "m242",
+            "m243",
+            "m244",
+            "m245",
+            "m246",
+            "m247",
+            "m248",
+            "m249",
+            "m250",
+            "m251",
+            "m252",
+            "m253",
+            "m254",
+            "m255",
+            "m256",
+            "m257",
+            "m258",
+            "m259",
+            "m260",
+            "m261",
+            "m262",
+            "m263",
+            "m264",
+            "m265",
+            "m266",
+            "m267",
+            "m268",
+            "m269",
+            "m270",
+            "m271",
+            "m272",
+            "m273",
+            "m274",
+            "m275",
+            "m276",
+            "m277",
+            "m278",
+            "m279",
+            "m280",
+            "m281",
+            "m282",
+            "m283",
+            "m284",
+            "m285",
+            "m286",
+            "m287",
+            "m288",
+            "m289",
+            "m290",
+            "m291",
+            "m292",
+            "m293",
+            "m294",
+            "m295",
+            "m296",
+            "m297",
+            "m298",
+            "m299",
+            "m300",
+            "m301",
+            "m302",
+            "m303",
+            "m304",
+            "m305",
+            "m306",
+            "m307",
+            "m308",
+            "m309",
+            "m310",
+            "m311",
+            "m312",
+            "m313",
+            "m314",
+            "m315",
+            "m316",
+            "m317",
+            "m318",
+            "m319",
+            "m320",
+            "m321",
+            "m322",
+            "m323",
+            "m324",
+            "m325",
+            "m326",
+            "m327",
+            "m328",
+            "m329",
+            "m330",
+            "m331",
+            "m332",
+            "m333",
+            "m334",
+            "m335",
+            "m336",
+            "m337",
+            "m338",
+            "m339",
+            "m340",
+            "m341",
+            "m342",
+            "m343",
+            "m344",
+            "m345",
+            "m346",
+            "m347",
+            "m348",
+            "m349",
+            "m350",
+            "m351",
+            "m352",
+            "m353",
+            "m354",
+            "m355",
+            "m356",
+            "m357",
+            "m358",
+            "m359",
+            "m360",
+            "m361",
+            "m362",
+            "m363",
+            "m364",
+            "m365",
+            "m366",
+            "m367",
+            "m368",
+            "m369",
+            "m370",
+            "m371",
+            "m372",
+            "m373",
+            "m374",
+            "m375",
+            "m376",
+            "m377",
+            "m378",
+            "m379",
+            "m380",
+            "m381",
+            "m382",
+            "m383",
+            "m384",
+            "m385",
+            "m386",
+            "m387",
+            "m388",
+            "m389",
+            "m390",
+            "m391",
+            "m392",
+            "m393",
+            "m394",
+            "m395",
+            "m396",
+            "m397",
+            "m398",
+            "m399",
+            "m400",
+            "m401",
+            "m402",
+            "m403",
+            "m404",
+            "m405",
+            "m406",
+            "m407",
+            "m408",
+            "m409",
+            "m410",
+            "m411",
+            "m412",
+            "m413",
+            "m414",
+            "m415",
+            "m416",
+            "m417",
+            "m418",
+            "m419",
+            "m420",
+            "m421",
+            "m422",
+            "m423",
+            "m424",
+            "m425",
+            "m426",
+            "m427",
+            "m428",
+            "m429",
+            "m430",
+            "m431",
+            "m432",
+            "m433",
+            "m434",
+            "m435",
+            "m436",
+            "m437",
+            "m438",
+            "m439",
+            "m440",
+            "m441",
+            "m442",
+            "m443",
+            "m444",
+            "m445",
+            "m446",
+            "m447",
+            "m448",
+            "m449",
+            "m450",
+            "m451",
+            "m452",
+            "m453",
+            "m454",
+            "m455",
+            "m456",
+            "m457",
+            "m458",
+            "m459",
+            "m460",
+            "m461",
+            "m462",
+            "m463",
+            "m464",
+            "m465",
+            "m466",
+            "m467",
+            "m468",
+            "m469",
+            "m470",
+            "m471",
+            "m472",
+            "m473",
+            "m474",
+            "m475",
+            "m476",
+            "m477",
+            "m478",
+            "m479",
+            "m480",
+            "m481",
+            "m482",
+            "m483",
+            "m484",
+            "m485",
+            "m486",
+            "m487",
+            "m488",
+            "m489",
+            "m490",
+            "m491",
+            "m492",
+            "m493",
+            "m494",
+            "m495",
+            "m496",
+            "m497",
+            "m498",
+            "m499",
+            "m500",
+            "m501"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_many",
+          "field": "messageIDs"
+        }
+      }
+    },
+    {
+      "id": "message-id-empty-refused",
+      "doc": "A message ID is at least one character.",
+      "input": {
+        "json": {
+          "kind": "mail.mark_read",
+          "messageIDs": [
+            ""
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_short",
+          "field": "messageIDs[0]"
+        }
+      }
+    },
+    {
+      "id": "message-id-1025-refused",
+      "doc": "A message ID is at most 1024 code points.",
+      "input": {
+        "json": {
+          "kind": "mail.mark_read",
+          "messageIDs": [
+            "m1",
+            "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_long",
+          "field": "messageIDs[1]"
+        }
+      }
+    },
+    {
+      "id": "message-ids-duplicate-refused",
+      "doc": "A target is named once.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "m1",
+            "m2",
+            "m1"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "duplicate",
+          "field": "messageIDs[2]"
+        }
+      }
+    },
+    {
+      "id": "destination-empty-refused",
+      "doc": "A destination is at least one character.",
+      "input": {
+        "json": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": ""
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_short",
+          "field": "destination"
+        }
+      }
+    },
+    {
+      "id": "destination-1025-refused",
+      "doc": "A destination is at most 1024 code points.",
+      "input": {
+        "json": {
+          "kind": "mail.move",
+          "messageIDs": [
+            "m1"
+          ],
+          "destination": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_long",
+          "field": "destination"
+        }
+      }
+    },
+    {
+      "id": "shown-in-empty-refused",
+      "doc": "shownIn, when given, is at least one character.",
+      "input": {
+        "json": {
+          "kind": "mail.trash",
+          "messageIDs": [
+            "m1"
+          ],
+          "shownIn": ""
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_short",
+          "field": "shownIn"
+        }
+      }
+    },
+    {
+      "id": "label-id-empty-refused",
+      "doc": "A labelID is at least one character.",
+      "input": {
+        "json": {
+          "kind": "mail.label_remove",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": ""
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_short",
+          "field": "labelID"
+        }
+      }
+    },
+    {
+      "id": "label-id-257-refused",
+      "doc": "A labelID is at most 256 code points.",
+      "input": {
+        "json": {
+          "kind": "mail.label_add",
+          "messageIDs": [
+            "m1"
+          ],
+          "labelID": "lllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_long",
+          "field": "labelID"
+        }
+      }
+    },
+    {
+      "id": "first-problem-in-schema-order",
+      "doc": "messageIDs comes before destination, so its problem is the one reported.",
+      "input": {
+        "json": {
+          "kind": "mail.move",
+          "messageIDs": [],
+          "destination": ""
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_few",
+          "field": "messageIDs"
+        }
+      }
+    },
+    {
+      "id": "count-before-item-length",
+      "doc": "The count is checked before each ID.",
+      "input": {
+        "json": {
+          "kind": "mail.archive",
+          "messageIDs": [
+            "",
+            "m1",
+            "m2",
+            "m3",
+            "m4",
+            "m5",
+            "m6",
+            "m7",
+            "m8",
+            "m9",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14",
+            "m15",
+            "m16",
+            "m17",
+            "m18",
+            "m19",
+            "m20",
+            "m21",
+            "m22",
+            "m23",
+            "m24",
+            "m25",
+            "m26",
+            "m27",
+            "m28",
+            "m29",
+            "m30",
+            "m31",
+            "m32",
+            "m33",
+            "m34",
+            "m35",
+            "m36",
+            "m37",
+            "m38",
+            "m39",
+            "m40",
+            "m41",
+            "m42",
+            "m43",
+            "m44",
+            "m45",
+            "m46",
+            "m47",
+            "m48",
+            "m49",
+            "m50",
+            "m51",
+            "m52",
+            "m53",
+            "m54",
+            "m55",
+            "m56",
+            "m57",
+            "m58",
+            "m59",
+            "m60",
+            "m61",
+            "m62",
+            "m63",
+            "m64",
+            "m65",
+            "m66",
+            "m67",
+            "m68",
+            "m69",
+            "m70",
+            "m71",
+            "m72",
+            "m73",
+            "m74",
+            "m75",
+            "m76",
+            "m77",
+            "m78",
+            "m79",
+            "m80",
+            "m81",
+            "m82",
+            "m83",
+            "m84",
+            "m85",
+            "m86",
+            "m87",
+            "m88",
+            "m89",
+            "m90",
+            "m91",
+            "m92",
+            "m93",
+            "m94",
+            "m95",
+            "m96",
+            "m97",
+            "m98",
+            "m99",
+            "m100",
+            "m101",
+            "m102",
+            "m103",
+            "m104",
+            "m105",
+            "m106",
+            "m107",
+            "m108",
+            "m109",
+            "m110",
+            "m111",
+            "m112",
+            "m113",
+            "m114",
+            "m115",
+            "m116",
+            "m117",
+            "m118",
+            "m119",
+            "m120",
+            "m121",
+            "m122",
+            "m123",
+            "m124",
+            "m125",
+            "m126",
+            "m127",
+            "m128",
+            "m129",
+            "m130",
+            "m131",
+            "m132",
+            "m133",
+            "m134",
+            "m135",
+            "m136",
+            "m137",
+            "m138",
+            "m139",
+            "m140",
+            "m141",
+            "m142",
+            "m143",
+            "m144",
+            "m145",
+            "m146",
+            "m147",
+            "m148",
+            "m149",
+            "m150",
+            "m151",
+            "m152",
+            "m153",
+            "m154",
+            "m155",
+            "m156",
+            "m157",
+            "m158",
+            "m159",
+            "m160",
+            "m161",
+            "m162",
+            "m163",
+            "m164",
+            "m165",
+            "m166",
+            "m167",
+            "m168",
+            "m169",
+            "m170",
+            "m171",
+            "m172",
+            "m173",
+            "m174",
+            "m175",
+            "m176",
+            "m177",
+            "m178",
+            "m179",
+            "m180",
+            "m181",
+            "m182",
+            "m183",
+            "m184",
+            "m185",
+            "m186",
+            "m187",
+            "m188",
+            "m189",
+            "m190",
+            "m191",
+            "m192",
+            "m193",
+            "m194",
+            "m195",
+            "m196",
+            "m197",
+            "m198",
+            "m199",
+            "m200",
+            "m201",
+            "m202",
+            "m203",
+            "m204",
+            "m205",
+            "m206",
+            "m207",
+            "m208",
+            "m209",
+            "m210",
+            "m211",
+            "m212",
+            "m213",
+            "m214",
+            "m215",
+            "m216",
+            "m217",
+            "m218",
+            "m219",
+            "m220",
+            "m221",
+            "m222",
+            "m223",
+            "m224",
+            "m225",
+            "m226",
+            "m227",
+            "m228",
+            "m229",
+            "m230",
+            "m231",
+            "m232",
+            "m233",
+            "m234",
+            "m235",
+            "m236",
+            "m237",
+            "m238",
+            "m239",
+            "m240",
+            "m241",
+            "m242",
+            "m243",
+            "m244",
+            "m245",
+            "m246",
+            "m247",
+            "m248",
+            "m249",
+            "m250",
+            "m251",
+            "m252",
+            "m253",
+            "m254",
+            "m255",
+            "m256",
+            "m257",
+            "m258",
+            "m259",
+            "m260",
+            "m261",
+            "m262",
+            "m263",
+            "m264",
+            "m265",
+            "m266",
+            "m267",
+            "m268",
+            "m269",
+            "m270",
+            "m271",
+            "m272",
+            "m273",
+            "m274",
+            "m275",
+            "m276",
+            "m277",
+            "m278",
+            "m279",
+            "m280",
+            "m281",
+            "m282",
+            "m283",
+            "m284",
+            "m285",
+            "m286",
+            "m287",
+            "m288",
+            "m289",
+            "m290",
+            "m291",
+            "m292",
+            "m293",
+            "m294",
+            "m295",
+            "m296",
+            "m297",
+            "m298",
+            "m299",
+            "m300",
+            "m301",
+            "m302",
+            "m303",
+            "m304",
+            "m305",
+            "m306",
+            "m307",
+            "m308",
+            "m309",
+            "m310",
+            "m311",
+            "m312",
+            "m313",
+            "m314",
+            "m315",
+            "m316",
+            "m317",
+            "m318",
+            "m319",
+            "m320",
+            "m321",
+            "m322",
+            "m323",
+            "m324",
+            "m325",
+            "m326",
+            "m327",
+            "m328",
+            "m329",
+            "m330",
+            "m331",
+            "m332",
+            "m333",
+            "m334",
+            "m335",
+            "m336",
+            "m337",
+            "m338",
+            "m339",
+            "m340",
+            "m341",
+            "m342",
+            "m343",
+            "m344",
+            "m345",
+            "m346",
+            "m347",
+            "m348",
+            "m349",
+            "m350",
+            "m351",
+            "m352",
+            "m353",
+            "m354",
+            "m355",
+            "m356",
+            "m357",
+            "m358",
+            "m359",
+            "m360",
+            "m361",
+            "m362",
+            "m363",
+            "m364",
+            "m365",
+            "m366",
+            "m367",
+            "m368",
+            "m369",
+            "m370",
+            "m371",
+            "m372",
+            "m373",
+            "m374",
+            "m375",
+            "m376",
+            "m377",
+            "m378",
+            "m379",
+            "m380",
+            "m381",
+            "m382",
+            "m383",
+            "m384",
+            "m385",
+            "m386",
+            "m387",
+            "m388",
+            "m389",
+            "m390",
+            "m391",
+            "m392",
+            "m393",
+            "m394",
+            "m395",
+            "m396",
+            "m397",
+            "m398",
+            "m399",
+            "m400",
+            "m401",
+            "m402",
+            "m403",
+            "m404",
+            "m405",
+            "m406",
+            "m407",
+            "m408",
+            "m409",
+            "m410",
+            "m411",
+            "m412",
+            "m413",
+            "m414",
+            "m415",
+            "m416",
+            "m417",
+            "m418",
+            "m419",
+            "m420",
+            "m421",
+            "m422",
+            "m423",
+            "m424",
+            "m425",
+            "m426",
+            "m427",
+            "m428",
+            "m429",
+            "m430",
+            "m431",
+            "m432",
+            "m433",
+            "m434",
+            "m435",
+            "m436",
+            "m437",
+            "m438",
+            "m439",
+            "m440",
+            "m441",
+            "m442",
+            "m443",
+            "m444",
+            "m445",
+            "m446",
+            "m447",
+            "m448",
+            "m449",
+            "m450",
+            "m451",
+            "m452",
+            "m453",
+            "m454",
+            "m455",
+            "m456",
+            "m457",
+            "m458",
+            "m459",
+            "m460",
+            "m461",
+            "m462",
+            "m463",
+            "m464",
+            "m465",
+            "m466",
+            "m467",
+            "m468",
+            "m469",
+            "m470",
+            "m471",
+            "m472",
+            "m473",
+            "m474",
+            "m475",
+            "m476",
+            "m477",
+            "m478",
+            "m479",
+            "m480",
+            "m481",
+            "m482",
+            "m483",
+            "m484",
+            "m485",
+            "m486",
+            "m487",
+            "m488",
+            "m489",
+            "m490",
+            "m491",
+            "m492",
+            "m493",
+            "m494",
+            "m495",
+            "m496",
+            "m497",
+            "m498",
+            "m499",
+            "m500"
+          ]
+        }
+      },
+      "expect": {
+        "refused": {
+          "reason": "too_many",
+          "field": "messageIDs"
+        }
+      }
+    }
+  ]
+}

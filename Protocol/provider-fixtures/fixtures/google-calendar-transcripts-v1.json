@@ -1,0 +1,2913 @@
+{
+  "kind": "provider-fixtures.vectors",
+  "schemaVersion": 1,
+  "description": "Google Calendar provider transcripts (P7-v4): each case builds one core/calendar/google Client from a synthetic grant (or runs Exchange or Revoke) and runs operations against a transport serving the recorded HTTP exchanges in order; every request must be the recorded one. Recorded from the fakes in core/calendar/google/transcript_scenarios_test.go (PLAINPOST_VECTOR_CAPTURE=1); tokens, the client secret, the authorization code and the PKCE verifier are {{placeholders}}. Reader: TestVectorGoogleCalendarTranscripts (core/calendar/google). Go only.",
+  "source": "go",
+  "cases": [
+    {
+      "id": "google-collections-paged-permissions-and-meet",
+      "doc": "calendarList over two pages: the primary owner calendar (Meet allowed), a reader share and a free/busy share (unreadable).",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}],\"nextPageToken\":\"page-2\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250&pageToken=page-2",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"id\":\"team@group.calendar.google.com\",\"summary\":\"Team\",\"timeZone\":\"Europe/London\",\"accessRole\":\"reader\"},{\"id\":\"boss@example.com\",\"summary\":\"Boss\",\"accessRole\":\"freeBusyReader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              {
+                "providerID": "me@example.com",
+                "name": "me@example.com",
+                "color": "#9fe1e7",
+                "timezone": "Europe/Berlin",
+                "writable": true,
+                "scheduling": true,
+                "syncCollection": true,
+                "unreadable": false,
+                "meet": true
+              },
+              {
+                "providerID": "team@group.calendar.google.com",
+                "name": "Team",
+                "color": "",
+                "timezone": "Europe/London",
+                "writable": false,
+                "scheduling": false,
+                "syncCollection": true,
+                "unreadable": false,
+                "meet": false
+              },
+              {
+                "providerID": "boss@example.com",
+                "name": "Boss",
+                "color": "",
+                "timezone": "",
+                "writable": false,
+                "scheduling": false,
+                "syncCollection": false,
+                "unreadable": true,
+                "meet": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-collections-without-primary-unresolved",
+      "doc": "A list without a primary calendar can't name the account: identity unresolved.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"id\":\"team@group.calendar.google.com\",\"accessRole\":\"owner\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_identity_unresolved"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-sync-initial-paged-then-incremental",
+      "doc": "A full sync over two pages ends with nextSyncToken; the next sync sends syncToken and gets one change and one cancellation (a deletion).",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "checkpoint": {
+              "from": "none"
+            }
+          },
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "checkpoint": {
+              "from": "previous"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}],\"nextPageToken\":\"events-2\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&pageToken=events-2&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}],\"nextSyncToken\":\"sync-1\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false&syncToken=sync-1",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning (moved)\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}},{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3402\\\"\",\"status\":\"cancelled\"}],\"nextSyncToken\":\"sync-2\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "batch": {
+              "resources": [
+                {
+                  "providerID": "own1",
+                  "revision": "\"2001\"",
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+                },
+                {
+                  "providerID": "invite1",
+                  "revision": "\"3401\"",
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+                }
+              ],
+              "complete": true,
+              "reset": false,
+              "token": "sync-1"
+            }
+          },
+          {
+            "batch": {
+              "resources": [
+                {
+                  "providerID": "own1",
+                  "revision": "\"2001\"",
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning (moved)\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+                },
+                {
+                  "providerID": "invite1",
+                  "revision": "\"3402\"",
+                  "deleted": true,
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3402\\\"\",\"status\":\"cancelled\"}"
+                }
+              ],
+              "complete": true,
+              "reset": false,
+              "token": "sync-2",
+              "generation": "kept"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-sync-stale-token-410-full-resync",
+      "doc": "A syncToken Google no longer honours (410 Gone) restarts as a full sync in a new generation: a reset snapshot.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "checkpoint": {
+              "from": "literal",
+              "token": "sync-expired"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false&syncToken=sync-expired",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 410,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":410,\"message\":\"Sync token is no longer valid, a full sync is required.\",\"errors\":[{\"domain\":\"calendar\",\"reason\":\"fullSyncRequired\"}]}}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}],\"nextSyncToken\":\"sync-fresh\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "batch": {
+              "resources": [
+                {
+                  "providerID": "own1",
+                  "revision": "\"2001\"",
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+                }
+              ],
+              "complete": true,
+              "reset": true,
+              "token": "sync-fresh",
+              "generation": "new"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-sync-recurring-exceptions",
+      "doc": "singleEvents=false: a weekly master, a moved exception (recurringEventId, originalStartTime) and a cancelled instance arrive as three resources.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "checkpoint": {
+              "from": "none"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"kind\":\"calendar#event\",\"id\":\"weekly\",\"etag\":\"\\\"10\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"weekly@google.com\",\"summary\":\"Standup\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-02T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-02T09:30:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"recurrence\":[\"RRULE:FREQ=WEEKLY;COUNT=6\"]},{\"kind\":\"calendar#event\",\"id\":\"weekly_20261109T080000Z\",\"etag\":\"\\\"11\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"weekly@google.com\",\"recurringEventId\":\"weekly\",\"originalStartTime\":{\"dateTime\":\"2026-11-09T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"summary\":\"Standup (moved)\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-09T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-09T11:30:00+01:00\",\"timeZone\":\"Europe/Berlin\"}},{\"kind\":\"calendar#event\",\"id\":\"weekly_20261116T080000Z\",\"etag\":\"\\\"12\\\"\",\"status\":\"cancelled\",\"recurringEventId\":\"weekly\",\"originalStartTime\":{\"dateTime\":\"2026-11-16T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"}}],\"nextSyncToken\":\"sync-1\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "batch": {
+              "resources": [
+                {
+                  "providerID": "weekly",
+                  "revision": "\"10\"",
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"weekly\",\"etag\":\"\\\"10\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"weekly@google.com\",\"summary\":\"Standup\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-02T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-02T09:30:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"recurrence\":[\"RRULE:FREQ=WEEKLY;COUNT=6\"]}"
+                },
+                {
+                  "providerID": "weekly_20261109T080000Z",
+                  "revision": "\"11\"",
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"weekly_20261109T080000Z\",\"etag\":\"\\\"11\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"weekly@google.com\",\"recurringEventId\":\"weekly\",\"originalStartTime\":{\"dateTime\":\"2026-11-09T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"summary\":\"Standup (moved)\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-09T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-09T11:30:00+01:00\",\"timeZone\":\"Europe/Berlin\"}}"
+                },
+                {
+                  "providerID": "weekly_20261116T080000Z",
+                  "revision": "\"12\"",
+                  "deleted": true,
+                  "data": "{\"kind\":\"calendar#event\",\"id\":\"weekly_20261116T080000Z\",\"etag\":\"\\\"12\\\"\",\"status\":\"cancelled\",\"recurringEventId\":\"weekly\",\"originalStartTime\":{\"dateTime\":\"2026-11-16T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"}}"
+                }
+              ],
+              "complete": true,
+              "reset": false,
+              "token": "sync-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-sync-missing-next-sync-token",
+      "doc": "A last page without nextSyncToken fails: no checkpoint from a partial listing.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "checkpoint": {
+              "from": "none"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_missing_checkpoint"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-sync-free-busy-calendar-refused",
+      "doc": "A free/busy-only calendar is never listed: permission denied before any events request.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "boss",
+              "connection": "conn",
+              "providerID": "boss@example.com"
+            },
+            "checkpoint": {
+              "from": "none"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"items\":[{\"id\":\"me@example.com\",\"accessRole\":\"owner\",\"primary\":true},{\"id\":\"boss@example.com\",\"accessRole\":\"freeBusyReader\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_permission_denied"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-get-not-found",
+      "doc": "A GET of a vanished event is ErrNotFound.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "get",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "id": "gone"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/gone",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 404,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":404,\"message\":\"Not Found\",\"errors\":[{\"reason\":\"notFound\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_not_found",
+                "calendar state not found"
+              ],
+              "is": [
+                "notFound"
+              ],
+              "status": 404
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-auth-401-refreshes-once-and-retries",
+      "doc": "A rejected access token is refreshed (client secret sent, rotated refresh token kept), the new grant persisted before use, and the call retried once.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "persist": "ok",
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 401,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Www-Authenticate": "Bearer realm=\"https://accounts.google.com/\", error=\"invalid_token\""
+              },
+              "body": "{\"error\":{\"code\":401,\"message\":\"Request had invalid authentication credentials.\",\"status\":\"UNAUTHENTICATED\"}}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-2}}\",\"expires_in\":3599,\"scope\":\"https://mail.google.com/ https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"token_type\":\"Bearer\",\"refresh_token\":\"{{refresh-token-2}}\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-2}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              {
+                "providerID": "me@example.com",
+                "name": "me@example.com",
+                "color": "#9fe1e7",
+                "timezone": "Europe/Berlin",
+                "writable": true,
+                "scheduling": true,
+                "syncCollection": true,
+                "unreadable": false,
+                "meet": true
+              }
+            ]
+          }
+        ],
+        "persisted": [
+          {
+            "accessToken": "{{access-token-2}}",
+            "refreshToken": "{{refresh-token-2}}",
+            "scopes": [
+              "https://mail.google.com/",
+              "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+              "https://www.googleapis.com/auth/calendar.events"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-auth-expired-token-refreshed-before-call",
+      "doc": "An expired access token is refreshed before the first call; a token answer without a refresh token keeps the stored one.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "expired": true,
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "persist": "ok",
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-2}}\",\"expires_in\":3599,\"scope\":\"https://mail.google.com/ https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"token_type\":\"Bearer\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-2}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "collections": [
+              {
+                "providerID": "me@example.com",
+                "name": "me@example.com",
+                "color": "#9fe1e7",
+                "timezone": "Europe/Berlin",
+                "writable": true,
+                "scheduling": true,
+                "syncCollection": true,
+                "unreadable": false,
+                "meet": true
+              }
+            ]
+          }
+        ],
+        "persisted": [
+          {
+            "accessToken": "{{access-token-2}}",
+            "refreshToken": "{{refresh-token-1}}",
+            "scopes": [
+              "https://mail.google.com/",
+              "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+              "https://www.googleapis.com/auth/calendar.events"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-auth-refresh-invalid-grant",
+      "doc": "A revoked grant: the refresh answers 400 invalid_grant and nothing is persisted (the account must sign in again).",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "expired": true,
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "persist": "ok",
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Token has been expired or revoked.\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_provider_error"
+              ],
+              "status": 400
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-auth-refresh-drops-calendar-scopes",
+      "doc": "The user removed calendar access at Google: the refresh answer's scope has mail only. The narrower grant is persisted (mail keeps working) and the calendar call is refused as missing consent without reaching the API (needsCalendarAccess).",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "expired": true,
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "persist": "ok",
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-2}}\",\"expires_in\":3599,\"scope\":\"https://mail.google.com/\",\"token_type\":\"Bearer\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ],
+        "persisted": [
+          {
+            "accessToken": "{{access-token-2}}",
+            "refreshToken": "{{refresh-token-1}}",
+            "scopes": [
+              "https://mail.google.com/"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-auth-grant-without-calendar-scopes",
+      "doc": "A stored mail-only grant is refused as missing consent before any request.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/"
+          ]
+        },
+        "persist": "ok",
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": []
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-auth-insufficient-scope-403",
+      "doc": "A token whose calendar scope was revoked at Google: 403 ACCESS_TOKEN_SCOPE_INSUFFICIENT is google_calendar_insufficient_scope, which is ErrMissingConsent (P7-g1: the connection needs calendar access; mail untouched), not a backoff and not a refresh.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "persist": "ok",
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 403,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Www-Authenticate": "Bearer realm=\"https://accounts.google.com/\", error=\"insufficient_scope\", scope=\"https://www.googleapis.com/auth/calendar.calendarlist.readonly\""
+              },
+              "body": "{\"error\":{\"code\":403,\"message\":\"Request had insufficient authentication scopes.\",\"errors\":[{\"message\":\"Insufficient Permission\",\"domain\":\"global\",\"reason\":\"insufficientPermissions\"}],\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"ACCESS_TOKEN_SCOPE_INSUFFICIENT\",\"domain\":\"googleapis.com\",\"metadata\":{\"service\":\"calendar-json.googleapis.com\",\"method\":\"calendar.v3.CalendarList.List\"}}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_insufficient_scope",
+                "google_calendar_missing_consent"
+              ],
+              "status": 403
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-api-disabled-403",
+      "doc": "The Calendar API isn't enabled for the OAuth client's project: google_calendar_api_disabled.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 403,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":403,\"message\":\"Google Calendar API has not been used in project 000000000000 before or it is disabled.\",\"errors\":[{\"message\":\"Access Not Configured.\",\"domain\":\"usageLimits\",\"reason\":\"accessNotConfigured\"}],\"status\":\"PERMISSION_DENIED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"SERVICE_DISABLED\",\"domain\":\"googleapis.com\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_api_disabled"
+              ],
+              "status": 403
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-auth-persist-failure-saves-again-without-refreshing",
+      "doc": "A refreshed grant that can't be persisted is not used; the next call saves the same rotated grant again without spending the refresh token twice.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "expired": true,
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "persist": "failOnce",
+        "steps": [
+          {
+            "op": "collections"
+          },
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&grant_type=refresh_token&refresh_token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-2}}\",\"expires_in\":3599,\"scope\":\"https://mail.google.com/ https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"token_type\":\"Bearer\",\"refresh_token\":\"{{refresh-token-2}}\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-2}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_credential_persistence_failed"
+              ]
+            }
+          },
+          {
+            "collections": [
+              {
+                "providerID": "me@example.com",
+                "name": "me@example.com",
+                "color": "#9fe1e7",
+                "timezone": "Europe/Berlin",
+                "writable": true,
+                "scheduling": true,
+                "syncCollection": true,
+                "unreadable": false,
+                "meet": true
+              }
+            ]
+          }
+        ],
+        "persisted": [
+          {
+            "accessToken": "{{access-token-2}}",
+            "refreshToken": "{{refresh-token-2}}",
+            "scopes": [
+              "https://mail.google.com/",
+              "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+              "https://www.googleapis.com/auth/calendar.events"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-rate-limited-429",
+      "doc": "A 429 with Retry-After is a backoff for that long.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 429,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Retry-After": "30"
+              },
+              "body": "{\"error\":{\"code\":429,\"message\":\"Rate Limit Exceeded\",\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_backoff",
+                "google_calendar_backoff"
+              ],
+              "is": [
+                "backoff"
+              ],
+              "status": 429,
+              "retryAfterSeconds": 30
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-quota-403-rate-limit-exceeded",
+      "doc": "A 403 whose reason is userRateLimitExceeded is a backoff (default one second), not a permission refusal.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "checkpoint": {
+              "from": "none"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 403,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":403,\"message\":\"Rate Limit Exceeded\",\"errors\":[{\"domain\":\"usageLimits\",\"reason\":\"userRateLimitExceeded\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_backoff",
+                "google_calendar_backoff"
+              ],
+              "is": [
+                "backoff"
+              ],
+              "status": 403,
+              "retryAfterSeconds": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-unavailable-503",
+      "doc": "A 503 is a backoff.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "collections"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 503,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Retry-After": "5"
+              },
+              "body": "{\"error\":{\"code\":503,\"message\":\"The service is currently unavailable.\",\"status\":\"UNAVAILABLE\"}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_backoff",
+                "google_calendar_backoff"
+              ],
+              "is": [
+                "backoff"
+              ],
+              "status": 503,
+              "retryAfterSeconds": 5
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-server-error-500",
+      "doc": "A 500 is a backoff too (Google's 5xx are temporary).",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "fetch",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "checkpoint": {
+              "from": "none"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?maxResults=2500&showDeleted=true&singleEvents=false",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 500,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":500,\"message\":\"Backend Error\",\"errors\":[{\"reason\":\"backendError\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_backoff",
+                "google_calendar_backoff"
+              ],
+              "is": [
+                "backoff"
+              ],
+              "status": 500,
+              "retryAfterSeconds": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-edit-patches-editor-fields-with-if-match",
+      "doc": "An organizer edit reads the event, checks the ETag and PATCHes only the changed editor fields with If-Match and sendUpdates=all.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "put",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "own1",
+              "revision": "\"2001\"",
+              "data": "{\"id\":\"own1\",\"iCalUID\":\"own1@google.com\",\"organizer\":{\"email\":\"me@example.com\"},\"summary\":\"Planning (v2)\",\"start\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\"}}"
+            },
+            "expected": "\"2001\""
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/own1",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+            }
+          },
+          {
+            "request": {
+              "method": "PATCH",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/own1?conferenceDataVersion=1&sendUpdates=all&supportsAttachments=true",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json",
+                "If-Match": "\"2001\""
+              },
+              "body": "{\"start\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"summary\":\"Planning (v2)\"}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2002\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning (v2)\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "resource": {
+              "providerID": "own1",
+              "revision": "\"2002\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2002\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning (v2)\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-edit-stale-etag-conflicts-before-write",
+      "doc": "An edit whose expected ETag is older than Google's current one is a conflict with no PATCH.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "put",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "own1",
+              "revision": "\"1999\"",
+              "data": "{\"id\":\"own1\",\"iCalUID\":\"own1@google.com\",\"organizer\":{\"email\":\"me@example.com\"},\"summary\":\"Planning (v2)\"}"
+            },
+            "expected": "\"1999\""
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/own1",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "calendar state conflicts"
+              ],
+              "is": [
+                "conflict"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-edit-412-is-attempted-delivery-conflict",
+      "doc": "A PATCH refused 412 (changed in between) is an attempted Google delivery that is a conflict.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "put",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "own1",
+              "revision": "\"2001\"",
+              "data": "{\"id\":\"own1\",\"iCalUID\":\"own1@google.com\",\"organizer\":{\"email\":\"me@example.com\"},\"location\":\"Room 2\"}"
+            },
+            "expected": "\"2001\""
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/own1",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"own1\",\"etag\":\"\\\"2001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"own1@google.com\",\"summary\":\"Planning\",\"location\":\"Room 1\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-13T09:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-13T10:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"extendedProperties\":{\"private\":{\"keep\":\"yes\"}}}"
+            }
+          },
+          {
+            "request": {
+              "method": "PATCH",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/own1?conferenceDataVersion=1&sendUpdates=all&supportsAttachments=true",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json",
+                "If-Match": "\"2001\""
+              },
+              "body": "{\"location\":\"Room 2\"}"
+            },
+            "response": {
+              "status": 412,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":412,\"message\":\"Precondition Failed\",\"errors\":[{\"reason\":\"conditionNotMet\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "calendar_provider_delivery_failed",
+                "calendar_conflict",
+                "calendar state conflicts"
+              ],
+              "is": [
+                "conflict",
+                "delivery",
+                "attempted"
+              ],
+              "status": 412,
+              "deliveryOwner": "google"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-respond-patches-self-attendee",
+      "doc": "An RSVP PATCHes only the self attendee's responseStatus with attendeesOmitted, If-Match and sendUpdates=all; Google delivers the reply.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "respond",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "invite1",
+              "revision": "\"3401\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            },
+            "attendee": "me@example.com",
+            "participation": "accepted"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/invite1",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            }
+          },
+          {
+            "request": {
+              "method": "PATCH",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/invite1?conferenceDataVersion=1&sendUpdates=all&supportsAttachments=true",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json",
+                "If-Match": "\"3401\""
+              },
+              "body": "{\"attendees\":[{\"email\":\"me@example.com\",\"responseStatus\":\"accepted\"}],\"attendeesOmitted\":true}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3402\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"accepted\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "resource": {
+              "providerID": "invite1",
+              "revision": "\"3402\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3402\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"accepted\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-respond-prepared-frozen-payload",
+      "doc": "A frozen RSVP is checked against the current event and ETag, then PATCHed as frozen.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "respondPrepared",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "invite1",
+              "revision": "\"3401\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            },
+            "prepared": {
+              "providerID": "invite1",
+              "revision": "\"3401\"",
+              "data": "{\"attendees\":[{\"email\":\"me@example.com\",\"responseStatus\":\"tentative\"}],\"attendeesOmitted\":true}"
+            },
+            "attendee": "me@example.com",
+            "participation": "tentative"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/invite1",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            }
+          },
+          {
+            "request": {
+              "method": "PATCH",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/invite1?conferenceDataVersion=1&sendUpdates=all&supportsAttachments=true",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json",
+                "If-Match": "\"3401\""
+              },
+              "body": "{\"attendees\":[{\"email\":\"me@example.com\",\"responseStatus\":\"tentative\"}],\"attendeesOmitted\":true}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3402\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"tentative\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "resource": {
+              "providerID": "invite1",
+              "revision": "\"3402\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3402\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"tentative\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-respond-prepared-changed-event-not-dispatched",
+      "doc": "A frozen RSVP whose event moved on (new ETag) is a conflict proven not dispatched: no PATCH.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "respondPrepared",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "invite1",
+              "revision": "\"3400\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            },
+            "prepared": {
+              "providerID": "invite1",
+              "revision": "\"3400\"",
+              "data": "{\"attendees\":[{\"email\":\"me@example.com\",\"responseStatus\":\"declined\"}],\"attendeesOmitted\":true}"
+            },
+            "attendee": "me@example.com",
+            "participation": "declined"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/invite1",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"invite1\",\"etag\":\"\\\"3401\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"invite-uid@example.test\",\"summary\":\"Review\",\"organizer\":{\"email\":\"organizer@example.test\"},\"attendees\":[{\"email\":\"me@example.com\",\"self\":true,\"responseStatus\":\"needsAction\"},{\"email\":\"other@example.test\",\"responseStatus\":\"accepted\"}],\"start\":{\"dateTime\":\"2026-11-12T16:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-12T17:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"sequence\":2,\"conferenceData\":{\"conferenceId\":\"keep-me\"}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "calendar_not_dispatched",
+                "calendar state conflicts"
+              ],
+              "is": [
+                "conflict",
+                "notDispatched"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-create-with-meet-pending-then-ready",
+      "doc": "An insert with a client-chosen id and a Meet request (conferenceDataVersion=1, sendUpdates=all for guests); a pending conference is re-read, never requested again.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "create",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "data": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?conferenceDataVersion=1&sendUpdates=all",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json"
+              },
+              "body": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"etag\":\"\\\"5001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f@google.com\",\"summary\":\"Design sync\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-20T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T12:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"attendees\":[{\"email\":\"guest@example.test\",\"responseStatus\":\"needsAction\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"},\"status\":{\"statusCode\":\"pending\"}}}}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"etag\":\"\\\"5002\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f@google.com\",\"summary\":\"Design sync\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-20T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T12:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"attendees\":[{\"email\":\"guest@example.test\",\"responseStatus\":\"needsAction\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"},\"status\":{\"statusCode\":\"success\"}},\"entryPoints\":[{\"entryPointType\":\"video\",\"uri\":\"https://meet.google.com/abc-defg-hij\"}],\"conferenceId\":\"abc-defg-hij\"},\"hangoutLink\":\"https://meet.google.com/abc-defg-hij\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "resource": {
+              "providerID": "pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "revision": "\"5002\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"etag\":\"\\\"5002\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f@google.com\",\"summary\":\"Design sync\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-20T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T12:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"attendees\":[{\"email\":\"guest@example.test\",\"responseStatus\":\"needsAction\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"},\"status\":{\"statusCode\":\"success\"}},\"entryPoints\":[{\"entryPointType\":\"video\",\"uri\":\"https://meet.google.com/abc-defg-hij\"}],\"conferenceId\":\"abc-defg-hij\"},\"hangoutLink\":\"https://meet.google.com/abc-defg-hij\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-create-409-reads-back-already-created",
+      "doc": "A retried insert meets 409: the derived id is read back and is this create (ErrAlreadyCreated with the event).",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "create",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "data": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?conferenceDataVersion=1&sendUpdates=all",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json"
+              },
+              "body": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            },
+            "response": {
+              "status": 409,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":409,\"message\":\"The requested identifier already exists.\",\"errors\":[{\"reason\":\"duplicate\"}]}}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"etag\":\"\\\"5001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f@google.com\",\"summary\":\"Design sync\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-20T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T12:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"attendees\":[{\"email\":\"guest@example.test\",\"responseStatus\":\"needsAction\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"},\"status\":{\"statusCode\":\"success\"}},\"entryPoints\":[{\"entryPointType\":\"video\",\"uri\":\"https://meet.google.com/abc-defg-hij\"}],\"conferenceId\":\"abc-defg-hij\"}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "resource": {
+              "providerID": "pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "revision": "\"5001\"",
+              "data": "{\"kind\":\"calendar#event\",\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"etag\":\"\\\"5001\\\"\",\"status\":\"confirmed\",\"iCalUID\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f@google.com\",\"summary\":\"Design sync\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-20T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T12:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"attendees\":[{\"email\":\"guest@example.test\",\"responseStatus\":\"needsAction\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"},\"status\":{\"statusCode\":\"success\"}},\"entryPoints\":[{\"entryPointType\":\"video\",\"uri\":\"https://meet.google.com/abc-defg-hij\"}],\"conferenceId\":\"abc-defg-hij\"}}"
+            },
+            "error": {
+              "chain": [
+                "calendar_create_already_there"
+              ],
+              "is": [
+                "alreadyCreated"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-create-409-cancelled-conflicts",
+      "doc": "A 409 whose event was since deleted (cancelled) is a conflict, not this create.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "create",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "data": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?conferenceDataVersion=1&sendUpdates=all",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json"
+              },
+              "body": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            },
+            "response": {
+              "status": 409,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":409,\"message\":\"The requested identifier already exists.\",\"errors\":[{\"reason\":\"duplicate\"}]}}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events/pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#event\",\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"etag\":\"\\\"5001\\\"\",\"status\":\"cancelled\",\"iCalUID\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f@google.com\",\"summary\":\"Design sync\",\"organizer\":{\"email\":\"me@example.com\",\"self\":true},\"start\":{\"dateTime\":\"2026-11-20T11:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T12:00:00+01:00\",\"timeZone\":\"Europe/Berlin\"},\"attendees\":[{\"email\":\"guest@example.test\",\"responseStatus\":\"needsAction\"}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "calendar state conflicts"
+              ],
+              "is": [
+                "conflict"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-create-rate-limited-not-dispatched",
+      "doc": "A 429 on insert made nothing: not dispatched, safe to send later.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "create",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "data": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?conferenceDataVersion=1&sendUpdates=all",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json"
+              },
+              "body": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            },
+            "response": {
+              "status": 429,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8",
+                "Retry-After": "10"
+              },
+              "body": "{\"error\":{\"code\":429,\"message\":\"Rate Limit Exceeded\",\"errors\":[{\"reason\":\"rateLimitExceeded\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "calendar_not_dispatched",
+                "google_calendar_backoff",
+                "google_calendar_backoff"
+              ],
+              "is": [
+                "notDispatched",
+                "backoff"
+              ],
+              "status": 429,
+              "retryAfterSeconds": 10
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-create-invalid-400-conflicts",
+      "doc": "A 400 refusal made nothing and won't succeed as is: a conflict joined with the API error.",
+      "input": {
+        "credential": {
+          "accessToken": "{{access-token-1}}",
+          "refreshToken": "{{refresh-token-1}}",
+          "scopes": [
+            "https://mail.google.com/",
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/calendar.events"
+          ]
+        },
+        "steps": [
+          {
+            "op": "create",
+            "collection": {
+              "id": "primary",
+              "connection": "conn",
+              "providerID": "me@example.com"
+            },
+            "resource": {
+              "providerID": "pp0a1b2c3d4e5f60718293a4b5c6d7e8f",
+              "data": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            }
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          },
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://www.googleapis.com/calendar/v3/calendars/me@example.com/events?conferenceDataVersion=1&sendUpdates=all",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}",
+                "Content-Type": "application/json"
+              },
+              "body": "{\"id\":\"pp0a1b2c3d4e5f60718293a4b5c6d7e8f\",\"summary\":\"Design sync\",\"location\":\"\",\"description\":\"\",\"start\":{\"dateTime\":\"2026-11-20T10:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"end\":{\"dateTime\":\"2026-11-20T11:00:00Z\",\"timeZone\":\"Europe/Berlin\"},\"reminders\":{\"useDefault\":true},\"attendees\":[{\"email\":\"guest@example.test\"}],\"conferenceData\":{\"createRequest\":{\"requestId\":\"op-1\",\"conferenceSolutionKey\":{\"type\":\"hangoutsMeet\"}}}}"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":{\"code\":400,\"message\":\"Invalid conference type value.\",\"errors\":[{\"reason\":\"invalid\"}]}}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "calendar state conflicts\ngoogle_calendar_provider_error",
+                "calendar state conflicts",
+                "google_calendar_provider_error"
+              ],
+              "is": [
+                "conflict"
+              ],
+              "status": 400
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-exchange-code-lists-calendars",
+      "doc": "The loopback code exchange (PKCE verifier, configured client and secret) returns the granted scopes, then lists calendars to learn the account from the primary calendar.",
+      "input": {
+        "steps": [
+          {
+            "op": "exchange",
+            "code": "{{authorization-code}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fcalendar%2Fgoogle"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"token_type\":\"Bearer\",\"refresh_token\":\"{{refresh-token-1}}\"}"
+            }
+          },
+          {
+            "request": {
+              "method": "GET",
+              "target": "https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250",
+              "headers": {
+                "Authorization": "Bearer {{access-token-1}}"
+              }
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"kind\":\"calendar#calendarList\",\"items\":[{\"id\":\"me@example.com\",\"summary\":\"me@example.com\",\"timeZone\":\"Europe/Berlin\",\"backgroundColor\":\"#9fe1e7\",\"accessRole\":\"owner\",\"primary\":true,\"conferenceProperties\":{\"allowedConferenceSolutionTypes\":[\"hangoutsMeet\"]}}]}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "credential": {
+              "email": "me@example.com",
+              "accessToken": "{{access-token-1}}",
+              "refreshToken": "{{refresh-token-1}}",
+              "scopes": [
+                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+                "https://www.googleapis.com/auth/calendar.events"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-exchange-partial-grant-without-calendar",
+      "doc": "The user unticked calendar at Google's consent: the token answer's scope lacks it, so setup fails as missing consent without listing calendars.",
+      "input": {
+        "steps": [
+          {
+            "op": "exchange",
+            "code": "{{authorization-code}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fcalendar%2Fgoogle"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"scope\":\"https://www.googleapis.com/auth/calendar.calendarlist.readonly openid email\",\"token_type\":\"Bearer\",\"refresh_token\":\"{{refresh-token-1}}\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_missing_consent"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-exchange-hosted-refuses-gmail-scope",
+      "doc": "A hosted Node refuses a calendar grant that also carries a Gmail scope.",
+      "input": {
+        "steps": [
+          {
+            "op": "exchange",
+            "code": "{{authorization-code}}",
+            "refuseGmailScopes": true
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fcalendar%2Fgoogle"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"access_token\":\"{{access-token-1}}\",\"expires_in\":3599,\"scope\":\"https://mail.google.com/ https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events\",\"token_type\":\"Bearer\",\"refresh_token\":\"{{refresh-token-1}}\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "calendar grant includes a Gmail or other unaccepted scope"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-exchange-code-rejected",
+      "doc": "An expired or reused code (400 invalid_grant) is rejected: consent again.",
+      "input": {
+        "steps": [
+          {
+            "op": "exchange",
+            "code": "{{authorization-code}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fcalendar%2Fgoogle"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_grant\",\"error_description\":\"Bad Request\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_authorization_rejected"
+              ],
+              "status": 400
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-exchange-client-rejected",
+      "doc": "A misconfigured OAuth client (401 invalid_client) is the operator's to fix.",
+      "input": {
+        "steps": [
+          {
+            "op": "exchange",
+            "code": "{{authorization-code}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fcalendar%2Fgoogle"
+            },
+            "response": {
+              "status": 401,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_client\",\"error_description\":\"The OAuth client was not found.\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_client_rejected"
+              ],
+              "status": 401
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-exchange-server-error-uncertain",
+      "doc": "A 5xx from the token endpoint leaves the single-use code's fate unknown.",
+      "input": {
+        "steps": [
+          {
+            "op": "exchange",
+            "code": "{{authorization-code}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/token",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "client_id={{client-id}}&client_secret={{client-secret}}&code={{authorization-code}}&code_verifier={{code-verifier}}&grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth%2Fcalendar%2Fgoogle"
+            },
+            "response": {
+              "status": 503,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"temporarily_unavailable\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google_calendar_exchange_uncertain",
+                "google_calendar_backoff",
+                "google_calendar_backoff"
+              ],
+              "is": [
+                "backoff"
+              ],
+              "status": 503,
+              "retryAfterSeconds": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-revoke-ok",
+      "doc": "Removing the account revokes the refresh token (form token=…).",
+      "input": {
+        "steps": [
+          {
+            "op": "revoke",
+            "token": "{{refresh-token-1}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/revoke",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 200,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-revoke-already-revoked",
+      "doc": "400 invalid_token (already revoked or expired) counts as revoked.",
+      "input": {
+        "steps": [
+          {
+            "op": "revoke",
+            "token": "{{refresh-token-1}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/revoke",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 400,
+              "headers": {
+                "Content-Type": "application/json; charset=UTF-8"
+              },
+              "body": "{\"error\":\"invalid_token\",\"error_description\":\"Token expired or revoked\"}"
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "google-revoke-unavailable",
+      "doc": "A 503 from the revoke endpoint is retryable.",
+      "input": {
+        "steps": [
+          {
+            "op": "revoke",
+            "token": "{{refresh-token-1}}"
+          }
+        ],
+        "exchanges": [
+          {
+            "request": {
+              "method": "POST",
+              "target": "https://oauth2.googleapis.com/revoke",
+              "headers": {
+                "Content-Type": "application/x-www-form-urlencoded"
+              },
+              "body": "token={{refresh-token-1}}"
+            },
+            "response": {
+              "status": 503
+            }
+          }
+        ]
+      },
+      "expect": {
+        "steps": [
+          {
+            "error": {
+              "chain": [
+                "google: token revocation unavailable"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

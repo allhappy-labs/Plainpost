@@ -1,0 +1,143 @@
+{
+  "kind": "node-sync-v1.erase-authorization-vectors",
+  "nodeID": "6f1c5d2e-8a3b-4c7d-9e0f-1a2b3c4d5e6f",
+  "routeCases": [
+    {
+      "name": "admin-request-names-requester",
+      "note": "an admin device gets an authorization naming it as requesterDeviceID",
+      "role": "admin",
+      "status": 200
+    },
+    {
+      "category": "unauthorized",
+      "name": "member-request-refused",
+      "note": "a member device is refused: erase authorization is admin only",
+      "role": "member",
+      "status": 403
+    }
+  ],
+  "schemaVersion": 1,
+  "signingKey": "BMw3tXDR_o0FurrAYfAtWstv00lP17QkIE6FLLAdn2z6u4Pto0Y7y0YKiYqCMBIjD0FxTxYVzglSKnvuw4WyxYc",
+  "signingScalar": "hheuJ7GD3_XJnTfdJbNjcjlVZ81T4w0fKgYFrNRr-qs",
+  "vectors": [
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "valid",
+      "expiresAt": "2026-10-28T12:10:00Z",
+      "issuedAt": "2026-10-28T12:00:00Z",
+      "nonce": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "note": "issued 2026-10-28T12:00:00Z, verified a minute later; names its admin requester",
+      "now": "2026-10-28T12:01:00Z",
+      "payload": "{\"expiresAt\":\"2026-10-28T12:10:00Z\",\"issuedAt\":\"2026-10-28T12:00:00Z\",\"nodeID\":\"6f1c5d2e-8a3b-4c7d-9e0f-1a2b3c4d5e6f\",\"nonce\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"requesterDeviceID\":\"3a1b2c3d-4e5f-4061-8293-a4b5c6d7e8f9\",\"signingKey\":\"BMw3tXDR_o0FurrAYfAtWstv00lP17QkIE6FLLAdn2z6u4Pto0Y7y0YKiYqCMBIjD0FxTxYVzglSKnvuw4WyxYc\"}",
+      "requesterDeviceID": "3a1b2c3d-4e5f-4061-8293-a4b5c6d7e8f9"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "valid",
+      "expiresAt": "2026-10-28T12:10:00Z",
+      "issuedAt": "2026-10-28T12:00:00Z",
+      "nonce": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "note": "verified 30 s before issuedAt (the allowed clock skew)",
+      "now": "2026-10-28T11:59:30Z",
+      "payload": "{\"expiresAt\":\"2026-10-28T12:10:00Z\",\"issuedAt\":\"2026-10-28T12:00:00Z\",\"nodeID\":\"6f1c5d2e-8a3b-4c7d-9e0f-1a2b3c4d5e6f\",\"nonce\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"requesterDeviceID\":\"3a1b2c3d-4e5f-4061-8293-a4b5c6d7e8f9\",\"signingKey\":\"BMw3tXDR_o0FurrAYfAtWstv00lP17QkIE6FLLAdn2z6u4Pto0Y7y0YKiYqCMBIjD0FxTxYVzglSKnvuw4WyxYc\"}",
+      "requesterDeviceID": "3a1b2c3d-4e5f-4061-8293-a4b5c6d7e8f9"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "valid",
+      "expiresAt": "2026-10-28T12:10:00Z",
+      "issuedAt": "2026-10-28T12:00:00Z",
+      "nonce": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "note": "verified one second before expiresAt",
+      "now": "2026-10-28T12:09:59Z",
+      "payload": "{\"expiresAt\":\"2026-10-28T12:10:00Z\",\"issuedAt\":\"2026-10-28T12:00:00Z\",\"nodeID\":\"6f1c5d2e-8a3b-4c7d-9e0f-1a2b3c4d5e6f\",\"nonce\":\"AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\",\"requesterDeviceID\":\"3a1b2c3d-4e5f-4061-8293-a4b5c6d7e8f9\",\"signingKey\":\"BMw3tXDR_o0FurrAYfAtWstv00lP17QkIE6FLLAdn2z6u4Pto0Y7y0YKiYqCMBIjD0FxTxYVzglSKnvuw4WyxYc\"}",
+      "requesterDeviceID": "3a1b2c3d-4e5f-4061-8293-a4b5c6d7e8f9"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "invalid",
+      "note": "verified at expiresAt",
+      "now": "2026-10-28T12:10:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "invalid",
+      "note": "verified 31 s before issuedAt",
+      "now": "2026-10-28T11:59:29Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "invalid",
+      "nodeID": "6f1c5d2e-8a3b-4c7d-9e0f-1a2b3c4d5e70",
+      "note": "another Node ID expected",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "invalid",
+      "note": "another signing-key digest pinned",
+      "now": "2026-10-28T12:01:00Z",
+      "signingKeyDigest": "gxm5gWqpUuNuZNKiSKohNkPYMxMT61MChcbqQrt17r0"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFBSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "invalid",
+      "note": "nonce changed, old signature kept",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAxWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "invalid",
+      "note": "expiresAt one second later, old signature kept",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmYSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}",
+      "expect": "invalid",
+      "note": "requesterDeviceID changed, old signature kept",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjExOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"YnjSyjZnS0fXP28TPSb0mvcmYnkYZtKs2Ja_ZqW19yk8IXW86eFlWwhU2uPavkH2SbhnA8QihgAtuk5JgKonpQ\"}",
+      "expect": "invalid",
+      "note": "lifetime 11 minutes, correctly signed",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"s3ELOQwdu2Y4VA8bZcdfaof-NxZaQN27QQI9WWyRaAR1ZJhvgSZGG5e7Y5g_eCkUH5njZKctY5n3gWRVuB8xEw\"}",
+      "expect": "invalid",
+      "note": "signed by another key, payload naming the pinned key",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"aFSET7jt_eeG0hbVKHqx-JNxYeQT-TC23BYVfMht78IcDJH6_cE8fUHUkJj6VVO8gSS0bnTkxMGhSAn3iWA7DQ\"}\n",
+      "expect": "invalid",
+      "note": "document not canonical (trailing newline)",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node.central-link-delete.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"mbiJuLeTumq8XzyIaIgYbnvh8pkGz0a00YhsPOsFuToFOnHmhZS_w-od_TCOLDkLjPLMajoOlU_KTiHrxJP1qQ\"}",
+      "expect": "invalid",
+      "note": "another document kind, correctly signed",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjNhMWIyYzNkLTRlNWYtNDA2MS04MjkzLWE0YjVjNmQ3ZThmOSIsInJvbGUiOiJhZG1pbiIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"SQcX9iSgip2HWfoe3LnQr0d6Bj4Xl6Ydz3tc60wWnA8uQAf4ZZkIzCOFOsaPbQX4S1t0b9zchJKXyEx2XhzAFA\"}",
+      "expect": "invalid",
+      "note": "unknown payload member, correctly signed",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJzaWduaW5nS2V5IjoiQk13M3RYRFJfbzBGdXJyQVlmQXRXc3R2MDBsUDE3UWtJRTZGTExBZG4yejZ1NFB0bzBZN3kwWUtpWXFDTUJJakQwRnhUeFlWemdsU0tudnV3NFd5eFljIn0\",\"signature\":\"-S9jsfIgxwcbTMz3O64gRDiMuFeAaXi_g3xadKlXc292QKHQn_SqCXrhBwH7Njk3j_x4eBjro3kJyS45sobZLg\"}",
+      "expect": "invalid",
+      "note": "no requesterDeviceID, correctly signed",
+      "now": "2026-10-28T12:01:00Z"
+    },
+    {
+      "document": "{\"kind\":\"node-account.erase-authorization.v1\",\"payload\":\"eyJleHBpcmVzQXQiOiIyMDI2LTEwLTI4VDEyOjEwOjAwWiIsImlzc3VlZEF0IjoiMjAyNi0xMC0yOFQxMjowMDowMFoiLCJub2RlSUQiOiI2ZjFjNWQyZS04YTNiLTRjN2QtOWUwZi0xYTJiM2M0ZDVlNmYiLCJub25jZSI6IkFRSURCQVVHQndnSkNnc01EUTRQRUJFU0V4UVZGaGNZR1JvYkhCMGVIeUEiLCJyZXF1ZXN0ZXJEZXZpY2VJRCI6IjZmMWM1ZDJlLThhM2ItNGM3ZC05ZTBmLTFhMmIzYzRkNWU2ZiIsInNpZ25pbmdLZXkiOiJCTXczdFhEUl9vMEZ1cnJBWWZBdFdzdHYwMGxQMTdRa0lFNkZMTEFkbjJ6NnU0UHRvMFk3eTBZS2lZcUNNQklqRDBGeFR4WVZ6Z2xTS252dXc0V3l4WWMifQ\",\"signature\":\"dU22WocOJxLfwuOIujuOwam3kzTEHs0gZZNBvGCVw4Zt6cQP67ioimFgn0Z-7uO13kbIWb3oygvQewOxSHtmbg\"}",
+      "expect": "invalid",
+      "note": "requesterDeviceID is the Node, correctly signed",
+      "now": "2026-10-28T12:01:00Z"
+    }
+  ]
+}

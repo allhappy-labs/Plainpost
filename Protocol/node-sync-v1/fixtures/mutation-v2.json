@@ -1,0 +1,432 @@
+{
+  "kind": "node-sync-v1.vectors",
+  "schemaVersion": 1,
+  "description": "node-sync.operation.v2 (team-foundations design 2.7, TF-13): the signed operation with its actor {origin: human|agent|rule, runID?, surface?}. op decode: input.operation is the exact canonical signed bytes (a zero signature); expect the transcript (raw base64url of the Plainpost.NodeSyncOperation.v2 frame), the actor and the variant kind, and for one case the mutation request that carries it, or error invalid. op authorize: may a principal of kind device or agent submit it (error none or unauthorized). Readers: internal/node/clientapi TestVectorMutationV2 and core/nodeclient/wire TestVectorMutationV2 (Go); Tests/PlainpostNodeTransportTests/NodeSyncVectorTests testMutationV2Vectors (Swift).",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "operation-v2-transcript-human",
+      "doc": "A person's archive: the v2 envelope with actor {origin: human}, its transcript under Plainpost.NodeSyncOperation.v2, and the mutation request that carries it.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAbd7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDA2IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsia2luZCI6ImFyY2hpdmUiLCJtZXNzYWdlSURzIjpbIm1lc3NhZ2UtMDAxIl19LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "archive",
+        "mutationRequest": "{\"canonicalOperation\":\"eyJhY2NvdW50SUQiOiIxMTExMTExMS0xMTExLTQxMTEtODExMS0xMTExMTExMTExMTEiLCJhY3RvciI6eyJvcmlnaW4iOiJodW1hbiJ9LCJhdXRob3JpdHlFcG9jaCI6IjIiLCJjbGllbnRJRCI6IjIyMjIyMjIyLTIyMjItNDIyMi04MjIyLTIyMjIyMjIyMjIyMiIsImlkZW1wb3RlbmN5S2V5IjoibXV0YXRpb24tMDAwNiIsImlzc3VlZEF0IjoiMjAyNi0wOC0yMFQxMjozNDo1NloiLCJraW5kIjoibm9kZS1zeW5jLm9wZXJhdGlvbi52MiIsImxvZ2ljYWxNYWlsYm94SUQiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R4QVJFaE1VRlJZWEdCa2FHeHdkSGg4Iiwibm9kZUlEIjoiMzMzMzMzMzMtMzMzMy00MzMzLTgzMzMtMzMzMzMzMzMzMzMzIiwib3BlcmF0aW9uIjp7ImtpbmQiOiJhcmNoaXZlIiwibWVzc2FnZUlEcyI6WyJtZXNzYWdlLTAwMSJdfSwic2lnbmF0dXJlIjoiQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEiLCJ0cnVzdEVwb2NoIjoiMSJ9\",\"canonicalOperationBytes\":540,\"kind\":\"node-sync.mutation-request.v1\"}"
+      }
+    },
+    {
+      "id": "operation-v2-agent-run-id",
+      "doc": "Ask Mail acting through the device key: origin agent names its run and surface.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"agent\",\"runID\":\"run-0001\",\"surface\":\"agent_chat\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0101\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAeF7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6ImFnZW50IiwicnVuSUQiOiJydW4tMDAwMSIsInN1cmZhY2UiOiJhZ2VudF9jaGF0In0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMTAxIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsia2luZCI6ImFyY2hpdmUiLCJtZXNzYWdlSURzIjpbIm1lc3NhZ2UtMDAxIl19LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "agent",
+          "runID": "run-0001",
+          "surface": "agent_chat"
+        },
+        "variantKind": "archive"
+      }
+    },
+    {
+      "id": "operation-v2-rule",
+      "doc": "A rule the device ran: origin rule, no run.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"rule\",\"surface\":\"rule\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0102\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAcd7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6InJ1bGUiLCJzdXJmYWNlIjoicnVsZSJ9LCJhdXRob3JpdHlFcG9jaCI6IjIiLCJjbGllbnRJRCI6IjIyMjIyMjIyLTIyMjItNDIyMi04MjIyLTIyMjIyMjIyMjIyMiIsImlkZW1wb3RlbmN5S2V5IjoibXV0YXRpb24tMDEwMiIsImlzc3VlZEF0IjoiMjAyNi0wOC0yMFQxMjozNDo1NloiLCJraW5kIjoibm9kZS1zeW5jLm9wZXJhdGlvbi52MiIsImxvZ2ljYWxNYWlsYm94SUQiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R4QVJFaE1VRlJZWEdCa2FHeHdkSGg4Iiwibm9kZUlEIjoiMzMzMzMzMzMtMzMzMy00MzMzLTgzMzMtMzMzMzMzMzMzMzMzIiwib3BlcmF0aW9uIjp7ImtpbmQiOiJhcmNoaXZlIiwibWVzc2FnZUlEcyI6WyJtZXNzYWdlLTAwMSJdfSwidHJ1c3RFcG9jaCI6IjEifQ",
+        "actor": {
+          "origin": "rule",
+          "surface": "rule"
+        },
+        "variantKind": "archive"
+      }
+    },
+    {
+      "id": "operation-v2-surface-unknown-kept",
+      "doc": "A surface is a token, not a closed list: one this reader has no name for is kept as signed.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\",\"surface\":\"watch_face\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0103\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAc57ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIiwic3VyZmFjZSI6IndhdGNoX2ZhY2UifSwiYXV0aG9yaXR5RXBvY2giOiIyIiwiY2xpZW50SUQiOiIyMjIyMjIyMi0yMjIyLTQyMjItODIyMi0yMjIyMjIyMjIyMjIiLCJpZGVtcG90ZW5jeUtleSI6Im11dGF0aW9uLTAxMDMiLCJpc3N1ZWRBdCI6IjIwMjYtMDgtMjBUMTI6MzQ6NTZaIiwia2luZCI6Im5vZGUtc3luYy5vcGVyYXRpb24udjIiLCJsb2dpY2FsTWFpbGJveElEIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EeEFSRWhNVUZSWVhHQmthR3h3ZEhoOCIsIm5vZGVJRCI6IjMzMzMzMzMzLTMzMzMtNDMzMy04MzMzLTMzMzMzMzMzMzMzMyIsIm9wZXJhdGlvbiI6eyJraW5kIjoiYXJjaGl2ZSIsIm1lc3NhZ2VJRHMiOlsibWVzc2FnZS0wMDEiXX0sInRydXN0RXBvY2giOiIxIn0",
+        "actor": {
+          "origin": "human",
+          "surface": "watch_face"
+        },
+        "variantKind": "archive"
+      }
+    },
+    {
+      "id": "kind-save-draft",
+      "doc": "The save_draft variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0001\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"draftID\":\"draft-001\",\"expectedRevision\":\"0\",\"kind\":\"save_draft\",\"rfc5322\":\"RnJvbTogc2VuZGVyQGV4YW1wbGUudGVzdA0KVG86IHJlY2lwaWVudEBleGFtcGxlLnRlc3QNCg0KYm9keQ\",\"rfc5322Bytes\":61},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAjt7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDAxIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyYWZ0LTAwMSIsImV4cGVjdGVkUmV2aXNpb24iOiIwIiwia2luZCI6InNhdmVfZHJhZnQiLCJyZmM1MzIyIjoiUm5KdmJUb2djMlZ1WkdWeVFHVjRZVzF3YkdVdWRHVnpkQTBLVkc4NklISmxZMmx3YVdWdWRFQmxlR0Z0Y0d4bExuUmxjM1FOQ2cwS1ltOWtlUSIsInJmYzUzMjJCeXRlcyI6NjF9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "save_draft"
+      }
+    },
+    {
+      "id": "kind-delete-draft",
+      "doc": "The delete_draft variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0002\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"draftID\":\"draft-001\",\"expectedRevision\":\"1\",\"kind\":\"delete_draft\"},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAcx7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDAyIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyYWZ0LTAwMSIsImV4cGVjdGVkUmV2aXNpb24iOiIxIiwia2luZCI6ImRlbGV0ZV9kcmFmdCJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "delete_draft"
+      }
+    },
+    {
+      "id": "kind-send",
+      "doc": "The send variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0003\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"draftID\":\"draft-001\",\"expectedRevision\":\"1\",\"kind\":\"send\"},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAcR7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDAzIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiZHJhZnRJRCI6ImRyYWZ0LTAwMSIsImV4cGVjdGVkUmV2aXNpb24iOiIxIiwia2luZCI6InNlbmQifSwidHJ1c3RFcG9jaCI6IjEifQ",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "send"
+      }
+    },
+    {
+      "id": "kind-set-labels",
+      "doc": "The set_labels variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0004\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"addLabelIDs\":[\"label-001\"],\"kind\":\"set_labels\",\"messageIDs\":[\"message-001\"],\"removeLabelIDs\":[\"label-002\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAfV7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDA0IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiYWRkTGFiZWxJRHMiOlsibGFiZWwtMDAxIl0sImtpbmQiOiJzZXRfbGFiZWxzIiwibWVzc2FnZUlEcyI6WyJtZXNzYWdlLTAwMSJdLCJyZW1vdmVMYWJlbElEcyI6WyJsYWJlbC0wMDIiXX0sInRydXN0RXBvY2giOiIxIn0",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "set_labels"
+      }
+    },
+    {
+      "id": "kind-set-read",
+      "doc": "The set_read variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0005\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"set_read\",\"messageIDs\":[\"message-001\"],\"read\":true},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAcR7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDA1IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsia2luZCI6InNldF9yZWFkIiwibWVzc2FnZUlEcyI6WyJtZXNzYWdlLTAwMSJdLCJyZWFkIjp0cnVlfSwidHJ1c3RFcG9jaCI6IjEifQ",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "set_read"
+      }
+    },
+    {
+      "id": "kind-archive",
+      "doc": "The archive variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAbd7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDA2IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsia2luZCI6ImFyY2hpdmUiLCJtZXNzYWdlSURzIjpbIm1lc3NhZ2UtMDAxIl19LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "archive"
+      }
+    },
+    {
+      "id": "kind-delete",
+      "doc": "The delete variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0007\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"delete\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAbZ7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDA3IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsia2luZCI6ImRlbGV0ZSIsIm1lc3NhZ2VJRHMiOlsibWVzc2FnZS0wMDEiXX0sInRydXN0RXBvY2giOiIxIn0",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "delete"
+      }
+    },
+    {
+      "id": "kind-set-flagged",
+      "doc": "The set_flagged variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0008\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"flagged\":true,\"kind\":\"set_flagged\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAcp7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDA4IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiZmxhZ2dlZCI6dHJ1ZSwia2luZCI6InNldF9mbGFnZ2VkIiwibWVzc2FnZUlEcyI6WyJtZXNzYWdlLTAwMSJdfSwidHJ1c3RFcG9jaCI6IjEifQ",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "set_flagged"
+      }
+    },
+    {
+      "id": "kind-move",
+      "doc": "The move variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0009\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"destinationMailboxPath\":\"Receipts\",\"kind\":\"move\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAdh7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDA5IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiZGVzdGluYXRpb25NYWlsYm94UGF0aCI6IlJlY2VpcHRzIiwia2luZCI6Im1vdmUiLCJtZXNzYWdlSURzIjpbIm1lc3NhZ2UtMDAxIl19LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "move"
+      }
+    },
+    {
+      "id": "kind-schedule-job",
+      "doc": "The schedule_job variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0010\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"dueAt\":\"2026-10-19T09:00:00Z\",\"jobID\":\"job-001\",\"jobKind\":\"scheduled_send\",\"kind\":\"schedule_job\",\"payload\":\"eyJkcmFmdF9pZCI6ImRyYWZ0LTAwMSIsImV4cGVjdGVkX3JldmlzaW9uIjoiMiJ9\"},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAjh7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDEwIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiZHVlQXQiOiIyMDI2LTEwLTE5VDA5OjAwOjAwWiIsImpvYklEIjoiam9iLTAwMSIsImpvYktpbmQiOiJzY2hlZHVsZWRfc2VuZCIsImtpbmQiOiJzY2hlZHVsZV9qb2IiLCJwYXlsb2FkIjoiZXlKa2NtRm1kRjlwWkNJNkltUnlZV1owTFRBd01TSXNJbVY0Y0dWamRHVmtYM0psZG1semFXOXVJam9pTWlKOSJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "schedule_job"
+      }
+    },
+    {
+      "id": "kind-update-scheduled-job",
+      "doc": "The update_scheduled_job variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0011\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"dueAt\":\"2026-10-19T10:00:00Z\",\"jobID\":\"job-001\",\"kind\":\"update_scheduled_job\"},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAdh7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDExIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiZHVlQXQiOiIyMDI2LTEwLTE5VDEwOjAwOjAwWiIsImpvYklEIjoiam9iLTAwMSIsImtpbmQiOiJ1cGRhdGVfc2NoZWR1bGVkX2pvYiJ9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "update_scheduled_job"
+      }
+    },
+    {
+      "id": "kind-cancel-scheduled-job",
+      "doc": "The cancel_scheduled_job variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0012\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"jobID\":\"job-001\",\"kind\":\"cancel_scheduled_job\"},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAbl7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDEyIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiam9iSUQiOiJqb2ItMDAxIiwia2luZCI6ImNhbmNlbF9zY2hlZHVsZWRfam9iIn0sInRydXN0RXBvY2giOiIxIn0",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "cancel_scheduled_job"
+      }
+    },
+    {
+      "id": "kind-save-draft-markdown",
+      "doc": "The save_draft_markdown variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0013\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"bodyMarkdown\":\"Kipib2R5Kio\",\"bodyMarkdownBytes\":8,\"draftID\":\"draft-001\",\"expectedRevision\":\"0\",\"kind\":\"save_draft\",\"rfc5322\":\"RnJvbTogc2VuZGVyQGV4YW1wbGUudGVzdA0KVG86IHJlY2lwaWVudEBleGFtcGxlLnRlc3QNCg0KYm9keQ\",\"rfc5322Bytes\":61},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAm57ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDEzIiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiYm9keU1hcmtkb3duIjoiS2lwaWIyUjVLaW8iLCJib2R5TWFya2Rvd25CeXRlcyI6OCwiZHJhZnRJRCI6ImRyYWZ0LTAwMSIsImV4cGVjdGVkUmV2aXNpb24iOiIwIiwia2luZCI6InNhdmVfZHJhZnQiLCJyZmM1MzIyIjoiUm5KdmJUb2djMlZ1WkdWeVFHVjRZVzF3YkdVdWRHVnpkQTBLVkc4NklISmxZMmx3YVdWdWRFQmxlR0Z0Y0d4bExuUmxjM1FOQ2cwS1ltOWtlUSIsInJmYzUzMjJCeXRlcyI6NjF9LCJ0cnVzdEVwb2NoIjoiMSJ9",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "save_draft"
+      }
+    },
+    {
+      "id": "kind-save-draft-reference",
+      "doc": "The save_draft_reference variant in a v2 envelope signed by a person (actor human).",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0014\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"bodyMarkdown\":\"Kipib2R5Kio\",\"bodyMarkdownBytes\":8,\"draftID\":\"draft-001\",\"expectedRevision\":\"0\",\"kind\":\"save_draft\",\"rfc5322Bytes\":573440,\"rfc5322Digest\":\"ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0\"},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "transcript": "AAAAHlBsYWlucG9zdC5Ob2RlU3luY09wZXJhdGlvbi52MgAAAAIAAQAAAlF7ImFjY291bnRJRCI6IjExMTExMTExLTExMTEtNDExMS04MTExLTExMTExMTExMTExMSIsImFjdG9yIjp7Im9yaWdpbiI6Imh1bWFuIn0sImF1dGhvcml0eUVwb2NoIjoiMiIsImNsaWVudElEIjoiMjIyMjIyMjItMjIyMi00MjIyLTgyMjItMjIyMjIyMjIyMjIyIiwiaWRlbXBvdGVuY3lLZXkiOiJtdXRhdGlvbi0wMDE0IiwiaXNzdWVkQXQiOiIyMDI2LTA4LTIwVDEyOjM0OjU2WiIsImtpbmQiOiJub2RlLXN5bmMub3BlcmF0aW9uLnYyIiwibG9naWNhbE1haWxib3hJRCI6IkFBRUNBd1FGQmdjSUNRb0xEQTBPRHhBUkVoTVVGUllYR0JrYUd4d2RIaDgiLCJub2RlSUQiOiIzMzMzMzMzMy0zMzMzLTQzMzMtODMzMy0zMzMzMzMzMzMzMzMiLCJvcGVyYXRpb24iOnsiYm9keU1hcmtkb3duIjoiS2lwaWIyUjVLaW8iLCJib2R5TWFya2Rvd25CeXRlcyI6OCwiZHJhZnRJRCI6ImRyYWZ0LTAwMSIsImV4cGVjdGVkUmV2aXNpb24iOiIwIiwia2luZCI6InNhdmVfZHJhZnQiLCJyZmM1MzIyQnl0ZXMiOjU3MzQ0MCwicmZjNTMyMkRpZ2VzdCI6InVuZ1d2NDhCei1wQlFVRGVYYTRpSTdBRFlhT1dGM3FjdEJEX1lmSUFGYTAifSwidHJ1c3RFcG9jaCI6IjEifQ",
+        "actor": {
+          "origin": "human"
+        },
+        "variantKind": "save_draft"
+      }
+    },
+    {
+      "id": "unknown-origin-rejected",
+      "doc": "An origin outside human, agent and rule is refused before any signature check.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"robot\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "v1-kind-refused",
+      "doc": "node-sync.operation.v1 is gone (cutover, no compatibility): its bytes are refused.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v1\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "missing-actor-rejected",
+      "doc": "A v2 envelope without an actor is refused.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "agent-without-run-id-rejected",
+      "doc": "origin agent names the run it belongs to.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"agent\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "human-with-run-id-rejected",
+      "doc": "A person's own change belongs to no run.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\",\"runID\":\"run-0001\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "actor-unknown-member-rejected",
+      "doc": "The actor is signed: an unknown member is refused, never ignored.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\",\"personID\":\"44444444-4444-4444-8444-444444444444\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "surface-not-a-token-rejected",
+      "doc": "A surface is a lowercase token.",
+      "input": {
+        "op": "decode",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\",\"surface\":\"Agent Chat\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}"
+      },
+      "expect": {
+        "error": "invalid"
+      }
+    },
+    {
+      "id": "device-may-sign-human",
+      "doc": "A device signs its person's own change.",
+      "input": {
+        "op": "authorize",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}",
+        "principal": "device"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "device-may-sign-agent",
+      "doc": "A device signs for its in-app agent (Ask Mail) with a run.",
+      "input": {
+        "op": "authorize",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"agent\",\"runID\":\"run-0001\",\"surface\":\"agent_chat\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0101\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}",
+        "principal": "device"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "device-may-sign-rule",
+      "doc": "A device signs a rule it ran.",
+      "input": {
+        "op": "authorize",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"rule\",\"surface\":\"rule\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0102\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}",
+        "principal": "device"
+      },
+      "expect": {
+        "error": "none"
+      }
+    },
+    {
+      "id": "grant-request-must-be-agent",
+      "doc": "An agent grant's request always says origin agent: human is refused.",
+      "input": {
+        "op": "authorize",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"human\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0006\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}",
+        "principal": "agent"
+      },
+      "expect": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "id": "grant-request-rule-refused",
+      "doc": "An agent grant never signs as a rule.",
+      "input": {
+        "op": "authorize",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"rule\",\"surface\":\"rule\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0102\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}",
+        "principal": "agent"
+      },
+      "expect": {
+        "error": "unauthorized"
+      }
+    },
+    {
+      "id": "grant-request-agent-accepted",
+      "doc": "An agent grant signing origin agent with its run.",
+      "input": {
+        "op": "authorize",
+        "operation": "{\"accountID\":\"11111111-1111-4111-8111-111111111111\",\"actor\":{\"origin\":\"agent\",\"runID\":\"run-0001\",\"surface\":\"agent_chat\"},\"authorityEpoch\":\"2\",\"clientID\":\"22222222-2222-4222-8222-222222222222\",\"idempotencyKey\":\"mutation-0101\",\"issuedAt\":\"2026-08-20T12:34:56Z\",\"kind\":\"node-sync.operation.v2\",\"logicalMailboxID\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"nodeID\":\"33333333-3333-4333-8333-333333333333\",\"operation\":{\"kind\":\"archive\",\"messageIDs\":[\"message-001\"]},\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"trustEpoch\":\"1\"}",
+        "principal": "agent"
+      },
+      "expect": {
+        "error": "none"
+      }
+    }
+  ]
+}

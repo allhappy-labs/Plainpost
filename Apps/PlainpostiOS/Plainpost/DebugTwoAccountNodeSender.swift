@@ -1,11 +1,17 @@
 #if DEBUG
 import Combine
+import CryptoKit
 import Foundation
+import OSLog
 import PlainpostAccountProtocol
 import PlainpostAccounts
 import PlainpostCore
+import PlainpostCoreBridge
 import PlainpostDB
+import PlainpostIOSRuntime
+import PlainpostNodeSeeding
 import PlainpostNodeTransport
+import PlainpostProtocolTypes
 import PlainpostUI
 import SwiftUI
 
@@ -31,6 +37,30 @@ extension Notification.Name {
 ///   it is removed on the Mac. Its mail stays readable.
 /// - `singleAccount` (`PLAINPOST_DEBUG_NODE_SINGLE_ACCOUNT`): the catalog lists
 ///   only the primary account.
+/// - `signInRequired` (`PLAINPOST_DEBUG_NODE_SIGN_IN_REQUIRED`): the catalog lists the
+///   account with this address as `authentication_required`, as when the Node's Google
+///   grant has expired.
+///
+/// Open-speed measurement (`Scripts/measure-ios-open.sh`), each optional:
+/// - `latency` (`PLAINPOST_DEBUG_NODE_LATENCY_MS`): every request waits this long first,
+///   like a round trip to a real Node.
+/// - `bulkCount` (`PLAINPOST_DEBUG_NODE_BULK_MESSAGES`): grace's Inbox also holds this many
+///   older messages, so the mirror and the list have a real mailbox's size.
+/// - `lateMessageID` (`PLAINPOST_DEBUG_NODE_LATE_MESSAGE`): a new message to grace, with this
+///   id, reaches the Node only at `deliverLateMessage()`, as new mail does just before its push.
+///
+/// - `providerSearch` (`PLAINPOST_DEBUG_NODE_PROVIDER_SEARCH`): the Node lists
+///   `provider_search.v1` and `hosted.v1`, and a search finds one message of grace's at her
+///   provider ("Lighthouse tour", never in the mirror's snapshot) with `bodySearched: true`.
+///   It is served on the scoped message route, so the phone can mirror the hit.
+///
+/// - `conversation` (`PLAINPOST_DEBUG_NODE_CONVERSATION`): grace's Inbox also holds two replies to
+///   her fixture message, as one Gmail conversation: `conv.reply` names the fixture message in
+///   In-Reply-To and References, and `conv.late` names only `conv.reply` in In-Reply-To and is
+///   listed first, so the mirror commits it before its parent. The core keeps a Sync Node
+///   account's header grouping (P5-h2), so all three are one conversation.
+///
+/// Every search is answered as search v2, as every Node does.
 ///
 /// It also serves the mirror's routes (deltas and coordinates): an accepted
 /// read, archive or delete changes the fixture message and publishes an
@@ -61,24 +91,70 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
         ),
     ]
     private let url = URL(string: "https://node.example.ts.net:443")!
-    /// The fixture Node's device id, as its signed operations name it.
-    static let nodeID = "aaaaaaaa-bbbb-cccc-8ddd-eeeeeeeeeeee"
+    /// The fixture Node's device id, as its signed operations name it. A canonical (version 4) UUID: the core's
+    /// custody signs every request to it (P6-h1), and a signed request names only canonical UUIDs.
+    static let nodeID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     private nonisolated let epochs = DebugAuthorityEpochs()
     private let failsSend: Bool
     private let dropsPrimaryAfterRejectedSend: Bool
     private let singleAccount: Bool
+    private let signInRequired: String?
+    private let providerSearch: Bool
+    private let conversation: Bool
+    /// grace's replies to her fixture message (`conversation`), in the order the Node lists them.
+    static let conversationIDs = ["conv.late", "conv.reply"]
+    /// The Gmail thread ID (`gm2.` form) the Node gives the conversation's replies.
+    static let conversationThreadID = "gm2." + String(repeating: "c", count: 40)
+    /// grace's message that only her provider's search finds (`providerSearch`).
+    private static let providerHitID = "gm2.lighthouse"
     private var rejectedSend = false
     /// Drafts saved through this fixture, so a send can read their state.
     private var savedDraftIDs: Set<String> = []
     /// Each fixture message's folder and flags, changed by accepted mutations.
     private var placement: [String: (path: String, flags: [String])] = [:]
+    /// Other folders a fixture message is also in (Gmail's All Mail), set by `placeForTest`.
+    private var alsoIn: [String: [String]] = [:]
     /// Published changes, oldest first; a delta cursor is "d:<count>".
     private var changes: [NodeSyncChange] = []
+    private let latency: Duration
+    private let bulkCount: Int
+    private let lateMessageID: String?
+    private var lateDeliveredAt: Date?
+    private var lateMessageDelivered: Bool { lateDeliveredAt != nil }
+    /// Delta cursors name this launch, so a cursor a previous launch's fixture Node
+    /// issued (a kept measurement database) restarts at this launch's first change.
+    private let launchID = UUID().uuidString.prefix(8)
 
-    init(failsSend: Bool = false, dropsPrimaryAfterRejectedSend: Bool = false, singleAccount: Bool = false) {
+    init(
+        failsSend: Bool = false, dropsPrimaryAfterRejectedSend: Bool = false, singleAccount: Bool = false,
+        signInRequired: String? = nil, latency: Duration = .zero, bulkCount: Int = 0, lateMessageID: String? = nil,
+        providerSearch: Bool = false, conversation: Bool = false
+    ) {
+        self.providerSearch = providerSearch
+        self.conversation = conversation
         self.failsSend = failsSend
         self.dropsPrimaryAfterRejectedSend = dropsPrimaryAfterRejectedSend
         self.singleAccount = singleAccount
+        self.signInRequired = signInRequired
+        self.latency = latency
+        self.bulkCount = bulkCount
+        self.lateMessageID = lateMessageID
+    }
+
+    /// The fixture Node's address: made up, so only `DebugRouteNodeToHost` reaches it.
+    static let endpoint = "https://node.example.ts.net:443"
+
+    /// The phone's Node client for this fixture (P6-h1): the core's lane and client, the wire served here
+    /// (`DebugRouteNodeToHost`). The writer core opens with debugHooks for a fixture launch.
+    static func coreNodeClient(serving sender: DebugTwoAccountNodeSender, databaseURL: URL) -> IOSCoreNodeClient? {
+        do {
+            return try IOSCoreNodeClient.debugFixture(nodeID: nodeID, endpoint: endpoint) { method, path, body in
+                try await sender.send(method: method, path: path, body: body, maximumResponseBytes: 50 << 20)
+            }
+        } catch {
+            assertionFailure("The fixture Node's client couldn't be made: \(error)")
+            return nil
+        }
     }
 
     /// Reads the failure modes from the launch environment.
@@ -86,9 +162,110 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
         DebugTwoAccountNodeSender(
             failsSend: environment["PLAINPOST_DEBUG_NODE_FAILING_SEND"] == "1",
             dropsPrimaryAfterRejectedSend: environment["PLAINPOST_DEBUG_NODE_DROP_PRIMARY_AFTER_REJECTED_SEND"] == "1",
-            singleAccount: environment["PLAINPOST_DEBUG_NODE_SINGLE_ACCOUNT"] == "1"
+            singleAccount: environment["PLAINPOST_DEBUG_NODE_SINGLE_ACCOUNT"] == "1",
+            signInRequired: environment["PLAINPOST_DEBUG_NODE_SIGN_IN_REQUIRED"],
+            latency: .milliseconds(Int(environment["PLAINPOST_DEBUG_NODE_LATENCY_MS"] ?? "") ?? 0),
+            bulkCount: Int(environment["PLAINPOST_DEBUG_NODE_BULK_MESSAGES"] ?? "") ?? 0,
+            lateMessageID: environment["PLAINPOST_DEBUG_NODE_LATE_MESSAGE"],
+            providerSearch: environment["PLAINPOST_DEBUG_NODE_PROVIDER_SEARCH"] == "1",
+            conversation: environment["PLAINPOST_DEBUG_NODE_CONVERSATION"] == "1"
         )
     }
+
+    /// New mail reaches the Node: the late message is published as an upsert to grace.
+    func deliverLateMessage() throws {
+        guard let lateMessageID, !lateMessageDelivered, let grace = accounts.first(where: { !$0.primary }) else { return }
+        lateDeliveredAt = Date()
+        changes.append(try NodeSyncChange(
+            kind: "upsert", logicalMailboxID: grace.logicalMailboxID,
+            messageID: lateMessageID, threadID: "thread-\(lateMessageID)"
+        ))
+    }
+
+    /// Every message the Node holds for `account`: its fixture message and, for grace, the
+    /// late message once delivered and the bulk mail.
+    private func messages(_ account: Account) -> [NodeSyncMessage] {
+        var listed: [NodeSyncMessage] = []
+        if place(account).path != "Trash" { listed.append(message(account)) }
+        if !account.primary {
+            if lateMessageDelivered, let lateMessageID, let late = graceExtra(lateMessageID) { listed.append(late) }
+            if conversation { listed += Self.conversationIDs.compactMap(graceExtra) }
+            listed += (0..<bulkCount).map(bulkMessage)
+        }
+        return listed
+    }
+
+    private static let bulkPrefix = "bulk."
+    private static let requestLogger = Logger(subsystem: "com.marynavdovenko.Plainpost", category: "perf-node")
+
+    /// grace's measurement mail beyond the fixture message: the late message and the bulk mail.
+    private func graceExtra(_ id: String) -> NodeSyncMessage? {
+        if conversation, let index = Self.conversationIDs.firstIndex(of: id),
+           let grace = accounts.first(where: { !$0.primary }) {
+            let stamp = index == 0 ? "2026-09-14T12:00:00Z" : "2026-09-14T11:00:00Z"
+            let parent = index == 0 ? "<conv.reply@fixture.test>" : "<\(grace.messageID)@fixture.test>"
+            return NodeSyncMessage(
+                attachments: [], bcc: [], cc: [], conversationKey: Self.conversationKey(id), flags: [],
+                from: [NodeSyncAddress(displayName: index == 0 ? "Ada Lovelace" : "Grace Hopper",
+                                       mailbox: index == 0 ? "lovelace@example.test" : "hopper@example.test")],
+                htmlBody: NodeSyncBody(state: .absent, value: nil),
+                id: id, inReplyTo: [parent], labels: ["inbox"], receivedAt: stamp, references: index == 0 ? [] : [parent],
+                replyTo: [], sentAt: stamp, subject: "Re: \(grace.subject)",
+                textBody: NodeSyncBody(state: .complete, value: "Reply \(index) to the compiler review."),
+                threadID: Self.conversationThreadID, to: [NodeSyncAddress(displayName: "", mailbox: grace.identity)]
+            )
+        }
+        if providerSearch, id == Self.providerHitID {
+            let stamp = "2025-03-02T09:00:00Z"
+            return NodeSyncMessage(
+                attachments: [], bcc: [], cc: [], conversationKey: Self.conversationKey(id), flags: ["seen"],
+                from: [NodeSyncAddress(displayName: "Harbour Tours", mailbox: "tours@example.test")],
+                htmlBody: NodeSyncBody(state: .absent, value: nil),
+                id: id, inReplyTo: [], labels: ["inbox"], receivedAt: stamp, references: [],
+                replyTo: [], sentAt: stamp, subject: "Lighthouse tour",
+                textBody: NodeSyncBody(state: .complete, value: "Your lighthouse tour starts at the north pier."),
+                threadID: "thread-\(id)", to: [NodeSyncAddress(displayName: "", mailbox: "grace@example.test")]
+            )
+        }
+        if id == lateMessageID, lateMessageDelivered {
+            let stamp = (lateDeliveredAt ?? Date()).formatted(.iso8601)
+            return NodeSyncMessage(
+                attachments: [], bcc: [], cc: [], conversationKey: Self.conversationKey(id), flags: [],
+                from: [NodeSyncAddress(displayName: "Grace Hopper", mailbox: "hopper@example.test")],
+                htmlBody: NodeSyncBody(state: .complete, value: "<html><body><p>The compiler review is attached below.</p><p>"
+                    + String(repeating: "Notes on the new release and what changed since last week. ", count: 30) + "</p></body></html>"),
+                id: id, inReplyTo: [], labels: ["inbox"], receivedAt: stamp, references: [],
+                replyTo: [], sentAt: stamp, subject: "Compiler review (new)",
+                textBody: NodeSyncBody(state: .complete, value: "The compiler review is attached below."),
+                threadID: "thread-\(id)", to: [NodeSyncAddress(displayName: "", mailbox: "grace@example.test")]
+            )
+        }
+        guard id.hasPrefix(Self.bulkPrefix), let index = Int(id.dropFirst(Self.bulkPrefix.count)), index < bulkCount else { return nil }
+        return bulkMessage(index)
+    }
+
+    /// The fixture Node's conversation key for a message: a local key (`cvl_`) of its Node message ID, unique per
+    /// message, as a real Node would send for mail without a Message-ID, Date or From (conversation-key-v1).
+    private static func conversationKey(_ id: String) -> String {
+        "cvl_" + SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined().prefix(40)
+    }
+
+    private func bulkMessage(_ index: Int) -> NodeSyncMessage {
+        let received = Date(timeIntervalSince1970: 1_757_000_000 - Double(index) * 3_600)
+        let stamp = received.formatted(.iso8601)
+        return NodeSyncMessage(
+            attachments: [], bcc: [], cc: [], conversationKey: Self.conversationKey(Self.bulkPrefix + String(index)),
+            flags: index % 3 == 0 ? [] : ["seen"],
+            from: [NodeSyncAddress(displayName: "Sender \(index % 40)", mailbox: "sender\(index % 40)@example.test")],
+            htmlBody: NodeSyncBody(state: .complete, value: "<html><body><p>Bulk message \(index).</p><p>"
+                + String(repeating: "Some ordinary newsletter text. ", count: 40) + "</p></body></html>"),
+            id: Self.bulkPrefix + String(index), inReplyTo: [], labels: ["inbox"], receivedAt: stamp, references: [],
+            replyTo: [], sentAt: stamp, subject: "Bulk message \(index)",
+            textBody: NodeSyncBody(state: .complete, value: "Bulk message \(index)."),
+            threadID: "thread-bulk-\(index)", to: [NodeSyncAddress(displayName: "", mailbox: "grace@example.test")]
+        )
+    }
+
 
     private var listedAccounts: [Account] {
         if singleAccount { return accounts.filter(\.primary) }
@@ -113,6 +290,12 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
     }
 
     func send(method: String, path: String, body: Data, maximumResponseBytes: Int) async throws -> NodeHTTPResponse {
+        if latency > .zero { try await Task.sleep(for: latency) }
+        if latency > .zero { Self.requestLogger.notice("node_request \(path.split(separator: "/").prefix(4).joined(separator: "/"), privacy: .public)") }
+        return try await answer(path: path, body: body)
+    }
+
+    private func answer(path: String, body: Data) async throws -> NodeHTTPResponse {
         switch path {
         case "/v1/mail/capabilities":
             return ok(try NodeSyncMailModeCodec.encodeMailCapabilities(NodeSyncMailCapabilities(
@@ -122,7 +305,9 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
             let listed = try listedAccounts.map {
                 try NodeSyncMailAccount(
                     assignments: try assignments($0), logicalMailboxID: $0.logicalMailboxID, primary: $0.primary,
-                    providerIdentity: $0.identity, providerKind: "gmail", state: .ready
+                    providerIdentity: $0.identity, providerKind: "gmail",
+                    state: $0.identity == signInRequired ? .authenticationRequired : .ready,
+                    reason: $0.identity == signInRequired ? .providerAuthentication : nil
                 )
             }
             let primaryState: NodeSyncMailPrimaryState = listed.contains(where: \.primary) ? .available : .unavailable
@@ -130,26 +315,50 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
         case "/v1/mail/snapshot":
             let request = try NodeSyncMailModeCodec.decodeAccountSnapshotRequest(body)
             guard let account = accounts.first(where: { $0.logicalMailboxID == request.logicalMailboxID }) else { return status(403) }
-            let listed = place(account).path == "Trash" ? [] : [message(account)]
-            return ok(try NodeSyncCodec.encodeSnapshotPage(try NodeSyncSnapshotPage(messages: listed, nextCursor: "", revision: "1")))
+            let all = messages(account)
+            let start = Int(request.after) ?? 0
+            let end = min(all.count, start + Int(request.limit))
+            return ok(try NodeSyncCodec.encodeSnapshotPage(try NodeSyncSnapshotPage(
+                messages: Array(all[min(start, end)..<end]), nextCursor: end < all.count ? String(end) : "", revision: "1"
+            )))
         case "/v1/mail/deltas":
             let request = try NodeSyncCodec.decodeDeltaRequest(body)
-            let start = request.after.isEmpty ? changes.count : Int(request.after.dropFirst(2)) ?? 0
+            // "d:<launch>:<count>"; another launch's cursor starts at this launch's first change.
+            let parts = request.after.split(separator: ":")
+            let start = request.after.isEmpty ? changes.count
+                : parts.count == 3 && parts[1] == launchID ? Int(parts[2]) ?? 0 : 0
             let page = Array(changes.dropFirst(start).prefix(Int(request.limit)))
             return ok(try NodeSyncMailModeCodec.encodeMailDeltaPage(try NodeSyncMailDeltaPage(
-                changes: request.after.isEmpty ? [] : page, nextCursor: "d:\(start + (request.after.isEmpty ? 0 : page.count))",
+                changes: request.after.isEmpty ? [] : page, nextCursor: "d:\(launchID):\(start + (request.after.isEmpty ? 0 : page.count))",
                 revision: String(changes.count + 1), waitingAccounts: []
             )))
         case "/v1/mail/mirror/coordinates":
             let request = try NodeSyncMailModeCodec.decodeMirrorCoordinatesRequest(body)
             let records = try request.messageIDs.compactMap { id -> NodeSyncMirrorCoordinate? in
+                if let extra = graceExtra(id), let grace = accounts.first(where: { !$0.primary }) {
+                    // Each run's late message is new mail with its own UID, after every earlier one.
+                    let uid = id == Self.providerHitID ? 50_000
+                        : Self.conversationIDs.firstIndex(of: id).map { 60_000 + $0 } ?? (id == lateMessageID
+                        ? 100_000 + Int(lateDeliveredAt.map { $0.timeIntervalSince1970 - 1_792_000_000 } ?? 0)
+                        : 1_000 + (Int(id.dropFirst(Self.bulkPrefix.count)) ?? 0))
+                    return try NodeSyncMirrorCoordinate(memberships: [try NodeSyncMirrorMembership(
+                        flags: extra.flags, logicalMailboxID: grace.logicalMailboxID, mailboxPath: "INBOX",
+                        uid: UInt32(uid), uidValidity: 1
+                    )], messageID: id, rfcMessageID: "<\(id)@fixture.test>")
+                }
                 guard let index = accounts.firstIndex(where: { $0.messageID == id }) else { return nil }
                 let account = accounts[index]
                 let current = place(account)
+                let extra = try (alsoIn[account.messageID] ?? []).enumerated().map { offset, path in
+                    try NodeSyncMirrorMembership(
+                        flags: current.flags, logicalMailboxID: account.logicalMailboxID, mailboxPath: path,
+                        uid: UInt32(100 + index * 10 + offset), uidValidity: 1
+                    )
+                }
                 return try NodeSyncMirrorCoordinate(memberships: [try NodeSyncMirrorMembership(
                     flags: current.flags, logicalMailboxID: account.logicalMailboxID, mailboxPath: current.path,
                     uid: UInt32(index + 1), uidValidity: 1
-                )], messageID: id, rfcMessageID: "<\(id)@fixture.test>")
+                )] + extra, messageID: id, rfcMessageID: "<\(id)@fixture.test>")
             }
             return ok(try NodeSyncMailModeCodec.encodeMirrorCoordinatesResult(try NodeSyncMirrorCoordinatesResult(records: records)))
         case "/v1/status":
@@ -174,7 +383,7 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
                     idempotencyKey: operation.unsigned.idempotencyKey, state: "rejected"
                 )))
             }
-            if case let .saveDraft(draftID, _, _, _) = operation.unsigned.operation {
+            if case let .saveDraft(draftID, _, _, _, _) = operation.unsigned.operation {
                 savedDraftIDs.insert(draftID)
             }
             try apply(operation.unsigned.operation, to: account)
@@ -187,8 +396,21 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
             let draftID = String(path.dropFirst("/v1/drafts/".count))
             guard savedDraftIDs.contains(draftID) else { return status(404) }
             return ok(try NodeSyncCodec.encodeDraftState(try NodeSyncDraftState(draftID: draftID, revision: "1", state: "appended")))
+        case "/v1/capabilities" where providerSearch:
+            return ok(try NodeSyncPlatformCodec.encodeCapabilities(try NodeSyncCapabilities(
+                features: [NodeSyncCapabilities.hosted, NodeSyncCapabilities.providerSearch]
+            )))
         case "/v1/search":
-            return ok(try NodeSyncCodec.encodeSearchPage(try NodeSyncSearchPage(messages: [], nextCursor: "", revision: "1")))
+            let request = try NodeSyncCodec.decodeSearchRequestV2(body)
+            let grace = accounts.first(where: { !$0.primary })!
+            let words = request.query.lowercased().split(separator: " ")
+            let hit = providerSearch && request.logicalMailboxIDs.contains(grace.logicalMailboxID)
+                && !words.isEmpty && words.allSatisfy { "lighthouse tour".contains($0) }
+            let messages = hit ? graceExtra(Self.providerHitID).map { [$0] } ?? [] : []
+            return ok(try NodeSyncCodec.encodeSearchPageV2(try NodeSyncSearchPage(
+                messages: messages, nextCursor: "", revision: "1", bodySearched: true,
+                owners: messages.map { _ in grace.logicalMailboxID }
+            )))
         case let path where path.hasPrefix("/v1/messages/"):
             guard let messageID = Self.decodeMessageToken(String(path.dropFirst("/v1/messages/".count))),
                   let account = accounts.first(where: { $0.messageID == messageID }) else { return status(404) }
@@ -199,8 +421,11 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
             let segments = path.dropFirst("/v1/mail/messages/".count).split(separator: "/", omittingEmptySubsequences: false)
             guard segments.count == 2,
                   let scope = try? NodeSyncCodec.decodeLogicalMailboxID(String(segments[0])),
-                  let messageID = Self.decodeMessageToken(String(segments[1])),
-                  let account = accounts.first(where: { $0.logicalMailboxID == scope && $0.messageID == messageID }) else { return status(404) }
+                  let messageID = Self.decodeMessageToken(String(segments[1])) else { return status(404) }
+            if let extra = graceExtra(messageID), accounts.contains(where: { !$0.primary && $0.logicalMailboxID == scope }) {
+                return ok(try NodeSyncCodec.encodeMessageResult(try NodeSyncMessageResult(message: extra)))
+            }
+            guard let account = accounts.first(where: { $0.logicalMailboxID == scope && $0.messageID == messageID }) else { return status(404) }
             return ok(try NodeSyncCodec.encodeMessageResult(try NodeSyncMessageResult(message: message(account))))
         default:
             return status(404)
@@ -209,6 +434,20 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
 
     private func place(_ account: Account) -> (path: String, flags: [String]) {
         placement[account.messageID] ?? ("INBOX", [])
+    }
+
+    /// UI tests: files the fixture message `messageID` in `path`, as the real Node's snooze
+    /// move would, and publishes the change so the phone's mirror follows it. On Gmail a
+    /// message out of the Inbox is still in All Mail, so the account shows its `/` delimiter.
+    func placeForTest(messageID: String, path: String) throws {
+        for account in accounts where account.messageID == messageID {
+            placement[account.messageID] = (path: path, flags: place(account).flags)
+            alsoIn[account.messageID] = ["[Gmail]/All Mail"]
+            changes.append(try NodeSyncChange(
+                kind: "upsert", logicalMailboxID: account.logicalMailboxID,
+                messageID: account.messageID, threadID: "thread-\(account.messageID)"
+            ))
+        }
     }
 
     /// A read, archive or delete changes the message as the Node would, and publishes it.
@@ -243,7 +482,7 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
 
     private static func kind(of operation: NodeSyncOperationVariant) -> String {
         switch operation {
-        case .saveDraft: "saveDraft"
+        case .saveDraft, .saveDraftReference: "saveDraft"
         case .deleteDraft: "deleteDraft"
         case .send: "send"
         case .setLabels: "setLabels"
@@ -252,6 +491,9 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
         case .delete: "delete"
         case let .setFlagged(_, flagged): flagged ? "flag" : "unflag"
         case .move: "move"
+        case .scheduleJob: "scheduleJob"
+        case .updateScheduledJob: "updateScheduledJob"
+        case .cancelScheduledJob: "cancelScheduledJob"
         }
     }
 
@@ -266,7 +508,7 @@ actor DebugTwoAccountNodeSender: NodeSessionRequestSending, NodePendingRequestRe
 
     private func message(_ account: Account) -> NodeSyncMessage {
         NodeSyncMessage(
-            attachments: [], bcc: [], cc: [], flags: place(account).flags,
+            attachments: [], bcc: [], cc: [], conversationKey: Self.conversationKey(account.messageID), flags: place(account).flags,
             from: [NodeSyncAddress(displayName: "Plainpost fixture", mailbox: "fixture@example.test")],
             htmlBody: NodeSyncBody(state: .absent, value: nil), id: account.messageID,
             inReplyTo: [], labels: ["inbox"], receivedAt: "2026-09-14T10:00:00Z", references: [],
@@ -303,19 +545,21 @@ private final class DebugAuthorityEpochs: @unchecked Sendable {
     }
 }
 
-/// Shows the last mutation the fixture Node accepted, as "<kind> <account>".
+/// Exposes the last mutation the fixture Node accepted, as "<kind> <account>", to UI tests.
+/// It is read through accessibility only and draws nothing, so it never covers the bottom bar
+/// or shows in a screenshot.
 struct DebugNodeMutationLog: ViewModifier {
     let isEnabled: Bool
     @State private var last: String?
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .bottomLeading) {
+            .overlay(alignment: .topLeading) {
                 if isEnabled, let last {
                     Text(last)
                         .font(.caption2)
-                        .padding(4)
-                        .background(.background)
+                        .foregroundStyle(.clear)
+                        .frame(width: 1, height: 1)
                         .allowsHitTesting(false)
                         .accessibilityIdentifier("debug.node-mutation.last")
                 }
@@ -323,6 +567,39 @@ struct DebugNodeMutationLog: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .plainpostDebugNodeMutation)) { notification in
                 guard isEnabled, let entry = notification.object as? String else { return }
                 last = entry
+            }
+    }
+}
+
+/// UI acceptance (`PLAINPOST_UI_TEST_STORE_COUNTS`): the store's message rows and mail actions, at launch
+/// and now, for a test that must prove it changed nothing.
+struct DebugStoreCounts: ViewModifier {
+    let runtime: PlainpostAppRuntime?
+    @State private var first: SQLiteMailStore.UIAcceptanceRowCounts?
+    @State private var now: SQLiteMailStore.UIAcceptanceRowCounts?
+    private var isEnabled: Bool { ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_STORE_COUNTS"] == "1" }
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topTrailing) {
+                if isEnabled, let first, let now {
+                    Text("messages=\(first.messages)/\(now.messages) actions=\(first.actions)/\(now.actions)")
+                        .font(.caption2)
+                        .foregroundStyle(.clear)
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("debug.store.counts")
+                }
+            }
+            .task(id: runtime.map(ObjectIdentifier.init)) {
+                guard isEnabled, let runtime else { return }
+                while !Task.isCancelled {
+                    if let counts = try? runtime.store.uiAcceptanceRowCounts() {
+                        if first == nil { first = counts }
+                        now = counts
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
             }
     }
 }
@@ -338,6 +615,7 @@ enum DebugUIAcceptanceFixtures {
         "Plainpost-realistic-acceptance-",
         "Plainpost-ask-mail-acceptance-",
         "Plainpost-local-acceptance-",
+        "Plainpost-mailbox-acceptance-",
     ]
 
     static func removeStale() {
@@ -350,12 +628,23 @@ enum DebugUIAcceptanceFixtures {
     }
 }
 
+/// The UI fixtures seed as the app runs (P5-r0b): the phone's writer core opens first, beside the fixture's
+/// database, so the seed's store attaches the core's file (a DEBUG seeding attach while the app seeds:
+/// `CoreStoreSeeding.debugApp`) and reads the moved tables through that core (`IOSCoreMailEngine.installReader`),
+/// as every later store does. The app's own open after the seed gets the same core.
+enum DebugFixtureCore {
+    static func open(databaseURL: URL) throws {
+        if let notice = MobileLocalMailLaunchModel.startWriterCore(databaseURL: databaseURL) { throw notice }
+    }
+}
+
 /// Seeds a pending agent request in the isolated UI acceptance database.
 /// The test only reads this request; the fixture never invokes delivery.
 @MainActor
 enum DebugApprovalQueueFixture {
     static func seed(databaseURL: URL) throws {
         try IOSLocalDatabaseProtection.prepare(url: databaseURL)
+        try DebugFixtureCore.open(databaseURL: databaseURL)
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         if !(try store.approvalQueueRequests).isEmpty { return }
@@ -367,7 +656,7 @@ enum DebugApprovalQueueFixture {
             Draft(
                 id: DraftID("draft_ui_approval"),
                 // The fixture Node's primary account, as the phone adds it from the Node.
-                accountID: AccountID.stableAccountID(email: EmailAddress("ada@example.test")),
+                accountID: AccountID.stableAccountID(email: EmailAddress("ada@example.test"), scope: .personal),
                 from: EmailAddress("ada@example.test"),
                 to: [EmailAddress("reviewer@example.test")], cc: [], bcc: [],
                 subject: "Review the quarterly plan",
@@ -387,6 +676,7 @@ enum DebugApprovalQueueFixture {
 enum DebugLocalSearchFixture {
     static func seed(databaseURL: URL) throws {
         try IOSLocalDatabaseProtection.prepare(url: databaseURL)
+        try DebugFixtureCore.open(databaseURL: databaseURL)
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -426,6 +716,7 @@ enum DebugLocalSearchFixture {
 enum DebugAskMailFixture {
     static func seed(databaseURL: URL) throws {
         try IOSLocalDatabaseProtection.prepare(url: databaseURL)
+        try DebugFixtureCore.open(databaseURL: databaseURL)
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         let account = Account(
@@ -554,14 +845,41 @@ enum DebugRealisticMailFixture {
     /// A second Direct account, for the Settings account-switch acceptance.
     static let secondAccountID = AccountID("realistic-fixture-work")
 
+    /// The clock the fixture dates its mail by: now, or `PLAINPOST_UI_TEST_FIXTURE_NOW` — `noon` (today at 12:00, so
+    /// "Today" holds the same rows at any hour a test runs) or an ISO 8601 time (to try a test at a given hour).
+    static func fixtureNow(_ environment: [String: String], now: Date = Date(), calendar: Calendar = .current) -> Date {
+        switch environment["PLAINPOST_UI_TEST_FIXTURE_NOW"] {
+        case "noon": calendar.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
+        case let value?: ISO8601DateFormatter().date(from: value) ?? now
+        case nil: now
+        }
+    }
+
     static func seed(
         databaseURL: URL, now: Date = Date(), secondAccount: Bool = false, verificationCodeMail: Bool = false
     ) throws {
         try IOSLocalDatabaseProtection.prepare(url: databaseURL)
+        try DebugFixtureCore.open(databaseURL: databaseURL)
         let store = try SQLiteMailStore(path: databaseURL.path)
         try store.migrate()
         if secondAccount { try seedSecondAccount(store, now: now) }
-        guard !store.accounts.contains(where: { $0.id == accountID }) else { return }
+        // The hand checks' key takes effect on a launch over a fixture an earlier launch seeded too (the same
+        // directory), not only on a fresh one: the corpus goes in once.
+        guard !store.accounts.contains(where: { $0.id == accountID }) else {
+            if DebugHandCheckCorpus.isRequested(), let existing = store.accounts.first(where: { $0.id == accountID }) {
+                try IOSCoreMailEngine.seedingThroughWriter {
+                    try DebugHandCheckCorpus.seedIfNeeded(store: store, account: existing, now: now)
+                }
+            }
+            return
+        }
+        // UI acceptance: a sender already muted, for the Muted view's senders.
+        if let muted = ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_MUTED_SENDER"] {
+            // A rule is the core's definition (P6-u3): written through the writer core, not into the app DB.
+            try IOSCoreMailEngine.seedingThroughWriter {
+                try store.saveMailRule(CoreMailRulePolicy(store: store).muteRule(for: .sender(address: muted), now: now))
+            }
+        }
         let account = Account(
             id: accountID, displayName: "Reader", email: EmailAddress("reader@example.test"),
             imapHost: "imap.example.test", smtpHost: "smtp.example.test"
@@ -585,6 +903,8 @@ enum DebugRealisticMailFixture {
             participantEmails: [EmailAddress("maria.chen@northwind.example"), account.email]
         ))
         for (index, seed) in (seeds + (verificationCodeMail ? [verificationCodeSeed] : [])).enumerated() {
+            // Old enough for Get Me To Zero to have something to offer.
+            let ageFactor: Double = ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_OLD_MAIL"] == "1" ? 20 : 1
             let recipient = EmailAddress(seed.mailbox == "Sent" ? "maria.chen@northwind.example" : "reader@example.test")
             _ = try store.commitIncomingMessage(
                 MessageSummary(
@@ -593,11 +913,163 @@ enum DebugRealisticMailFixture {
                     from: EmailAddress(seed.from), fromDisplayName: seed.name,
                     subject: seed.subject, preview: seed.body, smartCategory: seed.category,
                     labels: [], isSeen: seed.isSeen, mailboxPath: seed.mailbox, isDeleted: false,
-                    body: seed.body, sentAt: now.addingTimeInterval(-seed.hoursAgo * 3600), to: [recipient]
-                ),
-                metadata: IncomingMessageSearchMetadata(to: [recipient], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                    body: seed.body, sentAt: now.addingTimeInterval(-seed.hoursAgo * 3600 * ageFactor),
+                    rfcMessageID: "<\(seed.id)@fixture.example>", to: [recipient]
+                ).withListUnsubscribe(seed.category == .newsletter
+                    ? ListUnsubscribe(httpsURL: URL(string: "https://news.example/unsubscribe"), mailto: nil, oneClick: false) : nil),
+                metadata: IncomingMessageSearchMetadata(to: [recipient], cc: [], bcc: [], attachments: [], messageIdentifiers: ["<\(seed.id)@fixture.example>"]),
                 accountID: accountID, mailboxPath: seed.mailbox, uidValidity: 1,
                 uid: index + 1, notificationEligible: false
+            )
+        }
+        let environment = ProcessInfo.processInfo.environment
+        if environment["PLAINPOST_UI_TEST_PEOPLE_MAIL"] == "1" { try seedPeopleMail(store, now: now) }
+        if environment["PLAINPOST_UI_TEST_SIGNATURES"] == "1" { try seedSignatures(store, address: account.email.rawValue, now: now) }
+        if environment["PLAINPOST_UI_TEST_AUTO_DRAFT"] == "1" { try seedAutoDraft(store, now: now) }
+        if environment["PLAINPOST_UI_TEST_GMAIL_ACCOUNT"] == "1" { try seedGmailAccount(store, now: now) }
+        // A count of extra old messages; `PLAINPOST_UI_TEST_OLD_MAIL=1` ages the seeds instead.
+        if let count = environment["PLAINPOST_UI_TEST_OLD_MAIL_COUNT"].flatMap(Int.init) {
+            try seedOldMail(store, count: count, recipient: account.email, now: now)
+        }
+        // The cutover's hand checks (`PLAINPOST_SEEDED_HAND_CHECKS=1`): the Mac's seeded store seeds the same corpus.
+        if DebugHandCheckCorpus.isRequested(environment) {
+            try IOSCoreMailEngine.seedingThroughWriter {
+                try DebugHandCheckCorpus.seedIfNeeded(store: store, account: account, now: now)
+            }
+        }
+        // Scroll past the window (`PLAINPOST_UI_TEST_OLDER_MAIL=work`, with the second account): the core takes the
+        // second account for a windowed one (a Sync Node account) whose mail from before a day ago is still on its
+        // server, so All Inboxes ends at that edge with the older-mail footer. The made-up Node it names never
+        // answers: a load shows "Couldn't load older mail".
+        if environment["PLAINPOST_UI_TEST_OLDER_MAIL"] == "work", secondAccount {
+            guard let core = PlainpostCoreRuntime.current else {
+                throw PlainpostError.validationFailed("The UI fixture's writer core is not running.")
+            }
+            _ = try core.call(.debugSeedMailbox(.init(messages: [], olderMail: [
+                .init(accountID: secondAccountID.rawValue, cut: now.addingTimeInterval(-24 * 60 * 60).timeIntervalSince1970)
+            ])))
+        }
+    }
+
+    /// The conversation header's People list (`PLAINPOST_UI_TEST_PEOPLE_MAIL=1`): the newest message, from a
+    /// sender with a long address, to the reader and two others, a long Cc address and a Reply-To elsewhere.
+    static let peopleMailSubject = "Black Friday and a fresh Three.js course"
+
+    private static func seedPeopleMail(_ store: SQLiteMailStore, now: Date) throws {
+        let to = [EmailAddress("reader@example.test"), EmailAddress("maria.chen@northwind.example"), EmailAddress("tom@okafor.example")]
+        let cc = [EmailAddress("very.long.mailbox.name.for.wrapping@studio-north-wind-collective.example")]
+        let body = "Hi there,\n\nBlack Friday is here: the whole Three.js Journey course is half price until Monday, and the new chapter on shaders is out.\n\nBruno"
+        _ = try store.commitIncomingMessage(
+            MessageSummary(
+                id: MessageID("realistic-people"), threadID: nil,
+                from: EmailAddress("contact@threejs-journey.com"), fromDisplayName: "Three.js Journey",
+                subject: peopleMailSubject, preview: body, smartCategory: .personal,
+                labels: [], isSeen: false, mailboxPath: "INBOX", isDeleted: false,
+                body: body, sentAt: now.addingTimeInterval(-600), rfcMessageID: "<people@fixture.example>",
+                replyTo: EmailAddress("bruno.simon@threejs-journey.com"), to: to, cc: cc
+            ),
+            metadata: IncomingMessageSearchMetadata(to: to, cc: cc, bcc: [], attachments: [], messageIdentifiers: ["<people@fixture.example>"]),
+            accountID: accountID, mailboxPath: "INBOX", uidValidity: 1,
+            uid: 900, notificationEligible: false
+        )
+    }
+
+    /// A Gmail account with one new Inbox message, newer than the rest: Gmail's primary removal is
+    /// Done, not Trash.
+    static let gmailAccountID = AccountID("realistic-fixture-gmail")
+
+    private static func seedGmailAccount(_ store: SQLiteMailStore, now: Date) throws {
+        guard !store.accounts.contains(where: { $0.id == gmailAccountID }) else { return }
+        let account = Account(
+            id: gmailAccountID, displayName: "Reader", email: EmailAddress("reader.fixture@gmail.com"),
+            imapHost: "imap.gmail.com", smtpHost: "smtp.gmail.com"
+        )
+        try store.cacheAccountSetup(
+            account: account,
+            inbox: Mailbox(id: MailboxID("realistic-gmail-inbox"), accountID: gmailAccountID, name: "Inbox", path: "INBOX", specialUse: "\\Inbox"),
+            source: try AccountMailSource(
+                accountID: gmailAccountID, kind: .direct, mode: nil, nodeID: nil,
+                logicalMailboxID: nil, providerIdentity: nil, generation: 1
+            )
+        )
+        try store.cacheMailboxes([
+            Mailbox(id: MailboxID("realistic-gmail-trash"), accountID: gmailAccountID, name: "Trash", path: "[Gmail]/Trash", specialUse: "\\Trash"),
+            Mailbox(id: MailboxID("realistic-gmail-all"), accountID: gmailAccountID, name: "All Mail", path: "[Gmail]/All Mail", specialUse: "\\All"),
+        ])
+        _ = try store.commitIncomingMessage(
+            MessageSummary(
+                id: MessageID("realistic-gmail-note"), threadID: nil,
+                from: EmailAddress("friend@example.test"), fromDisplayName: "Gmail Friend",
+                subject: "Gmail fixture note", preview: "Sent to the Gmail account.",
+                smartCategory: .personal, labels: [], isSeen: false, mailboxPath: "INBOX", isDeleted: false,
+                body: "Sent to the Gmail account.", sentAt: now.addingTimeInterval(-600), to: [account.email]
+            ),
+            metadata: IncomingMessageSearchMetadata(to: [account.email], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+            accountID: gmailAccountID, mailboxPath: "INBOX", uidValidity: 1,
+            uid: 1, notificationEligible: false
+        )
+    }
+
+    /// Read Inbox mail from ten days ago and older, each its own conversation: what Get Me To
+    /// Zero clears.
+    private static func seedOldMail(_ store: SQLiteMailStore, count: Int, recipient: EmailAddress, now: Date) throws {
+        for index in 0..<count {
+            _ = try store.commitIncomingMessage(
+                MessageSummary(
+                    id: MessageID("realistic-old-\(index)"), threadID: nil,
+                    from: EmailAddress("old\(index)@example.test"), fromDisplayName: "Old Sender \(index)",
+                    subject: "Old message \(index)", preview: "From a while ago.",
+                    smartCategory: .personal, labels: [], isSeen: true, mailboxPath: "INBOX", isDeleted: false,
+                    body: "From a while ago.", sentAt: now.addingTimeInterval(-Double(10 + index) * 86_400), to: [recipient]
+                ),
+                metadata: IncomingMessageSearchMetadata(to: [recipient], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                accountID: accountID, mailboxPath: "INBOX", uidValidity: 1,
+                uid: 20_000 + index, notificationEligible: false
+            )
+        }
+    }
+
+    /// Two signatures, Work the default for new mail.
+    private static func seedSignatures(_ store: SQLiteMailStore, address: String, now: Date) throws {
+        try store.saveMailSignature(MailSignature.validated(
+            id: "fixture-work", name: "Work", bodyMarkdown: "Reader\nNorthwind Planning", updatedAt: now
+        ))
+        try store.saveMailSignature(MailSignature.validated(
+            id: "fixture-personal", name: "Personal", bodyMarkdown: "R.", updatedAt: now
+        ))
+        try store.setSignatureDefaults(accountAddress: address, newMail: "fixture-work", reply: nil, now: now)
+    }
+
+    /// Maria's latest message has an Auto Draft with two replies.
+    private static func seedAutoDraft(_ store: SQLiteMailStore, now: Date) throws {
+        try store.saveAutoDraft(AutoDraft(
+            messageID: MessageID("realistic-plan-3"), accountID: accountID, threadKey: "realistic-thread-plan",
+            replies: [
+                AutoDraftReply(label: "Confirm", body: "Thanks Maria, Thursday at 10:00 in the Harbour room works. See you then."),
+                AutoDraftReply(label: "Can't make it", body: "Sorry, I can't make Thursday. Could we move it to Friday morning?"),
+            ],
+            providerID: "foundation", modelID: "", createdAt: now
+        ))
+    }
+
+    /// UI acceptance: this many recent extra messages in the first account, more than a page.
+    private static var busyPrimaryMessages: Int {
+        ProcessInfo.processInfo.environment["PLAINPOST_UI_TEST_BUSY_PRIMARY_MESSAGES"].flatMap(Int.init) ?? 0
+    }
+
+    private static func seedBusyPrimary(_ store: SQLiteMailStore, recipient: EmailAddress, now: Date) throws {
+        for index in 0..<busyPrimaryMessages {
+            _ = try store.commitIncomingMessage(
+                MessageSummary(
+                    id: MessageID("realistic-busy-\(index)"), threadID: nil,
+                    from: EmailAddress("busy\(index)@example.test"), fromDisplayName: "Busy \(index)",
+                    subject: "Busy message \(index)", preview: "One of many.",
+                    smartCategory: .personal, labels: [], isSeen: true, mailboxPath: "INBOX", isDeleted: false,
+                    body: "One of many.", sentAt: now.addingTimeInterval(-Double(index) * 60), to: [recipient]
+                ),
+                metadata: IncomingMessageSearchMetadata(to: [recipient], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
+                accountID: accountID, mailboxPath: "INBOX", uidValidity: 1,
+                uid: 10_000 + index, notificationEligible: false
             )
         }
     }
@@ -618,18 +1090,67 @@ enum DebugRealisticMailFixture {
             )
         )
         let recipient = account.email
+        try seedBusyPrimary(store, recipient: recipient, now: now)
         _ = try store.commitIncomingMessage(
             MessageSummary(
                 id: MessageID("realistic-work-welcome"), threadID: nil,
                 from: EmailAddress("it@work.example"), fromDisplayName: "Work IT",
                 subject: "Welcome to the work account", preview: "Your work mailbox is ready.",
                 smartCategory: .personal, labels: [], isSeen: false, mailboxPath: "INBOX", isDeleted: false,
-                body: "Your work mailbox is ready.", sentAt: now.addingTimeInterval(-3600), to: [recipient]
+                // With another account's mail filling the first pages, this is far older than any of it.
+                body: "Your work mailbox is ready.", sentAt: now.addingTimeInterval(busyPrimaryMessages > 0 ? -7_200_000 : -3600), to: [recipient]
             ),
             metadata: IncomingMessageSearchMetadata(to: [recipient], cc: [], bcc: [], attachments: [], messageIdentifiers: []),
             accountID: secondAccountID, mailboxPath: "INBOX", uidValidity: 1,
             uid: 1, notificationEligible: false
         )
+    }
+}
+#endif
+
+#if DEBUG
+/// Open-speed measurement: a push tap for `PLAINPOST_PERF_TAP_NODE_MESSAGE`, delivered the way
+/// `userNotificationCenter(_:didReceive:)` delivers one. The fixture Node first receives its
+/// held message, as new mail reaches the Node just before its push. `PLAINPOST_PERF_TAP_ON`:
+/// `launch` taps as the app launches (a tap that launched it); `resume` taps when the app
+/// next returns to the foreground (a tap on an alert while it was in the background).
+@MainActor
+enum DebugPerfNotificationTap {
+    private static var observer: NSObjectProtocol?
+
+    static func schedule() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let messageID = environment["PLAINPOST_PERF_TAP_NODE_MESSAGE"] else { return }
+        if environment["PLAINPOST_PERF_TAP_ON"] == "resume" {
+            var activations = 0
+            observer = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    activations += 1
+                    if activations == 2 { tap(messageID) }
+                }
+            }
+        } else {
+            tap(messageID)
+        }
+    }
+
+    private static func tap(_ messageID: String) {
+        Task { @MainActor in
+            try? await DebugNodeScheduling.nodeSender?.deliverLateMessage()
+            notificationOpenLogger.error("notification_tapped state=\(UIApplication.shared.applicationState.rawValue, privacy: .public) perf=1")
+            // grace's mailbox, as the push envelope names it.
+            var request = MobileNotificationOpenRequest(
+                token: NotificationOpaqueIdentities.messageToken(for: messageID),
+                logicalMailboxID: LogicalMailboxID(rawValue: Data(repeating: 2, count: 32))
+            )
+            request.preview = MobileNotificationPreview(
+                title: "Grace Hopper", body: "Compiler review (new) — The compiler review is attached below.", date: Date()
+            )
+            MobileNotificationTaps.pending = request
+            NotificationCenter.default.post(name: .plainpostNotificationTapped, object: request)
+        }
     }
 }
 #endif

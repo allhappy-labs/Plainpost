@@ -1,0 +1,3522 @@
+{
+  "family": "node-client-v1",
+  "file": "reachability-v1.json",
+  "description": "Sync Node reachability, captured from Swift (P6-v1). Kinds: constants -> both policies' timing in ms; hysteresis {policy (production|device|{…Ms fields}), mode, observations [{atMs, healthy}]} -> {results (the mode each observation flipped to, or null), mode, requiredHealthyWindowMs} (NodeReachabilityHysteresis); flip {from: direct|node|fallback, to: direct|node|fallback, facts} -> {written, refusal?, mode} (account 0's source write, replaceMailSource; facts are the host facts deliveryJobsUnresolved, jobsUnresolved, deletionPending and the core's directSendUnresolved, nodeSendUnresolved; refusal names NodeMailModeStoreError); scenario {setup {policy, accounts [{mode: node|fallback|absent for Direct, boundTo: session|other}], mayFallBack [account indices], vaultOpen, start}, steps} -> one trace entry per step {result?, events, modes, status, invalidations, direct, nodeMutations, intents?}. The scenario runs NodeReachabilitySupervisor over a scripted Node and the real router on a test clock that starts at 0; the first probe runs at start, then every probeInterval. Step ops: start; advance {seconds} (one second at a time, each due probe finishing first); nodeHealthy {value}; nodeServesMailMode {value}; failStatus {problem: unauthorized|unavailable, times}; session {available}; sessionError {error: notAdmitted|null}; laneActivity {sinceLastResponseMs?, laneHeldForMs?} or {clear}; probeDelay {ms|null}; insertJob {ref, kind, state, owner: account index|null for shared}; finishJob {ref}; facts {account, facts}; vault {open}; restart {policy?} (a new supervisor over the same store); reachableClient {node: session|other} -> result {client}; seedLocalMessage {ref}; seedMirroredMessage {ref}; perform {ref, intent, message} -> result (router-v1's dispatch); holdStatus {ref} / releaseStatus {ref} (the next status probe never answers until released); sendHeld {ref} (a send whose mutation waits on the Node) / release {ref} -> result. Observations: events are the supervisor's calls since the previous step (mode:<account>:<mode> for each account whose source changed, logged when its .accounts change posts; dispatchPending, reroute, settle, mirrorPass); modes per account (null for Direct); status, noNode until the first probe cycle ends (noNode|connected|connectedDirectly|updateRequired|reconnectRequired); invalidations (session invalidations so far); direct (the Direct dispatcher's calls since the previous step, in call order: the action's kind, save_draft or send); nodeMutations (operations the Node accepted so far); intents by ref. The 2026-10-23 scenarios (cc2b0097c/428635d90) are the cases named cc2b0097c-…. Readers: NodeClientVectorCaptureTests (Swift, macOS), core/nodeclient/reach TestVectorReachability (Go, P6-fb). Pending for Go only (P6-r1), the four scenarios that drive the real intent router: cc2b0097c-an-uncertain-node-change-settles-once-the-node-answers-while-the-return-waits, supervisor-fallback-dispatches-only-while-the-vault-is-open, supervisor-pending-rows-are-redrained, supervisor-a-node-send-dispatching-at-fallback-stays-uncertain-until-the-node-settles-it; their supervisor half is pinned by the reach package's ported tests.",
+  "source": "swift",
+  "cases": [
+    {
+      "id": "reachability-constants",
+      "doc": "NodeReachabilityPolicy.production and .device (NodeReachabilityHysteresis.swift:48-70).",
+      "input": {
+        "kind": "constants"
+      }
+    },
+    {
+      "id": "hysteresis-node-falls-back-after-45s-unhealthy",
+      "doc": "An unbroken unhealthy run spanning 45 s falls back; the run starts at its first observation.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": false
+          },
+          {
+            "atMs": 30000,
+            "healthy": false
+          },
+          {
+            "atMs": 40000,
+            "healthy": false
+          },
+          {
+            "atMs": 50000,
+            "healthy": false
+          },
+          {
+            "atMs": 60000,
+            "healthy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-a-healthy-observation-restarts-the-unhealthy-run",
+      "doc": "One healthy observation restarts the run (NodeReachabilitySupervisorTests.testFallbackNeedsASustainedUnhealthyWindow).",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": false
+          },
+          {
+            "atMs": 30000,
+            "healthy": false
+          },
+          {
+            "atMs": 40000,
+            "healthy": false
+          },
+          {
+            "atMs": 50000,
+            "healthy": false
+          },
+          {
+            "atMs": 60000,
+            "healthy": true
+          },
+          {
+            "atMs": 70000,
+            "healthy": false
+          },
+          {
+            "atMs": 80000,
+            "healthy": false
+          },
+          {
+            "atMs": 90000,
+            "healthy": false
+          },
+          {
+            "atMs": 100000,
+            "healthy": false
+          },
+          {
+            "atMs": 110000,
+            "healthy": false
+          },
+          {
+            "atMs": 120000,
+            "healthy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-healthy-observations-keep-node",
+      "doc": "Healthy observations in node mode change nothing.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 0,
+            "healthy": true
+          },
+          {
+            "atMs": 10000,
+            "healthy": true
+          },
+          {
+            "atMs": 20000,
+            "healthy": true
+          },
+          {
+            "atMs": 30000,
+            "healthy": true
+          },
+          {
+            "atMs": 40000,
+            "healthy": true
+          },
+          {
+            "atMs": 50000,
+            "healthy": true
+          },
+          {
+            "atMs": 60000,
+            "healthy": true
+          },
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": true
+          },
+          {
+            "atMs": 90000,
+            "healthy": true
+          },
+          {
+            "atMs": 100000,
+            "healthy": true
+          },
+          {
+            "atMs": 110000,
+            "healthy": true
+          },
+          {
+            "atMs": 120000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-fallback-returns-after-30s-healthy",
+      "doc": "In fallback an unbroken healthy run of 30 s returns to the Node (production).",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "fallback",
+        "observations": [
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": true
+          },
+          {
+            "atMs": 90000,
+            "healthy": true
+          },
+          {
+            "atMs": 100000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-an-unhealthy-observation-restarts-the-healthy-run",
+      "doc": "One unhealthy observation in fallback restarts the healthy run (testReconnectWaitsForTheDwellTimeAndAFlapRestartsIt).",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "fallback",
+        "observations": [
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": true
+          },
+          {
+            "atMs": 90000,
+            "healthy": true
+          },
+          {
+            "atMs": 100000,
+            "healthy": false
+          },
+          {
+            "atMs": 110000,
+            "healthy": true
+          },
+          {
+            "atMs": 120000,
+            "healthy": true
+          },
+          {
+            "atMs": 130000,
+            "healthy": true
+          },
+          {
+            "atMs": 140000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-device-returns-at-the-first-answer",
+      "doc": "2026-10-23 (cc2b0097c): the device policy ends a fallback that isn't a flap at its first healthy observation.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "device",
+        "mode": "fallback",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-production-first-answer-does-not-return",
+      "doc": "The production policy needs 30 s of health for the same trace.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "fallback",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": true
+          },
+          {
+            "atMs": 30000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-flap-doubles-the-healthy-window",
+      "doc": "A fallback within 600 s of the last return is a flap: the next return needs 60 s (testAFlappingNodeIsHeldInFallbackLongerOnItsNextFallback).",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": false
+          },
+          {
+            "atMs": 30000,
+            "healthy": false
+          },
+          {
+            "atMs": 40000,
+            "healthy": false
+          },
+          {
+            "atMs": 50000,
+            "healthy": false
+          },
+          {
+            "atMs": 60000,
+            "healthy": false
+          },
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": true
+          },
+          {
+            "atMs": 90000,
+            "healthy": true
+          },
+          {
+            "atMs": 100000,
+            "healthy": true
+          },
+          {
+            "atMs": 110000,
+            "healthy": false
+          },
+          {
+            "atMs": 120000,
+            "healthy": false
+          },
+          {
+            "atMs": 130000,
+            "healthy": false
+          },
+          {
+            "atMs": 140000,
+            "healthy": false
+          },
+          {
+            "atMs": 150000,
+            "healthy": false
+          },
+          {
+            "atMs": 160000,
+            "healthy": false
+          },
+          {
+            "atMs": 170000,
+            "healthy": true
+          },
+          {
+            "atMs": 180000,
+            "healthy": true
+          },
+          {
+            "atMs": 190000,
+            "healthy": true
+          },
+          {
+            "atMs": 200000,
+            "healthy": true
+          },
+          {
+            "atMs": 210000,
+            "healthy": true
+          },
+          {
+            "atMs": 220000,
+            "healthy": true
+          },
+          {
+            "atMs": 230000,
+            "healthy": true
+          },
+          {
+            "atMs": 240000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-device-flap-needs-the-doubled-window",
+      "doc": "On a device a flap still needs the doubled healthy window, not the first answer.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "device",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": false
+          },
+          {
+            "atMs": 30000,
+            "healthy": false
+          },
+          {
+            "atMs": 40000,
+            "healthy": false
+          },
+          {
+            "atMs": 50000,
+            "healthy": false
+          },
+          {
+            "atMs": 60000,
+            "healthy": false
+          },
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": false
+          },
+          {
+            "atMs": 90000,
+            "healthy": false
+          },
+          {
+            "atMs": 100000,
+            "healthy": false
+          },
+          {
+            "atMs": 110000,
+            "healthy": false
+          },
+          {
+            "atMs": 120000,
+            "healthy": false
+          },
+          {
+            "atMs": 130000,
+            "healthy": false
+          },
+          {
+            "atMs": 140000,
+            "healthy": true
+          },
+          {
+            "atMs": 150000,
+            "healthy": true
+          },
+          {
+            "atMs": 160000,
+            "healthy": true
+          },
+          {
+            "atMs": 170000,
+            "healthy": true
+          },
+          {
+            "atMs": 180000,
+            "healthy": true
+          },
+          {
+            "atMs": 190000,
+            "healthy": true
+          },
+          {
+            "atMs": 200000,
+            "healthy": true
+          },
+          {
+            "atMs": 210000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-flaps-double-up-to-600s",
+      "doc": "Each further flap doubles the window: 60, 120, 240, 480, then the 600 s cap.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": false
+          },
+          {
+            "atMs": 30000,
+            "healthy": false
+          },
+          {
+            "atMs": 40000,
+            "healthy": false
+          },
+          {
+            "atMs": 50000,
+            "healthy": false
+          },
+          {
+            "atMs": 60000,
+            "healthy": false
+          },
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": true
+          },
+          {
+            "atMs": 90000,
+            "healthy": true
+          },
+          {
+            "atMs": 100000,
+            "healthy": true
+          },
+          {
+            "atMs": 110000,
+            "healthy": false
+          },
+          {
+            "atMs": 120000,
+            "healthy": false
+          },
+          {
+            "atMs": 130000,
+            "healthy": false
+          },
+          {
+            "atMs": 140000,
+            "healthy": false
+          },
+          {
+            "atMs": 150000,
+            "healthy": false
+          },
+          {
+            "atMs": 160000,
+            "healthy": false
+          },
+          {
+            "atMs": 170000,
+            "healthy": true
+          },
+          {
+            "atMs": 180000,
+            "healthy": true
+          },
+          {
+            "atMs": 190000,
+            "healthy": true
+          },
+          {
+            "atMs": 200000,
+            "healthy": true
+          },
+          {
+            "atMs": 210000,
+            "healthy": true
+          },
+          {
+            "atMs": 220000,
+            "healthy": true
+          },
+          {
+            "atMs": 230000,
+            "healthy": true
+          },
+          {
+            "atMs": 240000,
+            "healthy": false
+          },
+          {
+            "atMs": 250000,
+            "healthy": false
+          },
+          {
+            "atMs": 260000,
+            "healthy": false
+          },
+          {
+            "atMs": 270000,
+            "healthy": false
+          },
+          {
+            "atMs": 280000,
+            "healthy": false
+          },
+          {
+            "atMs": 290000,
+            "healthy": false
+          },
+          {
+            "atMs": 300000,
+            "healthy": true
+          },
+          {
+            "atMs": 310000,
+            "healthy": true
+          },
+          {
+            "atMs": 320000,
+            "healthy": true
+          },
+          {
+            "atMs": 330000,
+            "healthy": true
+          },
+          {
+            "atMs": 340000,
+            "healthy": true
+          },
+          {
+            "atMs": 350000,
+            "healthy": true
+          },
+          {
+            "atMs": 360000,
+            "healthy": true
+          },
+          {
+            "atMs": 370000,
+            "healthy": true
+          },
+          {
+            "atMs": 380000,
+            "healthy": true
+          },
+          {
+            "atMs": 390000,
+            "healthy": true
+          },
+          {
+            "atMs": 400000,
+            "healthy": true
+          },
+          {
+            "atMs": 410000,
+            "healthy": true
+          },
+          {
+            "atMs": 420000,
+            "healthy": true
+          },
+          {
+            "atMs": 430000,
+            "healthy": false
+          },
+          {
+            "atMs": 440000,
+            "healthy": false
+          },
+          {
+            "atMs": 450000,
+            "healthy": false
+          },
+          {
+            "atMs": 460000,
+            "healthy": false
+          },
+          {
+            "atMs": 470000,
+            "healthy": false
+          },
+          {
+            "atMs": 480000,
+            "healthy": false
+          },
+          {
+            "atMs": 490000,
+            "healthy": true
+          },
+          {
+            "atMs": 500000,
+            "healthy": true
+          },
+          {
+            "atMs": 510000,
+            "healthy": true
+          },
+          {
+            "atMs": 520000,
+            "healthy": true
+          },
+          {
+            "atMs": 530000,
+            "healthy": true
+          },
+          {
+            "atMs": 540000,
+            "healthy": true
+          },
+          {
+            "atMs": 550000,
+            "healthy": true
+          },
+          {
+            "atMs": 560000,
+            "healthy": true
+          },
+          {
+            "atMs": 570000,
+            "healthy": true
+          },
+          {
+            "atMs": 580000,
+            "healthy": true
+          },
+          {
+            "atMs": 590000,
+            "healthy": true
+          },
+          {
+            "atMs": 600000,
+            "healthy": true
+          },
+          {
+            "atMs": 610000,
+            "healthy": true
+          },
+          {
+            "atMs": 620000,
+            "healthy": true
+          },
+          {
+            "atMs": 630000,
+            "healthy": true
+          },
+          {
+            "atMs": 640000,
+            "healthy": true
+          },
+          {
+            "atMs": 650000,
+            "healthy": true
+          },
+          {
+            "atMs": 660000,
+            "healthy": true
+          },
+          {
+            "atMs": 670000,
+            "healthy": true
+          },
+          {
+            "atMs": 680000,
+            "healthy": true
+          },
+          {
+            "atMs": 690000,
+            "healthy": true
+          },
+          {
+            "atMs": 700000,
+            "healthy": true
+          },
+          {
+            "atMs": 710000,
+            "healthy": true
+          },
+          {
+            "atMs": 720000,
+            "healthy": true
+          },
+          {
+            "atMs": 730000,
+            "healthy": true
+          },
+          {
+            "atMs": 740000,
+            "healthy": false
+          },
+          {
+            "atMs": 750000,
+            "healthy": false
+          },
+          {
+            "atMs": 760000,
+            "healthy": false
+          },
+          {
+            "atMs": 770000,
+            "healthy": false
+          },
+          {
+            "atMs": 780000,
+            "healthy": false
+          },
+          {
+            "atMs": 790000,
+            "healthy": false
+          },
+          {
+            "atMs": 800000,
+            "healthy": true
+          },
+          {
+            "atMs": 810000,
+            "healthy": true
+          },
+          {
+            "atMs": 820000,
+            "healthy": true
+          },
+          {
+            "atMs": 830000,
+            "healthy": true
+          },
+          {
+            "atMs": 840000,
+            "healthy": true
+          },
+          {
+            "atMs": 850000,
+            "healthy": true
+          },
+          {
+            "atMs": 860000,
+            "healthy": true
+          },
+          {
+            "atMs": 870000,
+            "healthy": true
+          },
+          {
+            "atMs": 880000,
+            "healthy": true
+          },
+          {
+            "atMs": 890000,
+            "healthy": true
+          },
+          {
+            "atMs": 900000,
+            "healthy": true
+          },
+          {
+            "atMs": 910000,
+            "healthy": true
+          },
+          {
+            "atMs": 920000,
+            "healthy": true
+          },
+          {
+            "atMs": 930000,
+            "healthy": true
+          },
+          {
+            "atMs": 940000,
+            "healthy": true
+          },
+          {
+            "atMs": 950000,
+            "healthy": true
+          },
+          {
+            "atMs": 960000,
+            "healthy": true
+          },
+          {
+            "atMs": 970000,
+            "healthy": true
+          },
+          {
+            "atMs": 980000,
+            "healthy": true
+          },
+          {
+            "atMs": 990000,
+            "healthy": true
+          },
+          {
+            "atMs": 1000000,
+            "healthy": true
+          },
+          {
+            "atMs": 1010000,
+            "healthy": true
+          },
+          {
+            "atMs": 1020000,
+            "healthy": true
+          },
+          {
+            "atMs": 1030000,
+            "healthy": true
+          },
+          {
+            "atMs": 1040000,
+            "healthy": true
+          },
+          {
+            "atMs": 1050000,
+            "healthy": true
+          },
+          {
+            "atMs": 1060000,
+            "healthy": true
+          },
+          {
+            "atMs": 1070000,
+            "healthy": true
+          },
+          {
+            "atMs": 1080000,
+            "healthy": true
+          },
+          {
+            "atMs": 1090000,
+            "healthy": true
+          },
+          {
+            "atMs": 1100000,
+            "healthy": true
+          },
+          {
+            "atMs": 1110000,
+            "healthy": true
+          },
+          {
+            "atMs": 1120000,
+            "healthy": true
+          },
+          {
+            "atMs": 1130000,
+            "healthy": true
+          },
+          {
+            "atMs": 1140000,
+            "healthy": true
+          },
+          {
+            "atMs": 1150000,
+            "healthy": true
+          },
+          {
+            "atMs": 1160000,
+            "healthy": true
+          },
+          {
+            "atMs": 1170000,
+            "healthy": true
+          },
+          {
+            "atMs": 1180000,
+            "healthy": true
+          },
+          {
+            "atMs": 1190000,
+            "healthy": true
+          },
+          {
+            "atMs": 1200000,
+            "healthy": true
+          },
+          {
+            "atMs": 1210000,
+            "healthy": true
+          },
+          {
+            "atMs": 1220000,
+            "healthy": true
+          },
+          {
+            "atMs": 1230000,
+            "healthy": true
+          },
+          {
+            "atMs": 1240000,
+            "healthy": true
+          },
+          {
+            "atMs": 1250000,
+            "healthy": true
+          },
+          {
+            "atMs": 1260000,
+            "healthy": true
+          },
+          {
+            "atMs": 1270000,
+            "healthy": true
+          },
+          {
+            "atMs": 1280000,
+            "healthy": true
+          },
+          {
+            "atMs": 1290000,
+            "healthy": false
+          },
+          {
+            "atMs": 1300000,
+            "healthy": false
+          },
+          {
+            "atMs": 1310000,
+            "healthy": false
+          },
+          {
+            "atMs": 1320000,
+            "healthy": false
+          },
+          {
+            "atMs": 1330000,
+            "healthy": false
+          },
+          {
+            "atMs": 1340000,
+            "healthy": false
+          },
+          {
+            "atMs": 1350000,
+            "healthy": true
+          },
+          {
+            "atMs": 1360000,
+            "healthy": true
+          },
+          {
+            "atMs": 1370000,
+            "healthy": true
+          },
+          {
+            "atMs": 1380000,
+            "healthy": true
+          },
+          {
+            "atMs": 1390000,
+            "healthy": true
+          },
+          {
+            "atMs": 1400000,
+            "healthy": true
+          },
+          {
+            "atMs": 1410000,
+            "healthy": true
+          },
+          {
+            "atMs": 1420000,
+            "healthy": true
+          },
+          {
+            "atMs": 1430000,
+            "healthy": true
+          },
+          {
+            "atMs": 1440000,
+            "healthy": true
+          },
+          {
+            "atMs": 1450000,
+            "healthy": true
+          },
+          {
+            "atMs": 1460000,
+            "healthy": true
+          },
+          {
+            "atMs": 1470000,
+            "healthy": true
+          },
+          {
+            "atMs": 1480000,
+            "healthy": true
+          },
+          {
+            "atMs": 1490000,
+            "healthy": true
+          },
+          {
+            "atMs": 1500000,
+            "healthy": true
+          },
+          {
+            "atMs": 1510000,
+            "healthy": true
+          },
+          {
+            "atMs": 1520000,
+            "healthy": true
+          },
+          {
+            "atMs": 1530000,
+            "healthy": true
+          },
+          {
+            "atMs": 1540000,
+            "healthy": true
+          },
+          {
+            "atMs": 1550000,
+            "healthy": true
+          },
+          {
+            "atMs": 1560000,
+            "healthy": true
+          },
+          {
+            "atMs": 1570000,
+            "healthy": true
+          },
+          {
+            "atMs": 1580000,
+            "healthy": true
+          },
+          {
+            "atMs": 1590000,
+            "healthy": true
+          },
+          {
+            "atMs": 1600000,
+            "healthy": true
+          },
+          {
+            "atMs": 1610000,
+            "healthy": true
+          },
+          {
+            "atMs": 1620000,
+            "healthy": true
+          },
+          {
+            "atMs": 1630000,
+            "healthy": true
+          },
+          {
+            "atMs": 1640000,
+            "healthy": true
+          },
+          {
+            "atMs": 1650000,
+            "healthy": true
+          },
+          {
+            "atMs": 1660000,
+            "healthy": true
+          },
+          {
+            "atMs": 1670000,
+            "healthy": true
+          },
+          {
+            "atMs": 1680000,
+            "healthy": true
+          },
+          {
+            "atMs": 1690000,
+            "healthy": true
+          },
+          {
+            "atMs": 1700000,
+            "healthy": true
+          },
+          {
+            "atMs": 1710000,
+            "healthy": true
+          },
+          {
+            "atMs": 1720000,
+            "healthy": true
+          },
+          {
+            "atMs": 1730000,
+            "healthy": true
+          },
+          {
+            "atMs": 1740000,
+            "healthy": true
+          },
+          {
+            "atMs": 1750000,
+            "healthy": true
+          },
+          {
+            "atMs": 1760000,
+            "healthy": true
+          },
+          {
+            "atMs": 1770000,
+            "healthy": true
+          },
+          {
+            "atMs": 1780000,
+            "healthy": true
+          },
+          {
+            "atMs": 1790000,
+            "healthy": true
+          },
+          {
+            "atMs": 1800000,
+            "healthy": true
+          },
+          {
+            "atMs": 1810000,
+            "healthy": true
+          },
+          {
+            "atMs": 1820000,
+            "healthy": true
+          },
+          {
+            "atMs": 1830000,
+            "healthy": true
+          },
+          {
+            "atMs": 1840000,
+            "healthy": true
+          },
+          {
+            "atMs": 1850000,
+            "healthy": true
+          },
+          {
+            "atMs": 1860000,
+            "healthy": true
+          },
+          {
+            "atMs": 1870000,
+            "healthy": true
+          },
+          {
+            "atMs": 1880000,
+            "healthy": true
+          },
+          {
+            "atMs": 1890000,
+            "healthy": true
+          },
+          {
+            "atMs": 1900000,
+            "healthy": true
+          },
+          {
+            "atMs": 1910000,
+            "healthy": true
+          },
+          {
+            "atMs": 1920000,
+            "healthy": true
+          },
+          {
+            "atMs": 1930000,
+            "healthy": true
+          },
+          {
+            "atMs": 1940000,
+            "healthy": true
+          },
+          {
+            "atMs": 1950000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-a-stable-period-forgets-the-flaps",
+      "doc": "A fallback more than 600 s after the last return starts from the healthy window again.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": false
+          },
+          {
+            "atMs": 30000,
+            "healthy": false
+          },
+          {
+            "atMs": 40000,
+            "healthy": false
+          },
+          {
+            "atMs": 50000,
+            "healthy": false
+          },
+          {
+            "atMs": 60000,
+            "healthy": false
+          },
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": true
+          },
+          {
+            "atMs": 90000,
+            "healthy": true
+          },
+          {
+            "atMs": 100000,
+            "healthy": true
+          },
+          {
+            "atMs": 110000,
+            "healthy": false
+          },
+          {
+            "atMs": 120000,
+            "healthy": false
+          },
+          {
+            "atMs": 130000,
+            "healthy": false
+          },
+          {
+            "atMs": 140000,
+            "healthy": false
+          },
+          {
+            "atMs": 150000,
+            "healthy": false
+          },
+          {
+            "atMs": 160000,
+            "healthy": false
+          },
+          {
+            "atMs": 170000,
+            "healthy": true
+          },
+          {
+            "atMs": 180000,
+            "healthy": true
+          },
+          {
+            "atMs": 190000,
+            "healthy": true
+          },
+          {
+            "atMs": 200000,
+            "healthy": true
+          },
+          {
+            "atMs": 210000,
+            "healthy": true
+          },
+          {
+            "atMs": 220000,
+            "healthy": true
+          },
+          {
+            "atMs": 230000,
+            "healthy": true
+          },
+          {
+            "atMs": 240000,
+            "healthy": true
+          },
+          {
+            "atMs": 250000,
+            "healthy": true
+          },
+          {
+            "atMs": 260000,
+            "healthy": true
+          },
+          {
+            "atMs": 270000,
+            "healthy": true
+          },
+          {
+            "atMs": 280000,
+            "healthy": true
+          },
+          {
+            "atMs": 290000,
+            "healthy": true
+          },
+          {
+            "atMs": 300000,
+            "healthy": true
+          },
+          {
+            "atMs": 310000,
+            "healthy": true
+          },
+          {
+            "atMs": 320000,
+            "healthy": true
+          },
+          {
+            "atMs": 330000,
+            "healthy": true
+          },
+          {
+            "atMs": 340000,
+            "healthy": true
+          },
+          {
+            "atMs": 350000,
+            "healthy": true
+          },
+          {
+            "atMs": 360000,
+            "healthy": true
+          },
+          {
+            "atMs": 370000,
+            "healthy": true
+          },
+          {
+            "atMs": 380000,
+            "healthy": true
+          },
+          {
+            "atMs": 390000,
+            "healthy": true
+          },
+          {
+            "atMs": 400000,
+            "healthy": true
+          },
+          {
+            "atMs": 410000,
+            "healthy": true
+          },
+          {
+            "atMs": 420000,
+            "healthy": true
+          },
+          {
+            "atMs": 430000,
+            "healthy": true
+          },
+          {
+            "atMs": 440000,
+            "healthy": true
+          },
+          {
+            "atMs": 450000,
+            "healthy": true
+          },
+          {
+            "atMs": 460000,
+            "healthy": true
+          },
+          {
+            "atMs": 470000,
+            "healthy": true
+          },
+          {
+            "atMs": 480000,
+            "healthy": true
+          },
+          {
+            "atMs": 490000,
+            "healthy": true
+          },
+          {
+            "atMs": 500000,
+            "healthy": true
+          },
+          {
+            "atMs": 510000,
+            "healthy": true
+          },
+          {
+            "atMs": 520000,
+            "healthy": true
+          },
+          {
+            "atMs": 530000,
+            "healthy": true
+          },
+          {
+            "atMs": 540000,
+            "healthy": true
+          },
+          {
+            "atMs": 550000,
+            "healthy": true
+          },
+          {
+            "atMs": 560000,
+            "healthy": true
+          },
+          {
+            "atMs": 570000,
+            "healthy": true
+          },
+          {
+            "atMs": 580000,
+            "healthy": true
+          },
+          {
+            "atMs": 590000,
+            "healthy": true
+          },
+          {
+            "atMs": 600000,
+            "healthy": true
+          },
+          {
+            "atMs": 610000,
+            "healthy": true
+          },
+          {
+            "atMs": 620000,
+            "healthy": true
+          },
+          {
+            "atMs": 630000,
+            "healthy": true
+          },
+          {
+            "atMs": 640000,
+            "healthy": true
+          },
+          {
+            "atMs": 650000,
+            "healthy": true
+          },
+          {
+            "atMs": 660000,
+            "healthy": true
+          },
+          {
+            "atMs": 670000,
+            "healthy": true
+          },
+          {
+            "atMs": 680000,
+            "healthy": true
+          },
+          {
+            "atMs": 690000,
+            "healthy": true
+          },
+          {
+            "atMs": 700000,
+            "healthy": true
+          },
+          {
+            "atMs": 710000,
+            "healthy": true
+          },
+          {
+            "atMs": 720000,
+            "healthy": true
+          },
+          {
+            "atMs": 730000,
+            "healthy": true
+          },
+          {
+            "atMs": 740000,
+            "healthy": true
+          },
+          {
+            "atMs": 750000,
+            "healthy": true
+          },
+          {
+            "atMs": 760000,
+            "healthy": true
+          },
+          {
+            "atMs": 770000,
+            "healthy": true
+          },
+          {
+            "atMs": 780000,
+            "healthy": true
+          },
+          {
+            "atMs": 790000,
+            "healthy": true
+          },
+          {
+            "atMs": 800000,
+            "healthy": true
+          },
+          {
+            "atMs": 810000,
+            "healthy": true
+          },
+          {
+            "atMs": 820000,
+            "healthy": true
+          },
+          {
+            "atMs": 830000,
+            "healthy": true
+          },
+          {
+            "atMs": 840000,
+            "healthy": true
+          },
+          {
+            "atMs": 850000,
+            "healthy": true
+          },
+          {
+            "atMs": 860000,
+            "healthy": true
+          },
+          {
+            "atMs": 870000,
+            "healthy": true
+          },
+          {
+            "atMs": 880000,
+            "healthy": true
+          },
+          {
+            "atMs": 890000,
+            "healthy": true
+          },
+          {
+            "atMs": 900000,
+            "healthy": true
+          },
+          {
+            "atMs": 910000,
+            "healthy": false
+          },
+          {
+            "atMs": 920000,
+            "healthy": false
+          },
+          {
+            "atMs": 930000,
+            "healthy": false
+          },
+          {
+            "atMs": 940000,
+            "healthy": false
+          },
+          {
+            "atMs": 950000,
+            "healthy": false
+          },
+          {
+            "atMs": 960000,
+            "healthy": false
+          },
+          {
+            "atMs": 970000,
+            "healthy": true
+          },
+          {
+            "atMs": 980000,
+            "healthy": true
+          },
+          {
+            "atMs": 990000,
+            "healthy": true
+          },
+          {
+            "atMs": 1000000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-device-a-stable-period-returns-at-first-answer",
+      "doc": "On a device a fallback after a stable period is not a flap: first answer returns.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "device",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 10000,
+            "healthy": false
+          },
+          {
+            "atMs": 20000,
+            "healthy": false
+          },
+          {
+            "atMs": 30000,
+            "healthy": false
+          },
+          {
+            "atMs": 40000,
+            "healthy": false
+          },
+          {
+            "atMs": 50000,
+            "healthy": false
+          },
+          {
+            "atMs": 60000,
+            "healthy": false
+          },
+          {
+            "atMs": 70000,
+            "healthy": true
+          },
+          {
+            "atMs": 80000,
+            "healthy": true
+          },
+          {
+            "atMs": 90000,
+            "healthy": true
+          },
+          {
+            "atMs": 100000,
+            "healthy": true
+          },
+          {
+            "atMs": 110000,
+            "healthy": true
+          },
+          {
+            "atMs": 120000,
+            "healthy": true
+          },
+          {
+            "atMs": 130000,
+            "healthy": true
+          },
+          {
+            "atMs": 140000,
+            "healthy": true
+          },
+          {
+            "atMs": 150000,
+            "healthy": true
+          },
+          {
+            "atMs": 160000,
+            "healthy": true
+          },
+          {
+            "atMs": 170000,
+            "healthy": true
+          },
+          {
+            "atMs": 180000,
+            "healthy": true
+          },
+          {
+            "atMs": 190000,
+            "healthy": true
+          },
+          {
+            "atMs": 200000,
+            "healthy": true
+          },
+          {
+            "atMs": 210000,
+            "healthy": true
+          },
+          {
+            "atMs": 220000,
+            "healthy": true
+          },
+          {
+            "atMs": 230000,
+            "healthy": true
+          },
+          {
+            "atMs": 240000,
+            "healthy": true
+          },
+          {
+            "atMs": 250000,
+            "healthy": true
+          },
+          {
+            "atMs": 260000,
+            "healthy": true
+          },
+          {
+            "atMs": 270000,
+            "healthy": true
+          },
+          {
+            "atMs": 280000,
+            "healthy": true
+          },
+          {
+            "atMs": 290000,
+            "healthy": true
+          },
+          {
+            "atMs": 300000,
+            "healthy": true
+          },
+          {
+            "atMs": 310000,
+            "healthy": true
+          },
+          {
+            "atMs": 320000,
+            "healthy": true
+          },
+          {
+            "atMs": 330000,
+            "healthy": true
+          },
+          {
+            "atMs": 340000,
+            "healthy": true
+          },
+          {
+            "atMs": 350000,
+            "healthy": true
+          },
+          {
+            "atMs": 360000,
+            "healthy": true
+          },
+          {
+            "atMs": 370000,
+            "healthy": true
+          },
+          {
+            "atMs": 380000,
+            "healthy": true
+          },
+          {
+            "atMs": 390000,
+            "healthy": true
+          },
+          {
+            "atMs": 400000,
+            "healthy": true
+          },
+          {
+            "atMs": 410000,
+            "healthy": true
+          },
+          {
+            "atMs": 420000,
+            "healthy": true
+          },
+          {
+            "atMs": 430000,
+            "healthy": true
+          },
+          {
+            "atMs": 440000,
+            "healthy": true
+          },
+          {
+            "atMs": 450000,
+            "healthy": true
+          },
+          {
+            "atMs": 460000,
+            "healthy": true
+          },
+          {
+            "atMs": 470000,
+            "healthy": true
+          },
+          {
+            "atMs": 480000,
+            "healthy": true
+          },
+          {
+            "atMs": 490000,
+            "healthy": true
+          },
+          {
+            "atMs": 500000,
+            "healthy": true
+          },
+          {
+            "atMs": 510000,
+            "healthy": true
+          },
+          {
+            "atMs": 520000,
+            "healthy": true
+          },
+          {
+            "atMs": 530000,
+            "healthy": true
+          },
+          {
+            "atMs": 540000,
+            "healthy": true
+          },
+          {
+            "atMs": 550000,
+            "healthy": true
+          },
+          {
+            "atMs": 560000,
+            "healthy": true
+          },
+          {
+            "atMs": 570000,
+            "healthy": true
+          },
+          {
+            "atMs": 580000,
+            "healthy": true
+          },
+          {
+            "atMs": 590000,
+            "healthy": true
+          },
+          {
+            "atMs": 600000,
+            "healthy": true
+          },
+          {
+            "atMs": 610000,
+            "healthy": true
+          },
+          {
+            "atMs": 620000,
+            "healthy": true
+          },
+          {
+            "atMs": 630000,
+            "healthy": true
+          },
+          {
+            "atMs": 640000,
+            "healthy": true
+          },
+          {
+            "atMs": 650000,
+            "healthy": true
+          },
+          {
+            "atMs": 660000,
+            "healthy": true
+          },
+          {
+            "atMs": 670000,
+            "healthy": true
+          },
+          {
+            "atMs": 680000,
+            "healthy": true
+          },
+          {
+            "atMs": 690000,
+            "healthy": true
+          },
+          {
+            "atMs": 700000,
+            "healthy": true
+          },
+          {
+            "atMs": 710000,
+            "healthy": true
+          },
+          {
+            "atMs": 720000,
+            "healthy": true
+          },
+          {
+            "atMs": 730000,
+            "healthy": true
+          },
+          {
+            "atMs": 740000,
+            "healthy": true
+          },
+          {
+            "atMs": 750000,
+            "healthy": true
+          },
+          {
+            "atMs": 760000,
+            "healthy": true
+          },
+          {
+            "atMs": 770000,
+            "healthy": true
+          },
+          {
+            "atMs": 780000,
+            "healthy": true
+          },
+          {
+            "atMs": 790000,
+            "healthy": true
+          },
+          {
+            "atMs": 800000,
+            "healthy": true
+          },
+          {
+            "atMs": 810000,
+            "healthy": false
+          },
+          {
+            "atMs": 820000,
+            "healthy": false
+          },
+          {
+            "atMs": 830000,
+            "healthy": false
+          },
+          {
+            "atMs": 840000,
+            "healthy": false
+          },
+          {
+            "atMs": 850000,
+            "healthy": false
+          },
+          {
+            "atMs": 860000,
+            "healthy": false
+          },
+          {
+            "atMs": 870000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-equal-instants",
+      "doc": "Two observations at one instant: a zero-length run never spans a non-zero window.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": "production",
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 0,
+            "healthy": false
+          },
+          {
+            "atMs": 0,
+            "healthy": false
+          },
+          {
+            "atMs": 45000,
+            "healthy": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-custom-maximum-below-healthy-window",
+      "doc": "A maximum below the healthy window is raised to it; every field read from the policy.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": {
+          "unhealthyWindowMs": 5000,
+          "healthyWindowMs": 4000,
+          "probeIntervalMs": 1000,
+          "probeTimeoutMs": 1000,
+          "flapMemoryMs": 20000,
+          "maximumHealthyWindowMs": 2000,
+          "settleIntervalMs": 1000
+        },
+        "mode": "node",
+        "observations": [
+          {
+            "atMs": 0,
+            "healthy": false
+          },
+          {
+            "atMs": 1000,
+            "healthy": false
+          },
+          {
+            "atMs": 2000,
+            "healthy": false
+          },
+          {
+            "atMs": 3000,
+            "healthy": false
+          },
+          {
+            "atMs": 4000,
+            "healthy": false
+          },
+          {
+            "atMs": 5000,
+            "healthy": false
+          },
+          {
+            "atMs": 6000,
+            "healthy": true
+          },
+          {
+            "atMs": 7000,
+            "healthy": true
+          },
+          {
+            "atMs": 8000,
+            "healthy": true
+          },
+          {
+            "atMs": 9000,
+            "healthy": true
+          },
+          {
+            "atMs": 10000,
+            "healthy": true
+          },
+          {
+            "atMs": 11000,
+            "healthy": false
+          },
+          {
+            "atMs": 12000,
+            "healthy": false
+          },
+          {
+            "atMs": 13000,
+            "healthy": false
+          },
+          {
+            "atMs": 14000,
+            "healthy": false
+          },
+          {
+            "atMs": 15000,
+            "healthy": false
+          },
+          {
+            "atMs": 16000,
+            "healthy": false
+          },
+          {
+            "atMs": 17000,
+            "healthy": true
+          },
+          {
+            "atMs": 18000,
+            "healthy": true
+          },
+          {
+            "atMs": 19000,
+            "healthy": true
+          },
+          {
+            "atMs": 20000,
+            "healthy": true
+          },
+          {
+            "atMs": 21000,
+            "healthy": true
+          },
+          {
+            "atMs": 22000,
+            "healthy": true
+          },
+          {
+            "atMs": 23000,
+            "healthy": true
+          },
+          {
+            "atMs": 24000,
+            "healthy": true
+          },
+          {
+            "atMs": 25000,
+            "healthy": true
+          },
+          {
+            "atMs": 26000,
+            "healthy": true
+          },
+          {
+            "atMs": 27000,
+            "healthy": true
+          },
+          {
+            "atMs": 28000,
+            "healthy": true
+          },
+          {
+            "atMs": 29000,
+            "healthy": true
+          },
+          {
+            "atMs": 30000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "hysteresis-custom-first-return-window",
+      "doc": "An explicit firstReturnWindow applies to a fallback that isn't a flap.",
+      "input": {
+        "kind": "hysteresis",
+        "policy": {
+          "unhealthyWindowMs": 5000,
+          "healthyWindowMs": 4000,
+          "probeIntervalMs": 1000,
+          "probeTimeoutMs": 1000,
+          "flapMemoryMs": 20000,
+          "maximumHealthyWindowMs": 16000,
+          "settleIntervalMs": 1000,
+          "firstReturnWindowMs": 1000
+        },
+        "mode": "fallback",
+        "observations": [
+          {
+            "atMs": 0,
+            "healthy": true
+          },
+          {
+            "atMs": 1000,
+            "healthy": true
+          },
+          {
+            "atMs": 2000,
+            "healthy": true
+          },
+          {
+            "atMs": 3000,
+            "healthy": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "flip-fallback-with-no-facts",
+      "doc": "A fallback flip with nothing pending is written.",
+      "input": {
+        "kind": "flip",
+        "from": "node",
+        "to": "fallback"
+      }
+    },
+    {
+      "id": "flip-return-with-no-facts",
+      "doc": "A return flip with nothing pending is written.",
+      "input": {
+        "kind": "flip",
+        "from": "fallback",
+        "to": "node"
+      }
+    },
+    {
+      "id": "cc2b0097c-fallback-flip-does-not-wait-for-direct-sync-or-smart-inbox-jobs",
+      "doc": "2026-10-23 (cc2b0097c): moving between the Node and fallback waits only for changes on their way to the provider, never for direct sync or Smart Inbox jobs (AccountMailSourceTests.testANodeAccountsFallbackAndReturnWaitOnlyForItsProviderChanges).",
+      "input": {
+        "kind": "flip",
+        "from": "node",
+        "to": "fallback",
+        "facts": {
+          "jobsUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "cc2b0097c-return-flip-does-not-wait-for-direct-sync-or-smart-inbox-jobs",
+      "doc": "2026-10-23 (cc2b0097c): the return waits for neither; this is what kept a phone's accounts in fallback for an hour.",
+      "input": {
+        "kind": "flip",
+        "from": "fallback",
+        "to": "node",
+        "facts": {
+          "jobsUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "cc2b0097c-return-flip-refused-while-a-delivery-job-is-unresolved",
+      "doc": "2026-10-23 (cc2b0097c), r1: a return is refused while this account's change is on its way to its provider (deliveryJobsUnresolved).",
+      "input": {
+        "kind": "flip",
+        "from": "fallback",
+        "to": "node",
+        "facts": {
+          "deliveryJobsUnresolved": true,
+          "jobsUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "cc2b0097c-fallback-flip-refused-while-a-delivery-job-is-unresolved",
+      "doc": "r1 (decision 15): a fallback flip is refused while deliveryJobsUnresolved, like a return (SQLiteMailStore+NodeMailMode.swift:589-591).",
+      "input": {
+        "kind": "flip",
+        "from": "node",
+        "to": "fallback",
+        "facts": {
+          "deliveryJobsUnresolved": true,
+          "jobsUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "flip-leaving-the-node-waits-for-every-job",
+      "doc": "Leaving the Sync Node altogether still waits for every job (AccountMailSourceTests.testANodeAccountsFallbackAndReturnWaitOnlyForItsProviderChanges).",
+      "input": {
+        "kind": "flip",
+        "from": "node",
+        "to": "direct",
+        "facts": {
+          "jobsUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "flip-joining-the-node-waits-only-for-delivery",
+      "doc": "A Direct account joins its Node past direct sync and Smart Inbox jobs (testJoiningTheNodeEndsTheAccountsQueuedDirectWorkInsteadOfWaitingForIt).",
+      "input": {
+        "kind": "flip",
+        "from": "direct",
+        "to": "node",
+        "facts": {
+          "jobsUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "flip-joining-the-node-refused-while-a-delivery-job-is-unresolved",
+      "doc": "Joining waits for a delivery job.",
+      "input": {
+        "kind": "flip",
+        "from": "direct",
+        "to": "node",
+        "facts": {
+          "deliveryJobsUnresolved": true,
+          "jobsUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "flip-fallback-refused-while-deletion-pending",
+      "doc": "r1: a pending account deletion refuses a fallback flip (SQLiteMailStore+NodeMailMode.swift:596-597).",
+      "input": {
+        "kind": "flip",
+        "from": "node",
+        "to": "fallback",
+        "facts": {
+          "deletionPending": true
+        }
+      }
+    },
+    {
+      "id": "flip-return-refused-while-deletion-pending",
+      "doc": "r1: a pending account deletion refuses a return flip.",
+      "input": {
+        "kind": "flip",
+        "from": "fallback",
+        "to": "node",
+        "facts": {
+          "deletionPending": true
+        }
+      }
+    },
+    {
+      "id": "flip-join-refused-while-deletion-pending",
+      "doc": "A pending account deletion refuses joining the Node.",
+      "input": {
+        "kind": "flip",
+        "from": "direct",
+        "to": "node",
+        "facts": {
+          "deletionPending": true
+        }
+      }
+    },
+    {
+      "id": "flip-refused-while-a-node-send-is-unresolved",
+      "doc": "A Node send reserved, pending or uncertain refuses the flip (node_send_intents).",
+      "input": {
+        "kind": "flip",
+        "from": "node",
+        "to": "fallback",
+        "facts": {
+          "nodeSendUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "flip-refused-while-a-direct-send-is-unresolved",
+      "doc": "A Direct send submitting or uncertain refuses the flip (direct_send_intents).",
+      "input": {
+        "kind": "flip",
+        "from": "fallback",
+        "to": "node",
+        "facts": {
+          "directSendUnresolved": true
+        }
+      }
+    },
+    {
+      "id": "supervisor-reconnect-order",
+      "doc": "Fallback then return: the flip, the fallback drain, then on return the flip, reroute, settle, dispatch and a mirror wake, in that order (testReconnectStopsDirectSyncBeforeMirrorAndSettlesThenDispatches).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-fallback-needs-a-sustained-unhealthy-window",
+      "doc": "testFallbackNeedsASustainedUnhealthyWindow, with the client handed out while unhealthy.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 50
+          },
+          {
+            "op": "reachableClient"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 50
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-dwell-and-a-flap-restart-it",
+      "doc": "testReconnectWaitsForTheDwellTimeAndAFlapRestartsIt.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          },
+          {
+            "op": "reachableClient"
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-a-flapping-node-is-held-longer",
+      "doc": "testAFlappingNodeIsHeldInFallbackLongerOnItsNextFallback.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          }
+        ]
+      }
+    },
+    {
+      "id": "cc2b0097c-on-a-phone-the-first-answer-ends-fallback-while-direct-sync-and-smart-inbox-run",
+      "doc": "2026-10-23 (cc2b0097c): on a phone (device policy) the first answer ends fallback while direct sync and Smart Inbox jobs run (NodeReachabilitySupervisorTests.testOnAPhoneTheFirstAnswerEndsFallbackWhileDirectSyncAndSmartInboxWorkRun).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "device",
+          "accounts": [
+            {
+              "mode": "fallback"
+            }
+          ],
+          "start": false
+        },
+        "steps": [
+          {
+            "op": "insertJob",
+            "ref": "sync",
+            "kind": "ai-operation",
+            "state": "running",
+            "owner": 0
+          },
+          {
+            "op": "insertJob",
+            "ref": "inbox",
+            "kind": "ai-operation",
+            "state": "queued",
+            "owner": null
+          },
+          {
+            "op": "start"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cc2b0097c-the-service-waits-its-healthy-window-while-direct-sync-and-smart-inbox-run",
+      "doc": "2026-10-23 (cc2b0097c): the same jobs on the Mac (production policy): the return waits 30 s of health, never for the jobs.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "fallback"
+            }
+          ],
+          "start": false
+        },
+        "steps": [
+          {
+            "op": "insertJob",
+            "ref": "sync",
+            "kind": "ai-operation",
+            "state": "running",
+            "owner": 0
+          },
+          {
+            "op": "insertJob",
+            "ref": "inbox",
+            "kind": "ai-operation",
+            "state": "queued",
+            "owner": null
+          },
+          {
+            "op": "start"
+          },
+          {
+            "op": "advance",
+            "seconds": 20
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "cc2b0097c-a-change-on-its-way-to-the-provider-holds-the-return-until-it-ends",
+      "doc": "2026-10-23 (cc2b0097c): an approved-delivery job holds the return; once it ends the next tick returns (testAChangeOnItsWayToTheProviderHoldsTheReturnUntilItEnds).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "device",
+          "accounts": [
+            {
+              "mode": "fallback"
+            }
+          ],
+          "start": false
+        },
+        "steps": [
+          {
+            "op": "insertJob",
+            "ref": "delivery",
+            "kind": "approved-delivery",
+            "state": "running",
+            "owner": 0
+          },
+          {
+            "op": "start"
+          },
+          {
+            "op": "finishJob",
+            "ref": "delivery"
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "cc2b0097c-an-uncertain-node-change-settles-once-the-node-answers-while-the-return-waits",
+      "doc": "2026-10-23 (cc2b0097c/428635d90): an uncertain Node send settles once the Node answers, even while a delivery job holds the return (testAnUncertainNodeChangeSettlesOnceTheNodeAnswersEvenWhileTheReturnWaits).",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "sendHeld",
+            "ref": "s1"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "release",
+            "ref": "s1"
+          },
+          {
+            "op": "insertJob",
+            "ref": "delivery",
+            "kind": "approved-delivery",
+            "state": "running",
+            "owner": 0
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          },
+          {
+            "op": "finishJob",
+            "ref": "delivery"
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-a-session-that-cannot-be-opened-is-unhealthy",
+      "doc": "testASessionThatCannotBeOpenedCountsAsUnhealthy.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "session",
+            "available": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "session",
+            "available": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-a-node-that-needs-an-update",
+      "doc": "testANodeThatNeedsAnUpdateIsReportedAndFallsBack: updateRequired from the first probe; it falls back.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": false
+        },
+        "steps": [
+          {
+            "op": "nodeServesMailMode",
+            "value": false
+          },
+          {
+            "op": "start"
+          },
+          {
+            "op": "advance",
+            "seconds": 50
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-unauthorized-invalidates-once",
+      "doc": "testUnauthorizedInvalidatesTheSessionOnceAndReportsReconnectRequired.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "failStatus",
+            "problem": "unauthorized",
+            "times": 6
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          },
+          {
+            "op": "failStatus",
+            "problem": "unauthorized",
+            "times": 1
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-not-admitted-reads-reconnect",
+      "doc": "testABrokerThatRefusesAdmissionReadsReconnectSyncNode.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "sessionError",
+            "error": "notAdmitted"
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-a-restart-restores-the-persisted-mode",
+      "doc": "testARestartRestoresThePersistedMode: the dwell starts again after a restart.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "fallback"
+            }
+          ],
+          "start": false
+        },
+        "steps": [
+          {
+            "op": "start"
+          },
+          {
+            "op": "advance",
+            "seconds": 20
+          },
+          {
+            "op": "restart"
+          },
+          {
+            "op": "advance",
+            "seconds": 20
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          },
+          {
+            "op": "restart"
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-direct-accounts-are-never-modified",
+      "doc": "testDirectAccountsAreNeverModified.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            },
+            {}
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-no-node-backed-account",
+      "doc": "testNoNodeBackedAccountMeansNoNodeTraffic.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {}
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "advance",
+            "seconds": 120
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-a-busy-lane-keeps-the-node-healthy",
+      "doc": "testABusyLaneThatAnswersOtherRequestsKeepsTheNodeHealthy.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "laneActivity",
+            "sinceLastResponseMs": 2000
+          },
+          {
+            "op": "advance",
+            "seconds": 90
+          },
+          {
+            "op": "laneActivity",
+            "clear": true
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-a-probe-behind-a-long-lane-request-is-inconclusive",
+      "doc": "testAProbeWaitingBehindALongLaneRequestIsInconclusive.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "holdStatus",
+            "ref": "probe"
+          },
+          {
+            "op": "laneActivity",
+            "laneHeldForMs": 3000
+          },
+          {
+            "op": "advance",
+            "seconds": 90
+          },
+          {
+            "op": "laneActivity",
+            "laneHeldForMs": 30000
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "releaseStatus",
+            "ref": "probe"
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-accounts-bound-to-another-node-fall-back-alone",
+      "doc": "testAccountsBoundToAnotherNodeFallBackAloneAndNeverMoveTheOthers.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            },
+            {
+              "mode": "node",
+              "boundTo": "other"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "advance",
+            "seconds": 120
+          },
+          {
+            "op": "reachableClient"
+          },
+          {
+            "op": "reachableClient",
+            "node": "other"
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-only-an-account-that-may-sync-directly-falls-back",
+      "doc": "testOnlyAnAccountThatMaySyncDirectlyFallsBack.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            },
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true,
+          "mayFallBack": [
+            1
+          ]
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "reachableClient"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-fallback-dispatches-only-while-the-vault-is-open",
+      "doc": "testFallbackDispatchesQueuedIntentsDirectlyOnlyWhileTheVaultIsOpen.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true,
+          "vaultOpen": false
+        },
+        "steps": [
+          {
+            "op": "seedLocalMessage",
+            "ref": "m1"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "mark_read",
+            "message": "m1"
+          },
+          {
+            "op": "advance",
+            "seconds": 50
+          },
+          {
+            "op": "vault",
+            "open": true
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-reconnect-with-the-vault-locked",
+      "doc": "testReconnectWithTheVaultLockedDefersDispatchToTheNextOpenTick.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "fallback"
+            }
+          ],
+          "start": true,
+          "vaultOpen": false
+        },
+        "steps": [
+          {
+            "op": "advance",
+            "seconds": 30
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-pending-rows-are-redrained",
+      "doc": "testPendingRowsAreRedrainedOnTheNextTick.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "seedMirroredMessage",
+            "ref": "m1"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          },
+          {
+            "op": "perform",
+            "ref": "i1",
+            "intent": "archive",
+            "message": "m1"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-a-node-send-dispatching-at-fallback-stays-uncertain-until-the-node-settles-it",
+      "doc": "testFallbackWhileANodeSendIsDispatchingLeavesItUncertainUntilTheNodeSettlesIt.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "sendHeld",
+            "ref": "s1"
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "release",
+            "ref": "s1"
+          },
+          {
+            "op": "advance",
+            "seconds": 30
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-the-accounts-signal-once-per-transition",
+      "doc": "testTheAccountsSignalIsPostedExactlyOncePerTransition: mode events only on transitions.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-fallback-refused-while-deletion-pending",
+      "doc": "r1 (decision 15): with an account deletion pending the fallback flip is refused every tick; the account stays with its Node.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "facts",
+            "account": 0,
+            "facts": {
+              "deletionPending": true
+            }
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 70
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-fallback-refused-while-a-delivery-job-is-unresolved",
+      "doc": "r1 (decision 15, cc2b0097c): an unresolved delivery job refuses the fallback flip until it ends.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "production",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "insertJob",
+            "ref": "delivery",
+            "kind": "approved-delivery",
+            "state": "running",
+            "owner": 0
+          },
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 70
+          },
+          {
+            "op": "finishJob",
+            "ref": "delivery"
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-return-refused-while-deletion-pending",
+      "doc": "r1 (decision 15): a pending account deletion refuses the return as well.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "device",
+          "accounts": [
+            {
+              "mode": "fallback"
+            }
+          ],
+          "start": false
+        },
+        "steps": [
+          {
+            "op": "facts",
+            "account": 0,
+            "facts": {
+              "deletionPending": true
+            }
+          },
+          {
+            "op": "start"
+          },
+          {
+            "op": "advance",
+            "seconds": 40
+          }
+        ]
+      }
+    },
+    {
+      "id": "supervisor-device-policy-full-trace",
+      "doc": "The device policy end to end: falls back after 45 s, returns at the first answer.",
+      "input": {
+        "kind": "scenario",
+        "setup": {
+          "policy": "device",
+          "accounts": [
+            {
+              "mode": "node"
+            }
+          ],
+          "start": true
+        },
+        "steps": [
+          {
+            "op": "nodeHealthy",
+            "value": false
+          },
+          {
+            "op": "advance",
+            "seconds": 60
+          },
+          {
+            "op": "nodeHealthy",
+            "value": true
+          },
+          {
+            "op": "advance",
+            "seconds": 10
+          }
+        ]
+      }
+    }
+  ]
+}

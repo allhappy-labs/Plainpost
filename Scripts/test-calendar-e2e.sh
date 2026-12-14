@@ -16,6 +16,14 @@ set -euo pipefail
 #     the Go acceptance tests. Every required Go owner must PASS; a skip, an
 #     absent owner or any failure fails the run. Containers are removed on exit.
 #
+#   Scripts/test-calendar-e2e.sh --fixture --device
+#     The same three CalDAV servers (no PostgreSQL), driven by the device's
+#     calendar engine instead of the Node (phase 7 P7-e1): a writer core per
+#     server, through the core ABI, with the device outbox's SMTP send to an
+#     in-core SMTP fixture. Its owner lives in core/ffi (the device engine runs
+#     on core-calendar.sqlite, which nothing outside the core may link), and
+#     every server's subtest must PASS.
+#
 #   Scripts/test-calendar-e2e.sh --live
 #     Refuses to run unless PLAINPOST_CALENDAR_LIVE_AUTHORIZED=1 and
 #     PLAINPOST_CALENDAR_TEST_CONFIG names an owner-only, git-ignored or
@@ -62,8 +70,14 @@ readonly -a fixture_cases=(
 	"failed-reconnect-pending-work:TestCalendarAcceptanceFailedReconnectKeepsPendingWork"
 	"unseen-invitation-destination:TestCalendarAcceptanceUnseenInvitationUsesChosenCalendar"
 	"updated-invitation-response:TestCalendarAcceptanceUpdatedInvitationRespondsToExistingCopy"
+	"create-event-every-server:TestCalendarAcceptanceCreateEventOnEveryServer"
 	"disconnect-settles-retained-responses:TestCalendarAcceptanceDisconnectSettlesRetainedResponses"
 )
+# Device mode (--fixture --device): the device engine's owner and the server
+# profiles each must PASS as a subtest (P7-e1).
+readonly device_owner="TestCalendarDeviceAcceptance"
+readonly -a device_servers=(sabredav-basic baikal-scheduling radicale-sync)
+
 # Cases that need authorized live accounts. The fixture run reports them
 # BLOCKED; only --live can execute them.
 readonly -a live_cases=(
@@ -75,7 +89,7 @@ readonly -a live_cases=(
 )
 
 usage() {
-	echo "usage: $0 --fixture | --live" >&2
+	echo "usage: $0 --fixture [--device] | --live" >&2
 	exit 2
 }
 
@@ -363,6 +377,73 @@ run_fixture_owners() {
 	return "$failed"
 }
 
+run_device_owners() {
+	local artifacts="$1" log="$temp_root/go-device.log" status=0 id failed=0
+	(
+		cd "$go_root"
+		env PLAINPOST_CALENDAR_E2E_CONFIG="$temp_root/calendar-e2e.json" \
+			go test -race -tags 'libsqlite3 sqlite_omit_load_extension' ./core/ffi -run "^${device_owner}\$" -count=1 -v -timeout 20m
+	) >"$log" 2>&1 || status=$?
+	cp "$log" "$artifacts/go-device.log"
+	chmod 0600 "$artifacts/go-device.log"
+	if grep -Eq -- '--- SKIP:|\[no test files\]|no tests to run' "$log"; then
+		echo "calendar e2e device: a required owner skipped or no tests ran" >&2
+		failed=1
+	fi
+	for id in "${device_servers[@]}"; do
+		if grep -Eq -- "^    --- PASS: ${device_owner}/${id} \\(" "$log"; then
+			echo "calendar e2e device case: id=$id outcome=PASS at=$(utc_now)"
+		elif grep -Eq -- "^    --- (FAIL|SKIP): ${device_owner}/${id} \\(" "$log"; then
+			echo "calendar e2e device case: id=$id outcome=FAIL at=$(utc_now)" >&2
+			failed=1
+		else
+			echo "calendar e2e device case: id=$id outcome=ABSENT at=$(utc_now) (required owner did not execute)" >&2
+			failed=1
+		fi
+	done
+	if ((status)); then
+		sed -nE '/^(---|[[:space:]]+---|[[:space:]]+[a-z_]+_test\.go:[0-9]+:|panic:|FAIL)/p' "$log" | grep -v -- '--- PASS' | redact_stream "$temp_root/calendar-e2e.json" "$temp_root/postgres-url" 80 >&2
+		echo "calendar e2e device: go test exited $status" >&2
+		failed=1
+	fi
+	return "$failed"
+}
+
+device_main() {
+	command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
+	command -v go >/dev/null || { echo "go is required" >&2; exit 1; }
+	make_temp_root
+	trap cleanup EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	local artifacts="$repo_root/.build/verification/calendar-e2e/$run_id-device"
+	mkdir -p "$artifacts"
+	chmod 0700 "$artifacts"
+	echo "calendar e2e run: id=$run_id mode=fixture-device started=$(utc_now) source=$(git -C "$repo_root" rev-parse HEAD)"
+	local image
+	for image in "$baikal_image" "$radicale_image"; do
+		ensure_image "$image"
+	done
+	mkdir -p "$temp_root/servers.d"
+	chmod 0700 "$temp_root/servers.d"
+	: >"$temp_root/postgres-url" # no PostgreSQL in device mode; the privacy scan reads the (empty) file
+	start_sabre_basic
+	start_baikal_scheduling
+	start_radicale
+	assemble_config
+	record_versions "$artifacts/servers.txt"
+	cat "$artifacts/servers.txt"
+	local status=0
+	run_device_owners "$artifacts" || status=$?
+	scan_artifacts "$artifacts" || status=1
+	echo "calendar e2e artifacts: $artifacts"
+	if ((status)); then
+		echo "calendar e2e fixture --device FAILED" >&2
+		exit 1
+	fi
+	echo "calendar e2e fixture --device PASS"
+}
+
 # Secrets of a run: every credential-like string in the (fixture or live) config
 # -- server passwords, tokens, client secrets -- and the PostgreSQL password.
 readonly secret_collector='
@@ -620,9 +701,9 @@ live_main() {
 }
 
 main() {
-	[[ $# -eq 1 ]] || usage
-	case "$1" in
+	case "$*" in
 	--fixture) fixture_main ;;
+	"--fixture --device" | "--device --fixture") device_main ;;
 	--live) live_main ;;
 	*) usage ;;
 	esac

@@ -1,0 +1,13 @@
+# Local build output and caches; nothing the Dockerfiles COPY. Source
+# directories such as cmd/plainpost-api must stay, so binaries are named
+# by their root-level output path rather than by bare name.
+**/.build
+**/.DS_Store
+**/*.test
+**/*.out
+**/*.exe
+.superpowers
+**/.superpowers
+*/bin
+*/dist
+*/tmp

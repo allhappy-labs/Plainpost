@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PlainpostTestSupport
 @testable import PlainpostAI
 @testable import PlainpostCore
 @testable import PlainpostDB
@@ -14,8 +15,7 @@ final class CachedMailAskMailServiceTests: XCTestCase {
     private let accountB = AccountID("cached-b")
 
     override func setUpWithError() throws {
-        url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("plainpost-cached-ask-mail-\(UUID().uuidString).sqlite")
+        url = SQLiteTestFiles.databaseURL("plainpost-cached-ask-mail")
         store = try SQLiteMailStore(path: url.path)
         try store.migrate()
         try store.cacheAccounts([accountA, accountB].map { id in
@@ -26,7 +26,7 @@ final class CachedMailAskMailServiceTests: XCTestCase {
 
     override func tearDownWithError() throws {
         store = nil
-        try? FileManager.default.removeItem(at: url)
+        FileManager.default.removeSQLiteDatabase(at: url)
     }
 
     private func commit(_ id: String, body: String, to account: AccountID, uid: Int) throws {

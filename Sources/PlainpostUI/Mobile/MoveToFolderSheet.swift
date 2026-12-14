@@ -7,32 +7,22 @@ struct MoveToFolderSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        PlainpostSheet("Move to", close: .cancel, onClose: { dismiss() }) {
             List(folders, id: \.path) { folder in
                 Button {
                     choose(folder)
                     dismiss()
                 } label: {
-                    Label(folder.name, systemImage: MailboxFolder.systemImage(for: folder.role))
+                    PlainpostRow(systemImage: MailboxFolder.systemImage(for: folder.role), title: folder.name, style: .list)
                 }
                 .accessibilityIdentifier("move.folder.\(folder.path)")
             }
             .overlay {
                 if folders.isEmpty {
-                    ContentUnavailableView("No other folders", systemImage: "folder",
-                                           description: Text("This account has no folder to move it to."))
-                }
-            }
-            .navigationTitle("Move to")
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    EmptyState("No Other Folders", systemImage: "folder", message: "This account has no folder to move it to.",
+                                   tint: MailEmptyStateTint.neutral)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 }

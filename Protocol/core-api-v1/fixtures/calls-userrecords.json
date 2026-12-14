@@ -1,0 +1,811 @@
+{
+  "kind": "core-api-v1.vectors",
+  "schemaVersion": 1,
+  "description": "The user-record sync's requests (phase 6 plan, decision 14; P6-u1): SetUserRecordKinds (with P6-u4's restart), PutUserRecord, DeleteUserRecord, UserRecordChanges, AckUserRecords, UserRecordSync and P6-u4's ImportUserRecordSyncState, on a fresh core: answers, roles and refusals. core/nodeclient/userrecords' tests pin the engine (NodeUserRecordSync's tests, ported) and the store; core/ffi's userrecords_test.go runs a pass through the ABI against nodetest; internal/acceptance's userrecords_test.go against a real Node. Read by core/ffi (TestVectorCoreAPICalls) and the Swift CoreAPICallVectorTests.",
+  "source": "spec",
+  "cases": [
+    {
+      "id": "set-user-record-kinds-call",
+      "doc": "P6-u1: SetUserRecordKinds registers a host kind (one that isn't the core's) and sets a core kind's activity; one changed flag per setting.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetUserRecordKinds",
+            "kinds": [
+              {
+                "recordKind": "template.v1",
+                "active": true
+              },
+              {
+                "recordKind": "mail_rule.v1",
+                "active": false
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SetUserRecordKindsResult",
+          "changed": [
+            true,
+            true
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-user-record-kinds-submit",
+      "doc": "Submitted, the same answer in a CallResult event.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "SetUserRecordKinds",
+            "kinds": [
+              {
+                "recordKind": "writing_style.v1",
+                "active": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SetUserRecordKindsResult",
+          "changed": [
+            true
+          ]
+        }
+      }
+    },
+    {
+      "id": "set-user-record-kinds-not-a-kind",
+      "doc": "A kind that isn't name.vN is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetUserRecordKinds",
+            "kinds": [
+              {
+                "recordKind": "Template.v1",
+                "active": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "set-user-record-kinds-empty",
+      "doc": "At least one setting.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetUserRecordKinds",
+            "kinds": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "set-user-record-kinds-reader",
+      "doc": "A reader core can't register kinds.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetUserRecordKinds",
+            "kinds": [
+              {
+                "recordKind": "template.v1",
+                "active": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "put-user-record-unregistered",
+      "doc": "PutUserRecord for a kind the host never registered is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "template.v1",
+            "recordID": "t1",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "put-user-record-core-kind",
+      "doc": "A core kind's records are written with DefinitionWrite, never as a host change.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "mail_rule.v1",
+            "recordID": "rule_1",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "put-user-record-auto-done-is-a-core-kind",
+      "doc": "auto_done.v1 (Auto Done's shared log for a Node-backed account) is a core kind: the core writes it with each Auto Done and person's keep, never as a host change.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "auto_done.v1",
+            "recordID": "m_0123",
+            "operationID": "op-1",
+            "payloadJSON": "{\"at\":\"2026-11-29T10:00:00Z\",\"kind\":\"auto_done.v1\",\"labelID\":\"lbl_promo\",\"messageID\":\"node-1\",\"reason\":\"done\"}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "put-user-record-bad-record-id",
+      "doc": "A record ID that can't name a record (NodeSyncPlatformCodec.validRecordIdentifier) is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "template.v1",
+            "recordID": "a/b",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "put-user-record-short-payload",
+      "doc": "A payload under 2 bytes can't be sent.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "template.v1",
+            "recordID": "t1",
+            "operationID": "op-1",
+            "payloadJSON": "x"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "put-user-record-reader",
+      "doc": "A reader core can't queue a change.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "template.v1",
+            "recordID": "t1",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "delete-user-record-unregistered",
+      "doc": "DeleteUserRecord for a kind the host never registered is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DeleteUserRecord",
+            "recordKind": "template.v1",
+            "recordID": "t1",
+            "operationID": "op-2"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "delete-user-record-bad-operation",
+      "doc": "An operation ID that can't be sent (a space) is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "DeleteUserRecord",
+            "recordKind": "template.v1",
+            "recordID": "t1",
+            "operationID": "op 2"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "user-record-changes-empty",
+      "doc": "UserRecordChanges on a fresh core: an empty inbox.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UserRecordChanges"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "UserRecordChangesResult",
+          "entries": [],
+          "more": false
+        }
+      }
+    },
+    {
+      "id": "user-record-changes-submit",
+      "doc": "Submitted, with kinds and a limit, the same.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "UserRecordChanges",
+            "kinds": [
+              "template.v1"
+            ],
+            "limit": 10
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "UserRecordChangesResult",
+          "entries": [],
+          "more": false
+        }
+      }
+    },
+    {
+      "id": "user-record-changes-limit",
+      "doc": "A limit outside 1…1000 is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UserRecordChanges",
+            "limit": 0
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "user-record-changes-reader-before-the-writer",
+      "doc": "The inbox is in the file: a reader before its writer answers store_unavailable.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UserRecordChanges"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "store_unavailable"
+      }
+    },
+    {
+      "id": "ack-user-records-unregistered",
+      "doc": "Acknowledging a kind the host never registered is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AckUserRecords",
+            "acks": [
+              {
+                "recordKind": "template.v1",
+                "through": 3
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "ack-user-records-reader",
+      "doc": "A reader core can't acknowledge.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AckUserRecords",
+            "acks": [
+              {
+                "recordKind": "template.v1",
+                "through": 3
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "user-record-sync-call",
+      "doc": "UserRecordSync waits on the network: submit only.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "UserRecordSync",
+            "nodeAccountID": "node-account"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "unsupported_request"
+      }
+    },
+    {
+      "id": "user-record-sync-reader",
+      "doc": "The sync runs in the writer core.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "UserRecordSync",
+            "nodeAccountID": "node-account"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "set-user-record-kinds-restart",
+      "doc": "P6-u4: restart asks the next pass to start the kind over; it reads as changed even when the activity didn't change.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "SetUserRecordKinds",
+            "kinds": [
+              {
+                "recordKind": "mail_label.v1",
+                "active": true,
+                "restart": true
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "SetUserRecordKindsResult",
+          "changed": [
+            true
+          ]
+        }
+      }
+    },
+    {
+      "id": "import-user-record-sync-state-call",
+      "doc": "P6-u4: Swift's own sync state merged into the core's, between passes (none runs on a fresh core): merged.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecordSyncState",
+            "lastNodeID": "0B9C6A52-3F5E-4C55-9C34-5E0C2B7B8E11",
+            "nodes": [
+              {
+                "nodeID": "0B9C6A52-3F5E-4C55-9C34-5E0C2B7B8E11",
+                "cursor": 42,
+                "uploaded": [
+                  "template.v1",
+                  "mail_rule.v1"
+                ],
+                "inactive": [
+                  "writing_style.v1"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ImportUserRecordSyncStateResult",
+          "merged": true
+        }
+      }
+    },
+    {
+      "id": "import-user-record-sync-state-empty",
+      "doc": "Nothing to merge is merged too.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecordSyncState",
+            "nodes": []
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "ImportUserRecordSyncStateResult",
+          "merged": true
+        }
+      }
+    },
+    {
+      "id": "import-user-record-sync-state-not-a-kind",
+      "doc": "A kind that isn't name.vN is invalid_request.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecordSyncState",
+            "nodes": [
+              {
+                "nodeID": "node",
+                "cursor": 1,
+                "uploaded": [
+                  "Template.v1"
+                ],
+                "inactive": []
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "import-user-record-sync-state-reader",
+      "doc": "A reader core can't import.",
+      "input": {
+        "config": {
+          "role": "reader"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "ImportUserRecordSyncState",
+            "nodes": []
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "forbidden"
+      }
+    },
+    {
+      "id": "ack-user-records-reconcile-empty-snapshot",
+      "doc": "An explicit empty pending-operation snapshot is accepted (the kind must still be registered).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AckUserRecords",
+            "acks": [
+              {
+                "recordKind": "template.v1",
+                "through": 3,
+                "retainedOperationIDs": []
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "ack-user-records-reconcile-invalid-id",
+      "doc": "Snapshot operation IDs obey the identifier length bound.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "request": {
+          "request": {
+            "kind": "AckUserRecords",
+            "acks": [
+              {
+                "recordKind": "template.v1",
+                "through": 3,
+                "retainedOperationIDs": [
+                  "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "put-user-record-for-an-account",
+      "doc": "#76: accountID names the account the record is about: the change goes to the Node of that account's membership (an account not here: the personal membership's).",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "SetUserRecordKinds",
+              "kinds": [
+                {
+                  "recordKind": "signature.v1",
+                  "active": true
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "signature.v1",
+            "recordID": "sig-1",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}",
+            "accountID": "acc-team"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "PutUserRecordResult"
+        }
+      }
+    },
+    {
+      "id": "put-user-record-empty-account",
+      "doc": "#76: accountID is 1…256 characters; absent names none.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "call",
+        "before": [
+          {
+            "request": {
+              "kind": "SetUserRecordKinds",
+              "kinds": [
+                {
+                  "recordKind": "signature.v1",
+                  "active": true
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "PutUserRecord",
+            "recordKind": "signature.v1",
+            "recordID": "sig-1",
+            "operationID": "op-1",
+            "payloadJSON": "{\"v\":1}",
+            "accountID": ""
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "errorCode": "invalid_request"
+      }
+    },
+    {
+      "id": "delete-user-record-for-an-account",
+      "doc": "#76: a delete names its account as a put does.",
+      "input": {
+        "config": {
+          "role": "writer"
+        },
+        "via": "submit",
+        "before": [
+          {
+            "request": {
+              "kind": "SetUserRecordKinds",
+              "kinds": [
+                {
+                  "recordKind": "signature.v1",
+                  "active": true
+                }
+              ]
+            }
+          }
+        ],
+        "request": {
+          "request": {
+            "kind": "DeleteUserRecord",
+            "recordKind": "signature.v1",
+            "recordID": "sig-1",
+            "operationID": "op-2",
+            "accountID": "acc-team"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "result": {
+          "kind": "DeleteUserRecordResult"
+        }
+      }
+    }
+  ]
+}

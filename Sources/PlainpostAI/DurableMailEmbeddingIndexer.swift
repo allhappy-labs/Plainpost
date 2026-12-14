@@ -15,10 +15,11 @@ public final class DurableMailEmbeddingIndexer<Store: MailKnowledgeRepository>: 
         progress: @Sendable (Int, Int) -> Void = { _, _ in }
     ) async throws -> Int {
         guard provider.capabilities.supportsEmbeddings else { return 0 }
-        let messages = store.messages.filter { !$0.isDeleted }
-        guard let firstMessage = messages.first,
-              let firstText = MailEmbeddingContent.chunks(for: firstMessage).first
-        else { return 0 }
+        // The headers first, then the bodies a page at a time: the mailbox's every body is never read at once.
+        let headers = store.messagesWithoutBodies.filter { !$0.isDeleted }
+        guard let firstHeader = headers.first else { return 0 }
+        let firstMessage = try store.wholeMessagePage(headers[..<1]).first ?? firstHeader
+        guard let firstText = MailEmbeddingContent.chunks(for: firstMessage).first else { return 0 }
         let seedEmbedding = try await provider.embed(AIEmbeddingRequest(text: firstText))
         let modelID = seedEmbedding.modelID
         let existing = Dictionary(
@@ -26,44 +27,48 @@ public final class DurableMailEmbeddingIndexer<Store: MailKnowledgeRepository>: 
             by: \.messageID
         )
         var indexed = 0
+        var offset = 0
 
-        for (offset, message) in messages.enumerated() {
-            try Task.checkCancellation()
-            let fingerprint = MailEmbeddingContent.fingerprint(for: message)
-            if existing[message.id]?.contains(where: { $0.contentFingerprint == fingerprint }) == true {
-                indexed += 1
-                progress(offset + 1, messages.count)
-                continue
-            }
-            let texts = MailEmbeddingContent.chunks(for: message)
-            var chunks: [StoredMailEmbeddingChunk] = []
-            for (ordinal, text) in texts.enumerated() {
+        try await store.forEachWholeMessagePage(of: headers) { page in
+            for message in page {
+                defer { offset += 1 }
                 try Task.checkCancellation()
-                let embedding = offset == 0 && ordinal == 0
-                    ? seedEmbedding
-                    : try await provider.embed(AIEmbeddingRequest(text: text))
-                guard embedding.modelID == modelID else { continue }
-                chunks.append(
-                    StoredMailEmbeddingChunk(
-                        messageID: message.id,
-                        providerID: provider.id,
-                        modelID: modelID,
-                        contentFingerprint: fingerprint,
-                        ordinal: ordinal,
-                        text: text,
-                        vector: embedding.vector
+                let fingerprint = MailEmbeddingContent.fingerprint(for: message)
+                if existing[message.id]?.contains(where: { $0.contentFingerprint == fingerprint }) == true {
+                    indexed += 1
+                    progress(offset + 1, headers.count)
+                    continue
+                }
+                let texts = MailEmbeddingContent.chunks(for: message)
+                var chunks: [StoredMailEmbeddingChunk] = []
+                for (ordinal, text) in texts.enumerated() {
+                    try Task.checkCancellation()
+                    let embedding = message.id == firstMessage.id && ordinal == 0
+                        ? seedEmbedding
+                        : try await provider.embed(AIEmbeddingRequest(text: text))
+                    guard embedding.modelID == modelID else { continue }
+                    chunks.append(
+                        StoredMailEmbeddingChunk(
+                            messageID: message.id,
+                            providerID: provider.id,
+                            modelID: modelID,
+                            contentFingerprint: fingerprint,
+                            ordinal: ordinal,
+                            text: text,
+                            vector: embedding.vector
+                        )
                     )
+                }
+                try store.replaceMailEmbeddingChunks(
+                    messageID: message.id,
+                    providerID: provider.id,
+                    modelID: modelID,
+                    contentFingerprint: fingerprint,
+                    chunks: chunks
                 )
+                indexed += 1
+                progress(offset + 1, headers.count)
             }
-            try store.replaceMailEmbeddingChunks(
-                messageID: message.id,
-                providerID: provider.id,
-                modelID: modelID,
-                contentFingerprint: fingerprint,
-                chunks: chunks
-            )
-            indexed += 1
-            progress(offset + 1, messages.count)
         }
         return indexed
     }

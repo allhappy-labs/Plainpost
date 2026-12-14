@@ -1,5 +1,8 @@
+import Combine
 import Foundation
 import PlainpostAccountRuntime
+import PlainpostCoreBridge
+import PlainpostProtocolTypes
 import XCTest
 
 @testable import PlainpostNodeTransport
@@ -9,7 +12,7 @@ import XCTest
 final class ThreadInvitationViewModelTests: XCTestCase {
     func testDoubleClickAdmitsExactlyOneCommand() async throws {
         let service = InvitationTestService()
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let invitation = try XCTUnwrap(model.cards.first?.invitation)
         await service.holdNextSubmit()
@@ -40,7 +43,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
     func testSeveralWritableCalendarsRequireChosenDestination() async throws {
         let service = InvitationTestService(invitations: ["m1": [invitationFixture(resolved: false)]])
         await service.setCalendars([.init(id: "work", name: "Work", color: "#4A78DF", timezone: "Europe/Zurich", writable: true, scheduling: false), .init(id: "home", name: "Home", color: "#488A78", timezone: "Europe/Zurich", writable: true, scheduling: false), .init(id: "shared", name: "Shared", color: "#888888", timezone: "Europe/Zurich", writable: false, scheduling: false)])
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let card = try XCTUnwrap(model.cards.first)
         XCTAssertEqual(ThreadInvitationViewModel.destinationOptions(card).map(\.id), ["work", "home"])
@@ -64,7 +67,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
     /// A single eligible calendar is shown and needs no explicit target.
     func testSingleWritableCalendarIsShownWithoutTarget() async throws {
         let service = InvitationTestService(invitations: ["m1": [invitationFixture(resolved: false)]])
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let card = try XCTUnwrap(model.cards.first)
         XCTAssertEqual(ThreadInvitationViewModel.destinationOptions(card).map(\.id), ["work"])
@@ -80,7 +83,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
     func testDisabledCalendarCapabilityShowsNoCards() async throws {
         let service = InvitationTestService()
         await service.setCapabilityEnabled(false)
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         XCTAssertTrue(model.cards.isEmpty)
         let reads = await service.invitationReads
@@ -93,7 +96,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
     func testEventPopoverRespondsThroughTheInvitationIntentPath() async throws {
         let service = InvitationTestService()
         let intents = CalendarResponseIntentStore()
-        let week = CalendarWeekViewModel(service: service, clock: Date.init, cache: nil, intents: intents)
+        let week = CalendarWeekViewModel(service: service, clock: Date.init, files: nil, intents: intents)
         let event = invitationEventFixture()
         let responses = try XCTUnwrap(week.responses(for: event))
         await responses.prepare(messageIDs: [event.messageID])
@@ -116,30 +119,29 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         XCTAssertEqual(ThreadInvitationViewModel.statusText(receipt: settled), "Response not confirmed; the calendar connection changed while it was saving")
     }
 
-    /// Disconnect settles a retained response: its receipt is terminal, polling
-    /// stops, and a response that was never sent can be given again; an
+    /// Disconnect settles a retained response: its receipt is terminal, it is
+    /// no longer refreshed, and a response that was never sent can be given again; an
     /// uncertain send still blocks.
-    func testDisconnectSettledReceiptEndsPollingAndReenablesResponding() async throws {
+    func testDisconnectSettledReceiptEndsRefreshingAndReenablesResponding() async throws {
         let service = InvitationTestService()
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let calendar = TestAccountCalendar(service, accountID: "account-a")
+        let model = ThreadInvitationViewModel(service: calendar, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let invitation = try XCTUnwrap(model.cards.first?.invitation)
         await model.respond(invitation: invitation, response: .accepted)
         let operationID = try XCTUnwrap(model.cards.first?.receipt?.operationID)
         await service.advance(operationID, calendar: .inFlight, delivery: .pending, code: "")
-        _ = await eventually { model.cards.first?.receipt?.calendar == .inFlight }
+        _ = await eventually(emitting: calendar, .receipts) { model.cards.first?.receipt?.calendar == .inFlight }
         XCTAssertFalse(ThreadInvitationViewModel.canRespond(try XCTUnwrap(model.cards.first), response: .accepted))
         await service.advance(operationID, calendar: .uncertain, delivery: .failed, code: "disconnected")
-        let settled = await eventually { model.cards.first?.receipt?.code == "disconnected" }
+        let settled = await eventually(emitting: calendar, .receipts) { model.cards.first?.receipt?.code == "disconnected" }
         XCTAssertTrue(settled)
         let card = try XCTUnwrap(model.cards.first)
         XCTAssertTrue(ThreadInvitationViewModel.isTerminal(try XCTUnwrap(card.receipt)))
         XCTAssertEqual(ThreadInvitationPresentation.status(card), "Response not sent; the calendar was disconnected")
         XCTAssertTrue(ThreadInvitationViewModel.canRespond(card, response: .accepted), "a never-sent response can be given again")
-        let reads = await service.receiptReads.count
-        try await Task.sleep(for: .milliseconds(80))
-        let laterReads = await service.receiptReads.count
-        XCTAssertEqual(reads, laterReads, "a disconnect-settled receipt must stop polling")
+        let (reads, laterReads) = await receiptReadsAcrossInvitationAnnouncements(service, calendar)
+        XCTAssertEqual(reads, laterReads, "a disconnect-settled receipt is never read again")
         model.stop()
         let pendingMail = NodeCalendarReceipt(operationID: "op", owner: .email, calendar: .confirmed, delivery: .failed, code: "disconnected", eventID: "e", revision: "r")
         XCTAssertTrue(ThreadInvitationViewModel.isTerminal(pendingMail))
@@ -147,14 +149,15 @@ final class ThreadInvitationViewModelTests: XCTestCase {
     }
 
     /// While the calendar is still syncing an invitation can't be answered: the
-    /// card says so without a destination picker, polls, and recovers once the
-    /// Node resolves it. A response refused as pending is not an admitted intent.
+    /// card says so without a destination picker and recovers once the
+    /// core announces the invitation resolved. A response refused as pending is not an admitted intent.
     func testCalendarIndexPendingShowsSyncingAndRecovers() async throws {
         let calendars: [NodeCalendarCollection] = [.init(id: "work", name: "Work", color: "#4A78DF", timezone: "UTC", writable: true, scheduling: false), .init(id: "home", name: "Home", color: "#4A78DF", timezone: "UTC", writable: true, scheduling: false)]
         let pending = invitationFixture(state: .unresolved, revision: "calendar_index_pending", resolved: false)
         let service = InvitationTestService(invitations: ["m1": [pending]])
         await service.setCalendars(calendars)
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let calendar = TestAccountCalendar(service, accountID: "account-a")
+        let model = ThreadInvitationViewModel(service: calendar, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let card = try XCTUnwrap(model.cards.first)
         XCTAssertEqual(card.availability, .explanation("Calendar is still syncing. Respond when it finishes."))
@@ -163,8 +166,8 @@ final class ThreadInvitationViewModelTests: XCTestCase {
             XCTAssertFalse(ThreadInvitationViewModel.canRespond(card, response: response))
         }
         await service.setInvitations(["m1": [invitationFixture()]])
-        let recovered = await eventually { if case .respond = model.cards.first?.availability { return true } else { return false } }
-        XCTAssertTrue(recovered, "the card re-reads the invitation while the calendar syncs")
+        let recovered = await eventually(emitting: calendar, .invitations) { if case .respond = model.cards.first?.availability { return true } else { return false } }
+        XCTAssertTrue(recovered, "the card re-reads the invitation when the core announces it changed")
         // A response refused because the index became pending again is not kept.
         await service.failNextSubmit(.calendarIndexPending)
         let invitation = try XCTUnwrap(model.cards.first?.invitation)
@@ -184,13 +187,14 @@ final class ThreadInvitationViewModelTests: XCTestCase {
 
     func testUncertainDeliveryIsShownAndNeverRetried() async throws {
         let service = InvitationTestService()
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let calendar = TestAccountCalendar(service, accountID: "account-a")
+        let model = ThreadInvitationViewModel(service: calendar, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let invitation = try XCTUnwrap(model.cards.first?.invitation)
         await model.respond(invitation: invitation, response: .accepted)
         let operationID = try XCTUnwrap(model.cards.first?.receipt?.operationID)
         await service.advance(operationID, calendar: .confirmed, delivery: .uncertain, code: "acceptance_unknown")
-        let settled = await eventually { model.cards.first?.receipt?.delivery == .uncertain }
+        let settled = await eventually(emitting: calendar, .receipts) { model.cards.first?.receipt?.delivery == .uncertain }
         XCTAssertTrue(settled)
         let card = try XCTUnwrap(model.cards.first)
         XCTAssertEqual(ThreadInvitationPresentation.status(card), "Response delivery is uncertain")
@@ -198,12 +202,37 @@ final class ThreadInvitationViewModelTests: XCTestCase {
             XCTAssertFalse(ThreadInvitationViewModel.canRespond(card, response: response))
             await model.respond(invitation: invitation, response: response)
         }
-        let reads = await service.receiptReads.count
-        try await Task.sleep(for: .milliseconds(80))
-        let laterReads = await service.receiptReads.count
+        let (reads, laterReads) = await receiptReadsAcrossInvitationAnnouncements(service, calendar)
         let commands = await service.commands
         XCTAssertEqual(commands.count, 1)
-        XCTAssertEqual(reads, laterReads, "terminal uncertain delivery must stop polling")
+        XCTAssertEqual(reads, laterReads, "terminal uncertain delivery is never read again")
+        model.stop()
+    }
+
+    /// P7-u1: a response the core gave up on (`deliveryUncertain` on a read) is final: the card says it may have
+    /// been saved, it is not read again, and nothing is sent over it.
+    func testAGivenUpResponseIsFinalAndIsNeverReadAgain() async throws {
+        let service = InvitationTestService()
+        let calendar = TestAccountCalendar(service, accountID: "account-a")
+        let model = ThreadInvitationViewModel(service: calendar, intents: .init())
+        await model.prepare(messageIDs: ["m1"])
+        let invitation = try XCTUnwrap(model.cards.first?.invitation)
+        await model.respond(invitation: invitation, response: .accepted)
+        await service.failReceiptReads(.deliveryUncertain)
+        let given = await eventually(emitting: calendar, .receipts) { model.cards.first?.outcomeUnknown == true }
+        XCTAssertTrue(given)
+        let card = try XCTUnwrap(model.cards.first)
+        XCTAssertEqual(ThreadInvitationPresentation.status(card), ThreadInvitationViewModel.abandonedText(receipt: card.receipt))
+        XCTAssertEqual(ThreadInvitationPresentation.status(card), "Couldn’t confirm this response. It may have been saved; check your calendar.")
+        XCTAssertNil(model.reachabilityMessage, "a final answer isn't an outage")
+        for response in [NodeCalendarParticipation.accepted, .tentative, .declined] {
+            XCTAssertFalse(ThreadInvitationViewModel.canRespond(card, response: response))
+            await model.respond(invitation: invitation, response: response)
+        }
+        let (reads, laterReads) = await receiptReadsAcrossInvitationAnnouncements(service, calendar)
+        XCTAssertEqual(reads, laterReads, "a given-up response is never read again")
+        let commands = await service.commands
+        XCTAssertEqual(commands.count, 1)
         model.stop()
     }
 
@@ -215,7 +244,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         let superseded = invitationFixture(state: .superseded)
         let update = invitationFixture(id: "inv-2", revision: "r2", sequence: 1)
         let service = InvitationTestService(invitations: ["m1": [superseded, update]])
-        let model = ThreadInvitationViewModel(service: service, intents: intents, sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: intents)
         await model.prepare(messageIDs: ["m1"])
         XCTAssertEqual(model.cards.map(\.id), ["inv-1", "inv-2"])
         let stale = try XCTUnwrap(model.cards.first)
@@ -244,7 +273,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         invitation.end = .init(kind: .dateTime, value: "2026-09-18T15:00:00+02:00", timezone: "Europe/Zurich")
         invitation.meetingURL = "https://video.example.test/budget"
         let service = InvitationTestService(invitations: ["m1": [invitation]])
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let card = try XCTUnwrap(model.cards.first)
         let eventReads = await service.eventReads
@@ -264,13 +293,14 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         for failure in [NodeCalendarError.unauthorized, .invalidResponse, .conflict, .deliveryUncertain] {
             // Admitted, then the answer is lost or unreadable: reconciliation adopts the receipt.
             let admitted = InvitationTestService()
-            let model = ThreadInvitationViewModel(service: admitted, intents: .init(), sleep: fastSleep)
+            let admittedCalendar = TestAccountCalendar(admitted, accountID: "account-a")
+            let model = ThreadInvitationViewModel(service: admittedCalendar, intents: .init())
             await model.prepare(messageIDs: ["m1"])
             let invitation = try XCTUnwrap(model.cards.first?.invitation)
             await admitted.failNextSubmit(failure, afterAdmission: true)
             await model.respond(invitation: invitation, response: .accepted)
             let operationID = try XCTUnwrap(model.cards.first?.intent?.command.operationID, "\(failure) dropped a possibly admitted intent")
-            let reconciled = await eventually { model.cards.first?.receipt?.operationID == operationID }
+            let reconciled = await eventually(emitting: admittedCalendar, .receipts) { model.cards.first?.receipt?.operationID == operationID }
             XCTAssertTrue(reconciled, "\(failure)")
             await model.respond(invitation: invitation, response: .accepted)
             let admittedCommands = await admitted.commands
@@ -279,12 +309,13 @@ final class ThreadInvitationViewModelTests: XCTestCase {
 
             // Rejected before admission: released only on the explicit unknown signal.
             let rejected = InvitationTestService()
-            let other = ThreadInvitationViewModel(service: rejected, intents: .init(), sleep: fastSleep)
+            let rejectedCalendar = TestAccountCalendar(rejected, accountID: "account-a")
+            let other = ThreadInvitationViewModel(service: rejectedCalendar, intents: .init())
             await other.prepare(messageIDs: ["m1"])
             await rejected.failNextSubmit(failure)
             await other.respond(invitation: invitation, response: .accepted)
             XCTAssertNotNil(other.cards.first?.intent, "\(failure)")
-            let released = await eventually { other.cards.first?.intent == nil }
+            let released = await eventually(emitting: rejectedCalendar, .receipts) { other.cards.first?.intent == nil }
             XCTAssertTrue(released, "\(failure)")
             XCTAssertTrue(ThreadInvitationViewModel.canRespond(try XCTUnwrap(other.cards.first), response: .accepted))
             other.stop()
@@ -293,13 +324,14 @@ final class ThreadInvitationViewModelTests: XCTestCase {
 
     func testOperationReadConflictKeepsPossiblyAdmittedIntent() async throws {
         let service = InvitationTestService()
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let calendar = TestAccountCalendar(service, accountID: "account-a")
+        let model = ThreadInvitationViewModel(service: calendar, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         let invitation = try XCTUnwrap(model.cards.first?.invitation)
         await service.failNextSubmit(.deliveryUncertain, afterAdmission: true)
         await service.failReceiptReads(.conflict)
         await model.respond(invitation: invitation, response: .declined)
-        let reported = await eventually { model.reachabilityMessage != nil }
+        let reported = await eventually(emitting: calendar, .receipts) { model.reachabilityMessage != nil }
         XCTAssertTrue(reported)
         let reads = await service.receiptReads.count
         XCTAssertGreaterThan(reads, 0)
@@ -307,7 +339,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         XCTAssertNil(model.cards.first?.message?.contains("didn’t receive") == true ? "" : nil)
         XCTAssertFalse(ThreadInvitationViewModel.canRespond(try XCTUnwrap(model.cards.first), response: .accepted))
         await service.failReceiptReads(nil)
-        let recovered = await eventually { model.cards.first?.receipt != nil }
+        let recovered = await eventually(emitting: calendar, .receipts) { model.cards.first?.receipt != nil }
         XCTAssertTrue(recovered)
         let commands = await service.commands
         XCTAssertEqual(commands.count, 1)
@@ -337,7 +369,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
 
     func testLateResultsAreDiscardedAfterAccountSwitch() async throws {
         let service = InvitationTestService()
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await service.holdNextInvitationRead()
         let opening = Task { await model.prepare(messageIDs: ["m1"]) }
         await service.waitForHeldInvitationRead()
@@ -363,24 +395,24 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         XCTAssertTrue(model.cards.isEmpty)
         XCTAssertNil(model.reachabilityMessage)
 
-        let otherAccount = ThreadInvitationViewModel(service: InvitationTestService(invitations: [:]), intents: .init(), sleep: fastSleep)
+        let otherAccount = ThreadInvitationViewModel(service: InvitationTestService(invitations: [:]), intents: .init())
         await otherAccount.prepare(messageIDs: ["m1"])
         XCTAssertTrue(otherAccount.cards.isEmpty)
     }
 
-    func testReceiptSurvivesViewRecreationAndRelaunch() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let cache = CalendarSnapshotCache(accountID: "account-a", appDataRoot: root)
+    /// A recreated view shares the calendar's in-process ledger; across a relaunch the core keeps the operation (it
+    /// follows every response to its end, decision 12) and the invitation's state comes from it.
+    func testReceiptSurvivesViewRecreation() async throws {
+        let ledger = CalendarResponseIntentStore.shared(key: "account-a-" + UUID().uuidString)
         let service = InvitationTestService()
-        let first = ThreadInvitationViewModel(service: service, intents: .init(cache: cache), sleep: fastSleep)
+        let first = ThreadInvitationViewModel(service: service, intents: ledger)
         await first.prepare(messageIDs: ["m1"])
         await first.respond(invitation: try XCTUnwrap(first.cards.first?.invitation), response: .accepted)
         let operationID = try XCTUnwrap(first.cards.first?.receipt?.operationID)
         first.stop()
         await service.advance(operationID, calendar: .confirmed, delivery: .confirmed, code: "submission_accepted")
 
-        let reopened = ThreadInvitationViewModel(service: service, intents: .init(cache: cache), sleep: fastSleep)
+        let reopened = ThreadInvitationViewModel(service: service, intents: ledger)
         await reopened.prepare(messageIDs: ["m1"])
         let card = try XCTUnwrap(reopened.cards.first)
         XCTAssertEqual(card.receipt?.operationID, operationID)
@@ -393,19 +425,49 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         reopened.stop()
     }
 
-    func testOldThreadPreparationPollsLazyPlaceholder() async throws {
-        let service = InvitationTestService()
-        await service.setPendingParseReads(1)
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
-        await model.prepare(messageIDs: ["m1"])
-        let placeholder = try XCTUnwrap(model.cards.first)
-        XCTAssertEqual(placeholder.availability, .explanation("Checking this invitation…"))
-        XCTAssertFalse(ThreadInvitationViewModel.canRespond(placeholder, response: .accepted))
-        let prepared = await eventually { model.cards.first?.invitation.state == .actionable }
-        XCTAssertTrue(prepared)
-        XCTAssertEqual(model.cards.first?.event?.title, "Design review")
-        let eventReads = await service.eventReads
-        XCTAssertFalse(eventReads.contains(placeholder.invitation.eventID))
+    /// A Node placeholder (the Node hasn't parsed the message's calendar part yet) resolves through the core's own
+    /// `calendarChanged{invitations}` (R7): a real core with the seeded fake Node (`DebugSeedCalendar`, whose
+    /// `seeded-invitation-pending-message` answers the placeholder first), read through the production
+    /// `CoreCalendarService` and `CoreMergedCalendar`. Nothing here announces anything: the core re-asks the Node on its
+    /// own (`FetchRetry`, shortened to 1 s by the seed's debug-only `fetchRetryMs`, above `calendarChanged`'s 250 ms
+    /// coalescing so the placeholder is announced on its own; 30 s in production) and says so only when the answer
+    /// changes, so the test fails if it stopped announcing. Every state the cards pass through is recorded.
+    func testOldThreadPreparationReadsLazyPlaceholderAgainWhenInvitationsChange() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("invitation-placeholder-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let core = try PlainpostCore(configuration: .init(dataDirectory: directory, role: .writer, debugHooks: true))
+        defer { core.close() }
+        let transport = CoreCalendarTransport(call: { try core.calendarCall($0) }, submit: { try await core.calendarSubmit($0) })
+        let service = CoreCalendarService(transport: transport)
+        let forwarding = Task.detached {
+            for await envelope in core.events {
+                if case .calendarChanged = envelope.event { service.coreEvent(envelope.event) }
+            }
+        }
+        defer { forwarding.cancel() }
+        core.lifecycle(.foreground)
+        let scenario = DebugSeededCalendar.Scenario.seeded
+        try await DebugSeededCalendar.seed(scenario, transport: transport, now: Date(), timeZone: .current, fetchRetry: .seconds(1))
+        let calendar = await service.merged(accounts: [.init(accountID: scenario.accountID, route: .node)])
+
+        let model = ThreadInvitationViewModel(service: calendar, intents: .init())
+        var placeholder: ThreadInvitationCardModel?
+        let watching = model.$cards.sink { cards in
+            if placeholder == nil, let card = cards.first, card.availability == .explanation("Checking this invitation…") { placeholder = card }
+        }
+        defer { watching.cancel() }
+        await model.prepare(messageIDs: ["seeded-invitation-pending-message"])
+        // The core asks again on its own and announces the resolved answer.
+        // Actionable, and its event read (a Node event the cache hadn't read yet arrives on a later announcement).
+        let prepared = await eventually(seconds: 20) {
+            model.cards.first?.invitation.state == .actionable && model.cards.first?.event?.title == "Design critique"
+        }
+        XCTAssertTrue(prepared, "the placeholder never resolved: the core didn't announce calendarChanged{invitations}")
+        // The core's first read of the Node was the placeholder: the card said it was being checked, and couldn't answer.
+        let checking = try XCTUnwrap(placeholder, "the card never showed the placeholder")
+        XCTAssertFalse(ThreadInvitationViewModel.canRespond(checking, response: .accepted))
+        XCTAssertEqual(model.cards.first?.event?.title, "Design critique")
         model.stop()
     }
 
@@ -414,7 +476,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
             "m1": [invitationFixture(id: "inv-a", eventID: "ev-a"), invitationFixture(id: "inv-b", eventID: "ev-b")],
             "m2": [invitationFixture(id: "inv-c", messageID: "m2", eventID: "ev-c")],
         ])
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await model.prepare(messageIDs: ["m1", "m2"])
         XCTAssertEqual(model.cards(forMessageID: "m1").map(\.id), ["inv-a", "inv-b"])
         XCTAssertEqual(model.cards(forMessageID: "m2").map(\.id), ["inv-c"])
@@ -428,24 +490,24 @@ final class ThreadInvitationViewModelTests: XCTestCase {
 
     func testOfflineKeepsLastDurableStatusAndReportsReachability() async throws {
         let service = InvitationTestService()
-        let model = ThreadInvitationViewModel(service: service, intents: .init(), sleep: fastSleep)
+        let model = ThreadInvitationViewModel(service: service, intents: .init())
         await model.prepare(messageIDs: ["m1"])
         await model.respond(invitation: try XCTUnwrap(model.cards.first?.invitation), response: .accepted)
         let receipt = try XCTUnwrap(model.cards.first?.receipt)
         await service.setOffline(true)
         await model.prepare(messageIDs: ["m1"])
         XCTAssertEqual(model.cards.first?.receipt, receipt)
-        XCTAssertEqual(model.reachabilityMessage, "Can’t reach your Sync Node. Showing the last known invitation status.")
+        XCTAssertEqual(model.reachabilityMessage, "Can’t reach your own server. Showing the last known invitation status.")
         model.stop()
     }
 
     func testSharedAuthorityRefreshesThreadAndCalendar() async throws {
-        let sender = AuthorityCalendarSender()
-        let authority = PlainpostCalendarAuthority(client: NodeCalendarClient(sender: sender), accountID: "account-a")
+        let sender = AuthorityCalendarService()
+        let authority = TestAccountCalendar(sender, accountID: "account-a")
         let week = CalendarWeekViewModel(service: authority, clock: { ISO8601DateFormatter().date(from: "2026-09-16T10:00:00Z")! })
         await week.start()
         await week.waitForPrefetch()
-        let thread = ThreadInvitationViewModel(service: authority, intents: .init(), sleep: fastSleep)
+        let thread = ThreadInvitationViewModel(service: authority, intents: .init())
         await thread.prepare(messageIDs: ["m1"])
         let card = try XCTUnwrap(thread.cards.first)
         XCTAssertEqual(card.event?.response, .needsAction)
@@ -453,7 +515,7 @@ final class ThreadInvitationViewModelTests: XCTestCase {
         await thread.respond(invitation: card.invitation, response: .accepted)
         XCTAssertEqual(thread.cards.first?.receipt?.calendar, .pending)
         await sender.confirmAll()
-        let refreshed = await eventually {
+        let refreshed = await eventually(emitting: authority, .receipts) {
             let windows = await sender.windowReads
             return thread.cards.first?.receipt?.delivery == .confirmed && thread.cards.first?.event?.response == .accepted && windows > windowsBefore && week.events.first?.response == .accepted
         }
@@ -473,7 +535,36 @@ final class ThreadInvitationViewModelTests: XCTestCase {
 
 // MARK: Fixtures
 
-let fastSleep: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .milliseconds(2)) }
+/// `eventually`, announcing `scope` as the core does on each try: the calendar's change stream is subscribed by the
+/// model's own task, so one announcement can come before anyone listens.
+@MainActor func eventually(emitting calendar: TestAccountCalendar, _ scope: CoreAPIV1.CalendarChangedScope, operationIDs: [String] = [], _ condition: () async -> Bool) async -> Bool {
+    for _ in 0..<600 {
+        await calendar.emit(scope, operationIDs: operationIDs)
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    return await condition()
+}
+
+/// Receipt reads once the queued announcements are drained, and after more `invitations` ones (which refresh only a
+/// response still on its way): a final one is not read again.
+@MainActor func receiptReadsAcrossInvitationAnnouncements(_ service: InvitationTestService, _ calendar: TestAccountCalendar) async -> (Int, Int) {
+    try? await Task.sleep(for: .milliseconds(100))
+    let before = await service.receiptReads.count
+    for _ in 0..<5 { await calendar.emit(.invitations); try? await Task.sleep(for: .milliseconds(20)) }
+    try? await Task.sleep(for: .milliseconds(100))
+    return (before, await service.receiptReads.count)
+}
+
+/// `condition` within `seconds`, checked every 50 ms (for waits on a real core's own timers).
+@MainActor func eventually(seconds: Double, _ condition: () async -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+    return await condition()
+}
 
 @MainActor func eventually(_ condition: () async -> Bool) async -> Bool {
     for _ in 0..<600 {
@@ -505,7 +596,6 @@ actor InvitationTestService: CalendarServing {
     private var invitations: [String: [NodeCalendarInvitation]]
     private var events: [String: NodeCalendarEvent]
     private var server: [String: NodeCalendarReceipt] = [:]
-    private var pendingParseReads = 0
     private var offline = false
     private var submitFailure: NodeCalendarError?
     private var admitBeforeFailure = false
@@ -520,7 +610,6 @@ actor InvitationTestService: CalendarServing {
         events = Dictionary(uniqueKeysWithValues: ["ev-1": "Design review", "ev-a": "Planning", "ev-b": "Retrospective", "ev-c": "Offsite"].map { ($0.key, invitationEventFixture(id: $0.key, title: $0.value)) })
     }
     func setInvitations(_ value: [String: [NodeCalendarInvitation]]) { invitations = value }
-    func setPendingParseReads(_ count: Int) { pendingParseReads = count }
     func setCalendars(_ value: [NodeCalendarCollection]) { calendars = value }
     func setCapabilityEnabled(_ value: Bool) { capabilityEnabled = value }
     func setOffline(_ value: Bool) { offline = value }
@@ -556,10 +645,6 @@ actor InvitationTestService: CalendarServing {
         invitationReads += 1
         await readGate.pass()
         if offline { throw NodeCalendarError.unavailable }
-        if pendingParseReads > 0 {
-            pendingParseReads -= 1
-            return messageIDs.map { invitationFixture(id: "pending-" + $0, messageID: $0, eventID: "pending-" + $0, state: .unresolved, revision: "pending_parse", attendee: "", method: "") }
-        }
         return messageIDs.flatMap { invitations[$0] ?? [] }
     }
     func submit(_ command: NodeCalendarCommand) async throws -> NodeCalendarReceipt {
@@ -602,9 +687,9 @@ actor TestGate {
     func release() { held?.resume(); held = nil }
 }
 
-/// Serves the real signed calendar client routes so the production authority
-/// broadcasts receipts to both the thread and week models.
-actor AuthorityCalendarSender: NodeSessionRequestSending {
+/// One calendar both models read through a `TestAccountCalendar`, which broadcasts receipts to the thread and week
+/// models.
+actor AuthorityCalendarService: CalendarServing {
     private(set) var windowReads = 0
     private(set) var submits = 0
     private(set) var eventRequests: [String] = []
@@ -620,39 +705,31 @@ actor AuthorityCalendarSender: NodeSessionRequestSending {
         response = .accepted
     }
 
-    func send(method: String, path: String, body: Data, maximumResponseBytes: Int) async throws -> NodeHTTPResponse {
-        let data: Data
-        switch path {
-        case "/v1/calendar/capabilities":
-            data = try NodeCalendarCodec.encodeFamily(NodeCalendarCapabilities(version: 1, providers: [.caldav], enabled: true), kind: "capabilities")
-        case "/v1/calendar/connections/read":
-            data = try NodeCalendarCodec.encodeFamily(NodeCalendarConnectionsResult(connections: [invitationConnectionFixture()]), kind: "connections-result")
-        case "/v1/calendar/window":
-            windowReads += 1
-            let request: NodeCalendarWindowRequest = try NodeCalendarCodec.decodeFamily(body, kind: "window-request")
-            data = try NodeCalendarCodec.encodeFamily(NodeCalendarWindowSnapshot(events: [event()], window: request.window, coverage: "complete", refreshedAt: "2026-09-16T10:00:00Z", failures: [:], nextCursor: ""), kind: "window-result", limit: NodeCalendarCodec.windowResponseLimit)
-        case "/v1/calendar/event":
-            let request: NodeCalendarEventRequest = try NodeCalendarCodec.decodeFamily(body, kind: "event-request")
-            eventRequests.append(request.eventID)
-            // As on a real Node, only the stored projected event ID is readable.
-            guard request.eventID == "ev-1" else { return NodeHTTPResponse(statusCode: 409, url: URL(string: "https://node.example" + path)!, headers: [:], body: Data()) }
-            data = try NodeCalendarCodec.encodeFamily(NodeCalendarEventResult(event: event()), kind: "event-result")
-        case "/v1/calendar/invitations":
-            data = try NodeCalendarCodec.encodeFamily(NodeCalendarInvitationReadResult(invitations: [invitationFixture()]), kind: "invitation-read-result")
-        case "/v1/calendar/commands":
-            submits += 1
-            let request: NodeCalendarCommandRequest = try NodeCalendarCodec.decodeFamily(body, kind: "command-request")
-            let command = request.command
-            let receipt = receipts[command.operationID] ?? .init(operationID: command.operationID, owner: .email, calendar: .pending, delivery: .pending, code: "", eventID: command.eventID, revision: command.revision)
-            receipts[command.operationID] = receipt
-            data = try NodeCalendarCodec.encodeFamily(NodeCalendarCommandResult(receipt: receipt), kind: "command-result")
-        case "/v1/calendar/operations/read":
-            let request: NodeCalendarOperationReadRequest = try NodeCalendarCodec.decodeFamily(body, kind: "operation-read-request")
-            data = try NodeCalendarCodec.encodeFamily(NodeCalendarOperationReadResult(receipts: request.operationIDs.compactMap { receipts[$0] }, unknownOperationIDs: request.operationIDs.filter { receipts[$0] == nil }), kind: "operation-read-result")
-        default:
-            return NodeHTTPResponse(statusCode: 404, url: URL(string: "https://node.example")!, headers: [:], body: Data())
-        }
-        return NodeHTTPResponse(statusCode: 200, url: URL(string: "https://node.example" + path)!, headers: [:], body: data)
+    func capabilities() async throws -> NodeCalendarCapabilities { .init(version: 1, providers: [.caldav], enabled: true) }
+    func connections() async throws -> [NodeCalendarConnection] { [invitationConnectionFixture()] }
+    func configure(_ command: NodeCalendarConnectionCommand) async throws -> NodeCalendarConnectionResult { throw NodeCalendarError.unsupported }
+    func disconnect(_ command: NodeCalendarDisconnectCommand) async throws -> NodeCalendarConnectionResult { throw NodeCalendarError.unsupported }
+    func window(_ request: NodeCalendarWindowRequest) async throws -> NodeCalendarWindowSnapshot {
+        windowReads += 1
+        return NodeCalendarWindowSnapshot(events: [event()], window: request.window, coverage: "complete", refreshedAt: "2026-09-16T10:00:00Z", failures: [:], nextCursor: "")
+    }
+    func event(id: String) async throws -> NodeCalendarEvent {
+        eventRequests.append(id)
+        // As on a real Node, only the stored projected event ID is readable.
+        guard id == "ev-1" else { throw NodeCalendarError.conflict }
+        return event()
+    }
+    func invitations(messageIDs: [String]) async throws -> [NodeCalendarInvitation] { [invitationFixture()] }
+    func submit(_ command: NodeCalendarCommand) async throws -> NodeCalendarReceipt {
+        submits += 1
+        let receipt = receipts[command.operationID] ?? .init(operationID: command.operationID, owner: .email, calendar: .pending, delivery: .pending, code: "", eventID: command.eventID, revision: command.revision)
+        receipts[command.operationID] = receipt
+        return receipt
+    }
+    func receipts(operationIDs: [String]) async throws -> [NodeCalendarReceipt] {
+        let found = operationIDs.compactMap { receipts[$0] }
+        guard found.count == operationIDs.count else { throw NodeCalendarError.unknownOperation }
+        return found
     }
 
     private func event() -> NodeCalendarEvent { invitationEventFixture(response: response) }

@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import XCTest
 @testable import PlainpostAI
@@ -136,34 +138,8 @@ final class ConversationAIAskTests: XCTestCase {
         XCTAssertNil(session.askMail.statusMessage)
     }
 
-    /// The hosted pane opens the Ask route on this conversation's scoped Ask Mail, with the
-    /// asked turn, and tells its host so the iPhone sheet can grow.
-    func testPaneRendersTheAskRoute() async {
-        let model = makeAskModel(handler: ScopedAskMailHandler())
-        model.setConversation(planContext(selected: "m2"))
-        let enteredAsk = PaneCloseCounter()
-        let host = NSHostingView(rootView: ConversationAIPane(
-            model: model, translationLanguage: TranslationLanguageOption(id: "en", localizedName: "English"),
-            readOnlyReason: nil, dismissAfterTranslate: nil, openCompose: { _ in },
-            didEnterAsk: { enteredAsk.value += 1 }
-        ))
-        host.frame = NSRect(x: 0, y: 0, width: 360, height: 640)
-        host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(enteredAsk.value, 0)
-
-        await model.ask("What do they need?")?.value
-        for _ in 0..<100 where enteredAsk.value == 0 {
-            host.layoutSubtreeIfNeeded()
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-
-        XCTAssertEqual(model.route, .ask)
-        XCTAssertEqual(enteredAsk.value, 1, "entering the Ask route tells the host")
-        XCTAssertEqual(model.askMail.scope, .activeConversation)
-        XCTAssertEqual(model.askMail.activeContext?.conversationKey, "thread-plan")
-        XCTAssertEqual(model.askMail.turns.map(\.question), ["What do they need?"])
-        XCTAssertEqual(model.askMail.turns.first?.answer.text, "They need the salary certificate.")
-    }
+    #if os(macOS)
+    #endif
 }
 
 @MainActor

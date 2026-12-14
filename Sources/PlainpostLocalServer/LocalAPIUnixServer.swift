@@ -32,6 +32,7 @@ public final class LocalAPIUnixServer: @unchecked Sendable {
     }
 
     private let router: LocalAPIRouter
+    private let peerPolicy: LocalAPIPeerPolicy
     private let acceptQueue: DispatchQueue
     private let inboundFrameTimeout: TimeInterval
     private let stateLock = NSLock()
@@ -44,6 +45,7 @@ public final class LocalAPIUnixServer: @unchecked Sendable {
     public init(
         socketURL: URL,
         router: LocalAPIRouter,
+        peerPolicy: LocalAPIPeerPolicy = .signedBrowserHost,
         inboundFrameTimeout: TimeInterval = 5
     ) throws {
         guard socketURL.isFileURL else {
@@ -56,6 +58,7 @@ public final class LocalAPIUnixServer: @unchecked Sendable {
             .deletingPathExtension()
             .appendingPathExtension("lock")
         self.router = router
+        self.peerPolicy = peerPolicy
         self.inboundFrameTimeout = max(0.001, inboundFrameTimeout)
         self.acceptQueue = DispatchQueue(
             label: "com.marynavdovenko.Plainpost.local-api.accept.\(UUID().uuidString)"
@@ -284,9 +287,10 @@ public final class LocalAPIUnixServer: @unchecked Sendable {
             return
         }
         let router = self.router
+        let peerPolicy = self.peerPolicy
         let timeout = inboundFrameTimeout
         let task = Task.detached(priority: .userInitiated) { [weak self] in
-            await Self.handleConnection(connection, router: router, timeout: timeout)
+            await Self.handleConnection(connection, router: router, peerPolicy: peerPolicy, timeout: timeout)
             self?.finishConnection(connectionID, connection: connection)
             connection.clearTask()
         }
@@ -306,6 +310,7 @@ public final class LocalAPIUnixServer: @unchecked Sendable {
     private static func handleConnection(
         _ connection: ManagedLocalAPIConnection,
         router: LocalAPIRouter,
+        peerPolicy: LocalAPIPeerPolicy,
         timeout: TimeInterval
     ) async {
         defer { connection.close() }
@@ -317,11 +322,16 @@ public final class LocalAPIUnixServer: @unchecked Sendable {
               peerUID == geteuid() else {
             return
         }
+        // The peer must also be Plainpost's signed native host (issue #18); any other is closed on before its
+        // request is read, so no method runs for it.
+        guard let caller = (try? connection.withDescriptor { peerPolicy.caller(forPeer: $0) }) ?? nil else {
+            return
+        }
 
         do {
             let payload = try connection.readFrame(timeout: timeout)
             try Task.checkCancellation()
-            let response = await router.handle(payload, caller: .browserExtension)
+            let response = await router.handle(payload, caller: caller)
             try Task.checkCancellation()
             try connection.writeFrame(response, timeout: timeout)
         } catch {

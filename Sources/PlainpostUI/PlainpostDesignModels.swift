@@ -1,4 +1,8 @@
+#if canImport(UIKit)
+import UIKit
+#endif
 import Foundation
+import PlainpostCore
 
 public enum PlainpostWorkAreaKind: Equatable, Sendable {
     case mailbox
@@ -6,6 +10,7 @@ public enum PlainpostWorkAreaKind: Equatable, Sendable {
     case settings
     case approvalQueue
     case aiIndexStatus
+    case scheduledMail
 }
 
 public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
@@ -14,15 +19,13 @@ public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
     #endif
     case smartInbox
     case allInboxes
-    case personal
-    case notifications
-    case newsletters
     case drafts
+    case scheduled
+    case reminders
     case sent
     case archive
     case trash
     case approvalQueue
-    case labels
     case aiIndexStatus
     case settings
 
@@ -39,7 +42,6 @@ public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
 
     public static let utilityDestinations: [PlainpostDestination] = [
         .approvalQueue,
-        .labels,
         .aiIndexStatus,
         .settings
     ]
@@ -60,24 +62,20 @@ public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
             "Smart Inbox"
         case .allInboxes:
             "All Inboxes"
-        case .personal:
-            "Personal"
-        case .notifications:
-            "Notifications"
-        case .newsletters:
-            "Newsletters"
         case .drafts:
             "Drafts"
+        case .scheduled:
+            "Scheduled"
+        case .reminders:
+            "Reminders"
         case .sent:
             "Sent"
         case .archive:
-            "Archive"
+            "Done"
         case .trash:
             "Trash"
         case .approvalQueue:
-            "Agent approvals"
-        case .labels:
-            "Labels"
+            ApprovalsCopy.title
         case .aiIndexStatus:
             "AI Index Status"
         case .settings:
@@ -94,24 +92,21 @@ public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
             "tray.full"
         case .allInboxes:
             "mail.stack"
-        case .personal:
-            "person.2"
-        case .notifications:
-            "clock"
-        case .newsletters:
-            "newspaper"
         case .drafts:
-            "folder"
+            // A document, as an account's Drafts folder and the iPhone show it.
+            "doc"
+        case .scheduled:
+            "clock.arrow.circlepath"
+        case .reminders:
+            "clock"
         case .sent:
             "paperplane"
         case .archive:
-            "archivebox"
+            "checkmark.circle"
         case .trash:
             "trash"
         case .approvalQueue:
-            "shield"
-        case .labels:
-            "tag"
+            ApprovalsCopy.systemImage
         case .aiIndexStatus:
             "chart.bar"
         case .settings:
@@ -124,15 +119,11 @@ public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
         #if os(macOS)
         case .calendar: false
         #endif
-        case .smartInbox, .allInboxes, .personal, .notifications, .newsletters, .drafts, .sent, .archive, .trash:
+        case .smartInbox, .allInboxes, .drafts, .sent, .archive, .trash:
             true
-        case .settings, .labels, .aiIndexStatus, .approvalQueue:
+        case .settings, .aiIndexStatus, .approvalQueue, .scheduled, .reminders:
             false
         }
-    }
-
-    public var usesSmartGrouping: Bool {
-        self == .smartInbox
     }
 
     public var showsThreadReader: Bool {
@@ -140,21 +131,23 @@ public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
         #if os(macOS)
         case .calendar: false
         #endif
-        case .smartInbox, .allInboxes, .personal, .notifications, .newsletters, .sent, .archive:
+        case .smartInbox, .allInboxes, .sent, .archive:
             true
-        case .drafts, .trash, .labels:
+        case .drafts, .trash:
             false
-        case .approvalQueue, .aiIndexStatus, .settings:
+        case .approvalQueue, .aiIndexStatus, .settings, .scheduled, .reminders:
             false
         }
     }
 
-    public var syncMailboxPath: String? {
+    /// The folder whose sync setting this mailbox follows: Sent, or the account's archive,
+    /// `archivePath` (`ArchiveMailbox`'s: `\\Archive`, or Gmail's All Mail), nil until known.
+    public func syncMailboxPath(archivePath: String? = nil) -> String? {
         switch self {
         case .sent:
             "Sent"
         case .archive:
-            "Archive"
+            archivePath
         default:
             nil
         }
@@ -165,39 +158,36 @@ public enum PlainpostDestination: String, CaseIterable, Identifiable, Sendable {
         #if os(macOS)
         case .calendar: .calendar
         #endif
-        case .settings, .labels:
+        case .settings:
             .settings
         case .approvalQueue:
             .approvalQueue
         case .aiIndexStatus:
             .aiIndexStatus
+        case .scheduled, .reminders:
+            .scheduledMail
         default:
             .mailbox
         }
     }
 
-    public var settingsSection: PlainpostSettingsSection? {
-        switch self {
-        case .labels:
-            .rulesLabels
-        default:
-            nil
-        }
-    }
 }
 
 public enum PlainpostSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case accounts
-    case smartInbox
+    /// Appearance, shortcut hints, what follows Done, Open at Login, the default mail app and
+    /// Replay the tour.
+    case general
+    /// The Inbox's splits, its new-mail notifications and alerts.
+    case inbox
+    case ai
     case rulesLabels
-    case notifications
+    case signatures
+    case snippets
     case privacy
-    case plainpostAccount
     case syncNode
-    #if os(macOS)
     case calendars
-    #endif
-    case troubleshooting
+    case advanced
 
     public var id: String { rawValue }
 
@@ -205,50 +195,67 @@ public enum PlainpostSettingsSection: String, CaseIterable, Identifiable, Sendab
         switch self {
         case .accounts:
             "Add Account"
-        case .smartInbox:
-            "Smart Inbox & AI"
+        case .general:
+            "General"
+        case .inbox:
+            "Inbox"
+        case .ai:
+            "AI"
         case .rulesLabels:
             "Rules & Labels"
-        case .notifications:
-            "Notifications"
+        case .signatures:
+            "Signatures"
+        case .snippets:
+            "Snippets"
         case .privacy:
             "Privacy"
-        case .plainpostAccount:
-            "Plainpost Account"
         case .syncNode:
-            "Sync Node"
-        #if os(macOS)
+            NodeWording.current.productName
         case .calendars:
             "Calendars"
-        #endif
-        case .troubleshooting:
-            "Troubleshooting"
+        case .advanced:
+            "Advanced"
         }
     }
 
+    /// One family of plain outline SF Symbols, one metaphor each (r6: a scribble, a server
+    /// rack, crossed tools and a hand read as four different icon sets).
     public var systemImage: String {
         switch self {
         case .accounts:
             "plus.circle"
-        case .smartInbox:
+        case .general:
+            "gearshape"
+        case .inbox:
+            "tray"
+        case .ai:
             "sparkles"
         case .rulesLabels:
-            "line.3.horizontal.decrease.circle"
-        case .notifications:
-            "bell"
+            "tag"
+        case .signatures:
+            "pencil.line"
+        case .snippets:
+            // The compose menu's snippet glyph (r10: the quote mark read as a list).
+            "doc.text"
         case .privacy:
-            "hand.raised"
-        case .plainpostAccount:
-            "person.badge.shield.checkmark"
+            "lock"
         case .syncNode:
-            "server.rack"
-        #if os(macOS)
+            "arrow.triangle.2.circlepath"
         case .calendars:
             "calendar"
-        #endif
-        case .troubleshooting:
-            "wrench.and.screwdriver"
+        case .advanced:
+            "slider.horizontal.3"
         }
+    }
+}
+
+extension PlainpostSettingsSection {
+    static var deviceHasCalendar: Bool {
+        #if canImport(UIKit)
+        MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .phone }
+        #else
+        true
+        #endif
     }
 }
 
@@ -256,7 +263,7 @@ public enum PlainpostSettingsGroup: String, CaseIterable, Identifiable, Sendable
     case accounts
     case mail
     case plainpost
-    case troubleshooting
+    case advanced
 
     public var id: String { rawValue }
 
@@ -265,7 +272,7 @@ public enum PlainpostSettingsGroup: String, CaseIterable, Identifiable, Sendable
         case .accounts: "Accounts"
         case .mail: "Mail"
         case .plainpost: "Plainpost"
-        case .troubleshooting: nil
+        case .advanced: nil
         }
     }
 
@@ -274,16 +281,24 @@ public enum PlainpostSettingsGroup: String, CaseIterable, Identifiable, Sendable
         case .accounts:
             []
         case .mail:
-            [.smartInbox, .rulesLabels, .notifications, .privacy]
-        case .plainpost:
             #if os(macOS)
-            [.plainpostAccount, .syncNode, .calendars]
+            Self.mailSections(isPhone: true)
             #else
-            [.plainpostAccount, .syncNode]
+            // Settings is built on the main actor.
+            Self.mailSections(isPhone: MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .phone })
             #endif
-        case .troubleshooting:
-            [.troubleshooting]
+        case .plainpost:
+            // The iPad has no calendar to set up: it stays on its current root.
+            PlainpostSettingsSection.deviceHasCalendar ? [.syncNode, .calendars] : [.syncNode]
+        case .advanced:
+            [.advanced]
         }
+    }
+
+    /// The Mail group, in one order on the Mac and the iPhone. The iPad's compose has no
+    /// signature row, so it has no Signatures.
+    static func mailSections(isPhone: Bool) -> [PlainpostSettingsSection] {
+        [.general, .inbox, .ai] + (isPhone ? [.signatures] : []) + [.snippets, .rulesLabels, .privacy]
     }
 }
 
@@ -352,13 +367,14 @@ public enum ApprovalQueueFilter: String, CaseIterable, Identifiable, Sendable {
         case .all:
             true
         case .pending:
-            item.status.caseInsensitiveCompare("pending") == .orderedSame
+            item.awaitsReview()
         case .highRisk:
             item.requiresAuthentication || item.riskFlags.contains { flag in
                 flag.localizedCaseInsensitiveContains("risk") || flag.localizedCaseInsensitiveContains("external")
             }
         case .failed:
-            item.status.caseInsensitiveCompare("failed") == .orderedSame
+            // Sends that need a look: failed, or interrupted where they may have gone out.
+            item.state().needsAttention
         case .sent:
             item.status.caseInsensitiveCompare("sent") == .orderedSame
         case .requiresAuth:

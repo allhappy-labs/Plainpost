@@ -104,6 +104,29 @@ final class MacComposerFromAccountTests: XCTestCase {
         XCTAssertEqual(next.fromAccountID, fixture.second.id, "New Message defaults to the last account sent from")
     }
 
+    /// A New Message window opened from a window showing one account's mail sends from that account, ahead of the
+    /// last account sent from; the window that comes to the front reports its own.
+    func testMacNewMessageWindowSendsFromTheAccountWhoseMailIsShown() async throws {
+        let fixture = try TwoDirectAccountsFixture(testCase: self)
+        let runtime = try macRuntime(fixture)
+        defer { Task { await runtime.shutdown() } }
+        UserDefaults.standard.set(fixture.first.id.rawValue, forKey: ComposerFromAccountPreference.key)
+        let window = runtime.makeMailSession(
+            composerPresentationPolicy: .runtimeWindow, commitDelay: .zero, deviceAccount: nil,
+            initialDestination: .allInboxes, initialSelectedMessageID: nil, onAccountSetupConnected: { _ in },
+            contactDirectory: nil
+        )
+        let other = runtime.makeMailSession(
+            composerPresentationPolicy: .runtimeWindow, commitDelay: .zero, deviceAccount: nil,
+            initialDestination: .allInboxes, initialSelectedMessageID: nil, onAccountSetupConnected: { _ in },
+            contactDirectory: nil
+        )
+        window.reportComposeContext(fixture.second.id)
+        XCTAssertEqual(runtime.makeComposerViewModel().fromAccountID, fixture.second.id)
+        other.reportComposeContext(nil)
+        XCTAssertEqual(runtime.makeComposerViewModel().fromAccountID, fixture.first.id, "the last account sent from")
+    }
+
     /// A restored draft never moves to another account by being saved again under its id.
     func testMacRestoredDraftNeverMovesAccounts() async throws {
         let fixture = try TwoDirectAccountsFixture(testCase: self)
@@ -142,5 +165,31 @@ final class MacComposerFromAccountTests: XCTestCase {
         let runtime = try macRuntime(fixture)
         defer { Task { await runtime.shutdown() } }
         XCTAssertTrue(runtime.hasUncertainSend)
+    }
+
+    /// 2026-11-09: the Mac's runtime was rebuilt while the service was still sending a Direct
+    /// draft, and the new runtime said "Delivery uncertain" for a send that went out. A send left
+    /// `submitting` moments ago is followed until the store says how it ended.
+    func testMacRuntimeFollowsASendStillGoingInsteadOfCallingItUncertain() async throws {
+        let fixture = try TwoDirectAccountsFixture(testCase: self)
+        let store = try fixture.store()
+        let draft = try store.createDraft(Draft(
+            id: DraftID("drf_still_sending"), accountID: fixture.second.id, from: fixture.second.email,
+            to: [EmailAddress("friend@example.com")], cc: [], bcc: [], subject: "Review",
+            bodyPlain: "Body", createdBy: "local-user", aiGenerated: false, sourceThreadID: nil
+        ), actor: Actor(id: "local-user", kind: .user, displayName: "Local User", permissions: .guiUser))
+        let intent = try store.reserveDirectSend(draftID: draft.id, contentHash: draft.contentHash, accountID: fixture.second.id)
+        try store.markDirectSendSubmitting(draftID: draft.id, contentHash: draft.contentHash)
+        let runtime = try macRuntime(fixture)
+        defer { Task { await runtime.shutdown() } }
+        XCTAssertFalse(runtime.hasUncertainSend)
+        XCTAssertTrue(runtime.isSendPending, "Sending…, while the other runtime's send runs")
+
+        try store.markDirectSendSent(intent, allowImplicitDirectSource: false)
+        for _ in 0..<100 where runtime.isSendPending {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(runtime.isSendPending)
+        XCTAssertFalse(runtime.hasUncertainSend)
     }
 }

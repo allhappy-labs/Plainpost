@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 import PlainpostAccounts
 import PlainpostCore
+import PlainpostTestSupport
 
 final class GoogleOAuthTokenClientTests: XCTestCase {
     func testIOSPublicClientOmitsSecretAndBindsExactCallbackOnExchangeAndRefresh() async throws {
@@ -18,7 +19,7 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
         ], responses: [
             (200, tokenResponse(access: "access", refresh: "refresh", scope: "https://mail.google.com/")),
         ])
-        let client = GoogleOAuthTokenClient(client: publicClient, http: checker)
+        let client = GoogleOAuthTokenClient(client: publicClient, transport: ScriptedProviderTransport(checker))
         _ = try await client.exchange(GmailAuthorizationCode(
             code: "4/code", verifier: String(repeating: "v", count: 43), redirectURI: publicClient.redirectURI))
         let exchangeMismatches = await checker.mismatches
@@ -33,7 +34,7 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
             "grant_type": "refresh_token",
             "refresh_token": "refresh",
         ], responses: [(200, tokenResponse(access: "access-2", refresh: "refresh-2"))])
-        let rotated = try await GoogleOAuthTokenClient(client: publicClient, http: refresh).refresh(refreshToken: "refresh")
+        let rotated = try await GoogleOAuthTokenClient(client: publicClient, transport: ScriptedProviderTransport(refresh)).refresh(refreshToken: "refresh")
         XCTAssertEqual(rotated.rotatedRefreshToken, "refresh-2")
         let refreshMismatches = await refresh.mismatches
         XCTAssertEqual(refreshMismatches, [])
@@ -78,7 +79,7 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
                 (200, tokenResponse(access: "access-1", refresh: "1//refresh", scope: "https://www.googleapis.com/auth/gmail.readonly")),
             ])
         let clock = MutableClock()
-        let client = GoogleOAuthTokenClient(client: fixtureDesktopClient, http: checker, now: { clock.now })
+        let client = GoogleOAuthTokenClient(client: fixtureDesktopClient, transport: ScriptedProviderTransport(checker, now: { clock.now }))
 
         let grant = try await client.exchange(code)
         XCTAssertEqual(grant, GoogleTokenGrant(accessToken: "access-1", refreshToken: "1//refresh", expiresAt: clock.now.addingTimeInterval(3599)))
@@ -95,6 +96,35 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
         XCTAssertEqual(mismatches, [])
     }
 
+    /// The grant keeps the scopes the token answer named (Spec A phase 7, decision 15): never assumed, so a
+    /// user who unticked calendar on Google's granular consent keeps mail without calendar.
+    func testExchangeAndRefreshKeepTheGrantedGoogleScopes() async throws {
+        let mail = GoogleOAuthScopes.mail, list = GoogleOAuthScopes.calendarList, events = GoogleOAuthScopes.calendarEvents
+        let code = GmailAuthorizationCode(
+            code: "4/code", verifier: String(repeating: "v", count: 43),
+            redirectURI: "http://127.0.0.1:53123/oauth/mail/google")
+        let http = FormCheckingHTTP(expected: [:], responses: [
+            (200, tokenResponse(access: "access-1", refresh: "1//refresh", scope: "openid \(events) \(mail) \(list)")),
+            (200, tokenResponse(access: "access-2", refresh: "1//refresh", scope: "\(mail) \(events)")),
+            (200, tokenResponse(access: "access-3", scope: "\(list) \(events) \(mail)")),
+        ])
+        let client = GoogleOAuthTokenClient(client: fixtureDesktopClient, transport: ScriptedProviderTransport(http))
+
+        let both = try await client.exchange(code)
+        XCTAssertEqual(both.grantedScopes, [mail, list, events])
+        XCTAssertTrue(both.grantsCalendar)
+        let partial = try await client.exchange(code)
+        XCTAssertEqual(partial.grantedScopes, [mail, events])
+        XCTAssertFalse(partial.grantsCalendar, "calendar needs both scopes; mail is unaffected")
+        let refreshed = try await client.refresh(refreshToken: "1//refresh")
+        XCTAssertEqual(refreshed.grantedScopes, [mail, list, events])
+        XCTAssertTrue(refreshed.grantsCalendar)
+
+        XCTAssertEqual(GoogleOAuthScopes.all, GoogleOAuthScopes.all.sorted())
+        XCTAssertEqual(GoogleOAuthScopes.granted([]), [mail], "an answer naming no scope is the mail grant asked for")
+        XCTAssertFalse(GoogleOAuthScopes.grantsCalendar([mail, "https://www.googleapis.com/auth/calendar"]))
+    }
+
     func testRefreshMapsGoogleErrorsWithoutReadingDescriptions() async throws {
         let http = ScriptedGoogleOAuthHTTP(scripted: [
             .response(400, #"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#),
@@ -104,7 +134,7 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
             .transportFailure,
             .response(200, tokenResponse(access: "access-2", refresh: "1//refresh")),
         ])
-        let client = GoogleOAuthTokenClient(client: fixtureDesktopClient, http: http)
+        let client = GoogleOAuthTokenClient(client: fixtureDesktopClient, transport: ScriptedProviderTransport(http))
         let expected: [GoogleOAuthError] = [.invalidGrant, .notConfigured, .unavailable, .invalidResponse, .unavailable]
         for error in expected {
             await XCTAssertThrowsAsync(try await client.refresh(refreshToken: "1//refresh")) {
@@ -118,14 +148,14 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
 
     func testVerifiedIdentityReadsGmailProfileAndLowercases() async throws {
         let http = ProfileHTTP(status: 200, body: #"{"emailAddress":"Ada@Example.test","historyId":"1","messagesTotal":0,"threadsTotal":0}"#)
-        let client = GoogleOAuthTokenClient(client: fixtureDesktopClient, http: http)
+        let client = GoogleOAuthTokenClient(client: fixtureDesktopClient, transport: ScriptedProviderTransport(http))
 
         let identity = try await client.verifiedIdentity(accessToken: "access-1")
 
         XCTAssertEqual(identity, "ada@example.test")
         let seen = await http.seen
         XCTAssertEqual(seen, ["GET https://gmail.googleapis.com/gmail/v1/users/me/profile bearer=true"])
-        let unauthorized = GoogleOAuthTokenClient(client: fixtureDesktopClient, http: ProfileHTTP(status: 401, body: "{}"))
+        let unauthorized = GoogleOAuthTokenClient(client: fixtureDesktopClient, transport: ScriptedProviderTransport(ProfileHTTP(status: 401, body: "{}")))
         await XCTAssertThrowsAsync(try await unauthorized.verifiedIdentity(accessToken: "access-1")) {
             XCTAssertEqual($0 as? GoogleOAuthError, .invalidGrant)
         }
@@ -142,7 +172,7 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
         ]
         for (body, expected) in cases {
             let client = GoogleOAuthTokenClient(
-                client: fixtureDesktopClient, http: ProfileHTTP(status: 403, body: body))
+                client: fixtureDesktopClient, transport: ScriptedProviderTransport(ProfileHTTP(status: 403, body: body)))
             await XCTAssertThrowsAsync(try await client.verifiedIdentity(accessToken: "access-1")) {
                 XCTAssertEqual($0 as? GoogleOAuthError, expected)
             }
@@ -198,9 +228,10 @@ final class GoogleOAuthTokenClientTests: XCTestCase {
     }
 }
 
-/// Checks form fields as they arrive and keeps only the names of mismatched
-/// fields, never values.
-private actor FormCheckingHTTP: GoogleOAuthHTTP {
+/// Checks the token form `ScriptedProviderTransport` builds from the client's
+/// `ProviderOAuthExchange`/`ProviderOAuthRefresh` (the core sends the same fields) and keeps
+/// only the names of mismatched fields, never values.
+private actor FormCheckingHTTP: ProviderHTTPScript {
     private let expected: [String: String]
     private var responses: [(Int, String)]
     private(set) var mismatches: [String] = []
@@ -224,7 +255,7 @@ private actor FormCheckingHTTP: GoogleOAuthHTTP {
     }
 }
 
-private actor ProfileHTTP: GoogleOAuthHTTP {
+private actor ProfileHTTP: ProviderHTTPScript {
     private let status: Int
     private let body: String
     private(set) var seen: [String] = []
@@ -238,5 +269,18 @@ private actor ProfileHTTP: GoogleOAuthHTTP {
         let bearer = request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true
         seen.append("\(request.httpMethod ?? "") \(request.url?.absoluteString ?? "") bearer=\(bearer)")
         return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!)
+    }
+}
+func XCTAssertThrowsAsync<T>(
+    _ expression: @autoclosure () async throws -> T,
+    file: StaticString = #filePath,
+    line: UInt = #line,
+    _ handler: (any Error) -> Void
+) async {
+    do {
+        _ = try await expression()
+        XCTFail("expected an error", file: file, line: line)
+    } catch {
+        handler(error)
     }
 }

@@ -1,0 +1,122 @@
+services:
+  sync-node:
+    build:
+      context: ../../Services/PlainpostGo
+      dockerfile: Dockerfile.sync-node
+    restart: unless-stopped
+    # Shutdown lets a send under way finish (up to 60 s) before the runtime stops,
+    # within the Node's 90 s shutdown bound; Docker's default 10 s would cut it.
+    stop_grace_period: 120s
+    # The Node's own probe of its /healthz (runbooks/multi-tenant-cell.md, "Process
+    # lifecycle"); the in-process watchdog also exits on a startup that stays failed.
+    healthcheck:
+      test: ["CMD", "/plainpost-sync-node", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 20s
+    # Bounds a runaway so it cannot exhaust the host; raise mem_limit for a large
+    # account (attachment work holds up to about 64 MiB of record buffers).
+    pids_limit: 256
+    mem_limit: 1g
+    environment:
+      PLAINPOST_NODE_ENV: ${PLAINPOST_NODE_ENV:-production}
+      PLAINPOST_NODE_DEBUG: ${PLAINPOST_NODE_DEBUG:-disabled}
+      PLAINPOST_NODE_DATA_DIR: /var/lib/plainpost
+      PLAINPOST_NODE_DATABASE_URL_FILE: /run/secrets/database_url
+      PLAINPOST_NODE_MASTER_KEY_FILE: /run/secrets/master_key
+      PLAINPOST_NODE_MASTER_KEY_VERSION: ${PLAINPOST_NODE_MASTER_KEY_VERSION:-1}
+      # The rotation override mounts this only while a previous key is needed.
+      PLAINPOST_NODE_PREVIOUS_MASTER_KEY_FILE: ${PLAINPOST_NODE_PREVIOUS_MASTER_KEY_FILE:-}
+      PLAINPOST_NODE_PREVIOUS_MASTER_KEY_VERSION: ${PLAINPOST_NODE_PREVIOUS_MASTER_KEY_VERSION:-}
+      PLAINPOST_NODE_ATTACHMENT_STORAGE: ${PLAINPOST_NODE_ATTACHMENT_STORAGE:-filesystem}
+      PLAINPOST_NODE_ATTACHMENT_DIR: ${PLAINPOST_NODE_ATTACHMENT_DIR:-/var/lib/plainpost/attachments}
+      PLAINPOST_NODE_FIXED_ATTACHMENT_DIR: /var/lib/plainpost/attachments
+      PLAINPOST_NODE_ATTACHMENT_QUOTA_BYTES: ${PLAINPOST_NODE_ATTACHMENT_QUOTA_BYTES:?set in private .env}
+      PLAINPOST_NODE_CLIENT_ADDR: ${PLAINPOST_NODE_CLIENT_ADDR:-0.0.0.0:8080}
+      PLAINPOST_NODE_ADMIN_ADDR: ${PLAINPOST_NODE_ADMIN_ADDR:-127.0.0.1:8081}
+      PLAINPOST_NODE_METRICS_ADDR: ${PLAINPOST_NODE_METRICS_ADDR:-172.31.255.2:9090}
+      PLAINPOST_NODE_METRICS_PRIVATE_NETWORK: ${PLAINPOST_NODE_METRICS_PRIVATE_NETWORK:-enabled}
+      # Optional profiling and database pool size (see env.example).
+      PLAINPOST_NODE_PPROF: ${PLAINPOST_NODE_PPROF:-disabled}
+      PLAINPOST_NODE_DATABASE_MAX_CONNS: ${PLAINPOST_NODE_DATABASE_MAX_CONNS:-}
+      PLAINPOST_NODE_DATABASE_MIN_CONNS: ${PLAINPOST_NODE_DATABASE_MIN_CONNS:-}
+      PLAINPOST_NODE_DATABASE_STATEMENT_TIMEOUT: ${PLAINPOST_NODE_DATABASE_STATEMENT_TIMEOUT:-}
+      PLAINPOST_NODE_DATABASE_LOCK_TIMEOUT: ${PLAINPOST_NODE_DATABASE_LOCK_TIMEOUT:-}
+      PLAINPOST_NODE_DATABASE_IDLE_IN_TRANSACTION_TIMEOUT: ${PLAINPOST_NODE_DATABASE_IDLE_IN_TRANSACTION_TIMEOUT:-}
+      PLAINPOST_NODE_MIGRATION_LOCK_TIMEOUT: ${PLAINPOST_NODE_MIGRATION_LOCK_TIMEOUT:-}
+      # Days finished records (sent Send Later jobs, ended snoozes, settled actions,
+      # relayed notifications) are kept before the hourly cleanup: 2 to 7, default 7.
+      PLAINPOST_NODE_FINISHED_RECORD_RETENTION_DAYS: ${PLAINPOST_NODE_FINISHED_RECORD_RETENTION_DAYS:-7}
+      PLAINPOST_NODE_CLIENT_PUBLIC_URL: ${PLAINPOST_NODE_CLIENT_PUBLIC_URL:-https://localhost:8080}
+      PLAINPOST_NODE_CLIENT_TLS_CERT_FILE: /run/secrets/client_tls_cert
+      PLAINPOST_NODE_CLIENT_TLS_KEY_FILE: /run/secrets/client_tls_key
+      PLAINPOST_NODE_CENTRAL_API_URL: ${PLAINPOST_NODE_CENTRAL_API_URL:-https://plainpost-api.olhapi.com}
+      # Optional Google Calendar OAuth client (see env.example and README.md
+      # "Google Calendar OAuth client"). Both default to empty, which keeps
+      # CalDAV-only startup working; the Node only advertises Google Calendar
+      # once both a client ID and a readable secret file are set.
+      PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_ID: ${PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_ID:-}
+      PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET_FILE: ${PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET_FILE:-}
+      # Optional Outlook accounts, through your own Microsoft app registration
+      # (runbooks/microsoft-app-registration.md). Empty leaves them off.
+      PLAINPOST_NODE_MICROSOFT_OAUTH_CLIENT_ID: ${PLAINPOST_NODE_MICROSOFT_OAUTH_CLIENT_ID:-}
+      PLAINPOST_NODE_MICROSOFT_OAUTH_CLIENT_SECRET_FILE: ${PLAINPOST_NODE_MICROSOFT_OAUTH_CLIENT_SECRET_FILE:-}
+    ports:
+      - 127.0.0.1:8080:8080
+    networks:
+      default: {}
+      node-private:
+        ipv4_address: 172.31.255.2
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - type: bind
+        source: ./data
+        target: /var/lib/plainpost
+      - type: bind
+        source: ./secrets/database_url
+        target: /run/secrets/database_url
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/master_key
+        target: /run/secrets/master_key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/client_tls_cert
+        target: /run/secrets/client_tls_cert
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./secrets/client_tls_key
+        target: /run/secrets/client_tls_key
+        read_only: true
+        bind:
+          create_host_path: false
+      # Uncomment together with the two Google Calendar variables above to
+      # enable Google Calendar (see env.example and README.md "Google
+      # Calendar OAuth client"); set PLAINPOST_NODE_GOOGLE_CALENDAR_OAUTH_CLIENT_SECRET_FILE=/run/secrets/google_calendar_oauth_client_secret to match.
+      # - type: bind
+      #   source: ./secrets/google_calendar_oauth_client_secret
+      #   target: /run/secrets/google_calendar_oauth_client_secret
+      #   read_only: true
+      #   bind:
+      #     create_host_path: false
+
+networks:
+  node-private:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.255.0/24

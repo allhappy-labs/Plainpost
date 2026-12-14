@@ -1,7 +1,13 @@
 import Darwin
 import XCTest
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 import PlainpostAccountRuntime
+import PlainpostCore
 import PlainpostNodeTransport
+import PlainpostProtocolTypes
 @_spi(DesignPreview) @testable import PlainpostUI
 
 @MainActor
@@ -26,7 +32,7 @@ final class CalendarSettingsGoogleAvailabilityTests: XCTestCase {
         await unconfigured.load()
         XCTAssertEqual(unconfigured.googleSetup, .notConfigured)
         XCTAssertFalse(unconfigured.canConnectGoogle)
-        XCTAssertEqual(unconfigured.googleSetup.settingsMessage, "Your Sync Node has no Google Calendar client configured.")
+        XCTAssertEqual(unconfigured.googleSetup.settingsMessage, "Your server has no Google Calendar client configured.")
         // CalDAV setup is unaffected by Google availability.
         unconfigured.endpoint = "https://dav.example.test"; unconfigured.username = "me"; unconfigured.password = "pw"
         unconfigured.sendingMailboxID = "mail"; unconfigured.attendeeAddress = "me@example.test"
@@ -158,5 +164,125 @@ private enum RawLoopbackGet {
         let result = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         if result != 0 { close(fd); return -1 }
         return fd
+    }
+}
+
+/// Settings › Calendars for a Direct account (P7-u2, decisions 1 and 5), one model for both apps: its own CalDAV server,
+/// user name and password, never the mail password; nothing of the Node's (Google client, sending mailbox, address).
+@MainActor
+final class CalendarSettingsDirectTests: XCTestCase {
+    private typealias Core = CalendarAccessRouteTests.Core
+
+    private func calendar(_ core: Core) async throws -> CoreMergedCalendar {
+        let service = CoreCalendarService(transport: .init(call: { core.answer($0) }, submit: { core.answer($0) }))
+        let merged = try await service.mergedOverAllAccounts()
+        return try XCTUnwrap(merged)
+    }
+
+    func testADirectAccountsCalDAVAsksOnlyItsServerUserNameAndPassword() async throws {
+        let core = Core([("d1", "direct", nil)])
+        let model = CalendarSettingsModel(service: try await calendar(core), accountNames: ["d1": "me@example.com"])
+        await model.load()
+        XCTAssertEqual(model.directAccounts, [CalendarDirectAccount(id: "d1", title: "me@example.com")])
+        XCTAssertFalse(model.hasNodeAccount)
+        XCTAssertFalse(model.canConnectGoogle, "Google on a Direct account comes with Allow calendar access (P7-g2)")
+        XCTAssertEqual(model.caldavTarget, .direct(accountID: "d1"))
+        model.beginCalDAV(.direct(accountID: "d1"))
+        XCTAssertEqual(model.password, "", "the form never starts with a password")
+        model.endpoint = "dav.example.com"; model.username = "me"
+        XCTAssertFalse(model.canConnectCalDAV, "a password is required")
+        model.password = "calendar-only"
+        XCTAssertTrue(model.canConnectCalDAV, "no mailbox or invitation address for a Direct account")
+        await model.connectCalDAV()
+        XCTAssertEqual(model.password, "", "the password leaves the form once sent")
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.confirmedSetups, 1)
+        let configures = core.requests.compactMap { if case .calendarConfigure(let c) = $0 { c } else { nil } }
+        XCTAssertEqual(configures.count, 1)
+        XCTAssertEqual(configures.first?.accountID, "d1")
+        guard case .caldav(let caldav) = configures.first?.command else { return XCTFail("a Direct CalDAV setup") }
+        XCTAssertEqual(caldav.caldav.endpoint, "https://dav.example.com")
+        XCTAssertEqual(caldav.caldav.username, "me")
+        XCTAssertEqual(caldav.caldav.password, "calendar-only")
+        XCTAssertEqual(model.connections.map(\.id), ["conn-d1"])
+        XCTAssertEqual(model.target(of: model.connections[0]), .direct(accountID: "d1"))
+    }
+
+    /// With the Node's account too: Node setups keep their form; the Direct account's goes to the Direct account; a
+    /// Node without Calendar no longer hides the Direct account's section.
+    func testBothAccountsKeepTheirOwnSetups() async throws {
+        let core = Core([("n1", "node_backed", "node"), ("d1", "direct", nil)])
+        core.setNodeEnabled(false)
+        let model = CalendarSettingsModel(service: try await calendar(core))
+        await model.load()
+        XCTAssertTrue(model.hasNodeAccount)
+        XCTAssertEqual(model.directAccounts.map(\.id), ["d1"])
+        XCTAssertFalse(model.replacesPageWithAvailability, "the Direct account's calendar stays reachable")
+        XCTAssertEqual(model.caldavTarget, .node)
+        model.beginCalDAV(.node)
+        model.endpoint = "dav.example.com"; model.username = "me"; model.password = "pw"
+        XCTAssertFalse(model.canConnectCalDAV, "the Node's CalDAV still needs its invitation address, and a Node offering Calendar")
+        model.beginCalDAV(.direct(accountID: "d1"))
+        XCTAssertEqual(model.endpoint, "", "another target's form doesn't carry over")
+        XCTAssertEqual(model.password, "")
+    }
+
+    #if os(macOS)
+    /// The Mac's Settings › Calendars (the iPhone's is `MobileMailUITests.testDirectCalDAVFormAsksOnlyItsOwnSignIn`):
+    /// the Direct account's own section, no Google of the Node's, and a CalDAV page without the Node's invitation
+    /// fields.
+    func testTheMacShowsTheDirectAccountsOwnSetup() async throws {
+        let core = Core([("d1", "direct", nil)])
+        let model = CalendarSettingsModel(service: try await calendar(core), accountNames: ["d1": "me@example.com"])
+        let page = AcceptanceHost(NavigationStack { CalendarSettingsView(model: model) }, size: NSSize(width: 640, height: 720))
+        defer { page.close() }
+        let shown = await page.waitFor { $0.contains { HostedAX.identifier($0) == "calendar.direct.caldav.add.d1" } }
+        XCTAssertTrue(shown, page.axDump().joined(separator: "\n"))
+        XCTAssertNil(page.element(identifier: "calendar.google.connect"))
+        XCTAssertNil(page.element(identifier: "calendar.caldav.add"))
+        XCTAssertTrue(page.allTexts().contains { $0.contains("me@example.com") }, page.allTexts().joined(separator: "|"))
+        XCTAssertTrue(page.allTexts().contains(CalendarSettingsCopy.addCalendarHeader), page.allTexts().joined(separator: "|"))
+
+        let form = AcceptanceHost(
+            NavigationStack { CalendarCalDAVPage(model: model, target: .direct(accountID: "d1")) }, size: NSSize(width: 640, height: 720))
+        defer { form.close() }
+        let fields = await form.waitFor { $0.contains { HostedAX.identifier($0) == "calendar.caldav.server" } }
+        XCTAssertTrue(fields, form.axDump().joined(separator: "\n"))
+        XCTAssertNotNil(form.element(identifier: "calendar.caldav.password"))
+        XCTAssertNil(form.element(identifier: "calendar.caldav.email"), "invitations go out as the account")
+        XCTAssertNil(form.element(identifier: "calendar.caldav.noMail"))
+        XCTAssertEqual(model.password, "")
+    }
+    /// Several Direct accounts share one "Add a calendar" section, a row each named by its address, rather than a
+    /// section per account.
+    func testSeveralDirectAccountsShareOneAddACalendarSection() async throws {
+        let core = Core([("d1", "direct", nil), ("d2", "direct", nil)])
+        let model = CalendarSettingsModel(service: try await calendar(core), accountNames: ["d1": "me@example.com", "d2": "work@example.com"])
+        let page = AcceptanceHost(NavigationStack { CalendarSettingsView(model: model) }, size: NSSize(width: 640, height: 720))
+        defer { page.close() }
+        let shown = await page.waitFor { $0.contains { HostedAX.identifier($0) == "calendar.direct.caldav.add.d2" } }
+        XCTAssertTrue(shown, page.axDump().joined(separator: "\n"))
+        XCTAssertNotNil(page.element(identifier: "calendar.direct.caldav.add.d1"))
+        let texts = page.allTexts()
+        XCTAssertEqual(texts.filter { $0 == CalendarSettingsCopy.addCalendarHeader }.count, 1, texts.joined(separator: "|"))
+        XCTAssertFalse(texts.contains { $0.hasPrefix("Add a calendar for") }, texts.joined(separator: "|"))
+        XCTAssertTrue(texts.contains { $0.contains("work@example.com") }, texts.joined(separator: "|"))
+    }
+    #endif
+
+
+    /// A Direct account's failures are this device's, not the Node's: nothing names Plainpost Sync or a server log.
+    func testADirectAccountsFailuresNeverNameTheNode() {
+        let codes: [NodeCalendarConnectionCode] = [.none, .accessDenied, .unreachable, .addressNotAllowed, .noCalendars, .providerError]
+        for wording in [NodeWording.selfHost, .hosted] {
+            for code in codes {
+                let message = CalendarSettingsModel.setupFailureMessage(kind: .caldav, code: code, wording: wording, direct: true)
+                for word in ["Sync", "server’s log", "log says", wording.yourName] {
+                    XCTAssertFalse(message.contains(word), "\(code): \(message)")
+                }
+            }
+        }
+        XCTAssertTrue(CalendarSettingsModel.setupFailureMessage(kind: .caldav, code: .accessDenied, direct: true).contains("not your mail password"))
+        XCTAssertFalse(CalendarSettingsModel.requestMessage(NodeCalendarError.unavailable, direct: true).contains("Sync"))
     }
 }

@@ -139,7 +139,10 @@ public final class ReplyBeginRoute: LocalAPIRoute, @unchecked Sendable {
                 source: source,
                 account: account,
                 actor: browserActor,
-                id: DraftID("drf_browser_\(UUID().uuidString.lowercased())")
+                id: DraftID("drf_browser_\(UUID().uuidString.lowercased())"),
+                kind: .reply,
+                ownAddresses: Set(store.accounts.map { $0.email.rawValue.lowercased() }),
+                inSentFolder: store.isInSentFolder(source, accountID: account.id)
             )
             let persisted = try store.createDraft(draft, actor: browserActor)
             return try encodeSuccess(requestID: requestID, result: LocalAPIDraftResult(draft: persisted))
